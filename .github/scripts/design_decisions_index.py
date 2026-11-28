@@ -31,7 +31,7 @@ START, END = "<!-- contents:start -->", "<!-- contents:end -->"
 # Topic sections come first in the file; from the first of these on, sections are dated.
 FIRST_DATED = "Decided for 2.0"
 # The file's last section. A decision after it is a file in DIR, so no PR appends here.
-LAST_SECTION = "After 4.19.0 — the items of #696 closed here"
+LAST_SECTION = "After 4.17.0 — when a word is said: scenes.py --find (#692)"
 ENTRY_NAME = re.compile(r"^\d{4}-\d{2}-\d{2}-[a-z0-9][a-z0-9-]*\.md$")
 HEADING = re.compile(r"^## (.+)$", re.M)
 
