@@ -146,6 +146,7 @@ exists. When a decision changes, edit the entry in the same PR.
 - [After 4.20.0 — a template render is encoded once (#357)](#after-4200--a-template-render-is-encoded-once-357)
 - [After 4.18.0 — an ordinary edit asks for the brief document (#682)](#after-4180--an-ordinary-edit-asks-for-the-brief-document-682)
 - [After 4.17.0 — SKILL.md keeps only the rows a model needs (#687)](#after-4170--skillmd-keeps-only-the-rows-a-model-needs-687)
+- [After 4.18.0 — FLV is refused for B-frame video, and NUT, FLV and MPEG-TS lengths are read from packets (#762)](#after-4180--flv-is-refused-for-b-frame-video-and-nut-flv-and-mpeg-ts-lengths-are-read-from-packets-762)
 - [After 4.18.0 — CI in two stages, the changed area first, and a weekly run on the next FFmpeg (#680)](#after-4180--ci-in-two-stages-the-changed-area-first-and-a-weekly-run-on-the-next-ffmpeg-680)
 <!-- contents:end -->
 
@@ -3083,13 +3084,42 @@ and a late sound padded with silence (`aresample=async=1:first_pts=0`), through 
   the encoders are still not switched to VP9/Opus for a WebM name. A stream copy is still left to
   the muxer, since what it copies is not in the command. The same check refuses an `.mxf` output of
   the tools' libx264/AAC encode (#736): MXF takes PCM sound only ("not supported by the bitstream
-  filter 'pcm_rechunk'"), and with PCM the H.264 of the default B-frame line still wrote dts the
-  muxer rejects on a read-back, so the encoders are not switched to PCM for an `.mxf` name (nothing
+  filter 'pcm_rechunk'"), and with PCM the write succeeds but stores the default line's B-frame
+  H.264 without its reorder (ffprobe reads the frame pts as `0,3,2,4,1,...`, a decode of a 38-frame
+  file warns of non monotonic dts and gives 37 frames; #754 corrected the wording, which said the
+  muxer rejected the dts), so the encoders are not switched to PCM for an `.mxf` name (nothing
   here writes MPEG-2 or DNxHD); the hint names `.mov` (`--codec prores`) and `.mkv`. A stream copy
-  (`cut.py` without `--accurate`, `metadata.py`) still writes MXF. metadata.py and `export.py --preset
-  copy`, stream copies, keep the source's extension. Code: `_common.decision.default_output()`, `NO_DEFAULT_ENCODE_EXT`. Tests:
+  (`cut.py` without `--accurate`, `metadata.py`) still writes MXF. Not done, and the way to do it
+  if MXF from a re-encode is wanted: one entry in the container table that encodes PCM at 48 kHz,
+  passes `-bf 0` to libx264 and refuses HEVC/AV1 and the frame rates MXF does not list, with a test
+  that reads the file back and checks the frame count and monotonic pts, not only the codec.
+  The same check refuses an `.avi`, `.wmv` or `.asf` output of the H.264/HEVC encoders (#754):
+  those containers store no presentation time, so the B-frame line reads back with none (ffprobe's
+  pts is N/A for every frame). The write succeeds and a straight decode gives every frame in order,
+  but a reader that seeks gets nothing: `ffmpeg -ss 0` of a 320x240 clip decodes no picture from
+  the AVI and the ASF alike (from a 160x90 ASF it decodes all of them; an AVI's HEVC decodes none
+  even without a seek, ProRes in ASF none either). That is what the decode step of `cut --accurate`
+  and `export` reported as undecodable: not a false negative, a file a seeking reader cannot play;
+  the other tools' AVIs had the same video and said verified: true (`cut`, `loop` and `loudness`
+  false for other steps), because their checks do not decode after a seek. A stream copy
+  of B-frame video from another container is refused there too (`loudness.py` copied an MP4's
+  H.264 into `.avi`, whose header then gave the sound 3.093 s for 3.0), by its `has_b_frames`;
+  a copy from the same container keeps what it had. `-bf 0` for an AVI name would make the
+  encode right, as for MXF above, and is not done for the same reason: the encoder line is not
+  switched by the output's name. FLV keeps its pts, but a seek to the start of the same B-frame
+  line fails there too; it is refused by the same table since #762 (After 4.18.0, below).
+  An `.avi`/`.wmv` source keeps its extension in a default output name (`NO_DEFAULT_ENCODE_EXT`
+  holds `.webm` only), so a re-encode of one with no `-o` is refused with the hint rather than
+  renamed: a stream copy of WMV video into an `.mp4` default would fail in the muxer instead.
+  An `.mpg`/`.mpeg` output of the tools' AAC line is refused by the same table (#754's sweep): the
+  MPEG-PS muxer takes MP1/MP2/MP3, AC-3, DTS and DVD PCM sound only ("Unsupported audio codec"),
+  so every re-encoding tool failed `kind: ffmpeg` after the encode started and a dry run said
+  completed. A stream copy of AAC into it is left to the muxer, as for the others. metadata.py and `export.py --preset
+  copy`, stream copies, keep the source's extension. Code: `_common.decision.default_output()`, `NO_DEFAULT_ENCODE_EXT`,
+  `_common.runner._CONTAINER_ENCODERS`, `_copies_reordered_video()`. Tests:
   `Issue415Tests.test_a_webm_source_gets_an_mp4_default_output_that_the_run_writes`,
-  `test_a_webm_output_of_an_h264_encode_is_refused_before_ffmpeg_runs`.
+  `test_a_webm_output_of_an_h264_encode_is_refused_before_ffmpeg_runs`,
+  `test_an_avi_or_asf_output_of_b_frame_video_is_refused_before_ffmpeg_runs`.
 - **`waveform.py --title/--srt/--text --dry-run` says its text sizes are placeholders.** The title
   and captions are drawn by graphics.py and caption.py on the visualisation render, which a dry run
   does not write, so their planned font size and motion offset are 0 (the real run's are measured
@@ -7699,6 +7729,42 @@ SKILL.md asked for `--json` on an ordinary edit, and every writing tool's `--jso
 - Tests: `test_skill_md_stays_within_the_agent_reading_budget` (tests/test_orchestration.py),
   `test_skill_md_stays_under_its_byte_budget`, `test_examples_are_parsed_from_skill_md_and_cover_every_tool`,
   `test_skill_md_routes_the_1_17_features` (tests/test_contract.py).
+## After 4.18.0 — FLV is refused for B-frame video, and NUT, FLV and MPEG-TS lengths are read from packets (#762)
+
+Found by #754's sweep (tests/sweep.py with every `.mp4` output swapped per extension, every file read
+back), on FFmpeg 6.1.1 with a 3 s 320x240 30 fps libx264/AAC source.
+
+- **An `.flv` output of the H.264/HEVC encoders is refused before ffmpeg runs, as `.avi` is.** FLV
+  keeps each packet's pts, but with the tools' B-frame line `ffmpeg -ss 0` of the file says "could
+  not seek to position 0.046" and reads on from where probing left it, past the clip's only
+  keyframe: 0 of 90 pictures decode (49 of 90 for libx265, which FFmpeg 6.1 also writes to FLV).
+  25 of the sweep's 26 tools wrote such a file; 23 said `verified: true`, because no check of
+  theirs seeks (`loop` and `loudness` said false for the length below). `-flvflags
+  add_keyframe_index` changes nothing (0 of 90); `-bf 0`, or `-preset ultrafast`, which has no
+  B-frames, gives 90 of 90. The encoder line is still not switched by the output's name (#754, above),
+  so the refusal is by encoder name and also refuses an ultrafast line that would have been right;
+  `-bf 0` for an FLV name is the way to write FLV from a re-encode if that is wanted, with a test that
+  counts the frames after `-ss 0`. A stream copy of B-frame video from another container is refused by
+  `_copies_reordered_video()` (an MP4's copy decodes 0 of 90 after `-ss 0`; one without B-frames 90),
+  and a copy of an FLV into FLV keeps what it had. The hint names `.mp4`, `.mov` and `.mkv`.
+- **A NUT, FLV or MPEG-TS stream's length is where its last packet ends.** NUT and FLV state no
+  stream duration, so `loudness.py` said "the output reports no duration" for a NUT whose read-back
+  was clean, and NUT's container duration is its last packet's pts, not a length (`loop.py` read
+  6.061 s for 6.0). MPEG-TS states one, estimated from the last PES timestamp, and a PES of sound
+  holds several AAC frames: a stream copy cut into `.ts`, `.m2ts` or `.mts` read its sound as
+  1.259 s for the 1.536 s its packets hold, and `stream_lengths` failed it (0.363 s short against
+  0.25). `probe()` now reads the packets of those three containers' last 10 s (ffprobe
+  `-read_intervals`, no decode) and gives each stream its last packet's pts plus duration less its
+  start; for NUT and FLV, whose streams state nothing, the container's length is the latest end
+  less the file's start. A stream with no packet in that window keeps what ffprobe said, so a NUT
+  sound that stops more than 10 s before the picture is still `not_measured`, never guessed. The
+  length of a NUT, FLV or MPEG-TS sound counts its first AAC frame, which those containers do not
+  mark as priming, as Matroska's DURATION tag does (3.029 s for 3.0 s of sound; an MP4's edit list
+  hides it).
+- Code: `_common.runner._CONTAINER_ENCODERS` (`.flv`), `_common.probe._packet_ends()` and its use in
+  `probe()`. Tests: `test_an_flv_output_of_b_frame_video_is_refused_before_ffmpeg_runs`,
+  `test_nut_flv_and_mpegts_stream_lengths_are_read_from_their_packets`, and the capability guard
+  `test_guards.CapabilityGuard.test_every_output_container_is_refused_or_reads_back_after_a_seek`.
 ## After 4.18.0 — CI in two stages, the changed area first, and a weekly run on the next FFmpeg (#680)
 
 - **macOS and Windows wait for a green Linux stage on a pull request.** `ci.yml`'s `test-macos-windows`
