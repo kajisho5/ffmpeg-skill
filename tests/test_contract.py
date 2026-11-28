@@ -11148,9 +11148,11 @@ class Issue415Tests(unittest.TestCase):
             out = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-ss", "0", "-i", str(path), "-map", "0:V:0",
                                   "-f", "framecrc", "-"], capture_output=True, text=True).stdout
             return sum(1 for ln in out.splitlines() if ln and not ln.startswith("#"))
-        # the premise, measured: the encoder line with B-frames reads back nothing, without them all 50
+        # the premise, measured: the encoder line with B-frames reads back nothing, without them all 50.
+        # FFmpeg 9.1's ASF reads back after the seek (Windows CI, 9.1.0); its AVI does not
+        asf_reads = _common.ffmpeg_version() >= (9, 1)
         for ext in (".avi", ".wmv"):
-            for bf, want in (("3", 0), ("0", 50)):
+            for bf, want in (("3", 50 if ext == ".wmv" and asf_reads else 0), ("0", 50)):
                 plain = d / f"plain{bf}{ext}"
                 ffmpeg("-i", src, "-c:v", "libx264", "-bf", bf, "-c:a", "aac", plain)
                 self.assertEqual(frames_after_seek(plain), want, (ext, bf))
@@ -11254,8 +11256,10 @@ class Issue415Tests(unittest.TestCase):
                 out = d / f"cut{ext}"
                 doc = json.loads(tool("cut", src, "--start", "0.2", "--end", "1.5", "-o", out, "--json").stdout)
                 stated = packet_lengths(out)
-                # the premise: the header's estimate of the sound is more than the 0.25 s tolerance short
-                self.assertGreater(stated["audio"][0] - float(stated["audio"][1]), 0.25, stated)
+                # the premise: the header's estimate of the sound is several AAC frames short (over 0.25 s on
+                # 6.1, 0.23 s on Windows' 9.1: past and inside the 0.25 s tolerance), and each length is
+                # now read from the packets either way
+                self.assertGreater(stated["audio"][0] - float(stated["audio"][1]), 0.1, stated)
                 step = next(s for s in doc["verification"] if s["step"] == "stream_lengths")
                 self.assertEqual({k: round(v, 3) for k, v in step["measured"].items()}, {k: v[0] for k, v in stated.items()})
                 self.assertEqual((doc["mode"], doc["verified"], step["ok"]), ("copy", True, True), doc["verification"])
