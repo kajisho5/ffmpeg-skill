@@ -37,7 +37,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _contract  # noqa: E402
 from _common.runner import HW_ENV, HW_FORCED_ENV  # noqa: E402
 ENCODE_ENV = "FFMPEG_SKILL_ENCODE"  # EncodePolicyTests pins it to the runner's name
-from _fixtures import OUT, SHARED_OUT  # noqa: E402
+from _fixtures import OUT  # noqa: E402
 
 # The host's own GPU default must not reach the suite (every tool subprocess inherits os.environ):
 # a machine with FFMPEG_SKILL_HW=1 would put every encode on VideoToolbox. Tests that exercise it
@@ -4246,7 +4246,7 @@ sys.exit(fit.main())
         BT.601 source each input read from that file is converted once (cut's segment join opens it
         once per segment), a mixed join/multicam/broll/overlay --video converts only the BT.601
         input, and copies, the prores master and an untagged source plan no conversion at all."""
-        s601 = SHARED_OUT / "c_source601.mp4"
+        s601 = self.out("c_source601.mp4")
         if not s601.exists():
             ffmpeg("-i", self.src, "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-x264-params",
                    "colorprim=smpte170m:transfer=smpte170m:colormatrix=smpte170m", "-c:a", "copy", s601)
@@ -4295,11 +4295,11 @@ sys.exit(fit.main())
         video (overlay --image) is converted at the end of its own chain, and an untagged main labelled
         BT.709 for it; grid.py converts each cell by its own tags and labels an untagged cell only
         beside a converted or already BT.709 cell. Two untagged cells need no label."""
-        s601 = SHARED_OUT / "c_source601.mp4"
+        s601 = self.out("c_source601.mp4")
         if not s601.exists():
             ffmpeg("-i", self.src, "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-x264-params",
                    "colorprim=smpte170m:transfer=smpte170m:colormatrix=smpte170m", "-c:a", "copy", s601)
-        s709 = SHARED_OUT / "c_source709.mp4"
+        s709 = self.out("c_source709.mp4")
         if not s709.exists():
             ffmpeg("-i", self.src, "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-x264-params",
                    "colorprim=bt709:transfer=bt709:colormatrix=bt709", "-c:a", "copy", s709)
@@ -4475,7 +4475,7 @@ sys.exit(fit.main())
         self.assertEqual(_common.layer_base_chain(meta(pix_fmt="yuv420p", color_range="pc")), "setparams=colorspace=bt709," + lim)
         self.assertEqual(_common.layer_base_chain(meta(pix_fmt="yuv420p", color_space="bt709")), "")
 
-        pc = SHARED_OUT / "c_source_pc.mkv"
+        pc = self.out("c_source_pc.mkv")
         if not pc.exists():
             ffmpeg("-i", self.src, "-t", "2", "-vf", "scale=out_range=pc,format=yuv420p", "-c:v", "ffv1", "-color_range", "pc",
                    "-c:a", "pcm_s16le", pc)
@@ -4899,7 +4899,10 @@ sys.exit(fit.main())
         self.assertEqual(doc["status"], "completed")
         r = doc["result"]
         self.assertLessEqual(float(r["input_tp"]), -0.9, r)
-        self.assertGreater(r["encodes"], 1, "the first AAC encode was expected to overshoot")
+        # the retry path runs where the first AAC encode overshoots; FFmpeg 9.1's `fast` coder
+        # (the one runner.pin_aac_coder names there, #659) meets the ceiling on its first encode
+        if sys.modules["_common.runner"].ffmpeg_version() < (9, 1):
+            self.assertGreater(r["encodes"], 1, "the first AAC encode was expected to overshoot")
         doc = json.loads(tool("loudness", sq, "-I", "-14", "--tp", "-1", "--json", "-o", self.out("square_norm.wav")).stdout)
         self.assertEqual(doc["result"]["encodes"], 1)
         self.assertLessEqual(float(doc["result"]["input_tp"]), -0.9)
@@ -11125,6 +11128,156 @@ class Issue415Tests(unittest.TestCase):
                 self.assertEqual(probed.stdout.strip(), "pcm_s16le")
                 decoded = subprocess.run(["ffmpeg", "-v", "error", "-i", str(kept), "-f", "null", "-"], capture_output=True, text=True)
                 self.assertEqual(decoded.stderr.strip(), "")
+
+    def test_an_avi_or_asf_output_of_b_frame_video_is_refused_before_ffmpeg_runs(self):
+        """#754: AVI and ASF store no presentation time, so the tools' B-frame H.264 written there
+        read back with none: the files completed, and `ffmpeg -ss 0` of them decoded no picture
+        (cut --accurate and export said verified: false, undecodable; audio, color, crop and the
+        rest said verified: true). loudness.py's copy of an MP4's H.264 into .avi did the same.
+        Refused now, real and dry run alike; a source without B-frames, and a copy of an AVI into
+        AVI, are still written, and read back with every frame. The sweep's .mpg rows (MPEG-PS
+        takes no AAC: kind ffmpeg after the encode started) are refused by the same table."""
+        d = self.dir("avi_out")
+        src, flat = d / "in.mp4", d / "flat.mp4"
+        for path, bf in ((src, "3"), (flat, "0")):
+            # 320x240: an ASF of a 160x90 clip reads back after a seek (the AVI does not either way)
+            ffmpeg("-f", "lavfi", "-i", "testsrc2=s=320x240:r=25:d=2", "-f", "lavfi", "-i", "sine=r=48000:d=2",
+                   "-c:v", "libx264", "-bf", bf, "-pix_fmt", "yuv420p", "-c:a", "aac", path)
+
+        def frames_after_seek(path):
+            out = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-ss", "0", "-i", str(path), "-map", "0:V:0",
+                                  "-f", "framecrc", "-"], capture_output=True, text=True).stdout
+            return sum(1 for ln in out.splitlines() if ln and not ln.startswith("#"))
+        # the premise, measured: the encoder line with B-frames reads back nothing, without them all 50.
+        # FFmpeg 9.1's ASF reads back after the seek (Windows CI, 9.1.0); its AVI does not
+        asf_reads = _common.ffmpeg_version() >= (9, 1)
+        for ext in (".avi", ".wmv"):
+            for bf, want in (("3", 50 if ext == ".wmv" and asf_reads else 0), ("0", 50)):
+                plain = d / f"plain{bf}{ext}"
+                ffmpeg("-i", src, "-c:v", "libx264", "-bf", bf, "-c:a", "aac", plain)
+                self.assertEqual(frames_after_seek(plain), want, (ext, bf))
+        cases = [("cut", ["--start", "0.2", "--end", "1.5", "--accurate"]), ("loudness", []),
+                 ("export", ["--preset", "youtube"]), ("audio", ["--voice", "light"]), ("metadata", ["--title", "t"])]
+        for ext in (".avi", ".wmv", ".asf"):
+            # every tool for AVI; for ASF, one encode and one copy (the table entry is shared)
+            for name, argv in cases if ext == ".avi" else cases[:2]:
+                for dry in ((), ("--dry-run",)):
+                    with self.subTest(ext=ext, tool=name, dry=bool(dry)):
+                        out = d / f"{name}{ext}"
+                        doc = json.loads(tool(name, src, *argv, *dry, "-o", out, "--json", check=False).stdout)
+                        self.assertEqual(doc["status"], "failed", doc.get("verification"))
+                        err = doc["error"]
+                        self.assertEqual((err["kind"], err["reason"]), ("input", "output_container_codecs"), err)
+                        self.assertIn("presentation time", err["message"])
+                        self.assertFalse(out.exists())
+        # MPEG-PS takes no AAC: every re-encoding tool failed in the muxer after the encode started
+        for name, argv in cases[:3]:
+            for dry in ((), ("--dry-run",)):
+                with self.subTest(ext=".mpg", tool=name, dry=bool(dry)):
+                    doc = json.loads(tool(name, src, *argv, *dry, "-o", d / f"{name}.mpg", "--json", check=False).stdout)
+                    self.assertEqual((doc["status"], doc["error"]["reason"]), ("failed", "output_container_codecs"), doc.get("error"))
+                    self.assertEqual(doc["error"]["details"]["encoders"], ["aac"])
+                    self.assertFalse((d / f"{name}.mpg").exists())
+        # still written: a copy of a source without B-frames, which reads back whole after a seek,
+        # and a copy of a B-frame AVI into AVI, which keeps what it had (its 50 frames read from
+        # the start, none after a seek, as the source's)
+        doc = json.loads(tool("loudness", flat, "-o", d / "flat.avi", "--json").stdout)
+        self.assertEqual((doc["status"], doc["verified"]), ("completed", True), doc.get("verification"))
+        self.assertEqual(frames_after_seek(d / "flat.avi"), 50)
+        doc = json.loads(tool("metadata", d / "plain3.avi", "--title", "t", "-o", d / "kept.avi", "--json").stdout)
+        self.assertEqual(doc["status"], "completed", doc.get("error"))
+        decoded = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", str(d / "kept.avi"), "-map", "0:V:0", "-f", "framecrc", "-"],
+                                 capture_output=True, text=True).stdout
+        self.assertEqual(sum(1 for ln in decoded.splitlines() if ln and not ln.startswith("#")), 50)
+
+    def test_an_flv_output_of_b_frame_video_is_refused_before_ffmpeg_runs(self):
+        """#762: FLV keeps its pts, but `ffmpeg -ss 0` of the tools' B-frame H.264 written there
+        said "could not seek" and decoded no picture, while 23 of the sweep's 26 tools said
+        verified: true. Refused now, real and dry run alike, an MP4's copy of B-frame video
+        included; a source without B-frames, and a copy of an FLV into FLV, are still written."""
+        d = self.dir("flv_out")
+        src, flat = d / "in.mp4", d / "flat.mp4"
+        for path, bf in ((src, "3"), (flat, "0")):
+            ffmpeg("-f", "lavfi", "-i", "testsrc2=s=320x240:r=25:d=2", "-f", "lavfi", "-i", "sine=r=48000:d=2",
+                   "-c:v", "libx264", "-bf", bf, "-pix_fmt", "yuv420p", "-c:a", "aac", path)
+
+        def frames(path, *seek):
+            out = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", *seek, "-i", str(path), "-map", "0:V:0", "-f", "framecrc", "-"],
+                                 capture_output=True, text=True, encoding="utf-8", errors="replace").stdout
+            return sum(1 for ln in out.splitlines() if ln and not ln.startswith("#"))
+        # the premise, measured: B-frames read back whole from the start and not at all after a seek,
+        # with or without FLV's keyframe index; without B-frames all 50 after the seek
+        for name, argv, want in (("bf3", ["-bf", "3"], 0), ("index", ["-bf", "3", "-flvflags", "add_keyframe_index"], 0),
+                                 ("bf0", ["-bf", "0"], 50)):
+            ffmpeg("-i", src, "-c:v", "libx264", *argv, "-c:a", "aac", d / f"{name}.flv")
+            self.assertEqual((frames(d / f"{name}.flv"), frames(d / f"{name}.flv", "-ss", "0")), (50, want), name)
+        for name, argv in (("cut", ["--start", "0.2", "--end", "1.5", "--accurate"]), ("cut", ["--start", "0.2", "--end", "1.5"]),
+                           ("color", ["--correct", "--contrast", "1.1"]), ("loudness", []), ("export", ["--preset", "youtube"])):
+            for dry in ((), ("--dry-run",)):
+                with self.subTest(tool=name, argv=argv, dry=bool(dry)):
+                    out = d / f"{name}.flv"
+                    doc = json.loads(tool(name, src, *argv, *dry, "-o", out, "--json", check=False).stdout)
+                    self.assertEqual(doc["status"], "failed", doc.get("verification"))
+                    err = doc["error"]
+                    self.assertEqual((err["kind"], err["reason"], err["details"]["container"]), ("input", "output_container_codecs", "flv"), err)
+                    self.assertIn("seek", err["message"])
+                    self.assertFalse(out.exists())
+        doc = json.loads(tool("loudness", flat, "-o", d / "flat.flv", "--json").stdout)
+        self.assertEqual(doc["status"], "completed", doc.get("error"))
+        self.assertEqual(frames(d / "flat.flv", "-ss", "0"), 50)
+        doc = json.loads(tool("metadata", d / "bf3.flv", "--title", "t", "-o", d / "kept.flv", "--json").stdout)
+        self.assertEqual(doc["status"], "completed", doc.get("error"))
+        self.assertEqual(frames(d / "kept.flv"), 50)
+
+    def test_nut_flv_and_mpegts_stream_lengths_are_read_from_their_packets(self):
+        """#762: NUT and FLV state no stream length (loudness.py: "the output reports no duration";
+        loop.py read NUT's last pts, 6.061 s, for 6.0), and MPEG-TS states its sound's from the
+        last PES timestamp, several AAC frames before the end (a copy cut read 1.259 s for 1.536 s
+        and failed stream_lengths). Each length is now where the stream's last packet ends, less
+        its start, measured here against every packet of the file."""
+        d = self.dir("packet_lengths")
+        src = d / "in.mp4"
+        ffmpeg("-f", "lavfi", "-i", "testsrc2=s=320x240:r=30:d=3", "-f", "lavfi", "-i", "sine=r=48000:d=3",
+               "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", src)
+
+        def packet_lengths(path):
+            out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "packet=stream_index,pts_time,duration_time",
+                                  "-show_entries", "stream=index,codec_type,start_time,duration", "-of", "json", str(path)],
+                                 capture_output=True, text=True, encoding="utf-8", errors="replace")
+            got = json.loads(out.stdout)
+            kinds = {s["index"]: s for s in got["streams"]}
+            ends = {}
+            for pk in got["packets"]:
+                i = pk["stream_index"]
+                ends[i] = max(ends.get(i, 0.0), float(pk["pts_time"]) + float(pk.get("duration_time") or 0))
+            return {kinds[i]["codec_type"]: (round(e - float(kinds[i]["start_time"]), 3), kinds[i].get("duration")) for i, e in ends.items()}
+        for ext in (".ts", ".m2ts", ".mts"):
+            with self.subTest(ext=ext):
+                out = d / f"cut{ext}"
+                doc = json.loads(tool("cut", src, "--start", "0.2", "--end", "1.5", "-o", out, "--json").stdout)
+                stated = packet_lengths(out)
+                # the premise: the header's estimate of the sound is several AAC frames short (over 0.25 s on
+                # 6.1, 0.23 s on Windows' 9.1: past and inside the 0.25 s tolerance), and each length is
+                # now read from the packets either way
+                self.assertGreater(stated["audio"][0] - float(stated["audio"][1]), 0.1, stated)
+                step = next(s for s in doc["verification"] if s["step"] == "stream_lengths")
+                self.assertEqual({k: round(v, 3) for k, v in step["measured"].items()}, {k: v[0] for k, v in stated.items()})
+                self.assertEqual((doc["mode"], doc["verified"], step["ok"]), ("copy", True, True), doc["verification"])
+        doc = json.loads(tool("loop", src, "--times", "2", "-o", d / "loop.nut", "--json").stdout)
+        stated = packet_lengths(d / "loop.nut")
+        self.assertEqual({k: v[1] for k, v in stated.items()}, {"video": None, "audio": None}, "the premise: NUT states no stream length")
+        step = next(s for s in doc["verification"] if s["step"] == "duration")
+        self.assertEqual(step["measured"], max(v[0] for v in stated.values()))
+        self.assertTrue(doc["verified"], doc["verification"])
+        doc = json.loads(tool("loudness", src, "-o", d / "level.nut", "--json").stdout)
+        step = next(s for s in doc["verification"] if s["step"] == "duration")
+        self.assertEqual(step.get("measured"), packet_lengths(d / "level.nut")["audio"][0], step)
+        # FLV, written here by ffmpeg since the tools refuse it for B-frames: probe.py reads the same
+        ffmpeg("-i", src, "-c", "copy", d / "copy.flv")
+        meta = json.loads(tool("probe", d / "copy.flv", "--json").stdout)
+        meta = meta[0] if isinstance(meta, list) else meta
+        self.assertEqual({k: round(meta[k]["duration"], 3) for k in ("video", "audio")},
+                         {k: v[0] for k, v in packet_lengths(d / "copy.flv").items()})
 
     def test_waveform_title_dry_run_says_its_planned_sizes_are_placeholders(self):
         """The dry run plans the title on a render it did not write: fontsize 0 in the plan,
