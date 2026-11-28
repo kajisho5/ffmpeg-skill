@@ -6,6 +6,34 @@
 
 (nothing yet)
 
+## 4.26.4
+
+_Automated release: version and notes generated from pull requests merged since 4.26.3._
+
+### Fixed
+
+- An `.avi`, `.wmv` or `.asf` output of an H.264/HEVC encode, or of a stream copy of B-frame video
+  from another container, is refused before ffmpeg runs (`kind: input`, reason
+  `output_container_codecs`), dry runs included (#754). These containers store no presentation time
+  for B-frames, so a reader that seeks, `ffmpeg -ss 0` included, could decode no picture from the
+  file: `cut`, `cut --accurate`, `export`, `loop` and `loudness` completed with `verified: false`,
+  and the other tools said `verified: true` for the same video. Name a `.mp4`, `.mov` or `.mkv` output.
+  An `.mpg`/`.mpeg` output of an AAC encode is refused the same way: MPEG-PS takes no AAC, and every
+  re-encoding tool failed in the muxer after the encode started.
+  The `.mxf` refusal's reason now says what a read-back shows: MXF stores B-frame H.264 without its
+  reorder, so a read-back loses a frame (it said the muxer rejected the dts).
+- An `.flv` output of an H.264/HEVC encode, or of a stream copy of B-frame video from another
+  container, is refused before ffmpeg runs (`kind: input`, reason `output_container_codecs`), dry
+  runs included (#762). With B-frames a seek to the file's start fails, so `ffmpeg -ss 0` decoded no
+  picture from it, while 23 of the 26 single-input tools said `verified: true`. Name a `.mp4`,
+  `.mov` or `.mkv` output; a copy of an FLV into FLV is still written.
+- A NUT, FLV or MPEG-TS (`.ts`, `.m2ts`, `.mts`) stream's length is read from where its last
+  packets end (#762). NUT and FLV state none, so `loudness.py` said "the output reports no
+  duration" for a good NUT and `loop.py` read 6.061 s for 6.0. MPEG-TS states the sound's from a
+  timestamp several AAC frames before its end, so a stream copy `cut.py` into `.ts` read 1.259 s of
+  sound for 1.536 s and said `verified: false`.
+- fix: refuse FLV outputs of B-frame video and read NUT, FLV and MPEG-TS lengths from packets (#762) (#774)
+
 ## 4.26.3
 
 _Automated release: version and notes generated from pull requests merged since 4.26.2._
