@@ -3928,11 +3928,12 @@ Tests: `SmartCutTests` in `tests/test_cut_copy.py`.
   the change on 2026-11-27. The changelog says it under `### Changed` with the way back
   (`--transition fade`), and `docs/contract.md`'s 4.x promise names it as the one owner's exception
   to "behaviour changes only to fix a defect or track an FFmpeg change".
-- **`--duration` with no transition is refused, not ignored.** Its default is no longer 0.5 but
+- **A duration requires a named transition, except for explicit `--transition none --duration 0`.** Its default is no longer 0.5 but
   unset (0.5 s when a transition is named). Without `--transition` it used to be the crossfade's
   length, so a caller that wrote `join.py a b --duration 1` meant a fade; after the change it would
-  have joined end to end with `verified: true`. With `--transition none` it was already ignored.
-  Both are a `kind: input` refusal whose hint names `--transition fade`.
+  have joined end to end with `verified: true`. A nonzero value with `--transition none` is also
+  refused with `kind: input` and a hint that names `--transition fade`. An explicit zero with
+  `--transition none` keeps the existing end-to-end behavior (#812).
 - **Callers inside the repository keep their output.** `render.py` reads its project's
   `transition` (a 0.5 s fade unless the project says otherwise) and always
   passed `--transition` to join.py by name; it now passes `--duration` only with a transition. The

@@ -74,7 +74,9 @@ become beta before 5.0.
 One behaviour change in 4.x is the owner's decision rather than a defect fix (2026-11-27, #681):
 `join.py` (a `beta` tool) joins end to end when no `--transition` is given, the clips' summed
 length; up to 4.17.0 its default was a 0.5 s `fade`. `--transition fade` writes what the old default
-wrote, and `--duration` without a transition is refused (`kind: input`) instead of ignored.
+wrote. Use `--transition none --duration 0` to pass an explicit zero-length transition.
+A duration given without naming a transition, or a nonzero duration with `--transition none`,
+is refused (`kind: input`).
 `render.py` projects keep their 0.5 s fade default and render as before.
 
 Not covered: the exact wording of `--help` text, descriptions, stderr messages, and the

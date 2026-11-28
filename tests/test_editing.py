@@ -2682,6 +2682,27 @@ class EditingTests(MediaFixtures):
             self.assertIn("--transition fade", json.loads(proc.stdout)["error"]["hint"], extra)
             self.assertFalse((d / "refused.mp4").exists())
 
+    def test_join_accepts_zero_duration_with_explicit_no_transition_812(self):
+        d = OUT / "join_zero_duration"
+        d.mkdir(exist_ok=True)
+        a = self._av_clip(d / "a.mp4", 2, 2, 700)
+        b = self._av_clip(d / "b.mp4", 3, 3, 1900)
+        hashes = []
+        for name, duration in (("plain", []), ("zero", ["--duration", "0"])):
+            out = d / f"{name}.mp4"
+            doc = json.loads(script("join.py", a, b, "--transition", "none", *duration,
+                                    "--preset", "ultrafast", "--json", "-o", out).stdout)
+            self.assertTrue(doc["verified"], doc["verification"])
+            self.assertEqual((doc["transition_frames"], doc["expected_duration"]), (0, 5.0))
+            hashes.append(sh("ffmpeg", "-v", "error", "-i", out, "-map", "0:v", "-map", "0:a",
+                             "-f", "streamhash", "-hash", "md5", "-").stdout)
+        self.assertEqual(len(hashes[0].splitlines()), 2)
+        self.assertEqual(hashes[0], hashes[1])
+
+        refused = script("join.py", a, b, "--duration", "0", "--json",
+                         "-o", d / "implicit.mp4", expect_fail=True)
+        self.assertIn("--transition fade", json.loads(refused.stdout)["error"]["hint"])
+
     def test_join_transition_keeps_a_picture_shorter_than_its_sound(self):
         """Audio past the picture: the clip lasts as long as its sound (the last frame held), so
         the next clip's picture is neither lost nor started early, and `verified` measures the
