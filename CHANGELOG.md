@@ -6,6 +6,17 @@
 
 (nothing yet)
 
+## 4.27.0
+
+_Automated release: version and notes generated from pull requests merged since 4.26.5._
+
+### Added
+
+- `scenes.py --find "TEXT" --words words.json [--nth N]` says when a word or phrase is said, from the words file `cut.py --words` reads: `find.matches` holds each time's `text`, `start`, `end` (the words' own times), `confidence` and `words` (the indices `cut.py --word-segments` takes). Case, punctuation and full/half width are set aside; not said is `completed` with no match and a note; a word without timing refuses the file (#692).
+- feat: scenes.py --find says when a word or phrase is said (#692) (#782)
+
+Closes: #692
+
 ## 4.26.5
 
 _Automated release: version and notes generated from pull requests merged since 4.26.4._
