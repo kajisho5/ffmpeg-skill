@@ -6,6 +6,22 @@
 
 (nothing yet)
 
+## 4.32.0
+
+_Automated release: version and notes generated from pull requests merged since 4.31.0._
+
+### Added
+
+- `audio.py --limit --limit-mode true-peak` holds `--limit-ceiling` as a true peak in dBTP: the limiter runs at 4x the sample rate and returns to the original rate, with no delay and the same length. The result gains `limiter` and a `true_peak` verification step that measures the written audio. `--limit-mode sample` (the default) is the limiter as it was, byte for byte (#806).
+
+### Changed
+
+- The defect ledger's `test` class no longer lists #786 as pending. #685's form and the evals matcher's form have their guards; #659's form (a test that asserts an outcome without the condition it rests on) is a judgement, so it is a sentence under question 12 of the code review's list instead.
+- feat: audio.py --limit-mode true-peak holds the ceiling between the samples (#806) (#820)
+- docs: the test class's last form is a review question, and #786 is closed (#819)
+
+Closes: #786, #806
+
 ## 4.31.0
 
 _Automated release: version and notes generated from pull requests merged since 4.30.0._
