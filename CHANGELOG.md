@@ -6,6 +6,17 @@
 
 (nothing yet)
 
+## 4.35.0
+
+_Automated release: version and notes generated from pull requests merged since 4.34.0._
+
+### Added
+
+- `audio.py --pan P` places a mono track in the stereo field or balances a stereo one (-1 full left, 0 centre, +1 full right) under `--pan-law` (-3 constant power by default, -4.5, -6, 0), and `--music-pan` / `--effects-pan` do the same to a bed before it is mixed. A stereo source is balanced, not summed: no left-to-right bleed, and `--pan 0` is a null. The result gains `pan` (position, law, mode, gains_db per source); a position outside -1..1, a layout flag beside a pan, or more than two channels without `--downmix` is refused (`pan_range`, `pan_conflict`, `pan_channels`) (#809).
+- feat(audio): --pan, --pan-law, --music-pan and --effects-pan place a mono source and balance a stereo one (#824)
+
+Closes: #809
+
 ## 4.34.0
 
 _Automated release: version and notes generated from pull requests merged since 4.33.0._
