@@ -62,6 +62,7 @@ its contract `examples` from the rows here.
 | "add background music under the talking" | `audio.py input.mp4 --music bed.mp3 --duck --fade-out 3` (`--effects sfx.wav` adds a third bed, never ducked; `--music-start S` / `--effects-start S` place a bed, with S in numeric seconds; project levels: `audio.stems`) |
 | "make the music duck harder / come back faster" | add `--duck-amount 18 --duck-threshold -30 --duck-release 250` (`--duck-attack` too) |
 | "the mix sounds narrow", "wider stereo" | `audio.py band.wav --stereo-widen 0.5` (needs a real stereo source; 5.1 needs `--downmix`) |
+| "put the voice 30 % left", "move the bed to the right" | `audio.py voice.wav --pan -0.3 -o v.wav` (mono is placed, stereo balanced; `--pan-law`, `--music-pan`) |
 | "convert the 5.1 to stereo" | `audio.py input.mov --downmix` |
 | "swap in the narration track" | `audio.py input.mp4 --replace narration.wav` |
 | "dialogue, music and effects as separate tracks", "stems in one file", "an NLE package" | `audio.py input.mov --track music.wav --track fx.wav --track-name Dialogue --track-name Music --track-name FX --track-lang eng --track-lang eng --track-lang eng -o stems.mov` (the input's own sound is track 0; each track keeps its channels and length; `.mov`/`.mkv` PCM, `.mp4` AAC; refused beside `--voice`, `--gain`, `--music` and the other flags that change the sound: process each stem first; MXF and BWF are not written) |

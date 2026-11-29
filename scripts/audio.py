@@ -24,11 +24,12 @@ Examples:
 """
 import argparse
 import json
+import math
 import os
 import re
 import sys
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
 from _common.probe import SILENT_PEAK_DBFS, sound_clock
 from _common.runner import path_denied
@@ -218,6 +219,11 @@ def find_silent_tracks(args: argparse.Namespace, problems: List[Dict[str, Any]])
     return silent
 
 
+def bed_channels(path: str) -> int:
+    """Channels of a bed's first audio stream; 0 when not known yet (a dry run's pending file), planned as stereo."""
+    return 0 if dry_run_input_pending(path) else (probe(path, required=False).get("audio") or {}).get("channels") or 0
+
+
 def main_track_channels(args: argparse.Namespace, meta: Dict[str, Any]) -> int:
     """Channel count of the track audio.py processes: --replace's first audio track, else the
     input's --audio-stream track; 0 when it is not known (a dry run's pending input)."""
@@ -351,6 +357,39 @@ def true_peak_step(path: str, ceiling: float) -> Dict[str, Any]:
     return dict(step, measured=float(found[-1]), ok=float(found[-1]) <= ceiling + TRUE_PEAK_TOLERANCE_DB)
 
 
+PAN_LAWS = (-3.0, -4.5, -6.0, 0.0)  # dB each side loses at the centre; the default -3 is --stereo's own placement of a mono track
+
+
+def pan_plan(position: float, law: float, channels: int) -> Tuple[str, Dict[str, Any]]:
+    """The `pan` filter and the result's entry for one source at `position` (-1 left .. +1 right) under `law` (#809).
+    A mono source is placed: left = cos((P+1)pi/4) and right = sin(..) at -3 (constant power), (1-P)/2 and
+    (1+P)/2 at -6 (linear), their geometric mean at -4.5, min(1, 1-P) and min(1, 1+P) at 0. A stereo source is
+    balanced: each side keeps its channel, scaled by the law's gain over the law's gain at the centre and capped
+    at 1, so the near side is untouched, the far side falls and nothing is summed across."""
+    def left(p: float) -> float:
+        power, linear = math.cos((p + 1) * math.pi / 4), (1 - p) / 2
+        return {-3.0: power, -6.0: linear, -4.5: math.sqrt(power * linear), 0.0: min(1.0, 1 - p)}[law]
+    balance = channels != 1
+    gains = [left(position), left(-position)]
+    gains = [min(1.0, g / left(0.0)) if balance else g for g in gains]
+    gains = [g if g > 1e-9 else 0.0 for g in gains]
+    spec = "|".join(f"c{i}={g:.8g}*c{i if balance else 0}" for i, g in enumerate(gains))
+    return f"pan=stereo|{spec}", {"position": position, "law": law, "mode": "balance" if balance else "place",
+                                  "gains_db": {side: round(20 * math.log10(g), 2) if g else None for side, g in zip(("left", "right"), gains)}}
+
+
+def pan_source(pans: Dict[str, Any], key: str, position: "float | None", law: "float | None", channels: int) -> List[str]:
+    """[the pan filter] of one source, its entry recorded in `pans[key]`; [] when it is not panned (#809)."""
+    if position is None:
+        return []
+    if channels > 2:
+        refuse("input", "pan_channels", f"{key} needs a mono or stereo track; this one has {channels} channels",
+               hint="add --downmix (the balance is then applied to the stereo fold-down) or pick one channel with --channel N; "
+                    "a bed with more than two channels is not panned", source=key, channels=channels)
+    filt, pans[key] = pan_plan(position, -3.0 if law is None else law, channels)
+    return [filt]
+
+
 SAMPLE_RATE_RANGE = (1000, 768000)
 OPUS_DECODED_RATE = 48000  # what an Opus stream decodes at, whatever rate was encoded (measured: 16 kHz in, 48 kHz out)
 
@@ -369,7 +408,7 @@ def property_step(name: str, expected: int, measured: Any) -> Dict[str, Any]:
 TRACK_CONTAINERS = (".mov", ".mkv", ".mp4")
 # what rebuilds or re-times the sound: refused beside --track, which keeps every track as it is
 TRACK_REFUSED = ("denoise", "voice", "mute", "gain", "music", "effects", "replace", "fade_in", "fade_out", "stereo", "mono",
-                 "music_start", "effects_start", "stereo_widen", "channel", "downmix", "tempo", "length_samples", "sample_rate", "compress", "limit", "gate",
+                 "music_start", "effects_start", "stereo_widen", "pan", "music_pan", "effects_pan", "pan_law", "channel", "downmix", "tempo", "length_samples", "sample_rate", "compress", "limit", "gate",
                  "on_silent", "silence_threshold")
 ISO639_2 = re.compile(r"^[a-z]{3}$")
 
@@ -498,6 +537,8 @@ def main() -> int:
     music.add_argument("--effects-start", type=float, default=0.0, metavar="SECONDS",
                        help="start the effects at SECONDS on the output timeline, 0..1000000 seconds; must be within the main sound (default 0)")
     music.add_argument("--effects-volume", type=float, default=-14.0, help="effects level in dB relative to full scale (default -14)")
+    music.add_argument("--music-pan", type=float, default=None, metavar="P", help="--pan (-1 is full left, +1 full right) for the --music bed, before it is mixed and ducked")
+    music.add_argument("--effects-pan", type=float, default=None, metavar="P", help="--pan (-1 is full left, +1 full right) for the --effects bed, before it is mixed")
     music.add_argument("--music-loop", action="store_true", help="loop the music if shorter than the video")
     fades = ap.add_argument_group("fades / layout")
     fades.add_argument("--fade-in", type=float, default=0.0, help="seconds")
@@ -510,6 +551,11 @@ def main() -> int:
                        help="widen the stereo image, 0..1 (0 = untouched, 1 = maximum); needs a real stereo source: a mono input is "
                             "refused (duplicating it leaves both channels identical, so there is nothing to widen) and more than two "
                             "channels are refused unless --downmix folds them to stereo first")
+    fades.add_argument("--pan", type=float, default=None, metavar="P",
+                       help="place a mono track in the stereo field, or balance a stereo one (not summed), at P: -1 is full left, 0 the centre, "
+                            "+1 full right. After --channel / --downmix and --stereo-widen")
+    fades.add_argument("--pan-law", type=float, default=None, metavar="DB",
+                       help="dB each side loses at the centre: -3 (default, constant power), -4.5, -6 (linear) or 0; applies to every pan flag")
     fades.add_argument("--channel", type=int, default=None, metavar="N",
                        help="keep only channel N of the track (0-based, in the track's own order), as a 1-channel output "
                             "(--stereo duplicates it to both sides); checked on the output by probe")
@@ -607,6 +653,18 @@ def main() -> int:
         if not (lo <= value <= hi):
             die(f"{flag} {value:g} is outside {lo:g}..{hi:g}")
 
+    pan_flags = [(f, v) for f, v in (("--pan", args.pan), ("--music-pan", args.music_pan), ("--effects-pan", args.effects_pan)) if v is not None]
+    if args.pan_law is not None and not pan_flags:
+        refuse("input", "pan_conflict", "--pan-law was given but nothing is panned; add --pan P, --music-pan P or --effects-pan P", flags=["--pan-law"])
+    for flag, value in pan_flags + ([("--pan-law", args.pan_law)] if args.pan_law is not None and args.pan_law not in PAN_LAWS else []):
+        if flag == "--pan-law" or not (-1.0 <= value <= 1.0):
+            refuse("input", "pan_range", f"{flag} {value:g} is outside " + ("the laws -3, -4.5, -6 and 0" if flag == "--pan-law" else "-1..1"),
+                   hint="-1 is full left, 0 the centre, +1 full right", flag=flag, value=value)
+    for flag, off in (("--music-pan", args.music_pan is not None and not args.music), ("--effects-pan", args.effects_pan is not None and not args.effects),
+                      ("--mono", pan_flags and args.mono), ("--stereo", args.pan is not None and args.stereo)):
+        if off:
+            refuse("input", "pan_conflict", f"{flag} " + ("has no bed to pan; add the bed file" if flag.endswith("-pan") else "and a pan contradict each other: a pan writes stereo, and --stereo / --mono is the layout"),
+                   flags=[flag])
     if args.track or args.track_name or args.track_lang:
         check_track_flags(ap, args, args.output or default_output(args.input, "audio"))
     problems = preflight_beds(args)
@@ -772,6 +830,8 @@ def main() -> int:
         # as it goes before the centre collapses. It runs after the channel layout is settled, so
         # a --downmix 5.1 source is widened on the stereo fold-down rather than on six channels.
         fx.append(f"extrastereo=m={1 + 2 * args.stereo_widen:g}")
+    pans: Dict[str, Any] = {}
+    fx += pan_source(pans, "--pan", args.pan, args.pan_law, 2 if args.downmix else in_channels)  # after the widening: width first, then position
     tempo_steps = atempo_steps(args.tempo) if args.tempo is not None and args.tempo != 1.0 else []
     if tempo_steps:
         # led by the samples atempo leaves out, at the rate the track has there (the source's:
@@ -824,7 +884,7 @@ def main() -> int:
             inputs += ["-i", args.music]
         m = f"{idx}:a:0"
         idx += 1
-        mfx = clock(args.music) + [f"volume={args.music_volume:g}dB"]
+        mfx = clock(args.music) + pan_source(pans, "--music-pan", args.music_pan, args.pan_law, bed_channels(args.music)) + [f"volume={args.music_volume:g}dB"]
         if args.music_start:
             mfx += bed_delay(args.music_start)
         mfx.append(f"atrim=0:{main_dur:.6f}" if main_dur else "anull")
@@ -861,7 +921,7 @@ def main() -> int:
         inputs += ["-i", args.effects]
         e = f"{idx}:a:0"
         idx += 1
-        efx = clock(args.effects) + [f"volume={args.effects_volume:g}dB"]
+        efx = clock(args.effects) + pan_source(pans, "--effects-pan", args.effects_pan, args.pan_law, bed_channels(args.effects)) + [f"volume={args.effects_volume:g}dB"]
         if args.effects_start:
             efx += bed_delay(args.effects_start)
         efx.append(f"atrim=0:{main_dur:.6f}" if main_dur else "anull")
@@ -943,7 +1003,7 @@ def main() -> int:
     if args.sample_rate is not None and not STATE.dry_run:
         verification.append(property_step("sample_rate", args.sample_rate, a.get("sample_rate")))
     if args.channel is not None and not STATE.dry_run:
-        verification.append(property_step("channels", 2 if args.stereo else 1, a.get("channels")))
+        verification.append(property_step("channels", 2 if args.stereo or args.pan is not None else 1, a.get("channels")))
     true_peak = args.limit and args.limit_mode == "true-peak"
     ceiling = args.limit_ceiling if args.limit_ceiling is not None else 0.0
     if true_peak and not STATE.dry_run:
@@ -953,6 +1013,7 @@ def main() -> int:
     timing_block = {"tempo": args.tempo, "atempo": tempo_steps, "length_samples": args.length_samples,
                     "sample_rate": rate or None}
     emit(output, audio=audio_block, timing=timing_block, **({"verification": verification} if verification else {}), video=bool(has_video and not audio_out), audio_stream=args.audio_stream,
+         **({"pan": pans} if pans else {}),
          **({"limiter": {"mode": "true-peak", "ceiling_dbtp": ceiling, "oversample": TRUE_PEAK_OVERSAMPLE}} if true_peak else {}),
          dynamics=[f for f in (args.gate and "agate", args.compress and "acompressor", args.limit and "alimiter") if f],
          dropped_non_av_streams=dropped_streams,

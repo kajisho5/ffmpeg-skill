@@ -26,7 +26,7 @@ The contract is derived from the code that runs, not maintained beside it:
 | Field | Meaning | Changes when |
 |---|---|---|
 | `contract_version` | shape of this document (`2.0`) | a key is renamed, removed or changes meaning |
-| `skill.version` | the npm / package.json version (`4.34.0`) | any release |
+| `skill.version` | the npm / package.json version (`4.35.0`) | any release |
 
 A release that adds a tool or a flag keeps `contract_version`; a breaking change to the
 ToolSpec shape bumps it. Consumers pin on `contract_version` and read `skill.version`
@@ -193,7 +193,7 @@ removes a tool, a flag or an output key.
   "deprecated": [],
   "removed": [{"what": "...", "since": "1.10.0", "replacement": "...", "removed_in": "2.0.0", "where": "cli | json | mcp | behaviour"},
               {"what": "running on FFmpeg 5.x (the requirements.ffmpeg floor)", "since": "2.14.0", "replacement": "FFmpeg 6.1 or later; ...", "removed_in": "3.0.0", "where": "behaviour"}],
-  "skill": {"id": "ffmpeg-skill", "version": "4.34.0", "execution_mode": "local", "kind": "execution",
+  "skill": {"id": "ffmpeg-skill", "version": "4.35.0", "execution_mode": "local", "kind": "execution",
             "entrypoints": {"cli": "...", "mcp": "...", "contract": "...", "doctor": "..."},
             "not_provided": ["AI reasoning", "decisions", "production plans", "project IR", "approvals", "network access", "transcription engine"]},
   "requirements": {"python": ">=3.10 (standard library only)", "ffmpeg": ">=6.1", "ffprobe": ">=6.1"},
@@ -1021,6 +1021,12 @@ beside the unchanged `measured`: the average level per octave or third-octave ba
 over the blocks a gate keeps, edges as used) and the L/R correlation and side-to-mid ratio. A level
 or a width that could not be measured is `null` with a note, never a number; `decode_passes` says
 how many decodes the block took (1; the `measured` pass is another). Details in `references/scripts.md`.
+
+`audio.py --pan`, `--music-pan` and `--effects-pan` (#809) add `pan`: one entry per panned source keyed by
+its flag, `{position, law, mode, gains_db: {left, right}}` (absent without a pan). `mode` is `place` for a mono
+source written as stereo and `balance` for a stereo source (each side kept in its channel, the far side
+lowered by the law); `gains_db` is null for a side the pan silences. The refusal reasons are `pan_range`,
+`pan_conflict` and `pan_channels`, all `kind: input`.
 
 Per-tool keys added in 1.18.0, all additive:
 
