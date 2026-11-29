@@ -26,7 +26,7 @@ asks what the tool does once it has one and the value is wrong.
 2. **Drop what is decided.** Most rows that ran are fine, and you can tell from the help: 0 is
    the documented default (`--crop-x=0` is the left edge), -1 is inside the range (`--exposure`
    is -3..3), the option does nothing without another flag (`--lut-strength` without `--lut`).
-   Before calling anything else a defect, read `docs/design-decisions.md`: a value that looks
+   Before calling anything else a defect, read `docs/design-decisions.md` and `docs/design-decisions.d/`: a value that looks
    wrong can be a decision with a test.
 
 3. **Run what is left for real**, without `--dry-run`, on a short clip, under `timeout 40`. A dry
