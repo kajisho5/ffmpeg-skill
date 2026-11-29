@@ -5,6 +5,7 @@ band-pass per band (biquads whose coefficients are computed here, in double prec
 astats reads each block's RMS; the average is taken here over the blocks a gate keeps."""
 import cmath
 import math
+from types import SimpleNamespace
 
 from _common import die, require_tool, run_analysis
 from _common.runner import ffmpeg_failure_extra
@@ -87,10 +88,12 @@ def measure(path: str, grid: "str | None", stereo: bool, per_channel: bool, star
     length = (end if end is not None else float(audio.get("duration") or meta.get("duration") or 0)) - start
     block = max(MIN_BLOCK_SECONDS, length / MAX_BLOCKS)
     n = max(1, round(block * sr))
+    whole = max(0, round(length * sr) // n)  # whole blocks only: a short last frame stalls the graph on FFmpeg 7.1
     window = f"asetpts=PTS-STARTPTS,atrim=start={start:.6f}" + (f":end={end:.6f}" if end is not None else "") + ","
+    window += f"atrim=end_sample={whole * n}," if whole else ""
     ffmpeg = require_tool("ffmpeg")
     proc = run_analysis([ffmpeg, "-hide_banner", "-nostdin", "-i", path, "-filter_complex", _graph(bands, sr, n, window, per_channel, stereo and channels == 2),
-                         "-map", "[o]", "-f", "null", "-"], check=False, record=True)
+                         "-map", "[o]", "-f", "null", "-"], check=False, record=True) if whole else SimpleNamespace(returncode=0, stdout="", stderr="")
     if proc.returncode != 0:
         die(f"band measurement failed:\n{proc.stderr.strip()[-1500:]}", kind="ffmpeg", **ffmpeg_failure_extra(proc.stderr))
     rows: dict = {}  # branch -> [{key: value}] in time order
