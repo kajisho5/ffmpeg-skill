@@ -1010,6 +1010,12 @@ over the blocks a gate keeps, edges as used) and the L/R correlation and side-to
 or a width that could not be measured is `null` with a note, never a number; `decode_passes` says
 how many decodes the block took (1; the `measured` pass is another). Details in `references/scripts.md`.
 
+`audio.py --pan`, `--music-pan` and `--effects-pan` (#809) add `pan`: one entry per panned source keyed by
+its flag, `{position, law, mode, gains_db: {left, right}}` (absent without a pan). `mode` is `place` for a mono
+source written as stereo and `balance` for a stereo source (each side kept in its channel, the far side
+lowered by the law); `gains_db` is null for a side the pan silences. The refusal reasons are `pan_range`,
+`pan_conflict` and `pan_channels`, all `kind: input`.
+
 Per-tool keys added in 1.18.0, all additive:
 
 | key | tool | what it holds |
