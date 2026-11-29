@@ -1045,7 +1045,7 @@ class AudioTests(MediaFixtures):
             out, _ = self._gain_run(tmp, src, "env.wav", "--gain-point", "1=0", "--gain-point", "2=-12")
             self.assertEqual(len(self._pcm(out)), len(ref))
             clip = Path(tmp) / "clip.mp4"
-            sh("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=160x90:r=10:d=5", "-i", src,
+            sh("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=160x90:r=10:d=5", *riff_wave_args(str(src)), "-i", src,
                "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-shortest", clip)
             rode, doc = self._gain_run(tmp, clip, "rode.mp4", "--gain-point", "1=0", "--gain-point", "2=-12")
 
