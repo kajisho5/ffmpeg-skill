@@ -675,6 +675,16 @@ python3 scripts/audio.py demos/out/fixtures/motion.mp4 --music demos/out/fixture
 
 **Look for:** The bed drops by 12 dB whenever the speech-like track is active and comes back up in the pauses.
 
+### Music bed placed at an exact time
+
+![Music bed placed at an exact time](demos/bed_start.gif)
+
+```bash
+python3 scripts/audio.py demos/out/fixtures/motion.mp4 --music demos/out/fixtures/music.m4a --music-start 2 --music-volume 0 -o demos/out/bed_start_after.mp4
+```
+
+**Look for:** The added music is silent for the first 2 seconds, then begins on sample 96000 of the 48 kHz mix.
+
 ### Faster at the same pitch, to an exact length
 
 ![Faster at the same pitch, to an exact length](demos/tempo_exact_length.gif)

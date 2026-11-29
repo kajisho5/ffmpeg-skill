@@ -778,8 +778,166 @@ class AudioTests(MediaFixtures):
         return pcm
 
     @staticmethod
+    def _timeline_pcm(path):
+        """The first channel from output time zero, including a late stream's leading silence."""
+        raw = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-i", str(path), "-map", "0:a:0",
+                              "-af", "aresample=async=1:first_pts=0,pan=mono|c0=c0", "-f", "s16le",
+                              "-acodec", "pcm_s16le", "-"], stdout=subprocess.PIPE, check=True).stdout
+        import array
+        pcm = array.array("h")
+        pcm.frombytes(raw[:len(raw) // 2 * 2])
+        if sys.byteorder == "big":
+            pcm.byteswap()
+        return pcm
+
+    @staticmethod
     def _onset(pcm, level=1000):
         return next(i for i, s in enumerate(pcm) if abs(s) > level)
+
+    def test_audio_bed_starts_are_sample_accurate_at_the_mix_rate(self):
+        """#816: adelay's S unit counts at the stream entering it. A 44.1 kHz bed under a
+        48 kHz main (and the reverse) is resampled first, so the impulse lands on the rounded
+        sample of the mixed track, for both bed kinds."""
+        for flag, main_rate, bed_rate, start in (("--music", 48000, 44100, 0.12345),
+                                                  ("--effects", 44100, 48000, 0.23456)):
+            with self.subTest(flag=flag, main_rate=main_rate, bed_rate=bed_rate):
+                main = OUT / f"start_main_{main_rate}.wav"
+                bed = OUT / f"start_bed_{bed_rate}.wav"
+                out = OUT / f"start_{flag[2:]}.wav"
+                sh("ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"anullsrc=r={main_rate}:cl=mono:d=1", main)
+                sh("ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
+                   f"aevalsrc=if(eq(n\\,0)\\,0.8\\,0):s={bed_rate}:d=0.1", "-c:a", "pcm_s16le", bed)
+                start_flag = flag + "-start"
+                doc = json.loads(script("audio.py", main, flag, bed, start_flag, str(start),
+                                        *(('--music-volume', '0') if flag == '--music' else ('--effects-volume', '0')),
+                                        "-o", out, "--json").stdout)
+                expected = round(start * main_rate)
+                self.assertEqual(self._onset(self._pcm(out)), expected)
+                self.assertEqual(int(probe(str(out))["audio"]["sample_rate"]), main_rate,
+                                 "amix runs at the first (main) input's rate")
+                self.assertEqual(doc["audio"][start_flag[2:].replace("-", "_")], start)
+                command = doc["commands"][-1]
+                self.assertIn(f"asetpts=PTS-STARTPTS,aresample={main_rate},adelay={expected}S:all=1", command)
+
+    def test_audio_music_start_precedes_loop_duck_and_a_clipped_fade(self):
+        """#816: the loop begins at the offset, duck sees the delayed bed, and a fade longer
+        than the audible tail starts at the bed start rather than in the preceding silence."""
+        main, bed = OUT / "start_silence.wav", OUT / "start_loop.wav"
+        sh("ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono:d=1", main)
+        sh("ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=f=700:r=48000:d=0.1", "-c:a", "pcm_s16le", bed)
+        looped = OUT / "start_looped.wav"
+        script("audio.py", main, "--music", bed, "--music-volume", "0", "--music-start", "0.25",
+               "--music-loop", "-o", looped)
+        pcm = self._pcm(looped)
+        self.assertEqual(self._onset(pcm, 100), 12001)
+        self.assertGreater(max(abs(v) for v in pcm[30000:35000]), 1000, "the short bed is still looping after its offset")
+        faded = OUT / "start_faded.wav"
+        script("audio.py", main, "--music", bed, "--music-volume", "0", "--music-start", "0.75",
+               "--music-loop", "--music-fade-out", "1", "-o", faded)
+        fpcm = self._pcm(faded)
+        self.assertEqual(self._onset(fpcm, 100), 36001)
+        self.assertGreater(max(abs(v) for v in fpcm[36500:37500]), 5 * max(abs(v) for v in fpcm[47500:47900]))
+        graph, _ = self._audio_filters(main, "--music", bed, "--music-start", "0.25", "--duck", "-o", OUT / "start_duck.wav")
+        self.assertLess(graph.index("adelay=12000S:all=1"), graph.index("[music]asplit"), "duck receives the delayed bed")
+        clocked = OUT / "start_clocked.ts"
+        sh("ffmpeg", "-y", "-v", "error", "-itsoffset", "0.5", "-f", "lavfi", "-i",
+           "sine=f=900:r=48000:d=0.2", "-c:a", "aac", "-f", "mpegts", clocked)
+        clocked_out = OUT / "start_clocked.wav"
+        doc = json.loads(script("audio.py", main, "--effects", clocked, "--effects-volume", "0",
+                                "--effects-start", "0.25", "-o", clocked_out, "--json").stdout)
+        self.assertIn("-copyts", doc["commands"][-1])
+        self.assertRegex(doc["commands"][-1], r"asetpts=PTS-[0-9.]+/TB,volume=0dB,asetpts=PTS-STARTPTS,aresample=48000,adelay=12000S:all=1")
+        self.assertAlmostEqual(self._onset(self._pcm(clocked_out), 100), 12000, delta=1200,
+                               msg="the explicit start is applied after the MPEG-TS clock is reset")
+
+    def test_audio_music_start_fades_a_late_stream_at_its_reset_end(self):
+        """#816: after a start resets a late stream's PTS, its fade ends after the audio's
+        own duration, not after the file-clock lead that the reset removed."""
+        main, late = OUT / "start_fade_main.wav", OUT / "start_fade_late.mp4"
+        sh("ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono:d=6", main)
+        sh("ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=black:s=64x64:r=25:d=5",
+           "-itsoffset", "2", "-f", "lavfi", "-i", "sine=f=700:r=48000:d=3", "-map", "0:v", "-map", "1:a",
+           "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", late)
+        out = OUT / "start_fade_late_out.wav"
+        script("audio.py", main, "--music", late, "--music-volume", "0", "--music-fade-out", "1",
+               "--music-start", "1", "-o", out)
+        pcm = self._pcm(out)
+        def rms_db(start, end):
+            samples = pcm[round(start * 48000):round(end * 48000)]
+            return 20 * math.log10(max(1e-12, math.sqrt(sum(v * v for v in samples) / len(samples)) / 32768))
+        level = rms_db(1.5, 2.5)
+        self.assertGreater(rms_db(2.6, 2.9), level - 1, "the fade does not begin early")
+        self.assertLess(rms_db(3.9, 4.0), level - 20, "the reset bed fades by its audible end")
+
+    def test_audio_bed_start_uses_the_copied_pictures_timeline(self):
+        """#816 review: amix starts on a late main sound's PTS. Subtracting that lead makes
+        a non-zero bed start an output-timeline time; a requested time inside the lead is refused."""
+        late, bed, out = OUT / "start_main_late.mp4", OUT / "start_timeline_bed.wav", OUT / "start_timeline.mp4"
+        sh("ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=black:s=64x64:r=25:d=5",
+           "-itsoffset", "2", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono:d=3", "-map", "0:v", "-map", "1:a",
+           "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", late)
+        sh("ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=f=1000:r=48000:d=1", bed)
+        script("audio.py", late, "--music", bed, "--music-volume", "0", "--music-start", "2.5", "-o", out)
+        self.assertAlmostEqual(self._onset(self._timeline_pcm(out), 100) / 48000, 2.5, delta=0.04)
+        proc = script("audio.py", late, "--music", bed, "--music-start", "1", "-o", out,
+                      "--json", expect_fail=True)
+        self.assertIn("before the main sound begins at", json.loads(proc.stdout)["error"]["message"])
+
+    def test_audio_bed_start_refusals_cover_presence_range_track_and_output_end(self):
+        out, bed = OUT / "start_refused.wav", self.mic
+        for flag in ("--music-start", "--effects-start"):
+            with self.subTest(flag=flag, why="default is not given"):
+                doc = json.loads(script("audio.py", self.src, flag, "0", "-o", out,
+                                        "--dry-run", "--json").stdout)
+                self.assertEqual(doc["status"], "completed")
+            with self.subTest(flag=flag, why="no bed"):
+                proc = script("audio.py", self.src, flag, "1", "-o", out, "--json", expect_fail=True)
+                self.assertIn(f"{flag} was given", json.loads(proc.stdout)["error"]["message"])
+            for value in ("-0.1", "nan", "inf"):
+                with self.subTest(flag=flag, value=value):
+                    bed_flag = flag.removesuffix("-start")
+                    proc = script("audio.py", self.src, bed_flag, bed, flag, value, "-o", out, "--json", expect_fail=True)
+                    self.assertIn(flag, json.loads(proc.stdout)["error"]["message"])
+            with self.subTest(flag=flag, why="track"):
+                bed_flag = flag.removesuffix("-start")
+                proc = script("audio.py", self.src, "--track", bed, bed_flag, bed, flag, "1", "-o", OUT / "start_tracks.mkv",
+                              "--json", expect_fail=True)
+                doc = json.loads(proc.stdout)
+                self.assertEqual(doc["error"]["reason"], "track_rebuilds_sound")
+                self.assertIn(flag, doc["error"]["details"]["flags"])
+        for flag, volume in (("--music-start", "--music-volume"), ("--effects-start", "--effects-volume")):
+            with self.subTest(flag=flag, why="track without bed matches volume"):
+                start = script("audio.py", self.src, "--track", bed, flag, "1", "-o", OUT / "start_tracks.mkv",
+                               "--json", expect_fail=True)
+                level = script("audio.py", self.src, "--track", bed, volume, "0", "-o", OUT / "start_tracks.mkv",
+                               "--json", expect_fail=True)
+                start_error, level_error = json.loads(start.stdout)["error"], json.loads(level.stdout)["error"]
+                self.assertEqual(start_error["kind"], level_error["kind"])
+                self.assertEqual(start_error["message"].replace(flag, volume), level_error["message"])
+        short = OUT / "start_short_main.wav"
+        picture = OUT / "start_long_picture.mp4"
+        multi = OUT / "start_short_selected.mkv"
+        one = OUT / "start_one_second.wav"
+        sh("ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono:d=3", short)
+        sh("ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=black:s=64x64:r=25:d=10", picture)
+        sh("ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono:d=10",
+           "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono:d=3", "-map", "0:a", "-map", "1:a", "-c:a", "pcm_s16le", multi)
+        sh("ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono:d=1", one)
+        cases = (("plain", self.src, ("--music", bed, "--music-start", "12")),
+                 ("tempo", bed, ("--music", bed, "--music-start", "5", "--tempo", "2")),
+                 ("short replace", picture, ("--replace", short, "--effects", bed, "--effects-start", "5")),
+                 ("short selected stream", multi, ("--audio-stream", "1", "--music", bed, "--music-start", "5")),
+                 ("short length", bed, ("--music", bed, "--music-start", "0.5", "--length-samples", "24000")),
+                 ("long length", bed, ("--music", bed, "--music-start", "100", "--length-samples", "960000")),
+                 ("rounded sample", one, ("--music", bed, "--music-start", "0.999995")))
+        for name, source, flags in cases:
+            with self.subTest(bound=name):
+                proc = script("audio.py", source, *flags, "-o", out, "--json", expect_fail=True)
+                self.assertIn("must be before the main sound ends", json.loads(proc.stdout)["error"]["message"])
+        pending = OUT / "start_pending.wav"
+        doc = json.loads(script("audio.py", pending, "--music", bed, "--music-start", "2", "-o", out,
+                                "--dry-run", "--json").stdout)
+        self.assertTrue(doc["dry_run"], "an unknown dry-run duration has no duration-bound refusal")
 
     def test_audio_limiter_does_not_delay_the_sound(self):
         """#476: alimiter without latency=1 delays its output by the look-ahead (--limit-attack,

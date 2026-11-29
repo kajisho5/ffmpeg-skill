@@ -2509,9 +2509,9 @@ completing with the old tags.
 ### audio.py — clean-up, music, ducking, layout
 ```
 audio.py INPUT [--voice [light|medium|strong]] [--denoise [--denoise-strength 25]] [--gain dB]
-         [--music FILE [--music-volume -14] [--duck [--duck-amount 12] [--duck-threshold -26.02]
+         [--music FILE [--music-start S] [--music-volume -14] [--duck [--duck-amount 12] [--duck-threshold -26.02]
           [--duck-attack 20] [--duck-release 400]] [--music-loop]]
-         [--effects FILE [--effects-volume -14]] [--stereo-widen 0..1]
+         [--effects FILE [--effects-start S] [--effects-volume -14]] [--stereo-widen 0..1]
          [--fade-in S] [--fade-out S] [--stereo | --mono | --downmix] [--replace FILE]
          [--tempo FACTOR] [--length-samples N] [--channel N] [--sample-rate HZ] [-o OUT]
 audio.py INPUT --track FILE [--track FILE ...] [--track-name NAME ...] [--track-lang CODE ...] [--audio-stream N] -o OUT.mov|.mkv|.mp4
@@ -2542,7 +2542,8 @@ highpass, and `medium`/`strong` run their own denoise stage at that strength
 (25 by default, the chain they have without `--denoise`). A parameter of a switch
 that is off is refused, as the `--duck-*` flags are: `--denoise-strength` without
 `--denoise`, `--music-volume`, `--music-fade-out` or `--music-loop` without `--music`,
-`--effects-volume` without `--effects` (a value equal to the default is not seen as given).
+`--effects-volume`, `--music-start` or `--effects-start` without its bed (a value equal to the
+default is not seen as given).
 `--duck` lowers the music by `--duck-amount` dB (0..60, default 12) while the speech is above
 `--duck-threshold`, and leaves it at its level in the pauses: a sidechain gate keyed by the
 speech passes the bed under speech, and that part, scaled by `-(1 - 10^(-amount/20))`, is added
@@ -2553,6 +2554,15 @@ ratio was `amount/3` (at least 2), so the depth followed the speech's level, not
 `--duck-attack MS` (20) and `--duck-release MS` (400) move each one; a lower
 threshold ducks on quieter speech, a shorter release brings the bed back faster.
 `--json`'s `audio` block reports the settings the run actually used.
+`--music-start SECONDS` and `--effects-start SECONDS` (finite, at least 0; default 0) place a bed on
+the output timeline. The bed is resampled to the main track's mix rate before
+`adelay=round(SECONDS*rate)S:all=1`, so unlike millisecond delay it lands on the requested sample
+when the two files have different rates. The delayed music is what loops, fades and is ducked;
+effects remain outside ducking. A non-zero start before a copied picture's late main sound is
+refused with the sound's start time. A start whose rounded sample is at or after the earliest of
+the processed main sound's end and the output end is also refused: `--length-samples` can shorten
+that bound but does not extend it. Under `--dry-run`, unknown timing leaves these checks to the real
+run. A start option without its bed, and either start beside `--track`, is refused.
 `--effects FILE` mixes a third track (sound effects, atmos) at
 `--effects-volume` and is never ducked — effects are cut to the picture.
 Every `--music` / `--effects` / `--replace` file is checked before ffmpeg runs (under

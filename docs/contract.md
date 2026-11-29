@@ -952,6 +952,12 @@ index (0-based); the `audio` block reports `channel` and `sample_rate` (`null` w
 each is read back from the output by probe as a verification step, `sample_rate` and `channels`
 (`{expected, measured}`; 1 channel, or 2 with `--stereo`; `reason: not_measured` when probe cannot
 read it).
+Since #816 the `audio` block also reports `music_start` with music and `effects_start` with effects,
+in seconds (default 0). Each bed is resampled to the main track's mix rate before a sample-unit
+`adelay`, so its first sample lands at `round(start * rate)`. A non-zero start must not precede a
+late main sound, and must be strictly before both the processed main sound's end and the written
+output end; `--length-samples` may shorten that bound but does not extend it. A dry run whose timing
+is unknown defers only the timing-bound checks.
 `loudness.py` reports `measured` (the input's loudnorm measurement,
 including `input_lra`) and `targets` (the requested lufs / tp / lra).
 `check.py --platform podcast` adds two informational rows to `checks`,

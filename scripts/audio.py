@@ -234,23 +234,20 @@ def main_track_channels(args: argparse.Namespace, meta: Dict[str, Any]) -> int:
     return (meta.get("audio") or {}).get("channels") or 0
 
 
-def main_track_lead(args: argparse.Namespace, meta: Dict[str, Any]) -> float:
-    """late_sound_lead() of the track audio.py processes: --replace's file, or the input's
-    --audio-stream N. probe() describes the first audio stream, so for another track its own start
-    is read (a second track that starts late beside a first that does not lost its lead, and the
-    other way round a pad was written that did nothing; #554 review). 0.0 when it cannot be read."""
+def main_track_timing(args: argparse.Namespace, meta: Dict[str, Any]) -> "tuple[float, float | None]":
+    """The processed track's lead and end on its file timeline."""
     if args.replace:
-        return 0.0 if dry_run_input_pending(args.replace) else late_sound_lead(probe(args.replace))
-    if not args.audio_stream or meta.get("dry_run"):
-        return late_sound_lead(meta)
-    proc = run([require_tool("ffprobe"), "-v", "error", "-select_streams", f"a:{args.audio_stream}", "-show_entries",
-                "stream=start_time", "-of", "csv=p=0", args.input], quiet=True, check=False)
-    first = (proc.stdout or "").strip().splitlines()[:1]
-    try:
-        lead = float(first[0].strip().strip(",")) - file_origin(meta)
-    except (IndexError, ValueError):
-        return 0.0
-    return lead if lead > 0.0005 else 0.0
+        track = {} if dry_run_input_pending(args.replace) else probe(args.replace)
+    elif args.audio_stream:
+        track = probe(args.input, audio_stream=args.audio_stream)
+    else:
+        track = meta
+    stop = stream_end(track, "audio")
+    return late_sound_lead(track), stop - file_origin(track) if stop is not None else None
+
+
+def main_track_lead(args: argparse.Namespace, meta: Dict[str, Any]) -> float:
+    return main_track_timing(args, meta)[0]
 
 
 def main_track_rate(args: argparse.Namespace, meta: Dict[str, Any]) -> int:
@@ -357,7 +354,7 @@ def property_step(name: str, expected: int, measured: Any) -> Dict[str, Any]:
 TRACK_CONTAINERS = (".mov", ".mkv", ".mp4")
 # what rebuilds or re-times the sound: refused beside --track, which keeps every track as it is
 TRACK_REFUSED = ("denoise", "voice", "mute", "gain", "music", "effects", "replace", "fade_in", "fade_out", "stereo", "mono",
-                 "stereo_widen", "channel", "downmix", "tempo", "length_samples", "sample_rate", "compress", "limit", "gate",
+                 "music_start", "effects_start", "stereo_widen", "channel", "downmix", "tempo", "length_samples", "sample_rate", "compress", "limit", "gate",
                  "on_silent", "silence_threshold")
 ISO639_2 = re.compile(r"^[a-z]{3}$")
 
@@ -473,6 +470,8 @@ def main() -> int:
     clean.add_argument("--gain", type=float, help="gain in dB applied to the main track, -96..96")
     music = ap.add_argument_group("music")
     music.add_argument("--music", help="music file to mix underneath")
+    music.add_argument("--music-start", type=float, default=0.0, metavar="SECONDS",
+                       help="start the music at SECONDS on the output timeline, finite and 0 or more; must be within the main sound (default 0)")
     music.add_argument("--music-volume", type=float, default=-14.0, help="music level in dB relative to full scale (default -14)")
     music.add_argument("--duck", action="store_true", help="auto-duck the music by --duck-amount dB while the main track has speech (a sidechain gate keyed by it)")
     music.add_argument("--duck-amount", type=float, default=12.0, help="how many dB the music is lowered under speech, 0..60 (default 12)")
@@ -481,6 +480,8 @@ def main() -> int:
     music.add_argument("--duck-attack", type=float, default=20.0, help="ms the bed takes to duck once speech starts (default 20)")
     music.add_argument("--duck-release", type=float, default=400.0, help="ms the bed takes to come back up after speech (default 400)")
     music.add_argument("--effects", help="a third track (sound effects/atmos) mixed in at --effects-volume; never ducked")
+    music.add_argument("--effects-start", type=float, default=0.0, metavar="SECONDS",
+                       help="start the effects at SECONDS on the output timeline, finite and 0 or more; must be within the main sound (default 0)")
     music.add_argument("--effects-volume", type=float, default=-14.0, help="effects level in dB relative to full scale (default -14)")
     music.add_argument("--music-loop", action="store_true", help="loop the music if shorter than the video")
     fades = ap.add_argument_group("fades / layout")
@@ -568,12 +569,14 @@ def main() -> int:
     # A141: the same rule for the other parameters of a switch that is off. Each was accepted and
     # did nothing: --music-fade-out 2 without --music faded nothing, --denoise-strength 40 without
     # --denoise (also under --voice, whose own denoise stayed at 25) removed nothing more
-    bed_params = [flag for flag, name in (("--music-volume", "music_volume"), ("--music-fade-out", "music_fade_out"))
+    bed_params = [flag for flag, name in (("--music-start", "music_start"), ("--music-volume", "music_volume"), ("--music-fade-out", "music_fade_out"))
                   if getattr(args, name) != ap.get_default(name)] + (["--music-loop"] if args.music_loop else [])
     if not args.music and bed_params:
         die(f"--music is off but {bed_params[0]} was given; add --music FILE")
-    if not args.effects and args.effects_volume != ap.get_default("effects_volume"):
-        die("--effects is off but --effects-volume was given; add --effects FILE")
+    effects_params = [flag for flag, name in (("--effects-start", "effects_start"), ("--effects-volume", "effects_volume"))
+                      if getattr(args, name) != ap.get_default(name)]
+    if not args.effects and effects_params:
+        die(f"--effects is off but {effects_params[0]} was given; add --effects FILE")
     if not args.denoise and args.denoise_strength != ap.get_default("denoise_strength"):
         die("--denoise is off but --denoise-strength was given; add --denoise"
             + (f" (--voice {args.voice} then denoises at that strength)" if args.voice else ""))
@@ -758,10 +761,27 @@ def main() -> int:
     # the main track's length in the output: the source's, or the source's / --tempo on an audio
     # output of the input's own sound (beside a picture, or for --replace, it is the picture's)
     main_dur = dur / args.tempo if dur and tempo_steps and not (keep_video or args.replace) else dur
-    rate = args.sample_rate or main_track_rate(args, meta)
+    mix_rate = main_track_rate(args, meta)
+    rate = args.sample_rate or mix_rate
     # where the output ends, which is where a fade-out has to end: --length-samples when it is
     # given (a fade timed on the source's length sat past the trim and was never heard)
     end_dur = args.length_samples / rate if args.length_samples is not None and rate else main_dur
+    sound_lead, sound_end = (main_track_timing(args, meta)
+                             if args.music_start or args.effects_start else (0.0, None))
+    if sound_end is not None and tempo_steps:
+        sound_end = sound_lead + (sound_end - sound_lead) / args.tempo if keep_video else sound_end / args.tempo
+    if not keep_video:
+        sound_lead = 0.0  # the main track is padded from the output's zero above
+    bounds = [t for t in (sound_end, end_dur) if t]
+    start_bound = min(bounds) if bounds else None
+    for flag, start in (("--music-start", args.music_start), ("--effects-start", args.effects_start)):
+        if start and start < sound_lead:
+            die(f"{flag} {start:g} is before the main sound begins at {sound_lead:.6g} seconds",
+                kind="input", start=start, main_track_start=sound_lead)
+        if start and start_bound is not None and ((mix_rate and round(start * mix_rate) >= round(start_bound * mix_rate))
+                                                   or (not mix_rate and start >= start_bound)):
+            die(f"{flag} {start:g} must be before the main sound ends at {start_bound:.6g} seconds",
+                kind="input", start=start, main_track_end=start_bound)
     if args.length_samples is not None and rate and rate != OPUS_DECODED_RATE and "libopus" in audio_codec_for(output, args.bitrate):
         # An Opus stream decodes at 48 kHz whatever rate went in (a 16 kHz track too), so the
         # decoded track has N * 48000 / rate samples and the count asked for is not the file's
@@ -773,6 +793,11 @@ def main() -> int:
     graph.append(f"[{main_src}]{','.join(fx) if fx else 'anull'}[main]")
     last = "main"
 
+    def bed_delay(start: float) -> List[str]:
+        delay = start - sound_lead
+        return (["asetpts=PTS-STARTPTS", f"aresample={mix_rate}", f"adelay={round(delay * mix_rate)}S:all=1"]
+                if mix_rate else [f"adelay={delay}s:all=1"])
+
     if args.music:
         if args.music_loop:
             inputs += ["-stream_loop", "-1", "-i", args.music]
@@ -780,24 +805,27 @@ def main() -> int:
             inputs += ["-i", args.music]
         m = f"{idx}:a:0"
         idx += 1
-        mfx = clock(args.music) + [f"volume={args.music_volume:g}dB", f"atrim=0:{main_dur:.6f}" if main_dur else "anull"]
+        mfx = clock(args.music) + [f"volume={args.music_volume:g}dB"]
+        if args.music_start:
+            mfx += bed_delay(args.music_start)
+        mfx.append(f"atrim=0:{main_dur:.6f}" if main_dur else "anull")
         # A142: a bed shorter than the output (and not looped) stops at its own end, so its fade
         # ends there: timed on the output's end it started after the bed had stopped at full level
         # ... and at the main track's end when the output runs past it (--length-samples): the
-        # atrim above has cut the bed there. All three are timestamps, which is what afade reads:
-        # a bed whose sound starts late in its file (2 to 5 s) keeps those, so its fade ends at 5,
-        # not at its 3 s length (that fade ran over the bed's first second)
+        # atrim above has cut the bed there. Without an explicit start these are timestamps, which
+        # is what afade reads: a bed whose sound runs from 2 to 5 s fades at 5, not at its 3 s
+        # length. With a start, asetpts reset that lead, so only the sound's own length remains.
         ends = [t for t in (end_dur, main_dur) if t]
         if args.music_fade_out and not args.music_loop and not dry_run_input_pending(args.music):
             bed_meta = probe(args.music)
             bed_stop = stream_end(bed_meta, "audio")
             if bed_stop is not None and bed_stop - file_origin(bed_meta) > 0:
-                ends.append(bed_stop - file_origin(bed_meta))
+                ends.append(args.music_start + (own_length(bed_meta.get("audio")) or 0) if args.music_start else bed_stop - file_origin(bed_meta))
         bed_end = min(ends) if ends else None
         if args.music_fade_out and bed_end:
             # a fade longer than the bed is cut to it, so the bed still ends silent (a 5 s fade on
             # a 2 s bed started at 0 and stopped at 60% gain)
-            m_fade = min(args.music_fade_out, bed_end)
+            m_fade = min(args.music_fade_out, bed_end - args.music_start)
             mfx.append(f"afade=t=out:st={bed_end - m_fade:.3f}:d={m_fade:g}")
         graph.append(f"[{m}]{','.join(mfx)}[music]")
         if args.duck:
@@ -814,7 +842,10 @@ def main() -> int:
         inputs += ["-i", args.effects]
         e = f"{idx}:a:0"
         idx += 1
-        efx = clock(args.effects) + [f"volume={args.effects_volume:g}dB", f"atrim=0:{main_dur:.6f}" if main_dur else "anull"]
+        efx = clock(args.effects) + [f"volume={args.effects_volume:g}dB"]
+        if args.effects_start:
+            efx += bed_delay(args.effects_start)
+        efx.append(f"atrim=0:{main_dur:.6f}" if main_dur else "anull")
         graph.append(f"[{e}]{','.join(efx)}[effects]")
         graph.append(f"[{last}][effects]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[mixfx]")
         last = "mixfx"
@@ -877,9 +908,11 @@ def main() -> int:
     info(f"wrote {output} ({fmt_secs(r['duration'])}, audio {a['codec']} {a['channels']}ch {a['sample_rate']}Hz"
          + (", video stream-copied" if has_video and not audio_out else ", video dropped" if has_video else "") + ")")
     audio_block: Dict[str, Any] = {"voice": args.voice, "stereo_widen": args.stereo_widen,
-                                   "effects": bool(args.effects), "effects_volume": args.effects_volume if args.effects else None}
+                                   "effects": bool(args.effects), "effects_volume": args.effects_volume if args.effects else None,
+                                   "effects_start": args.effects_start if args.effects else None}
     if args.music:
         audio_block["music_volume"] = args.music_volume
+        audio_block["music_start"] = args.music_start
         audio_block["duck"] = ({"amount_db": args.duck_amount, "threshold_db": round(args.duck_threshold, 4),
                                 "threshold_linear": float(f"{db_to_linear(args.duck_threshold):.6g}"),
                                 "ratio": DUCK_GATE_RATIO,
