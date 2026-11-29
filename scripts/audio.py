@@ -221,7 +221,7 @@ def find_silent_tracks(args: argparse.Namespace, problems: List[Dict[str, Any]])
 
 def bed_channels(path: str) -> int:
     """Channels of a bed's first audio stream; 0 when not known yet (a dry run's pending file), planned as stereo."""
-    return 0 if dry_run_input_pending(path) else (probe(path, required=False).get("audio") or {}).get("channels") or 0
+    return 0 if dry_run_input_pending(path) else (probe(path, role="inspect", required=False).get("audio") or {}).get("channels") or 0
 
 
 def main_track_channels(args: argparse.Namespace, meta: Dict[str, Any]) -> int:
