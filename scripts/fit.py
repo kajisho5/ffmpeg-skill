@@ -34,6 +34,12 @@ Advisory only: the output and the exit status are unchanged.
 timestamp (zoom.check measures it); the zoom upscales the frame (lanczos), so it
 adds no detail.
 
+--crop-path FILE (with --fit crop and --aspect): the crop window moves over time instead of sitting at one
+anchor -- a detection-skill/reframe@1 document, or {"width", "height", "points": [{"t", "x", "y"}]} with t in
+seconds and x/y the window's top-left in the displayed frame. --crop-path-interp step|linear (default linear)
+sets how it goes between points; two points at one time, or a new shot, are a cut. The window is scaled to
+the output size, and the first and last points hold outside the path.
+
 Examples:
   python3 fit.py input.mp4 --duration 60 --method trim      # keep the first 60s
   python3 fit.py input.mp4 --duration 30 --method speed     # retime the whole clip to exactly 30s
@@ -42,6 +48,7 @@ Examples:
   python3 fit.py input.mp4 --aspect 9:16 --fit blur                  # same look in one word (blurred + darkened fill)
   python3 fit.py input.mp4 --aspect 1:1 --fit crop --duration 15 --method trim
   python3 fit.py input.mp4 --aspect 9:16 --fit crop --crop-x 1   # keep the right edge (e.g. product held stage-right)
+  python3 fit.py talk.mp4 --aspect 9:16 --fit crop --crop-path reframe.json --height 1920   # follow a subject
   python3 fit.py input.mp4 --height 1080                         # width follows the source aspect
   python3 fit.py input.mp4 --width 1920 --height 1080            # exact frame, no aspect needed
   python3 fit.py input.mp4 --rect 1080:1080:420:0                # cut an exact box W:H:X:Y, no scaling (W:H: centred)
@@ -50,17 +57,19 @@ Examples:
   python3 fit.py input.mp4 --zoom in --zoom-amount 1.5 --zoom-start 3 --zoom-duration 5   # push in to 1.5x over 3-8 s
 """
 import argparse
+import atexit
 import os
 import re
 import sys
+import tempfile
 from fractions import Fraction
 from typing import Any, List, Optional
 
-from _common.runner import require_tool, run_analysis, with_mapped_chapters
+from _common.runner import require_tool, run_analysis, with_mapped_chapters, read_json, JsonTooDeep, absent_word, refuse_output_is_input
 from _common.decision import seek_margin, enlarge_args, warn_mostly_cropped, atempo_chain_with_lead, line_matrix_filter, delivered_rate, frame_durations, frame_rate, grid_at_or_after, length_output_t, ntsc_rate, stream_starts
 from _common.placement import bbox
 from _common.timeline import exact_rate, output_timecode_args
-from _common import video_args, STATE, add_common, apply_common, emit, aac_args, aspect_ratio, cfr_args, cfr_filter, default_output, die, ffmpeg_base, info, probe, run, run_keeping_subtitles, validate_color, pad_filters, add_pad_fill_args, X264_PRESETS, time_arg, fmt_secs, frame_size, display_size, square_pixels, square_pixels_note, note, with_cfr
+from _common import escape_filter_path, video_args, STATE, add_common, apply_common, emit, aac_args, aspect_ratio, cfr_args, cfr_filter, default_output, die, ffmpeg_base, info, probe, run, run_keeping_subtitles, validate_color, pad_filters, add_pad_fill_args, X264_PRESETS, time_arg, fmt_secs, frame_size, display_size, square_pixels, square_pixels_note, note, with_cfr
 from _common.emit import input_length, own_length, refuse, refuse_still, warn
 from _common.probe import fingerprint, presentation_times, probed_maps, seek_args
 BLUR_DARKEN = 0.15  # how much --fit blur dims the blurred background copy (eq brightness)
@@ -447,6 +456,88 @@ def crop_rect(args, w: int, h: int, x: "Optional[int]", y: "Optional[int]", suff
     return 0
 
 
+CROP_PATH_MAX_BYTES = 32 * 1024 * 1024  # a path file is read whole: bounded (a 2 h talk at 25 points/s is 180k points, ~40 MB of reframe@1)
+CROP_PATH_MAX_POINTS = 100000
+
+
+def load_crop_path(path: str, sw: int, sh: int) -> dict:
+    """--crop-path FILE (#803): a detection-skill/reframe@1 document (`windows[]`, `shot`, `window`,
+    `frame_size`) or {"width", "height", "points": [{"t", "x", "y"}]}, checked before ffmpeg runs.
+    Returns {schema, width, height, points: [(t, x, y, cut)]}; `cut` marks a point that starts a new
+    shot, which the window jumps to. sw/sh 0 (a dry run's pending input): the frame is not checked."""
+    def bad(msg: str, reason: str = "crop_path_invalid", **details: Any) -> None:
+        refuse("input", reason, f"--crop-path {path}: {msg}", path=path, **details)
+    try:
+        if not os.path.isfile(path):
+            bad("not a regular file" if os.path.exists(path) else f"{absent_word(path)}")
+        if os.path.getsize(path) > CROP_PATH_MAX_BYTES:
+            bad(f"larger than {CROP_PATH_MAX_BYTES >> 20} MB, which is more than a path needs")
+        doc = read_json(path)
+    except JsonTooDeep as exc:
+        bad(str(exc))
+    except OSError as exc:
+        bad(f"cannot be read: {exc.strerror or exc}")
+    except ValueError as exc:
+        bad(f"is not valid JSON: {exc}")
+    if not isinstance(doc, dict):
+        bad("must be a JSON object holding `windows` (detection-skill/reframe@1) or `points`")
+    reframe = "windows" in doc
+    schema = str(doc.get("schema") or "detection-skill/reframe@1") if reframe else "plain"
+    if reframe and not schema.startswith("detection-skill/reframe@1"):
+        bad(f"schema {schema!r} is not detection-skill/reframe@1")
+    rows = doc.get("windows" if reframe else "points")
+    if not isinstance(rows, list) or not rows:
+        bad(f"`{'windows' if reframe else 'points'}` is empty or not a list: a path needs at least one point")
+    if len(rows) > CROP_PATH_MAX_POINTS:
+        bad(f"{len(rows)} points, more than the {CROP_PATH_MAX_POINTS} this tool takes")
+    size = doc.get("window") if isinstance(doc.get("window"), dict) else rows[0] if reframe and isinstance(rows[0], dict) else doc
+    num = lambda v: v if isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and abs(v) != float("inf") else None
+    whole = lambda v, what: int(v) if num(v) is not None and float(v).is_integer() else bad(f"{what} must be a whole number of pixels, got {v!r}")
+    w, h = whole(size.get("width"), "window width"), whole(size.get("height"), "window height")
+    if w <= 0 or h <= 0 or w % 2 or h % 2:
+        bad(f"the window is {w}x{h}: width and height must be even and positive (4:2:0 chroma)", "crop_path_window", width=w, height=h)
+    if reframe and (fs := doc.get("frame_size")) is not None and sw and sh:
+        got = (fs.get("width"), fs.get("height")) if isinstance(fs, dict) else tuple(fs) if isinstance(fs, list) and len(fs) == 2 else None
+        if got != (sw, sh):
+            bad(f"frame_size {got} is not the input's displayed frame, {sw}x{sh}: it was made for another picture", "crop_path_window", frame_size=got, frame=[sw, sh])
+    points, last_t, shot = [], None, None
+    for i, row in enumerate(rows):
+        if not isinstance(row, dict) or any(num(row.get(k)) is None for k in ("t", "x", "y")):
+            bad(f"entry {i} needs numeric t, x and y, got {row!r:.80}")
+        t, x, y = float(row["t"]), whole(row["x"], f"entry {i} x"), whole(row["y"], f"entry {i} y")
+        if t < 0 or (last_t is not None and t < last_t):
+            bad(f"entry {i} has t {t:g}, {'before 0' if t < 0 else f'before the entry before it ({last_t:g})'}: times must not decrease (equal times are a jump)", t=t)
+        if x % 2 or y % 2:
+            bad(f"entry {i} is at x {x}, y {y}: both must be even (4:2:0 chroma)", "crop_path_window", x=x, y=y)
+        if (sw and sh) and (x < 0 or y < 0 or x + w > sw or y + h > sh):
+            bad(f"entry {i}: the {w}x{h} window at x {x}, y {y} is outside the {sw}x{sh} frame", "crop_path_window", x=x, y=y, frame=[sw, sh])
+        if reframe and (row.get("width", w), row.get("height", h)) != (w, h):
+            bad(f"entry {i} is {row.get('width')}x{row.get('height')}, not the document's one window size {w}x{h}", "crop_path_window")
+        cut = reframe and shot is not None and row.get("shot") != shot
+        shot, last_t = row.get("shot"), t
+        points.append((t, x, y, cut))
+    return {"schema": schema, "width": w, "height": h, "points": points}
+
+
+def crop_path_commands(points: list, interp: str) -> str:
+    """The sendcmd file that moves crop's x and y: one line at each point's time, for the segment
+    that starts there. `step` holds the point; `linear` moves to the next one over the segment, in
+    an expression of the frame's own time `t` (kept even, so 4:2:0 never rounds it), except into a
+    point that starts a shot, which is a cut. Two points at one time: the later one is the line.
+    Before the first line the first point is crop's own start value."""
+    lines = []
+    for i, (t, x, y, _) in enumerate(points):
+        nxt = points[i + 1] if i + 1 < len(points) else None
+        if nxt and nxt[0] == t:
+            continue
+        parts = []
+        for axis, v, to in (("x", x, nxt and nxt[1]), ("y", y, nxt and nxt[2])):
+            slide = interp == "linear" and nxt and not nxt[3] and to != v
+            parts.append(f"crop {axis} '2*round(({v}+({(to - v) / (nxt[0] - t):.9g})*(t-{t:.6f}))/2)'" if slide else f"crop {axis} {v}")
+        lines.append(f"{t:.6f} " + ", ".join(parts) + ";")
+    return "\n".join(lines) + "\n"
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("input")
@@ -478,6 +569,10 @@ def main() -> int:
     add_pad_fill_args(a)
     a.add_argument("--crop-x", type=float, default=0.5, help="with --fit crop or --zoom, horizontal anchor 0=left, 0.5=centre (default), 1=right")
     a.add_argument("--crop-y", type=float, default=0.5, help="with --fit crop or --zoom, vertical anchor 0=top, 0.5=centre (default), 1=bottom")
+    a.add_argument("--crop-path", metavar="FILE", help="with --fit crop and --aspect, a window that moves over time: a "
+                   "detection-skill/reframe@1 document or {width, height, points: [{t, x, y}]} (seconds, even top-left); equal times "
+                   "or a new shot are a cut")
+    a.add_argument("--crop-path-interp", choices=["step", "linear"], help="between --crop-path points: step, or linear (default)")
     a.add_argument("--zoom", choices=["in", "out"], help="timed linear push-in/pull-out toward --crop-x/-y")
     a.add_argument("--zoom-amount", type=float, help="end (in) or start (out) zoom, > 1 (default 1.3)")
     a.add_argument("--zoom-start", type=float, metavar="S", help="output second the move starts (default 0)")
@@ -492,12 +587,15 @@ def main() -> int:
     e.add_argument("--preset", default="medium", choices=X264_PRESETS, help="x264 preset")
     e.add_argument("--fps", type=float, help="force a constant output frame rate (recommended for VFR sources)")
     add_common(ap)
-    args = ap.parse_args()
+    # the anchors start unset so --crop-path can refuse them when given, 0.5 included (#803)
+    args = ap.parse_args(namespace=argparse.Namespace(crop_x=None, crop_y=None))
+    anchors_given = [f"--crop-{k}" for k in "xy" if getattr(args, f"crop_{k}") is not None]
+    args.crop_x, args.crop_y = (0.5 if v is None else v for v in (args.crop_x, args.crop_y))
     apply_common(args)
     if args.rect is not None:
         others = [f"--{k.replace('_', '-')}" for k in ("duration", "method", "from_center", "smooth", "aspect", "fit", "width", "height",
                                                        "crop_x", "crop_y", "zoom", "fade_in", "fade_out", "rotate", "flip", "audio_stream",
-                                                       "max_speed", "pad_color", "pad_fill", "pad_blur")
+                                                       "max_speed", "pad_color", "pad_fill", "pad_blur", "crop_path", "crop_path_interp")
                   if getattr(args, k) not in (ap.get_default(k), "crop")]
         if others:
             die(f"--rect cuts the box and nothing else; run {others[0]} as a second fit.py step")
@@ -524,6 +622,17 @@ def main() -> int:
     if not 0.0 <= args.crop_y <= 1.0:
         die(f"--crop-y must be 0..1, got {args.crop_y}")
     validate_color(args.pad_color, "--pad-color")
+    if args.crop_path_interp and not args.crop_path:
+        die("--crop-path-interp needs --crop-path")
+    if args.crop_path:
+        if args.fit != "crop" or not args.aspect:
+            die("--crop-path moves the window of --fit crop for an --aspect: give --fit crop and --aspect (the window's shape)")
+        # one window position per frame time: a retime or a trim moves the clock the points are on, a
+        # rotation changes the frame their x/y are in, an anchor or a zoom is another window (#803)
+        clash = anchors_given + [f"--{k}" for k, on in (("rect", args.rect), ("duration", args.duration), ("zoom", args.zoom),
+                                                       ("rotate", args.rotate), ("flip", args.flip)) if on]
+        if clash:
+            die(f"--crop-path places the window itself and takes no {clash[0]}; run {clash[0]} as a second fit.py step")
 
     if STATE.plan and args.duration and os.path.isfile(args.input):
         try:
@@ -698,7 +807,30 @@ def main() -> int:
         post += enlarge_args(meta, out_w, out_h)
         if args.aspect and not (args.width or args.height) and out_w * out_h < sw * sh and out_w < (usual := (1080, 1920)[out_w > out_h]):
             note(f"the frame is {out_w}x{out_h}: --aspect alone keeps the source's size and never enlarges; --width {usual} gives the usual delivery frame of this shape (enlarged {usual / out_w:.2g}x)")
-        if args.fit == "crop" and sw and sh:
+        if args.crop_path:
+            ratio = parse_aspect(args.aspect)
+            cp = load_crop_path(args.crop_path, sw, sh)
+            ww, wh = cp["width"], cp["height"]
+            if abs(wh - ww / ratio) > 1 and abs(ww - wh * ratio) > 1:  # a side of an even window is up to 1 px off the aspect
+                refuse("input", "crop_path_window", f"--crop-path {args.crop_path}: the {ww}x{wh} window is not --aspect {args.aspect} "
+                       f"(a {ww}x{round(ww / ratio)} window is)", path=args.crop_path, width=ww, height=wh, aspect=args.aspect)
+            interp = args.crop_path_interp or "linear"
+            first, last = cp["points"][0], cp["points"][-1]
+            if first[0] > 1 / (frame_rate(meta) or 1000.0):
+                note(f"--crop-path: the first point is at {first[0]:g}s, so the window holds it from 0 to {first[0]:g}s")
+            if src_dur and last[0] < src_dur - 1 / (frame_rate(meta) or 1000.0):
+                note(f"--crop-path: the last point is at {last[0]:g}s, so the window holds it from {last[0]:g}s to the clip's end ({src_dur:.3f}s)")
+            cmd_fd, cmd_file = tempfile.mkstemp(prefix="ffskill_croppath_", suffix=".cmd")
+            atexit.register(lambda p=cmd_file: os.path.exists(p) and os.unlink(p))  # a refusal below or ffmpeg's failure leaves nothing
+            with os.fdopen(cmd_fd, "w", encoding="utf-8") as fh:
+                fh.write(crop_path_commands(cp["points"], interp))
+            vf.append(f"sendcmd=f={escape_filter_path(cmd_file, bind=False)}")
+            vf.append(f"crop={ww}:{wh}:{first[1]}:{first[2]}")
+            if (ww, wh) != (out_w, out_h):
+                vf.append(f"scale={out_w}:{out_h}")
+            extra["crop_path"] = {"source": args.crop_path, "schema": cp["schema"], "points": len(cp["points"]), "interpolation": interp,
+                                  "window": {"width": ww, "height": wh}, "first_t": first[0], "last_t": last[0], "clamped_points": 0}
+        elif args.fit == "crop" and sw and sh:
             warn_mostly_cropped(meta.get("video"), out_w, out_h)
             # The scaled frame's margin on each axis is a multiple of 4 and the offset is computed
             # here, to even: crop floors an odd offset to the chroma grid of a 4:2:0 frame, so
@@ -823,6 +955,8 @@ def main() -> int:
         post += output_timecode_args(meta, tc_first or 0.0, out_rate)
 
     output = args.output or default_output(args.input, "fit")
+    if args.crop_path:
+        refuse_output_is_input(output, args.crop_path, why="the path would be replaced by the video")
     cmd = ffmpeg_base() + pre_input + ["-i", args.input]
     if vf:
         cmd += ["-vf", ",".join(vf)]

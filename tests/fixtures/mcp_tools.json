@@ -475,6 +475,8 @@
    "aspect",
    "audio_stream",
    "codec",
+   "crop_path",
+   "crop_path_interp",
    "crop_x",
    "crop_y",
    "dry_run",
