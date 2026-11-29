@@ -2775,8 +2775,13 @@ class AudioTracksTests(unittest.TestCase):
                 proc = script(*base, *flags, expect_fail=True)
                 self.assertEqual(json.loads(proc.stdout)["error"]["reason"], reason, proc.stdout)
         self.assertIn("--bitrate", script(*base, "-o", mov, "--bitrate", "128k", expect_fail=True).stderr)
-        proc = script("audio.py", self.pic, "--track-name", "a", "-o", mov, "--dry-run", expect_fail=True)
-        self.assertIn("--track is off", proc.stderr)
+        # #807: the labels on their own are no longer refused as a switch that is off; they name the
+        # input's own sound, and more values than the one track are track_labels, as with --track
+        doc = json.loads(script("audio.py", self.pic, "--track-name", "a", "-o", mov, "--dry-run", "--json").stdout)
+        self.assertEqual([(t["index"], t["title"]) for t in doc["tracks"]], [(0, "a")])
+        proc = script("audio.py", self.pic, "--track-name", "a", "--track-name", "b", "-o", mov, "--dry-run", "--json",
+                      expect_fail=True)
+        self.assertEqual(json.loads(proc.stdout)["error"]["reason"], "track_labels")
 
     def test_a_track_file_is_checked_and_the_output_may_not_be_one(self):
         taken = self.dir / "taken.mov"
@@ -2802,6 +2807,33 @@ class AudioTracksTests(unittest.TestCase):
         for needle in ("-map 0:v:0", "-map 0:a:0", "-map 1:a:0", "-map 2:a:0", "-c:a pcm_s24le", "-metadata:s:a:2 language=fra"):
             self.assertIn(needle, command)
         self.assertNotIn("-filter_complex", command)
+
+    def test_labels_without_track_name_the_inputs_own_sound(self):
+        """#807: --track-name / --track-lang with no --track label track 0 alone, through the same write
+        path as --track: the picture is copied and the one stream carries the name and the language."""
+        for ext in (".mov", ".mkv", ".mp4"):
+            with self.subTest(ext):
+                out = self.dir / f"own{ext}"
+                doc = json.loads(script("audio.py", self.pic, "--track-name", "Dialogue", "--track-lang", "eng",
+                                        "-o", out, "--json").stdout)
+                self.assertTrue(doc["verified"], doc["verification"])
+                self.assertEqual([(t["index"], t["title"], t["language"], t["channels"]) for t in doc["tracks"]],
+                                 [(0, "Dialogue", "eng", 2)])
+                got = self.streams(out)
+                self.assertEqual(len(got), 1)
+                self.assertEqual((got[0][3], got[0][4]), ("eng", "Dialogue"), got)
+                self.assertEqual(probe(str(out))["video"]["codec"], "h264", "the picture is copied")
+        # a flag that rebuilds the sound is still refused beside the labels alone, and the refusal
+        # names the label flags rather than a --track that was not given
+        proc = script("audio.py", self.pic, "--gain", "-3", "--track-name", "Dialogue", "-o", self.dir / "own_bad.mov",
+                      "--json", expect_fail=True)
+        self.assertEqual(json.loads(proc.stdout)["error"]["reason"], "track_rebuilds_sound")
+        self.assertIn("--track-name / --track-lang", proc.stderr)
+        # a container that holds one stream is refused the same way, naming the labels
+        proc = script("audio.py", self.pic, "--track-lang", "eng", "-o", self.dir / "own_bad.wav",
+                      "--json", expect_fail=True)
+        self.assertEqual(json.loads(proc.stdout)["error"]["reason"], "track_container")
+        self.assertIn("--track-lang", proc.stderr)
 
 
 
