@@ -6,6 +6,34 @@
 
 (nothing yet)
 
+## 4.28.1
+
+_Automated release: version and notes generated from pull requests merged since 4.28.0._
+
+### Fixed
+
+- A frame grab or a seek into an MPEG-TS (`.ts`, `.m2ts`, `.mts`) or MPEG-PS (`.mpg`) file starts
+  far enough before its time to decode from a keyframe: `look.py --at`, `--compare` and the contact
+  sheet no longer fail with "not written" or show the next keyframe's picture, `cut.py --accurate`
+  no longer loses the picture or starts on another frame, and the review page's stills and
+  `cropdetect.py`'s readings are no longer missing (#696).
+- `fit.py --duration --method trim --from-center` with `--fade-in` or `--fade-out` draws the fades
+  on the frames it delivers: they ran inside the margin its seek drops, so the fade-in was lost and
+  the fade-out darkened the middle and left the rest black (#696).
+- `cropdetect.py` on an MPEG-TS file no longer reads the bars of the stretch before a window (#696).
+- `overlay.py --image --codec prores` on an 8-bit source leaves the main picture as it was: the
+  still is made YUV in the source's matrix instead of the whole picture going through RGB (#696).
+- `look.py --at T` shows the frame `cut.py --start T` starts on, on an MPEG-TS or MPEG-PS file whose
+  sound starts before its picture: a time read on the picture alone counted from the picture's
+  first frame, not the file's start. The same held for `look.py --compare` and the contact sheet,
+  the review page's stills, the times `scenes.py` gives its cuts (and `metadata.py --auto-chapters
+  --from scenes`), and the windows of `cropdetect.py`, fit's crop check and `scenes.py --shots`.
+  `check.py --levels` gives its worst frame's time from the file's start on every container; a
+  picture that starts late was counted from its own first frame (#766).
+- fix: a picture read alone counts its time from the file's start, so look --at and cut --start pick the same frame (#766) (#813)
+
+Closes: #766
+
 ## 4.28.0
 
 _Automated release: version and notes generated from pull requests merged since 4.27.0._
