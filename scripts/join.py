@@ -699,7 +699,7 @@ def main() -> int:
                     help="peak level in dBFS at or below which an input counts as silent (default -50)")
     ap.add_argument("-o", "--output", help="output file (default: <first>_joined.mp4)")
     ap.add_argument("--transition", choices=TRANSITIONS, default="none", help="transition between clips (default none: end to end; a crossfade is fade)")
-    ap.add_argument("--duration", type=float, help="transition length in seconds (default 0.5; not with --transition none)")
+    ap.add_argument("--duration", type=float, help="transition length in seconds (default 0.5; ignored with --transition none)")
     ap.add_argument("--width", type=int, help="output width (default: first clip); a size or resolution WxH is --width W --height H")
     ap.add_argument("--height", type=int, help="output height (default: first clip)")
     ap.add_argument("--fps", type=float, help="output frame rate (default: first clip)")
@@ -730,8 +730,12 @@ def main() -> int:
     # nan and inf are refused by the parser (finite_float) and a negative length by apply_common: it
     # was taken as the one-frame minimum and the join succeeded with a transition nobody asked for
 
-    if args.duration is not None and args.transition == "none":
-        die(f"--duration {args.duration:g} is a transition's length, and this join has none (--transition none, the default)", hint="--transition fade --duration S crossfades; without --duration the clips play end to end")
+    # a --duration with --transition none is ignored, not refused (#812): 0 says "no transition
+    # length", which agrees with none, and a caller that always passes both flags broke when
+    # 4.26.0 refused it in a minor release. A non-zero value is named in the result's notes, so
+    # a caller that meant a crossfade can see that its length went unused.
+    if args.duration is not None and args.transition == "none" and args.duration > 0:
+        STATE_NOTES.append(f"--duration {args.duration:g} is a transition's length and this join has none (--transition none): it is ignored and the clips play end to end")
     args.duration = 0.5 if args.duration is None else args.duration
 
     cut_flag = "--audio-lead" if args.audio_lead is not None else "--audio-lag" if args.audio_lag is not None else None
