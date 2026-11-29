@@ -2577,7 +2577,7 @@ known of the processed main sound's end, the output end and the input length the
 also refused: `--length-samples` can shorten that bound but does not extend it. An end that is not
 known is left out; with none known (a pending input under `--dry-run`) there is no such check. Beside
 a copied picture, a non-zero start is refused when an MPEG-TS/PS `--replace` has its own picture and
-a positive sound offset; extract its sound to WAV or FLAC first. A start option without its bed, and either start beside `--track`, is refused.
+a positive sound offset; extract its sound to WAV or FLAC first. A non-zero start option without its bed, and either start beside `--track`, is refused.
 `--effects FILE` mixes a third track (sound effects, atmos) at
 `--effects-volume` and is never ducked — effects are cut to the picture.
 Every `--music` / `--effects` / `--replace` file is checked before ffmpeg runs (under

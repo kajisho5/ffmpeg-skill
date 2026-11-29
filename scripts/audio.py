@@ -905,7 +905,7 @@ def main() -> int:
             # a fade longer than the bed is cut to it, so the bed still ends silent (a 5 s fade on
             # a 2 s bed started at 0 and stopped at 60% gain)
             m_fade = min(args.music_fade_out, bed_end - (args.music_start - sound_lead if args.music_start else 0))
-            mfx.append(f"afade=t=out:st={bed_end - m_fade:.3f}:d={m_fade:g}")
+            mfx.append(f"afade=t=out:st={bed_end - m_fade:.6f}:d={m_fade:.6f}" if args.music_start else f"afade=t=out:st={bed_end - m_fade:.3f}:d={m_fade:g}")
         graph.append(f"[{m}]{','.join(mfx)}[music]")
         if args.duck:
             graph.append("[main]asplit=2[mainA][sc]")

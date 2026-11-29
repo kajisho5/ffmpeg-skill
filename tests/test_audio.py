@@ -850,6 +850,20 @@ class AudioTests(MediaFixtures):
         self.assertAlmostEqual(self._onset(self._pcm(clocked_out), 100), 12000, delta=1200,
                                msg="the explicit start is applied after the MPEG-TS clock is reset")
 
+    def test_audio_music_start_keeps_a_submillisecond_fade_before_the_bed_end(self):
+        """#823 review: formatting must not round a short remaining fade to the bed's end."""
+        main, bed = OUT / "start_tiny_fade_main.wav", OUT / "start_tiny_fade_bed.wav"
+        sh("ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono:d=1", main)
+        sh("ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=f=1000:r=48000:d=0.1",
+           "-c:a", "pcm_s16le", bed)
+        flags = ("--music", bed, "--music-volume", "0", "--music-start", "0.9996",
+                 "--music-loop", "--music-fade-out", "1", "-o", OUT / "start_tiny_fade_out.wav")
+        doc = json.loads(script("audio.py", main, *flags, "--dry-run", "--json").stdout)
+        self.assertIn("afade=t=out:st=0.999600:d=0.000400", doc["commands"][-1])
+        script("audio.py", main, *flags)
+        tail = self._pcm(OUT / "start_tiny_fade_out.wav")[-10:]
+        self.assertLess(sum(abs(v) for v in tail[-5:]), sum(abs(v) for v in tail[:5]) / 2)
+
     def test_audio_music_start_fades_a_late_stream_at_its_reset_end(self):
         """#816: after a start resets a late stream's PTS, its fade ends after the audio's
         own duration, not after the file-clock lead that the reset removed."""
@@ -938,6 +952,24 @@ class AudioTests(MediaFixtures):
         without = carry("start_carry_without.mp4")
         self.assertEqual(carry("start_carry_with.mp4", "--music-start", "0.5"), without)
         self.assertEqual(without["dropped"], ["audio_language"])
+
+    def test_audio_bed_start_does_not_change_selected_stream_source_carry(self):
+        """#823 review: timing inspection of --audio-stream is not another audio input."""
+        source, bed = OUT / "start_carry_selected.mkv", OUT / "start_carry_selected_bed.wav"
+        sh("ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=black:s=64x64:r=25:d=1",
+           "-f", "lavfi", "-i", "anullsrc=r=48000:cl=5.1:d=1", "-f", "lavfi", "-i",
+           "anullsrc=r=48000:cl=mono:d=1", "-map", "0:v", "-map", "1:a", "-map", "2:a",
+           "-c:v", "ffv1", "-c:a", "pcm_s16le", source)
+        sh("ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono:d=1", bed)
+
+        def carry(name, *start):
+            doc = json.loads(script("audio.py", source, "--audio-stream", "1", "--music", bed, *start,
+                                    "-o", OUT / name, "--json").stdout)
+            return doc["source_carry"]
+
+        without = carry("start_carry_selected_without.mkv")
+        self.assertEqual(carry("start_carry_selected_with.mkv", "--music-start", "0.5"), without)
+        self.assertEqual(without, {"kept": [], "dropped": ["audio_channels"]})
 
     def test_audio_music_fade_uses_a_late_main_sounds_filter_clock(self):
         """#816 review: the delayed bed's fade is timed on its rebased filter clock, whether

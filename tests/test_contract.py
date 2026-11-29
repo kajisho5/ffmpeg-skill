@@ -1863,6 +1863,15 @@ sys.exit(fit.main())
                 self.assertTrue(any(f"`{name}`" in p for p in paragraphs),
                                 f"{label}'s dry-run exception sentence is missing `{name}`")
 
+    def test_audio_start_docs_distinguish_default_zero_from_a_nonzero_option(self):
+        """#823 review: zero is the default and is not treated as a bed parameter being given."""
+        paths = (ROOT / "README.md", ROOT / "SKILL.md", ROOT / "skills" / "ffmpeg-skill" / "SKILL.md",
+                 ROOT / "references" / "scripts.md", ROOT / "docs" / "contract.md",
+                 ROOT / "changelog.d" / "816-audio-bed-start.md")
+        texts = [path.read_text(encoding="utf-8") for path in paths]
+        self.assertTrue(all("A start option without its bed" not in text for text in texts))
+        self.assertIn("A non-zero start option without its bed", texts[3])
+
     def test_skill_workflow_mentions_doctor_and_contract(self):
         """SKILL.md's Workflow section (the first thing an agent reads) used to never mention
         `doctor`/`contract` at all -- an agent on an unfamiliar machine had no documented step to
