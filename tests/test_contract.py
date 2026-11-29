@@ -2643,7 +2643,7 @@ sys.exit(fit.main())
         # in the listing; the full profile had 50 bytes of room, the default 250)
         profiles = (
             ({}, 12, 76_800),  # +200 for render.py --staged (#357, 76750 measured), +500 for render.py --preview, cut.py --audition and --audition-seconds (#581 part 2, 76569 measured), +150 for check.py --expect-audio-changed (#442), +650 for cut.py --words and its five options (#449), +200 for check.py --expect-removed (#442, 162 bytes), +500 for fit.py --zoom and its three options (#647, 74913 measured), +300 for silence.py --audition and --audition-seconds (#581, 75214 measured), +300 for render.py --compare-project (#442 phase 4), +200 for fit.py --rect (#683, 75745 measured), +200 for check.py --change-grid (#442, 75926 measured), +100 for caption.py's cue ended with the picture (#776, 76016 measured)
-            ({"FFMPEG_SKILL_MCP_FULL": "1"}, 41, 195_300),  # +400 for speedramp.py --speed, --start and --end (#676, 195184 measured), +100 for join.py --transition none by default (#681, 194826 measured), +100 for render.py --staged (#357, 194781 measured), +200 for render.py --preview and cut.py --audition (#581 part 2, 194600 measured), +500 more for color.py --source-alpha-mode (#453), +200 for check.py --expect-removed (#442), +400 for fit.py --zoom (#647, 196549 measured), +300 for silence.py --audition (#581, 196850 measured), +300 for render.py --compare-project (#442 phase 4); 41 tools, crop an alias not listed (#683, 194151 measured), +100 for main at 4.20.2 (194215 measured), +100 for check.py --change-grid (#442, 194412 measured)
+            ({"FFMPEG_SKILL_MCP_FULL": "1"}, 41, 195_600),  # +400 for speedramp.py --speed, --start and --end (#676, 195184 measured), +300 for scenes.py --find, --words and --nth (#692, 195092 measured), +100 for join.py --transition none by default (#681, 194826 measured), +100 for render.py --staged (#357, 194781 measured), +200 for render.py --preview and cut.py --audition (#581 part 2, 194600 measured), +500 more for color.py --source-alpha-mode (#453), +200 for check.py --expect-removed (#442), +400 for fit.py --zoom (#647, 196549 measured), +300 for silence.py --audition (#581, 196850 measured), +300 for render.py --compare-project (#442 phase 4); 41 tools, crop an alias not listed (#683, 194151 measured), +100 for main at 4.20.2 (194215 measured), +100 for check.py --change-grid (#442, 194412 measured)
             ({"FFMPEG_SKILL_MCP_TOOLS": "probe,cut,fit,export,check"}, 5, 27_000),  # +300 for cut.py --audition and --audition-seconds (#581 part 2, 26943 measured), +600 for the same and check.py --expect-audio-changed (#442, #449), +200 for --expect-removed (#442), +500 for fit.py --zoom (#647, 26194 measured), +200 for fit.py --rect (#683, 26404 measured), +100 for check.py --change-grid (#442, 26616 measured)
         )
         for env, count, limit in profiles:
@@ -2904,6 +2904,89 @@ sys.exit(fit.main())
         self.assertIn("\n## 9.9.9 — a new topic\n", out)
         self.assertIn("- [9.9.9 — a new topic](#999--a-new-topic)", out)
         self.assertIn("docs/design-decisions.md", (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8"))
+        # the decisions after the file's last section are files in docs/design-decisions.d/
+        self.assertEqual(idx.problems(text, idx.entries()), [])
+        self.assertTrue(idx.entries(), "docs/design-decisions.d/ holds the decisions added since the split")
+
+    def test_two_decisions_add_files_without_a_conflict(self):
+        """Every PR appended its `## After X.Y.Z` section to the end of docs/design-decisions.md and
+        a line to its contents list, so each merge made every other open PR conflict there and
+        re-run CI. A decision is a file under docs/design-decisions.d/: two branches that each add
+        one merge with no conflict and touch no shared line; a section appended to the file fails
+        the check with the command that moves it; and move_decisions.py turns a branch that
+        appended (and also edited an older section) into one that adds a file and keeps its edit,
+        which then merges with main without a conflict."""
+        import importlib.util
+        import tempfile
+        mods = {}
+        for name in ("design_decisions_index", "move_decisions", "build_pages"):
+            spec = importlib.util.spec_from_file_location(name, ROOT / ".github" / "scripts" / f"{name}.py")
+            mods[name] = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mods[name])
+        idx, mover = mods["design_decisions_index"], mods["move_decisions"]
+        last = idx.LAST_SECTION
+        entry = lambda h: f"## {h}\n\n- **A decision.** Why. Test: `test_x`.\n"
+        # the checks: name, one heading, no repeat of the file's or another entry's, no Unreleased
+        base = f"# T\n\n## Time limits\n\nx\n\n## {last}\n\n- old.\n"
+        self.assertEqual(idx.problems(base, [("2026-11-28-a.md", entry("After 1.0.0 — a"))]), [])
+        self.assertEqual(len(idx.problems(base + "\n## After 9.9.9 — appended\n\nx\n", [])), 1)
+        self.assertIn("move_decisions.py", idx.problems(base + "\n## After 9.9.9 — appended\n", [])[0])
+        for name, body in (("a.md", entry("After 1.0.0 — a")), ("2026-11-28-A.md", entry("After 1.0.0 — a")),
+                           ("2026-11-28-a.md", entry("After 1.0.0 — a") + "\n## Second\n"),
+                           ("2026-11-28-a.md", "intro\n\n" + entry("After 1.0.0 — a")),
+                           ("2026-11-28-a.md", entry("Time limits")), ("2026-11-28-a.md", entry("Unreleased — a"))):
+            self.assertEqual(len(idx.problems(base, [(name, body)])), 1, (name, body))
+        self.assertEqual(len(idx.problems(base, [("2026-11-28-a.md", entry("X")), ("2026-11-28-b.md", entry("X"))])), 1)
+        # the site's page: a contents list, then every entry; no hand-kept list anywhere
+        page = idx.page([("2026-11-28-a.md", entry("After 1.0.0 — a (#5)")), ("2026-11-29-b.md", entry("After 1.0.0 — b"))])
+        self.assertIn("- [After 1.0.0 — a (#5)](#after-100--a-5)\n- [After 1.0.0 — b](#after-100--b)\n\n## After 1.0.0 — a (#5)", page)
+        self.assertIn("docs/design-decisions.d/README.md", mods["build_pages"].PAGES)
+        main_text = (ROOT / "docs" / "design-decisions.md").read_text(encoding="utf-8")
+        self.assertIn("(design-decisions.d/)", main_text[:main_text.index(idx.START)], "the file's opening points to the directory")
+        with tempfile.TemporaryDirectory() as repo:
+            env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+            run = lambda *a: subprocess.run(["git", "-C", repo, *a], env=env, check=True, capture_output=True, text=True).stdout
+            root = Path(repo)
+            path, directory = root / "docs" / "design-decisions.md", root / "docs" / "design-decisions.d"
+            directory.mkdir(parents=True)
+            (directory / "README.md").write_text("format\n", encoding="utf-8")
+            path.write_text(idx.apply(base), encoding="utf-8")
+            run("init", "-q", "-b", "main"); run("add", "-A"); run("commit", "-q", "-m", "base")
+            # a branch opened before the split: an edit of an older section, a section and its
+            # contents line appended
+            run("checkout", "-q", "-b", "old", "main")
+            old = path.read_text(encoding="utf-8").replace("\nx\n", "\nx, edited\n", 1)
+            old = old.replace(f"\n{idx.END}", "\n- [After 2.0.0 — appended (#7)](#after-200--appended-7)\n" + idx.END, 1)
+            path.write_text(old + "\n## After 2.0.0 — appended (#7)\n\n- new.\n  more.\n", encoding="utf-8")
+            run("commit", "-q", "-am", "old style")
+            for n in (2, 3):
+                run("checkout", "-q", "-b", f"b{n}", "main")
+                (directory / f"2026-11-28-{n}.md").write_text(entry(f"After 2.0.0 — decision {n}"), encoding="utf-8")
+                run("add", "-A"); run("commit", "-q", "-m", f"decision {n}")
+                self.assertEqual(run("diff", "--name-only", "main", f"b{n}").split(), [f"docs/design-decisions.d/2026-11-28-{n}.md"])
+            run("checkout", "-q", "b2")
+            run("merge", "-q", "--no-edit", "b3")  # check=True: a conflict fails here
+            self.assertEqual(idx.problems(path.read_text(encoding="utf-8"), idx.entries(directory)), [])
+            run("checkout", "-q", "main"); run("merge", "-q", "--no-edit", "b2")
+            # the old branch would conflict with main at the file's end if it had appended to it;
+            # moved, it adds a file and keeps its edit
+            run("checkout", "-q", "old")
+            self.assertTrue(idx.problems(path.read_text(encoding="utf-8"), []))
+            proc = subprocess.run([sys.executable, str(ROOT / ".github" / "scripts" / "move_decisions.py"), "--base", "main",
+                                   "--date", "2026-11-29"], cwd=repo, capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            moved = directory / "2026-11-29-7-appended.md"
+            self.assertEqual(moved.read_text(encoding="utf-8"), "## After 2.0.0 — appended (#7)\n\n- new.\n  more.\n")
+            self.assertEqual(path.read_text(encoding="utf-8"), idx.apply(base).replace("\nx\n", "\nx, edited\n", 1))
+            run("add", "-A"); run("commit", "-q", "-m", "moved")
+            run("merge", "-q", "--no-edit", "main")  # check=True: a conflict fails here
+            self.assertEqual(idx.problems(path.read_text(encoding="utf-8"), idx.entries(directory)), [])
+            self.assertEqual(len(idx.entries(directory)), 3)
+            # nothing left to move: a second run changes nothing
+            again = subprocess.run([sys.executable, str(ROOT / ".github" / "scripts" / "move_decisions.py"), "--base", "main"],
+                                   cwd=repo, capture_output=True, text=True)
+            self.assertEqual(again.returncode, 0, again.stderr)
+            self.assertEqual(run("status", "--porcelain"), "")
 
     def test_release_contract_md_bump_moves_only_the_current_version(self):
         """.github/scripts/bump_contract_md.py (release.yml's auto-bump): only the two

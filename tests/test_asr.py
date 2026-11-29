@@ -872,7 +872,9 @@ class InstallHintTests(unittest.TestCase):
         import _contract
         root = Path(__file__).resolve().parent.parent
         contract_md = (root / "docs" / "contract.md").read_text(encoding="utf-8")
-        decisions = (root / "docs" / "design-decisions.md").read_text(encoding="utf-8")
+        # the file and the decisions added after it, one file each in docs/design-decisions.d/
+        decisions = "\n".join(f.read_text(encoding="utf-8") for f in [root / "docs" / "design-decisions.md",
+                                                                      *sorted((root / "docs" / "design-decisions.d").glob("*.md"))])
         self.assertNotIn("skill itself opens no network connection", contract_md)
         self.assertIn("faster-whisper is a Python library the skill runs inside its own process", " ".join(contract_md.split()))
         self.assertNotIn("(the skill's own process) stay true", decisions)
