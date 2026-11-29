@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _fixtures import (MULTI_PROBED, MediaFixtures, OUT, SCRIPTS, _is_faststart, frame_rgb, integrated_lufs,  # noqa: E402
                        make_multistream, script, sh, written_track)
 from _common import probe  # noqa: E402
+from _common.runner import riff_wave_args  # noqa: E402
 from _common.decision import AUDIO_CODECS  # noqa: E402
 
 
@@ -767,7 +768,9 @@ class AudioTests(MediaFixtures):
     @staticmethod
     def _pcm(path):
         """The first audio track's first channel as signed 16-bit samples at its own rate."""
-        raw = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-i", str(path), "-map", "0:a:0",
+        # riff_wave_args: FFmpeg 9.0.2 on macOS probes a pure 1 kHz or 500 Hz tone at -20 dBFS RMS as MPEG-TS (its samples
+        # repeat 0x47 every 192 bytes, a run of ~1000 sync bytes), so a WAV is read as a WAV, as the tools themselves read it
+        raw = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", *riff_wave_args(str(path)), "-i", str(path), "-map", "0:a:0",
                               "-af", "pan=mono|c0=c0", "-f", "s16le", "-acodec", "pcm_s16le", "-"],
                              stdout=subprocess.PIPE, check=True).stdout
         import array
