@@ -41,6 +41,7 @@
    "limit",
    "limit_attack",
    "limit_ceiling",
+   "limit_mode",
    "limit_release",
    "mono",
    "music",

@@ -807,6 +807,129 @@ class AudioTests(MediaFixtures):
             onsets[level] = self._onset(self._pcm(out), level=300)
         self.assertLessEqual(abs(onsets["strong"] - onsets["medium"]), 3, onsets)
 
+    # ---------------------------------------------------------------- --limit-mode true-peak (#806)
+    @staticmethod
+    def _true_peak(path):
+        """ebur128's true peak (dBTP, 4x oversampled) of the first audio track."""
+        proc = sh("ffmpeg", "-nostdin", "-i", path, "-map", "0:a:0", "-af", "ebur128=peak=true", "-f", "null", "-")
+        return float(re.findall(r"True peak:\s*Peak:\s*(-?[0-9.]+) dBFS", proc.stderr)[-1])
+
+    @staticmethod
+    def _rms_dbfs(samples):
+        return 20 * math.log10(max(math.sqrt(sum(s * s for s in samples) / len(samples)), 1e-9) / 32768)
+
+    def _make(self, name, expr, seconds):
+        path = OUT / name
+        sh("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", f"aevalsrc='{expr}':s=48000:d={seconds}",
+           "-c:a", "pcm_s16le", path)
+        return path
+
+    def _tp_run(self, src, ceiling, name, *extra):
+        out = OUT / name
+        doc = json.loads(script("audio.py", src, "--limit", "--limit-mode", "true-peak", "--limit-ceiling", str(ceiling),
+                                *extra, "-o", out, "--json").stdout)
+        return out, doc
+
+    def test_true_peak_limiter_holds_the_ceiling_between_the_samples(self):
+        """#806 (1): a 12 kHz sine at 48 kHz, 45 degrees, amplitude 1.4 has samples of +-0.99 and a true
+        peak 2.9 dB over full scale. --limit holds the samples (measured +2.6 dBTP out at -1); --limit-mode
+        true-peak holds the true peak, and the result says so in a limiter block and a true_peak step."""
+        src = self._make("tp_sine12k.wav", "1.4*sin(2*PI*12000*n/48000+PI/4)", 2)
+        self.assertGreater(self._true_peak(src), 2.0, "the fixture's true peak is far over the ceiling")
+        self.assertLess(max(abs(s) for s in self._pcm(src)) / 32768, 1.0, "...while no sample is: a sample limiter has nothing to see")
+        sample = OUT / "tp_sine12k_sample.wav"
+        script("audio.py", src, "--limit", "--limit-ceiling", "-1", "-o", sample)
+        self.assertGreater(self._true_peak(sample), -0.9, "the sample limiter leaves the true peak over the ceiling (today's behaviour)")
+        out, doc = self._tp_run(src, -1, "tp_sine12k_out.wav")
+        measured = self._true_peak(out)
+        self.assertLessEqual(measured, -0.9, f"measured {measured} dBTP")
+        self.assertEqual(doc["limiter"], {"mode": "true-peak", "ceiling_dbtp": -1.0, "oversample": 4})
+        step = next(s for s in doc["verification"] if s["step"] == "true_peak")
+        self.assertTrue(step["ok"], step)
+        self.assertAlmostEqual(step["measured"], measured, delta=0.05)
+        self.assertEqual(step["expected"], -1.0)
+        self.assertTrue(doc["verified"])
+        self.assertIn("aresample=192000,alimiter=", doc["commands"][0])
+
+    def test_true_peak_limiter_on_dynamic_material_keeps_its_loudness(self):
+        """#806 (2): a quiet bed with sparse 12 kHz bursts (crest factor over 15 dB, the limiter acting on
+        under 1 % of the samples) limited to -1 dBTP: true peak at the ceiling, integrated loudness within 0.5 LU.
+        Synthetic: a drone and a gated tone for the bed, a 2 ms 12 kHz burst every 2 s, released in 5 ms (no speech recording ships here)."""
+        src = self._make("tp_dynamic.wav", "(1-lt(mod(t,2),0.002))*(0.15*sin(2*PI*220*t)+0.1*sin(2*PI*330*t)+0.08*sin(2*PI*1500*t)*lt(mod(t,0.37),0.2))"
+                         "+1.3*sin(2*PI*12000*t+PI/4)*lt(mod(t,2),0.002)", 8)
+        pcm = self._pcm(src)
+        crest = 20 * math.log10(max(abs(s) for s in pcm) / math.sqrt(sum(s * s for s in pcm) / len(pcm)))
+        self.assertGreater(crest, 15, f"the fixture's crest factor is {crest:.1f} dB")
+        self.assertGreater(self._true_peak(src), -0.5, "its true peak is over the ceiling")
+        out, doc = self._tp_run(src, -1, "tp_dynamic_out.wav", "--limit-release", "5")
+        got = self._pcm(out)
+        changed = sum(1 for a, b in zip(pcm, got) if abs(a - b) > 64) / len(pcm)
+        self.assertLess(changed, 0.01, f"the limiter acted on {changed:.2%} of the samples")
+        self.assertLessEqual(self._true_peak(out), -0.9)
+        self.assertLess(abs(integrated_lufs(out) - integrated_lufs(src)), 0.5)
+        self.assertTrue(doc["verified"])
+
+    def test_true_peak_limiter_adds_no_delay_and_keeps_the_length(self):
+        """#806 (3): a click at sample 4800 comes out at sample 4800 (+-1) and the output has as many
+        samples as the input; the oversampled limiter's look-ahead and the two resamplers are compensated."""
+        src = self._make("tp_click.wav", "if(eq(n,4800),0.99,0)", 1)
+        ref = self._pcm(src)
+        self.assertEqual(max(range(len(ref)), key=lambda i: abs(ref[i])), 4800, "the fixture's click")
+        for extra in ((), ("--limit-attack", "20")):
+            with self.subTest(extra=extra):
+                out, _ = self._tp_run(src, -6, "tp_click_out.wav", *extra)
+                got = self._pcm(out)
+                self.assertEqual(len(got), len(ref))
+                self.assertLess(abs(got[4800]) / 32768, 0.99 - 0.1, "the click was limited")
+                self.assertLessEqual(abs(max(range(len(got)), key=lambda i: abs(got[i])) - 4800), 1)
+
+    def test_true_peak_limiter_leaves_a_signal_under_the_ceiling_alone(self):
+        """#806 (4): material whose true peak is 9 dB under the ceiling comes back within the 48 -> 192 -> 48 kHz
+        resampler's own error: the residual of a null test (output minus input) is at most -90 dBFS RMS."""
+        src = self._make("tp_quiet.wav", "0.08*sin(2*PI*440*t)+0.05*sin(2*PI*3100*t)+0.03*sin(2*PI*9000*t)+0.02*sin(2*PI*15000*t)", 2)
+        self.assertLess(self._true_peak(src), -10, "the fixture is well under the -1 dBTP ceiling")
+        out, doc = self._tp_run(src, -1, "tp_quiet_out.wav")
+        ref, got = self._pcm(src), self._pcm(out)
+        self.assertEqual(len(ref), len(got))
+        residual = self._rms_dbfs([a - b for a, b in zip(ref, got)])
+        self.assertLessEqual(residual, -90, f"null-test residual {residual:.1f} dBFS RMS")
+        self.assertTrue(doc["verified"])
+
+    def test_limit_mode_sample_is_the_limiter_it_always_was(self):
+        """#806 (5): no --limit-mode, and --limit-mode sample, write the same bytes from the same graph, and the
+        graph has no resampler around the limiter."""
+        src = self._make("tp_sample_src.wav", "1.4*sin(2*PI*12000*n/48000+PI/4)", 1)
+        runs = []
+        for n, extra in enumerate(((), ("--limit-mode", "sample"))):
+            out = OUT / f"tp_sample_{n}.wav"
+            doc = json.loads(script("audio.py", src, "--limit", "--limit-ceiling", "-1", *extra, "-o", out, "--json").stdout)
+            runs.append((out.read_bytes(), doc))
+        self.assertEqual(runs[0][0], runs[1][0])
+        for _, doc in runs:
+            self.assertIn("[0:a:0]alimiter=limit=0.891251:level=disabled:latency=1[main]", doc["commands"][0])
+            self.assertNotIn("limiter", doc, "the limiter block is the true-peak mode's")
+            self.assertNotIn("true_peak", [s["step"] for s in doc.get("verification", [])])
+
+    def test_true_peak_limiter_dry_run_and_refusals(self):
+        """#806 (6): --dry-run shows the plan (the oversampled graph and the limiter block) and measures nothing;
+        --limit-mode needs --limit; --track refuses it."""
+        out = OUT / "tp_dry.wav"
+        proc = script("audio.py", self.mic, "--limit", "--limit-mode", "true-peak", "--limit-ceiling", "-1", "-o", out, "--dry-run", "--json")
+        doc = json.loads(proc.stdout)
+        self.assertEqual(doc["limiter"]["mode"], "true-peak")
+        self.assertEqual(len(doc["commands"]), 1, "no measuring command in the plan")
+        self.assertNotIn("ebur128", doc["commands"][0])
+        self.assertIn("aresample=", doc["commands"][0])
+        self.assertNotIn("true_peak", [s["step"] for s in doc.get("verification", [])])
+        proc = script("audio.py", self.mic, "--limit-mode", "true-peak", "-o", OUT / "tp_bad.wav", expect_fail=True)
+        self.assertIn("add --limit", proc.stderr)
+        proc = script("audio.py", self.mic, "--limit", "--limit-mode", "bogus", "-o", OUT / "tp_bad.wav", expect_fail=True)
+        self.assertIn("--limit-mode", proc.stderr)
+        # --limit-mode needs --limit, which --track already refuses: the mode cannot reach a track
+        proc = script("audio.py", self.mic, "--track", self.mic, "--limit", "--limit-mode", "true-peak", "-o", OUT / "tp_bad.mkv",
+                      "--dry-run", "--json", expect_fail=True)
+        self.assertEqual(json.loads(proc.stdout)["error"]["reason"], "track_rebuilds_sound")
+
     def test_audio_pad_and_trim_are_exact_to_the_sample(self):
         """#478: the sound was conformed with `atrim=0:{dur:.3f}`, to the millisecond, so a length
         that is not a whole millisecond came out up to 24 samples (48 kHz) off. A replacement that
