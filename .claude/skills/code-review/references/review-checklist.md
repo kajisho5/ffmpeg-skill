@@ -12,7 +12,7 @@ git diff origin/main...HEAD -- scripts/ docs/contract.md SKILL.md README.md
 ```
 
 - [ ] Findings are stated against file:line at the reviewed commit
-- [ ] `docs/design-decisions.md` grepped for each candidate finding; any match
+- [ ] `docs/design-decisions.md` and `docs/design-decisions.d/` grepped for each candidate finding; any match
       cites the sentence that no longer holds
 
 ## 1. Result-document honesty
