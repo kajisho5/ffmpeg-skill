@@ -6573,5 +6573,274 @@ class SceneFindTests(unittest.TestCase):
                 self.assertEqual(cut["text"], match["text"])
 
 
+class FitCropPathTests(unittest.TestCase):
+    """#803: fit.py --crop-path, a crop window that moves over the clip. The source is a 40x40 white
+    square on black moving along a known path (left 380 + 4n, top 380 + n at frame n), so where the
+    window was on each frame is read back from where the square lands in the output."""
+
+    SW, SH, FPS, FRAMES = 1920, 1080, 25, 100
+    WIN, OUT_SIZE = 800, 1080  # a 1:1 window of 800 px, written at 1080 (scale 1.35)
+
+    @classmethod
+    def setUpClass(cls):
+        if not shutil.which("ffmpeg"):
+            if os.environ.get("CI"):
+                raise AssertionError("ffmpeg not on PATH -- in CI this is a broken install step")
+            raise unittest.SkipTest("ffmpeg not on PATH")
+        cls.dir = OUT / "fit_crop_path"
+        cls.dir.mkdir(parents=True, exist_ok=True)
+        srt = cls.dir / "subs.srt"
+        srt.write_text("1\n00:00:00,500 --> 00:00:02,000\nhello\n", encoding="utf-8")
+        cls.src = cls.dir / "square.mp4"
+        sh("ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"color=c=black:s={cls.SW}x{cls.SH}:r={cls.FPS}:d=4",
+           "-f", "lavfi", "-i", f"color=c=white:s=40x40:r={cls.FPS}:d=4", "-f", "lavfi", "-i", "sine=f=440:d=4", "-i", srt,
+           "-filter_complex", f"[0][1]overlay=x='380+4*round(t*{cls.FPS})':y='380+round(t*{cls.FPS})':eval=frame:format=yuv444,format=yuv420p[v]", "-map", "[v]", "-map", "2:a",
+           "-map", "3:s", "-c:v", "libx264", "-crf", "10", "-c:a", "aac", "-c:s", "mov_text", "-t", "4", cls.src)
+
+    @staticmethod
+    def square_boxes(path, w, h):
+        """(left, top, right, bottom) of the pixels above 128 on each frame of `path`, None where there are none."""
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-vf", "format=gray", "-f", "rawvideo", "-"],
+                             capture_output=True, check=True).stdout
+        keep = bytes(int(i >= 128) for i in range(256))
+        found = []
+        for i in range(len(raw) // (w * h)):
+            bits = raw[i * w * h:(i + 1) * w * h].translate(keep)
+            first, last = bits.find(1), bits.rfind(1)
+            if first < 0:
+                found.append(None)
+                continue
+            rows = range(first // w, last // w + 1)
+            found.append((min(m for m in (bits[y * w:(y + 1) * w].find(1) for y in rows) if m >= 0), first // w,
+                          max(bits[y * w:(y + 1) * w].rfind(1) for y in rows), last // w))
+        return found
+
+    def centres(self, path):
+        """The square's centre on each frame of the output, as pixel indices (a 1080 frame's middle is 539.5)."""
+        return [None if b is None else ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)
+                for b in self.square_boxes(path, self.OUT_SIZE, self.OUT_SIZE)]
+
+    def windows(self, path):
+        """The window's top-left on each frame, from where the square (known on each frame) landed in it."""
+        s = self.OUT_SIZE / self.WIN
+        return [None if c is None else (380 + 4 * n + 20 - (c[0] + 0.5) / s, 380 + n + 20 - (c[1] + 0.5) / s)
+                for n, c in enumerate(self.centres(path))]
+
+    @staticmethod
+    def model(points, t, interp):
+        """Where a path puts the window at time t: the last point at or before t, moving toward the next
+        one when linear and that point is not a cut. points: (t, x, y, cut)."""
+        i = max([k for k, p in enumerate(points) if p[0] <= t + 1e-9] or [0])
+        if interp == "linear" and i + 1 < len(points) and not points[i + 1][3] and points[i + 1][0] > points[i][0] and t > points[i][0]:
+            a, b = points[i], points[i + 1]
+            return tuple(a[k] + (b[k] - a[k]) * (t - a[0]) / (b[0] - a[0]) for k in (1, 2))
+        return points[i][1:3]
+
+    def run_path(self, doc, name, *flags, expect_fail=False, dry=False):
+        path = self.dir / f"{name}.json"
+        path.write_text(json.dumps(doc), encoding="utf-8")
+        out = self.dir / f"{name}.mp4"
+        out.unlink(missing_ok=True)
+        proc = script("fit.py", self.src, "--aspect", "1:1", "--fit", "crop", "--crop-path", path, *flags, "-o", out, "--json",
+                      *(["--dry-run"] if dry else []), expect_fail=expect_fail)
+        return json.loads(proc.stdout), out
+
+    def plain(self, points):
+        return {"width": self.WIN, "height": self.WIN, "points": [{"t": t, "x": x, "y": y} for t, x, y in points]}
+
+    def fixed_crop(self):
+        out = self.dir / "fixed.mp4"
+        script("fit.py", self.src, "--aspect", "1:1", "--fit", "crop", "-o", out)
+        return out
+
+    def assert_windows(self, got, points, interp, tol=1.5):
+        for n in range(self.FRAMES):
+            want = self.model(points, n / self.FPS, interp)
+            self.assertIsNotNone(got[n], n)
+            self.assertLessEqual(max(abs(got[n][0] - want[0]), abs(got[n][1] - want[1])), tol, (n, got[n], want))
+
+    def test_the_fixture_square_moves_along_the_stated_path(self):
+        """The property every other test rests on: frame n has the square at left 380 + 4n, top 380 + n."""
+        boxes = self.square_boxes(self.src, self.SW, self.SH)
+        self.assertEqual(len(boxes), self.FRAMES)
+        for n in (0, 1, 50, 99):
+            self.assertEqual(boxes[n], (380 + 4 * n, 380 + n, 419 + 4 * n, 419 + n), n)
+
+    def test_a_window_that_follows_the_square_keeps_it_at_the_centre_of_the_output(self):
+        """Acceptance 1: the path follows the square (a point every 0.4 s, the window 20 px up-left of it);
+        the square's centre on every frame is within 2 px of the output's centre after the 1.35x scale."""
+        points = [(0.4 * k, 40 * k, 10 * k) for k in range(11)]
+        doc, out = self.run_path(self.plain(points), "follow")
+        self.assertEqual(doc["crop_path"], {"source": str(self.dir / "follow.json"), "schema": "plain", "points": 11, "interpolation": "linear",
+                                            "window": {"width": 800, "height": 800}, "first_t": 0.0, "last_t": 4.0, "clamped_points": 0})
+        centres = self.centres(out)
+        self.assertEqual(len(centres), self.FRAMES)
+        for n, c in enumerate(centres):
+            self.assertIsNotNone(c, n)
+            self.assertLessEqual(max(abs(c[0] - 539.5), abs(c[1] - 539.5)), 2.0, (n, c))
+        # it is the window that did it: a fixed centre crop of the same clip puts the square far from the centre
+        self.assertGreater(max(abs(c[0] - 539.5) for c in self.centres(self.fixed_crop()) if c), 100)
+
+    def test_step_holds_each_point_and_a_repeated_time_is_a_cut(self):
+        """Acceptance 2 (and 3 for a plain document): with step the window on each frame is the last point at
+        or before the frame's time, and two points at one time move it on that frame, never over several."""
+        points = [(0.0, 0, 0), (1.0, 200, 0), (2.0, 400, 100), (2.0, 400, 200), (3.0, 600, 200)]
+        doc, out = self.run_path(self.plain(points), "step", "--crop-path-interp", "step")
+        self.assertEqual(doc["crop_path"]["interpolation"], "step")
+        got = self.windows(out)
+        self.assert_windows(got, [(t, x, y, False) for t, x, y in points], "step")
+        # just before and just after a point the window has moved by the whole step, in one frame
+        for n, step in ((24, (200, 0)), (49, (200, 200)), (74, (200, 0))):
+            moved = (got[n + 1][0] - got[n][0], got[n + 1][1] - got[n][1])
+            self.assertLessEqual(max(abs(moved[0] - step[0]), abs(moved[1] - step[1])), 1.5, (n, moved))
+
+    def test_linear_moves_between_points_and_never_slides_into_a_jump(self):
+        points = [(0.0, 0, 0), (1.0, 200, 100), (2.0, 400, 100), (2.0, 400, 200), (3.5, 600, 200)]
+        doc, out = self.run_path(self.plain(points), "linear_jump")
+        got = self.windows(out)
+        self.assert_windows(got, [(t, x, y, False) for t, x, y in points], "linear")
+        step = got[25][0] - got[24][0]
+        self.assertTrue(0 < step < 20, f"linear moves a little on every frame, got {step}")
+        self.assertAlmostEqual(got[50][1] - got[49][1], 100, delta=3)  # the jump at 2.0 s is on one frame
+
+    def test_a_reframe_document_cuts_at_a_shot_boundary_and_says_its_schema(self):
+        """Acceptance 3: reframe@1 windows move linearly inside a shot; the next shot's first window is a cut
+        (the window holds the last of the shot before until that frame). size and frame_size are read."""
+        rows = [(0.5 * k, 0 if k < 4 else 1, 60 * k if k < 4 else 400 + 40 * (k - 4), 0) for k in range(8)]
+        doc = {"schema": "detection-skill/reframe@1", "frame_size": {"width": 1920, "height": 1080},
+               "window": {"width": 800, "height": 800},
+               "windows": [{"t": t, "shot": s, "x": x, "y": y, "width": 800, "height": 800, "subject": "a", "subject_inside": True}
+                           for t, s, x, y in rows]}
+        result, out = self.run_path(doc, "reframe")
+        self.assertEqual((result["crop_path"]["schema"], result["crop_path"]["points"], result["crop_path"]["window"]),
+                         ("detection-skill/reframe@1", 8, {"width": 800, "height": 800}))
+        got = self.windows(out)
+        self.assert_windows(got, [(t, x, y, k > 0 and rows[k - 1][1] != s) for k, (t, s, x, y) in enumerate(rows)], "linear")
+        # frame 49 still holds shot 0's last window (180), frame 50 is the new shot's first (400): no slide
+        for n, x in ((47, 180), (48, 180), (49, 180), (50, 400), (51, 400 + 40 * 0.04 / 0.5)):
+            self.assertAlmostEqual(got[n][0], x, delta=1.5, msg=n)
+
+    def probe_frames(self, path):
+        proc = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "frame=width,height",
+                               "-of", "csv=p=0", str(path)], capture_output=True, text=True, check=True)
+        return sorted({",".join(line.split(",")[:2]) for line in proc.stdout.split()})
+
+    def test_the_output_has_the_fixed_crops_size_frames_rate_duration_and_streams(self):
+        """Acceptance 4: against `--fit crop` of the same input with a fixed anchor."""
+        doc, out = self.run_path(self.plain([(0.0, 0, 0), (2.0, 400, 100)]), "same_shape")
+        fixed = self.fixed_crop()
+        a, b = probe(str(out)), probe(str(fixed))
+        self.assertEqual(self.probe_frames(out), ["1080,1080"])
+        self.assertEqual(self.probe_frames(fixed), ["1080,1080"])
+        self.assertEqual((a["video"]["width"], a["video"]["height"], a["video"]["fps"]), (b["video"]["width"], b["video"]["height"], b["video"]["fps"]))
+        self.assertLessEqual(abs(a["duration"] - b["duration"]), 1 / self.FPS)
+        self.assertEqual(len(self.square_boxes(out, 1080, 1080)), len(self.square_boxes(fixed, 1080, 1080)))
+        kinds = lambda path: sorted(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", str(path)],
+                                                   capture_output=True, text=True, check=True).stdout.split())
+        self.assertEqual(kinds(fixed), ["audio", "subtitle", "video"])
+        self.assertEqual(kinds(out), kinds(fixed))
+
+    def test_a_path_shorter_than_the_clip_holds_its_ends_and_says_so(self):
+        """Acceptance 6: the first point before first_t, the last point after last_t, said in notes."""
+        doc, out = self.run_path(self.plain([(1.0, 100, 50), (2.0, 300, 150)]), "short")
+        got = self.windows(out)
+        for n in (0, 10, 24):
+            self.assertAlmostEqual(got[n][0], 100, delta=1.5)
+        for n in (50, 75, 99):
+            self.assertAlmostEqual(got[n][0], 300, delta=1.5)
+        notes = " ".join(doc["notes"])
+        self.assertIn("first point is at 1s", notes)
+        self.assertIn("last point is at 2s", notes)
+        doc, _ = self.run_path(self.plain([(0.0, 0, 0), (4.0, 400, 0)]), "full", dry=True)
+        self.assertEqual([n for n in doc.get("notes", []) if "--crop-path" in n], [], "a path as long as the clip says nothing")
+
+    def test_a_dry_run_reports_the_path_without_decoding_and_a_long_path_is_not_one_expression(self):
+        """Acceptance 7, and the long path of the issue: thousands of points reach ffmpeg as a command
+        file, so the command line stays short."""
+        points = [(k * 0.0008, 2 * (k // 3000), 2 * (k // 5000)) for k in range(5000)]
+        doc, out = self.run_path(self.plain(points), "long_dry", dry=True)
+        self.assertFalse(out.exists())
+        self.assertEqual((doc["crop_path"]["points"], doc["crop_path"]["last_t"]), (5000, 4999 * 0.0008))
+        line = " ".join(doc["commands"])
+        self.assertIn("sendcmd=f=", line)
+        self.assertLess(len(line), 2000, line[:300])
+        done, out = self.run_path(self.plain(points), "long_real")
+        self.assertEqual(done["crop_path"]["points"], 5000)
+        self.assertEqual(len(self.centres(out)), self.FRAMES)
+
+    def test_a_path_that_cannot_be_followed_is_refused_before_ffmpeg_runs(self):
+        """Acceptance 5, with the file's own checks. Each is kind input, names the file and writes nothing."""
+        win = lambda **kw: dict(self.plain([(0.0, 0, 0), (1.0, 200, 100)]), **kw)
+        reframe = lambda **kw: dict({"schema": "detection-skill/reframe@1", "frame_size": {"width": 1920, "height": 1080},
+                                      "window": {"width": 800, "height": 800},
+                                      "windows": [{"t": 0.0, "shot": 0, "x": 0, "y": 0, "width": 800, "height": 800}]}, **kw)
+        cases = {
+            "times go back": (self.plain([(1.0, 0, 0), (0.5, 2, 2)]), "crop_path_invalid", "must not decrease"),
+            "a negative time": (self.plain([(-1.0, 0, 0)]), "crop_path_invalid", "before 0"),
+            "a window past the right edge": (self.plain([(0.0, 1200, 0)]), "crop_path_window", "outside the 1920x1080 frame"),
+            "a window past the bottom": (self.plain([(0.0, 0, 400)]), "crop_path_window", "outside the 1920x1080 frame"),
+            "an odd x": (self.plain([(0.0, 3, 0)]), "crop_path_window", "must be even"),
+            "an odd size": (win(width=799), "crop_path_window", "even"),
+            "a size that is not the aspect": (win(width=800, height=400), "crop_path_window", "not --aspect 1:1"),
+            "a frame_size that is not the input's": (reframe(frame_size={"width": 1280, "height": 720}), "crop_path_window", "frame_size"),
+            "a window of another size in a reframe document": (
+                reframe(windows=[{"t": 0, "shot": 0, "x": 0, "y": 0, "width": 600, "height": 600}]), "crop_path_window", "one window size"),
+            "an empty path": (win(points=[]), "crop_path_invalid", "at least one point"),
+            "an empty reframe document": (reframe(windows=[]), "crop_path_invalid", "at least one point"),
+            "an entry without a time": (win(points=[{"x": 0, "y": 0}]), "crop_path_invalid", "numeric t, x and y"),
+            "a fractional x": (win(points=[{"t": 0, "x": 1.5, "y": 0}]), "crop_path_invalid", "whole number"),
+            "another schema": (reframe(schema="something/else@1"), "crop_path_invalid", "is not detection-skill/reframe@1"),
+            "a list, not an object": ([1, 2], "crop_path_invalid", "JSON object"),
+            "too many points": (win(points=[{"t": k * 1e-4, "x": 0, "y": 0} for k in range(100001)]), "crop_path_invalid", "more than the 100000"),
+        }
+        for name, (doc, reason, words) in cases.items():
+            with self.subTest(case=name):
+                result, out = self.run_path(doc, "refused", expect_fail=True)
+                err = result["error"]
+                self.assertEqual((err["kind"], err["reason"]), ("input", reason), err)
+                self.assertIn(words, err["message"])
+                self.assertIn("refused.json", err["message"])
+                self.assertFalse(out.exists())
+        for name, text in (("not json", "{nope"), ("an empty file", "")):
+            with self.subTest(case=name):
+                (self.dir / "bad.json").write_text(text)
+                proc = script("fit.py", self.src, "--aspect", "1:1", "--fit", "crop", "--crop-path", self.dir / "bad.json",
+                              "-o", self.dir / "bad.mp4", "--json", expect_fail=True)
+                self.assertEqual(json.loads(proc.stdout)["error"]["reason"], "crop_path_invalid")
+        for name, path in (("a missing file", self.dir / "nothing.json"), ("a directory", self.dir)):
+            with self.subTest(case=name):
+                proc = script("fit.py", self.src, "--aspect", "1:1", "--fit", "crop", "--crop-path", path, "-o", self.dir / "bad.mp4",
+                              "--json", expect_fail=True)
+                self.assertEqual(json.loads(proc.stdout)["error"]["reason"], "crop_path_invalid")
+
+    def test_the_path_is_not_the_output_and_options_that_place_the_window_are_refused(self):
+        path = self.dir / "own.json"
+        path.write_text(json.dumps(self.plain([(0.0, 0, 0)])))
+        proc = script("fit.py", self.src, "--aspect", "1:1", "--fit", "crop", "--crop-path", path, "-o", path, "--overwrite", "--json",
+                      expect_fail=True)
+        self.assertEqual(json.loads(proc.stdout)["error"]["reason"], "output_is_input")
+        self.assertEqual(json.loads(path.read_text())["points"][0]["x"], 0, "the path file is still the path")
+        base = (self.src, "--aspect", "1:1", "--fit", "crop", "--crop-path", path, "-o", self.dir / "clash.mp4", "--json")
+        for extra, word in ((("--crop-x", "0.5"), "--crop-x"), (("--crop-y", "0"), "--crop-y"), (("--rect", "800:800:0:0"), "--rect"),
+                            (("--zoom", "in"), "--zoom"), (("--duration", "2", "--method", "trim"), "--duration"),
+                            (("--rotate", "90"), "--rotate")):
+            with self.subTest(extra=extra):
+                err = json.loads(script("fit.py", *base, *extra, expect_fail=True).stdout)["error"]
+                self.assertEqual(err["kind"], "input")
+                self.assertIn(word, err["message"])
+        for args, word in (((self.src, "--aspect", "1:1", "--crop-path", path), "--fit crop"),
+                           ((self.src, "--fit", "crop", "--crop-path", path), "--aspect"),
+                           ((self.src, "--aspect", "1:1", "--crop-path-interp", "step"), "--crop-path")):
+            with self.subTest(args=args[1:]):
+                err = json.loads(script("fit.py", *args, "-o", self.dir / "clash.mp4", "--json", expect_fail=True).stdout)["error"]
+                self.assertIn(word, err["message"])
+        self.assertFalse((self.dir / "clash.mp4").exists())
+
+    def test_a_pad_or_blur_fit_and_the_fixed_crop_do_not_report_a_path(self):
+        for fit in ("pad", "blur", "crop"):
+            doc = json.loads(script("fit.py", self.src, "--aspect", "1:1", "--fit", fit, "--dry-run", "--json").stdout)
+            self.assertNotIn("crop_path", doc, fit)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
