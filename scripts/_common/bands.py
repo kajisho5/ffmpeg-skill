@@ -5,7 +5,6 @@ band-pass per band (biquads whose coefficients are computed here, in double prec
 astats reads each block's RMS; the average is taken here over the blocks a gate keeps."""
 import cmath
 import math
-import re
 
 from _common import die, require_tool, run_analysis
 from _common.runner import ffmpeg_failure_extra
