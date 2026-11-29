@@ -18,6 +18,8 @@ Examples:
   python3 audio.py interview.mp4 -o interview.wav               # extract the audio (no video in the output)
   python3 audio.py multi.mkv --audio-stream 1 --voice -o lav.m4a # pick the second audio track, clean it, write M4A
   python3 audio.py talk.wav --compress --comp-threshold -20 --comp-ratio 4 --limit --limit-ceiling -1 -o talk_dyn.wav
+  python3 audio.py mix.wav --eq peak:1000:+3:q=1.0 --eq lowshelf:120:-2 --eq highpass:40 -o eq.wav   # a typed parametric EQ, no delay
+  python3 audio.py mix.wav --eq-file curve.json --eq-max-gain 6 -o eq.wav   # a third-octave curve, refused if a band needs more than 6 dB
   python3 audio.py line.wav --tempo 1.25 --length-samples 96000 -o line_fit.wav   # faster, same pitch, exactly 2 s at 48 kHz
   python3 audio.py room.wav --channel 2 --sample-rate 48000 -o mic3.wav   # the third microphone alone, resampled to 48 kHz
   python3 audio.py pic.mov --track music.wav --track fx.wav --track-name Dialogue --track-name Music --track-name FX --track-lang eng --track-lang eng --track-lang eng -o stems.mov   # one stream per stem, named and tagged
@@ -31,9 +33,10 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 from _common.probe import SILENT_PEAK_DBFS, sound_clock
-from _common.runner import path_denied
+from _common.runner import path_denied, refuse_output_is_input
 from _common import STATE, add_common, dry_run_input_pending, require_tool, apply_common, audio_codec_for, db_to_linear, default_output, die, emit, ffmpeg_base, info, is_audio_output, measured_level_dbfs, probe, run, run_keeping_subtitles, fmt_secs
 from _common.emit import file_origin, own_length, refuse, stream_end, warn
+from _common import eq as parametric_eq
 from _common.decision import LOSSLESS_AUDIO_EXT, PAD_SOUND_FROM_ZERO, atempo_chain_with_lead, conform_filter, conform_to_length, late_sound_lead
 
 # --downmix: ITU-R BS.775 fold-down, renormalised by pan's '<' (see main()).
@@ -358,7 +361,7 @@ TRACK_CONTAINERS = (".mov", ".mkv", ".mp4")
 # what rebuilds or re-times the sound: refused beside --track, which keeps every track as it is
 TRACK_REFUSED = ("denoise", "voice", "mute", "gain", "music", "effects", "replace", "fade_in", "fade_out", "stereo", "mono",
                  "stereo_widen", "channel", "downmix", "tempo", "length_samples", "sample_rate", "compress", "limit", "gate",
-                 "on_silent", "silence_threshold")
+                 "on_silent", "silence_threshold", "eq", "eq_file", "eq_max_gain")
 ISO639_2 = re.compile(r"^[a-z]{3}$")
 
 
@@ -531,6 +534,14 @@ def main() -> int:
     dyn.add_argument("--gate-release", type=float, help="ms 0.01..9000 (default 250)")
     dyn.add_argument("--gate-range", type=float, help="attenuation when closed, dB -90..0 (default -24.26, ffmpeg's linear 0.06125)")
     dyn.add_argument("--gate-knee", type=float, help="knee width dB 0..18.06 (ffmpeg's linear 1..8; default 9.03, its 2.82843)")
+    eq = ap.add_argument_group("equaliser (typed; main track, after --voice and before --gain and the dynamics, no delay)")
+    eq.add_argument("--eq", action="append", metavar="BAND",
+                    help="TYPE:FREQ[:GAIN][:q=Q][:order=1|2], repeatable, in order: peak:1000:+3:q=1.0 (Q 1), lowshelf:120:-2, highshelf:8000:+1.5 "
+                         "(Q 0.7071), highpass:40, lowpass:12000 (2 poles, or order=1). FREQ 20..min(20000, 0.45 x rate) Hz, GAIN -24..+24 dB, Q 0.1..20, at most 31 bands")
+    eq.add_argument("--eq-file", metavar="FILE",
+                    help="the bands as JSON: {\"bands\": [{type, freq_hz, gain_db, q}]}, or a curve {\"grid\": \"third_octave\" or \"octave\", \"gains_db\": {\"63\": 1.5, ...}} "
+                         "(a centre left out is 0 dB; the gains applied are solved so each centre gets the dB asked)")
+    eq.add_argument("--eq-max-gain", type=float, metavar="DB", help="refuse, never clamp, a band beyond +-DB, 0..24 (a curve: asked and applied)")
     ap.add_argument("--audio-stream", type=int, default=0, help="which audio stream of the input to process, 0-based in file order (probe lists them under audio_streams)")
     tracks = ap.add_argument_group("tracks (one audio stream per source in one file; each is written as it is)")
     tracks.add_argument("--track", action="append", metavar="FILE",
@@ -554,6 +565,10 @@ def main() -> int:
         if not getattr(args, switch) and (any(getattr(args, f) is not None for f in DYNAMICS[flag_group])
                                           or (switch == "limit" and args.limit_mode)):
             die(f"--{switch} is off but one of its parameters was given; add --{switch}")
+
+    if (args.eq and args.eq_file) or (args.eq_max_gain is not None and not (args.eq or args.eq_file)):
+        refuse("input", "eq_flags", "--eq and --eq-file are two ways to give one EQ, use one" if args.eq and args.eq_file
+               else "--eq-max-gain limits the bands of --eq or --eq-file, and neither was given", hint="--eq BAND (repeatable) or --eq-file FILE; --eq-max-gain DB with either")
 
     # Same rule as the typed dynamics above, for the ducking knobs: a parameter for a switch that
     # is off does nothing, and a caller who says --duck-release 250 and gets the default 400 ms has
@@ -634,6 +649,8 @@ def main() -> int:
     # the channels of the track the graph processes (main_src below): the --audio-stream track,
     # or --replace's first track. meta["audio"] is the input's first track, so a mono a:0 left a
     # stereo --audio-stream 1 unfolded by --mono, and a stereo a:0 halved a mono one (A128)
+    if args.eq_file:
+        refuse_output_is_input(output, args.eq_file, why="the EQ file would be replaced by the audio")
     if args.track:
         return write_tracks(args, meta, output)
     in_channels = main_track_channels(args, meta)
@@ -724,6 +741,13 @@ def main() -> int:
         fx.append(chain)
     elif args.denoise:
         fx.append(f"afftdn=nf=-{args.denoise_strength:g}:tn=1")
+    eq_bands, eq_curve = [], None
+    if (args.eq or args.eq_file) and not (args.eq_file and dry_run_input_pending(args.eq_file)):
+        # the bands run at the track's rate, before --sample-rate resamples (a pending input is planned at 48 kHz)
+        track_rate = main_track_rate(args, meta)
+        eq_bands, eq_curve = parametric_eq.build(args.eq, args.eq_file, args.eq_max_gain,
+                                                 min(track_rate, args.sample_rate or track_rate) if track_rate else args.sample_rate or 48000)
+        fx.extend([parametric_eq.chain(eq_bands)] if eq_bands else [])
     if args.gain:
         fx.append(f"volume={args.gain:g}dB")
     if args.gate:
@@ -896,12 +920,15 @@ def main() -> int:
     ceiling = args.limit_ceiling if args.limit_ceiling is not None else 0.0
     if true_peak and not STATE.dry_run:
         verification.append(true_peak_step(output, ceiling))
+    if eq_bands and parametric_eq.boosts(eq_bands) and not STATE.dry_run:
+        verification.append(parametric_eq.peak_step(output))
     audio_block["channel"] = args.channel
     audio_block["sample_rate"] = args.sample_rate
     timing_block = {"tempo": args.tempo, "atempo": tempo_steps, "length_samples": args.length_samples,
                     "sample_rate": rate or None}
     emit(output, audio=audio_block, timing=timing_block, **({"verification": verification} if verification else {}), video=bool(has_video and not audio_out), audio_stream=args.audio_stream,
          **({"limiter": {"mode": "true-peak", "ceiling_dbtp": ceiling, "oversample": TRUE_PEAK_OVERSAMPLE}} if true_peak else {}),
+         **({"eq": eq_bands} if args.eq or args.eq_file else {}), **({"eq_curve": eq_curve} if eq_curve else {}),
          dynamics=[f for f in (args.gate and "agate", args.compress and "acompressor", args.limit and "alimiter") if f],
          dropped_non_av_streams=dropped_streams,
          **({"silent": silent, "notes": notes} if silent else {}))

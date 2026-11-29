@@ -69,6 +69,7 @@ its contract `examples` from the rows here.
 | "speed the line up, same pitch", "exactly 96000 samples long", "just the third mic", "resample to 48 kHz" | `audio.py line.wav --tempo 1.2 --length-samples 96000 -o fit.wav` (`--channel 2 --sample-rate 48000`) |
 | "fade in", "fade out to black" | `fit.py input.mp4 --fade-in 1 --fade-out 1` (picture and sound; sound alone: `audio.py --fade-in`) |
 | "remove the sound", "mute it" | `audio.py input.mp4 --mute` (the picture is copied; no sound track) |
+| "boost the bass", "cut the mud", "EQ it", "high-pass at 80" | `audio.py in.wav --eq lowshelf:120:+3` / `--eq peak:300:-3:q=1` / `--eq highpass:80` (`--eq-file curve.json --eq-max-gain 6` for a band curve) |
 | "compress the voice", "limit the peaks", "gate the room noise" | `audio.py input.mp4 --compress --comp-threshold -20 --comp-ratio 4` / `--limit --limit-ceiling -1` / `--gate --gate-threshold -45` |
 | "the audio drifts out of sync over the hour" | `sync.py camera.mp4 recorder.wav --fix-drift --replace-audio` |
 | "turn this podcast into a video", "audiogram" | `render.py --template audiogram ep.m4a --image cover.png` — waveform over a still or colour plate; nothing is fetched |
