@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _fixtures import (MULTI_PROBED, MediaFixtures, OUT, SCRIPTS, _is_faststart, frame_rgb, integrated_lufs,  # noqa: E402
                        make_multistream, script, sh, written_track)
 from _common import probe  # noqa: E402
+from _common.runner import riff_wave_args  # noqa: E402
 from _common.bands import GRIDS  # noqa: E402
 from _common.decision import AUDIO_CODECS  # noqa: E402
 
@@ -2572,12 +2573,13 @@ class EqualizerTests(unittest.TestCase):
         return path
 
     def rms(self, path):
-        proc = sh("ffmpeg", "-hide_banner", "-nostdin", "-i", path, "-af", "astats=measure_perchannel=none:measure_overall=RMS_level", "-f", "null", "-")
+        # riff_wave_args: FFmpeg 9.0.2 on macOS probes a pure -20 dBFS 500 Hz or 1 kHz tone as MPEG-TS (0x47 every 192 bytes), so a WAV is read as one
+        proc = sh("ffmpeg", "-hide_banner", "-nostdin", *riff_wave_args(str(path)), "-i", path, "-af", "astats=measure_perchannel=none:measure_overall=RMS_level", "-f", "null", "-")
         return float(re.findall(r"RMS level dB: (-?[\d.]+)", proc.stderr)[-1])
 
     def pcm(self, path):
         import array
-        raw = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-i", str(path), "-map", "0:a:0", "-f", "s16le", "-acodec", "pcm_s16le", "-"],
+        raw = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", *riff_wave_args(str(path)), "-i", str(path), "-map", "0:a:0", "-f", "s16le", "-acodec", "pcm_s16le", "-"],
                              stdout=subprocess.PIPE, check=True).stdout
         samples = array.array("h")
         samples.frombytes(raw[:len(raw) // 2 * 2])
