@@ -26,7 +26,7 @@ The contract is derived from the code that runs, not maintained beside it:
 | Field | Meaning | Changes when |
 |---|---|---|
 | `contract_version` | shape of this document (`2.0`) | a key is renamed, removed or changes meaning |
-| `skill.version` | the npm / package.json version (`4.31.0`) | any release |
+| `skill.version` | the npm / package.json version (`4.33.0`) | any release |
 
 A release that adds a tool or a flag keeps `contract_version`; a breaking change to the
 ToolSpec shape bumps it. Consumers pin on `contract_version` and read `skill.version`
@@ -193,7 +193,7 @@ removes a tool, a flag or an output key.
   "deprecated": [],
   "removed": [{"what": "...", "since": "1.10.0", "replacement": "...", "removed_in": "2.0.0", "where": "cli | json | mcp | behaviour"},
               {"what": "running on FFmpeg 5.x (the requirements.ffmpeg floor)", "since": "2.14.0", "replacement": "FFmpeg 6.1 or later; ...", "removed_in": "3.0.0", "where": "behaviour"}],
-  "skill": {"id": "ffmpeg-skill", "version": "4.31.0", "execution_mode": "local", "kind": "execution",
+  "skill": {"id": "ffmpeg-skill", "version": "4.33.0", "execution_mode": "local", "kind": "execution",
             "entrypoints": {"cli": "...", "mcp": "...", "contract": "...", "doctor": "..."},
             "not_provided": ["AI reasoning", "decisions", "production plans", "project IR", "approvals", "network access", "transcription engine"]},
   "requirements": {"python": ">=3.10 (standard library only)", "ffmpeg": ">=6.1", "ffprobe": ">=6.1"},
@@ -1003,6 +1003,12 @@ oversample: 4}` (absent in the default `sample` mode, which is unchanged), and, 
 verification step `true_peak`: `{expected: the ceiling, measured: the written audio's true peak in dBTP, tolerance: 0.1,
 ok}` (`reason: not_measured`, `ok: false` when it could not be read; `reason: silent`, `measured: null`
 for digital silence). A dry run shows the plan and measures nothing.
+
+`loudness.py --measure-only --bands GRID` and `--stereo-width` (#805) add `bands` and `stereo_width`
+beside the unchanged `measured`: the average level per octave or third-octave band (unweighted dBFS,
+over the blocks a gate keeps, edges as used) and the L/R correlation and side-to-mid ratio. A level
+or a width that could not be measured is `null` with a note, never a number; `decode_passes` says
+how many decodes the block took (1; the `measured` pass is another). Details in `references/scripts.md`.
 
 Per-tool keys added in 1.18.0, all additive:
 

@@ -2662,6 +2662,7 @@ A BWF or multitrack WAV with a start timecode is not written.
 ```
 loudness.py INPUT [-I -14] [--tp -1] [--lra 11] [--measure-only] [-o OUT]
 loudness.py INPUT --versions=streaming,ebu-r128,broadcast-jp[,-16/-1.5] [--lra 11]
+loudness.py INPUT --measure-only [--bands octave|third_octave [--per-channel]] [--stereo-width] [--start T] [--end T]   # #805
 ```
 `--versions` writes one file per target from the one master, each a full
 two-pass normalisation measured after: `streaming` (-14 LUFS / -1 dBTP),
@@ -2701,6 +2702,29 @@ container's AAC (through 3.8.8 an `.m4a` was 256k whatever was asked, and its re
 `.wav`/`.flac`/`.aif`/`.aiff`/`.caf`/`.mka` refuse it. `result` reports
 `tp_ceiling_used`, `audio_bitrate_used`, `encodes`, and a `note` when the
 integrated loudness ended more than 1 LU from the target because of it.
+
+**`--measure-only --bands GRID --stereo-width` (#805)** add the average level per fixed band and the
+stereo width to the measurement, beside the unchanged `measured`. `bands` is `{grid, weighting, unit,
+window, gate, levels, per_channel, method, decode_passes, notes}`: `levels` is `[{centre_hz, low_hz,
+high_hz, level_db}]` for the `octave` (31.5 Hz..16 kHz) or `third_octave` (ISO 266, 25 Hz..20 kHz)
+grid. The centres are the nominal ones; the edges are the exact base-2 ones around 1 kHz, as
+used. `level_db` is unweighted dBFS, the RMS of the band (a full-scale sine is -3.01), the mean power
+of the blocks the gate keeps through an 8th-order Butterworth band-pass (-3 dB at the edges, 0 dB at
+the centre) computed in the tool; a steady tone at -20 dBFS reads -23 in its band and 30 dB or more
+less two bands away. The gate is on the whole sound's block power: absolute -70 dBFS, then 20 dB
+under the mean of what passed (`gate`: `threshold_dbfs`, `blocks_used`, `blocks_total`, `block_seconds`
+of 0.05 s, longer for a window over 5 minutes), so silence does not pull the average down, and a part
+more than 20 dB under the rest is left out too. A level that no block could give is `null` and `notes`
+says `not measured: ...` (silent, or shorter than one block); a band whose upper edge is not below
+Nyquist is left out and named in `notes`. `--start`/`--end` (seconds or mm:ss from the sound's first
+sample) pick the window; `window` is what was measured, to a whole block. `--per-channel` adds
+`per_channel: [{channel, levels}]`. `--stereo-width` adds `stereo_width: {correlation,
+side_to_mid_db, gate_threshold_dbfs, window, method, decode_passes}` over the same gated blocks:
+the L/R correlation (zero lag, the mean not removed) and 10 log10 of side energy over mid energy;
+a ratio beyond 120 dB either way is held at 120 with a `note`; anything but two channels is `null`
+with a `note`. The bands and the width come from one decode (`decode_passes: 1`); the `measured`
+loudnorm pass is a second, so a run with both reads the file twice. The other flags are refused
+without `--measure-only` and a window without `--bands` or `--stereo-width`.
 
 ### export.py — delivery presets
 ```

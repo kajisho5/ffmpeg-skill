@@ -181,7 +181,7 @@ TOOL_META: Dict[str, Dict[str, Any]] = {
                                         {"capability": AAC, "when": "output extension isn't .wav/.aif/.aiff/.caf/.mp3/.opus/.ogg/.flac/.mka (audio_codec_for()'s default)"}] + AUDIO_OUT,
                   video_required=False, audio_only=True, visual=False, verify=["probe"], produces_artifact=True, idempotency="content_equivalent", deterministic=True),
     "loudness": dict(role="analysis_and_execution", inputs=["video or audio asset"], outputs=["loudness measurement JSON (--measure-only)", "normalised artifact (video copied when the output keeps picture, audio extracted for an audio-only extension)"],
-                     required=FF + ["filter:loudnorm"], optional=[{"capability": AAC, "when": "output extension isn't .wav/.aif/.aiff/.caf/.mp3/.opus/.ogg/.flac/.mka (audio_codec_for()'s default)"}] + AUDIO_OUT,
+                     required=FF + ["filter:loudnorm"], optional=[{"capability": "filter:biquad", "when": "--bands or --stereo-width"}, {"capability": "filter:astats", "when": "--bands or --stereo-width"}, {"capability": "filter:ametadata", "when": "--bands or --stereo-width"}, {"capability": "filter:asetnsamples", "when": "--bands or --stereo-width"}, {"capability": AAC, "when": "output extension isn't .wav/.aif/.aiff/.caf/.mp3/.opus/.ogg/.flac/.mka (audio_codec_for()'s default)"}] + AUDIO_OUT,
                      video_required=False, audio_only=True, visual=False, verify=["probe", "check"], produces_artifact=True, idempotency="content_equivalent", deterministic=True),
     "silence": dict(role="analysis_and_execution", inputs=["video or audio asset"], outputs=["silence list JSON (--list)", "artifact with silences removed", "EDL text (--edl)", "pacing-profile@1 (--extract-profile)", "pacing-cut-plan@1 and verified MKV master or MP4 delivery (--profile)"],
                     required=FF + ["filter:silencedetect"], optional=[{"capability": "encoder:ffv1", "when": "--profile renders a master"},
@@ -258,7 +258,7 @@ DRY_RUN_ANALYSIS = {
     "report": "probe and loudness measurements run (and check.py, with --platform); contact sheets are not drawn under --dry-run (a report_section_dry_run skip); the HTML is not written",
     "cropdetect": "the cropdetect filter runs over the sampled windows to measure bars; this tool never writes a file regardless of --dry-run",
     "silence": "with --profile or --extract-profile, pacing measurements run without publishing any file; otherwise silencedetect runs so the reported silences and keep ranges are real; the cut output is not written. --filler --transcribe also runs the speech engine (its word timings are what the filler spans are planned on), which may download a model on first use; so does --transcribe with --sentence-min-silence or --sentence-margin-tail",
-    "loudness": "the loudnorm measurement pass runs so input_i and the planned pass-2 command are real; the normalised output is not written",
+    "loudness": "the loudnorm measurement pass runs so input_i and the planned pass-2 command are real; the normalised output is not written --measure-only --bands and --stereo-width run their own decode, as a real run does",
     "check": "read-only tool; the loudness measurement (or, when it is skipped, the audio row's volumedetect) and the --content decode run under --dry-run too, so every row is present",
     "stabilize": "vidstabdetect (pass 1, into a temp file) runs; the stabilised output (pass 2) is not written",
     "metadata": "only with --auto-chapters: its silence and scene measurement decodes the input so the proposed chapters are real; otherwise no ffmpeg runs, and the tagged output is never written",
@@ -706,7 +706,9 @@ EMITTED_KEYS: Dict[str, Dict[str, Any]] = {
         "emoji": {"type": "object", "description": "text with emoji only: {mode, count, clusters, assets, missing, overlays}"},
         "broken_inside_word": {"type": "integer", "description": "present when above 0: words hard-sliced because they did not fit a line alone"}},
     "loudness": {
-        "loudnorm_mode": {"enum": ["linear", "dynamic"], "description": "--dry-run only (a real run reports it in result): the mode loudnorm's planned pass 2 runs in for the measured input"}},
+        "loudnorm_mode": {"enum": ["linear", "dynamic"], "description": "--dry-run only (a real run reports it in result): the mode loudnorm's planned pass 2 runs in for the measured input"},
+        "bands": {"type": "object", "description": "--measure-only --bands only (#805): {grid, weighting: none, unit, window: {start, end}, gate: {kind, absolute_dbfs, relative_db, threshold_dbfs, block_seconds, blocks_used, blocks_total}, levels: [{centre_hz, low_hz, high_hz, level_db}], per_channel (--per-channel: [{channel, levels}], else null), method, decode_passes, notes}; level_db is the mean power of the gated blocks through a band-pass at the band's own edges, null (with a note) when no block passed the gate; a band whose upper edge is not below Nyquist is left out and named in notes"},
+        "stereo_width": {"type": "object", "description": "--measure-only --stereo-width only (#805): {correlation (-1..1), side_to_mid_db, gate_threshold_dbfs, window, method, decode_passes, note}, over the same gated blocks as bands; null values with a note for anything but two channels or when no block passed the gate"}},
     "join": {
         "reencoded": {"type": "boolean", "description": "--copy --transition none only: false, the clips were joined by stream copy"},
         "audio_substituted": {"type": "array", "items": {"type": "string"}, "description": "a re-encoded video join: the clips with no audio stream, whose span of the join is generated silence (notes says the same); [] when every clip has sound"},
