@@ -868,7 +868,7 @@ npx ffmpeg-skill doctor --json              # checks the invoked npm package, no
 | [README.md](README.md) | この README の英語版（開発者向けの「Development」の節を含む） |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | 範囲、開発環境、テスト、プルリクエストに求めること |
 | [docs/roadmap.md](docs/roadmap.md) | 1.8.0 からのリリースの歴史。マイナーごとに 1 つのテーマで、出して評価済み、出して評価待ち、予定のどれかの印つき。2.0.0 でそこから何を消すか |
-| [docs/design-decisions.md](docs/design-decisions.md) | 不具合に見えて実は判断である動きと、その理由と固定するテスト。不具合を報告する前に読んでください |
+| [docs/design-decisions.md](docs/design-decisions.md) | 不具合に見えて実は判断である動きと、その理由と固定するテスト。不具合を報告する前に読んでください。4.26.5 より後のものは [docs/design-decisions.d/](docs/design-decisions.d/) に 1 件 1 ファイルで置きます |
 | [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | Contributor Covenant 2.1。報告は SECURITY.md の窓口を通します |
 | [SECURITY.md](SECURITY.md) | 問題を非公開で報告する方法 |
 | [SKILL.md](SKILL.md) | エージェントが読むもの: 手順、依頼 → ツールの対応、音声だけのときの決まり、報告の形、落とし穴 |

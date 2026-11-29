@@ -9,6 +9,10 @@ be checked against the tree, not against this note.
 Three earlier review rounds (2026-09-12) re-reported several of these; that is why the file
 exists. When a decision changes, edit the entry in the same PR.
 
+The decisions after this file's last section are files in
+[design-decisions.d/](design-decisions.d/), one each; a new decision is added there, never here
+(its README says how). Read both: `grep -rn WORD docs/design-decisions.md docs/design-decisions.d/`.
+
 <!-- contents:start -->
 **By topic:**
 
@@ -148,6 +152,9 @@ exists. When a decision changes, edit the entry in the same PR.
 - [After 4.17.0 — SKILL.md keeps only the rows a model needs (#687)](#after-4170--skillmd-keeps-only-the-rows-a-model-needs-687)
 - [After 4.18.0 — FLV is refused for B-frame video, and NUT, FLV and MPEG-TS lengths are read from packets (#762)](#after-4180--flv-is-refused-for-b-frame-video-and-nut-flv-and-mpeg-ts-lengths-are-read-from-packets-762)
 - [After 4.19.0 — the items of #696 closed here](#after-4190--the-items-of-696-closed-here)
+- [After 4.17.0 — when a word is said: scenes.py --find (#692)](#after-4170--when-a-word-is-said-scenespy---find-692)
+
+**After these:** one file per decision in [design-decisions.d/](design-decisions.d/), named by the date it was added.
 <!-- contents:end -->
 
 ## Time limits
@@ -7828,3 +7835,35 @@ back), on FFmpeg 6.1.1 with a 3 s 320x240 30 fps libx264/AAC source.
   pinning look to the file's start is its own question. Tests: `TimestampSeekTests` (`.ts`, `.m2ts`, `.mts`,
   `.mpg` and an MP4 control, one keyframe: look's frame against the decoded one, compare, sheet,
   the cut's first frame).
+## After 4.17.0 — when a word is said: scenes.py --find (#692)
+
+- **`scenes.py --find TEXT --words FILE` reads the words file `cut.py --words` reads, with the same
+  reader** (`_common/words.py` `read_word_list`), so a word without a timing refuses the file
+  (`kind: input`) for the reason #449 gave: the indices count every word, and a dropped word would shift
+  them. Each match carries `words: [first, last]`, and `cut.py --words FILE --word-segments FIRST-LAST`
+  cuts exactly the span `--find` returned (`transcript` equals `[start, end]`).
+- **No `--transcribe` here.** The indices only mean something against a file the caller keeps and gives
+  to `cut.py`; a transcription made inside this run and not kept could be searched but not cut by index,
+  and a second transcription for the cut may split the words differently. The caller makes the words
+  file once and passes it to both.
+- **Matching is on the words, normalised, never inside one.** NFKC (full and half width), then
+  `normalise_filler_token` (case-folded, punctuation removed except an apostrophe or hyphen inside a
+  word). A phrase matches consecutive words whose letters, joined, are its letters; a match starts and
+  ends on a word, so `sale` is not found in `sales`. Joining without spaces is what finds a phrase in a
+  script without spaces, where the engine splits a word into tokens; there, a token that begins a longer
+  word is found too, because nothing in the file marks where the word ends. Matches do not overlap.
+- **Not said is an answer**: `status: completed`, `matches: []`, a `notes` line. `--nth N` past the
+  count is the same answer, with `count` saying how many there were.
+- **The times are the words' own.** No margin, onset or frame grid is applied: "right after X" is the
+  match's `end`, and a margin or a measured onset is `cut.py`'s (`--margin-*`, `--onset-search`).
+  `confidence` is the lowest `probability` of the matched words, and `null` when any of them has none
+  (whisper.cpp's full JSON is read for words but its token scores are not); never a guessed number.
+- **`--find` runs nothing else.** It is a question about the transcript, so no scene detection runs and
+  the flags that shape or write the scene measurement (`--highlights`, `--edl`, `--target`, `--sheet`,
+  `--beats`, `--shots`, `--audio-peaks`, `--speech`) are refused alongside it rather than ignored. The input
+  is still probed, so an unusable input is refused as in every other `scenes.py` run.
+- **"When X appears" has no search** and gets none: the agent looks with `look.py --tiles` (SKILL.md's row).
+- Code: `_common/words.py` (`find_said`, `_said`; `_words_from_transcript` keeps a word's `probability`
+  as `confidence`), `scenes.py` (`find_run`). Tests: `SceneFindTests` (tests/test_editing.py):
+  `test_a_word_said_twice_a_phrase_once_and_the_words_own_times`,
+  `test_not_said_is_an_answer_and_no_timings_is_refused`, `test_the_indices_cut_the_span_it_found`.
