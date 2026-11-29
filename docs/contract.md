@@ -998,6 +998,12 @@ indices `cut.py --word-segments` takes. A run with `--find` measures nothing els
 is `status: completed` with `matches: []` and a note; a words file with an untimed word is refused,
 `kind: input`.
 
+`audio.py --limit --limit-mode true-peak` (#806) adds `limiter`: `{mode: "true-peak", ceiling_dbtp,
+oversample: 4}` (absent in the default `sample` mode, which is unchanged), and, in a real run, a
+verification step `true_peak`: `{expected: the ceiling, measured: the written audio's true peak in dBTP, tolerance: 0.1,
+ok}` (`reason: not_measured`, `ok: false` when it could not be read; `reason: silent`, `measured: null`
+for digital silence). A dry run shows the plan and measures nothing.
+
 Per-tool keys added in 1.18.0, all additive:
 
 | key | tool | what it holds |
