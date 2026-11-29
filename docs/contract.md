@@ -1004,6 +1004,12 @@ verification step `true_peak`: `{expected: the ceiling, measured: the written au
 ok}` (`reason: not_measured`, `ok: false` when it could not be read; `reason: silent`, `measured: null`
 for digital silence). A dry run shows the plan and measures nothing.
 
+`loudness.py --measure-only --bands GRID` and `--stereo-width` (#805) add `bands` and `stereo_width`
+beside the unchanged `measured`: the average level per octave or third-octave band (unweighted dBFS,
+over the blocks a gate keeps, edges as used) and the L/R correlation and side-to-mid ratio. A level
+or a width that could not be measured is `null` with a note, never a number; `decode_passes` says
+how many decodes the block took (1; the `measured` pass is another). Details in `references/scripts.md`.
+
 Per-tool keys added in 1.18.0, all additive:
 
 | key | tool | what it holds |

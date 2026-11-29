@@ -2246,6 +2246,159 @@ class SilentOutputLoudnessTests(unittest.TestCase):
                 self.assertFalse(doc["verified"], doc)
 
 
+class BandLevelTests(unittest.TestCase):
+    """#805: loudness.py --measure-only --bands/--stereo-width, each acceptance criterion measured on a
+    signal made here with ffmpeg. Every test states its fixture's own property first (the sine's
+    level, the noise's slope by a different filter than the one under test)."""
+
+    @classmethod
+    def setUpClass(cls):
+        if not shutil.which("ffmpeg"):
+            raise unittest.SkipTest("ffmpeg not on PATH")
+        listing = subprocess.run(["ffmpeg", "-hide_banner", "-filters"], capture_output=True, text=True).stdout
+        if not all(re.search(rf"\s{name}\s", listing) for name in ("biquad", "astats", "ametadata", "asetnsamples", "pan")):
+            raise unittest.SkipTest("this ffmpeg lacks biquad, astats, ametadata, asetnsamples or pan")
+        cls.dir = OUT / "band_levels"
+        cls.dir.mkdir(parents=True, exist_ok=True)
+
+    def make(self, name, lavfi, *extra):
+        path = self.dir / name
+        sh("ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", lavfi, *extra, "-c:a", "pcm_f32le", path)
+        return path
+
+    def sine(self, name, hz, seconds=10, db=-20, channels=2):
+        return self.make(name, f"aevalsrc={10 ** (db / 20)}*sin(2*PI*{hz}*t):d={seconds}:s=48000:c={'stereo' if channels == 2 else 'mono'}")
+
+    def noise(self, name, colour, seconds=120):
+        return self.make(name, f"anoisesrc=color={colour}:amplitude=0.3:seed=7:d={seconds}:r=48000", "-ac", "2")
+
+    def measure(self, path, *args):
+        return json.loads(script("loudness.py", path, "--measure-only", "--json", *args).stdout)
+
+    def levels(self, doc):
+        return {b["centre_hz"]: b["level_db"] for b in doc["bands"]["levels"]}
+
+    def rms_through(self, path, flt):
+        """The RMS in dB of `path` after one ffmpeg filter chain, by astats: a different path from the one under test."""
+        proc = sh("ffmpeg", "-hide_banner", "-nostdin", "-i", path, "-af", f"{flt},astats=measure_perchannel=none", "-f", "null", "-")
+        return float(re.findall(r"RMS level dB: (-?[\d.]+)", proc.stderr)[-1])
+
+    def test_a_steady_sine_reads_its_rms_in_its_band_and_far_less_two_bands_away(self):
+        sine = self.sine("sine1k.wav", 1000)
+        peak = float(re.search(r"max_volume: (-?[\d.]+) dB", sh("ffmpeg", "-hide_banner", "-nostdin", "-i", sine, "-af", "volumedetect", "-f", "null", "-").stderr).group(1))
+        self.assertAlmostEqual(peak, -20.0, delta=0.1, msg="the fixture is a -20 dBFS sine")
+        doc = self.measure(sine, "--bands", "third_octave")
+        levels = self.levels(doc)
+        self.assertAlmostEqual(levels[1000], -23.0, delta=0.5)
+        for centre, level in levels.items():
+            if centre not in (800, 1000, 1250):  # 800 and 1250 are the neighbours; the rest are two or more bands away
+                self.assertLessEqual(level, levels[1000] - 30, f"the {centre} Hz band")
+        for key in ("grid", "weighting", "unit", "window", "gate", "levels", "method", "decode_passes", "notes"):
+            self.assertIn(key, doc["bands"])
+        self.assertEqual(doc["bands"]["decode_passes"], 1)
+        self.assertEqual(doc["bands"]["weighting"], "none")
+        first = doc["bands"]["levels"][0]
+        self.assertEqual(set(first), {"centre_hz", "low_hz", "high_hz", "level_db"})
+        self.assertAlmostEqual(first["high_hz"] / first["low_hz"], 2 ** (1 / 3), places=2, msg="the edges are the band's own, a third of an octave apart")
+
+    def test_the_octave_grid_and_bands_above_nyquist(self):
+        source = self.make("sine1k_44.wav", "aevalsrc=0.1*sin(2*PI*1000*t):d=5:s=44100:c=stereo")
+        doc = self.measure(self.sine("sine1k.wav", 1000), "--bands", "octave")
+        self.assertEqual([b["centre_hz"] for b in doc["bands"]["levels"]], [31.5, 63, 125, 250, 500, 1000, 2000, 4000, 8000, 16000])
+        self.assertEqual(doc["bands"]["notes"], [])
+        small = self.measure(source, "--bands", "octave")
+        self.assertEqual([b["centre_hz"] for b in small["bands"]["levels"]][-1], 8000, "the 16 kHz octave reaches 22.6 kHz, above this file's Nyquist")
+        self.assertTrue(any("16000 Hz band left out" in n for n in small["bands"]["notes"]), small["bands"]["notes"])
+        self.assertAlmostEqual(self.levels(small)[1000], -23.0, delta=0.5)
+        third = self.measure(source, "--bands", "third_octave")
+        self.assertNotIn(20000, self.levels(third), "the 20 kHz band's upper edge (22.4 kHz) is above a 44.1 kHz file's Nyquist")
+        self.assertTrue(any("20000 Hz band left out" in n for n in third["bands"]["notes"]), third["bands"]["notes"])
+
+    def test_pink_noise_is_flat_and_white_noise_rises_a_decibel_per_band(self):
+        pink, white = self.noise("pink.wav", "pink"), self.noise("white.wav", "white")
+        # the fixtures first, by constant-bandwidth filters (not the third-octave ones under test): at an
+        # equal width in Hz white noise has equal power at 1 and 4 kHz, pink noise four times as much at 1 kHz
+        width = "width_type=h:w=200"
+        self.assertAlmostEqual(self.rms_through(white, f"bandpass=f=1000:{width}") - self.rms_through(white, f"bandpass=f=4000:{width}"), 0.0, delta=0.5)
+        self.assertAlmostEqual(self.rms_through(pink, f"bandpass=f=1000:{width}") - self.rms_through(pink, f"bandpass=f=4000:{width}"), 6.0, delta=0.7)
+        for name, source, step in (("pink", pink, 0.0), ("white", white, 1.0)):
+            levels = self.levels(self.measure(source, "--bands", "third_octave"))
+            inside = [c for c in levels if 50 <= c <= 10000]
+            self.assertEqual(len(inside), 24)
+            for low, high in zip(inside, inside[1:]):
+                self.assertAlmostEqual(levels[high] - levels[low], step, delta=1.0 if name == "pink" else 0.5, msg=f"{name}: {low} -> {high} Hz")
+
+    def test_silence_between_tones_does_not_pull_the_levels_down(self):
+        both = self.make("tones.wav", "aevalsrc=0.1*sin(2*PI*1000*t):d=3:s=48000:c=stereo[a];aevalsrc=0.1*sin(2*PI*2000*t):d=3:s=48000:c=stereo[b];[a][b]concat=n=2:v=0:a=1")
+        gap = self.make("tones_gap.wav", "aevalsrc=0.1*sin(2*PI*1000*t):d=3:s=48000:c=stereo[a];aevalsrc=0:d=4.123:s=48000:c=stereo[s];"
+                                          "aevalsrc=0.1*sin(2*PI*2000*t):d=3:s=48000:c=stereo[b];[a][s][b]concat=n=3:v=0:a=1")
+        alone, gated = self.measure(both, "--bands", "third_octave"), self.measure(gap, "--bands", "third_octave")
+        self.assertEqual(alone["bands"]["gate"]["blocks_used"], alone["bands"]["gate"]["blocks_total"], "nothing to gate in the tones alone")
+        self.assertLess(gated["bands"]["gate"]["blocks_used"], gated["bands"]["gate"]["blocks_total"], "the silence was gated")
+        for centre, level in self.levels(alone).items():
+            if level > -60:
+                self.assertAlmostEqual(self.levels(gated)[centre], level, delta=0.2, msg=f"{centre} Hz")
+        self.assertAlmostEqual(self.levels(alone)[1000], -26.0, delta=0.7, msg="the 1 kHz tone is on for half of the file: its band is 3 dB under the tone's own level")
+
+    def test_stereo_width_of_identical_opposite_and_independent_channels(self):
+        left = self.make("noise_l.wav", "anoisesrc=color=white:amplitude=0.3:seed=1:d=10:r=48000")
+        right = self.make("noise_r.wav", "anoisesrc=color=white:amplitude=0.3:seed=2:d=10:r=48000")
+        same = self.make("same.wav", "anoisesrc=color=white:amplitude=0.3:seed=1:d=10:r=48000", "-ac", "2")
+        opposite = self.make("opposite.wav", "anoisesrc=color=white:amplitude=0.3:seed=1:d=10:r=48000", "-af", "pan=stereo|c0=c0|c1=-1*c0")
+        apart = self.dir / "apart.wav"
+        sh("ffmpeg", "-y", "-v", "error", "-i", left, "-i", right, "-filter_complex", "[0:a][1:a]amerge=inputs=2", "-c:a", "pcm_f32le", apart)
+        for source, correlation, check in ((same, 1.0, lambda sm: self.assertLess(sm, -60)),
+                                           (opposite, -1.0, lambda sm: self.assertGreater(sm, 60)),
+                                           (apart, 0.0, lambda sm: self.assertAlmostEqual(sm, 0.0, delta=0.5))):
+            with self.subTest(source.name):
+                width = self.measure(source, "--stereo-width")["stereo_width"]
+                self.assertAlmostEqual(width["correlation"], correlation, delta=0.01 if correlation else 0.05)
+                check(width["side_to_mid_db"])
+                self.assertIn("gate_threshold_dbfs", width)
+        self.assertNotIn("bands", self.measure(same, "--stereo-width"), "--stereo-width alone measures no band")
+
+    def test_mono_has_no_stereo_width_and_says_why(self):
+        width = self.measure(self.sine("mono.wav", 1000, 3, channels=1), "--stereo-width")["stereo_width"]
+        self.assertIsNone(width["correlation"])
+        self.assertIsNone(width["side_to_mid_db"])
+        self.assertIn("two channels", width["note"])
+
+    def test_the_same_file_measures_the_same_twice_and_a_window_measures_its_own_part(self):
+        both = self.dir / "tones.wav"
+        if not both.exists():
+            self.test_silence_between_tones_does_not_pull_the_levels_down()
+        first, second = (self.levels(self.measure(both, "--bands", "third_octave")) for _ in range(2))
+        self.assertEqual(first, second)
+        part = self.measure(both, "--bands", "third_octave", "--start", "3", "--end", "6")
+        self.assertEqual(part["bands"]["window"], {"start": 3.0, "end": 6.0})
+        self.assertAlmostEqual(self.levels(part)[2000], -23.0, delta=0.5)
+        self.assertLess(self.levels(part)[1000], -60, "the 1 kHz tone is outside the window")
+
+    def test_a_silent_file_is_not_measured_rather_than_a_number(self):
+        silent = self.make("silent.wav", "aevalsrc=0:d=2:s=48000:c=stereo")
+        doc = self.measure(silent, "--bands", "octave", "--stereo-width", "--per-channel")
+        self.assertTrue(all(b["level_db"] is None for b in doc["bands"]["levels"]))
+        self.assertTrue(any("not measured" in n for n in doc["bands"]["notes"]))
+        self.assertIsNone(doc["stereo_width"]["correlation"])
+        self.assertIn("not measured", doc["stereo_width"]["note"])
+        short = self.measure(self.sine("short.wav", 1000, 0.03), "--bands", "octave")  # under one 0.05 s block
+        self.assertTrue(all(b["level_db"] is None for b in short["bands"]["levels"]), short["bands"])
+        self.assertIn("shorter than one block", " ".join(short["bands"]["notes"]))
+
+    def test_per_channel_levels_and_the_flags_a_plain_run_does_not_take(self):
+        sine = self.sine("sine1k.wav", 1000)
+        doc = self.measure(sine, "--bands", "octave", "--per-channel")
+        self.assertEqual([c["channel"] for c in doc["bands"]["per_channel"]], [1, 2])
+        self.assertAlmostEqual(doc["bands"]["per_channel"][0]["levels"][5], -23.0, delta=0.5)
+        self.assertIsNone(self.measure(sine, "--bands", "octave")["bands"]["per_channel"])
+        for args, why in ((("--bands", "octave"), "--measure-only"), (("--measure-only", "--per-channel"), "--bands"),
+                          (("--measure-only", "--start", "1"), "--bands or --stereo-width"),
+                          (("--measure-only", "--stereo-width", "--start", "2", "--end", "1"), "after --start"),
+                          (("--measure-only", "--stereo-width", "--start=-1"), "neither before 0")):
+            proc = script("loudness.py", sine, *args, "--json", expect_fail=True)
+            self.assertIn(why, json.loads(proc.stdout)["error"]["message"], args)
+
+
 class AudioTracksTests(unittest.TestCase):
     """audio.py --track: several audio streams in one file, each with a name and a language (#420)."""
 

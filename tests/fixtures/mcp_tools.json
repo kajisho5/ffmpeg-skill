@@ -740,7 +740,9 @@
   "properties": [
    "argv",
    "audio_bitrate",
+   "bands",
    "dry_run",
+   "end",
    "fast",
    "input",
    "json_brief",
@@ -749,8 +751,11 @@
    "measure_only",
    "output",
    "overwrite",
+   "per_channel",
    "plan",
    "sample_rate",
+   "start",
+   "stereo_width",
    "timeout",
    "tp",
    "versions"
