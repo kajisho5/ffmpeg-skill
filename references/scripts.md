@@ -2593,6 +2593,18 @@ limited before it is encoded (A129). A lossy output (`.m4a`, `.mp3`, `.opus`, AA
 picture) can then peak over the ceiling, since the encoder works after the limiter; use
 `loudness.py` for final levels, which measures the written file. Without a bed they run on the
 main track, where they always ran.
+`--limit-mode true-peak` (#806; `sample`, the default, is the limiter above, byte for byte) holds
+`--limit-ceiling` in dBTP: the limiter runs between `aresample` to 4x the sample rate and back
+(`aresample=192000,alimiter=...,aresample=48000` on 48 kHz sound), so a peak between two samples
+is limited as the sample it becomes in a decoder's resampler. `alimiter`'s `latency=1` is
+in time, so the sound is not delayed and the length is kept. The result gains `limiter:
+{mode, ceiling_dbtp, oversample}` (this mode only) and a verification step `true_peak`
+(`{expected: the ceiling, measured: ebur128's true peak of the written audio, tolerance: 0.1,
+ok}`; `reason: not_measured` when it could not be read, `silent` for digital silence); a real run
+only, `--dry-run` shows the graph and measures nothing. Sound already under the ceiling comes back
+within the resampler's error (a null test of 2 s of four tones, 440 Hz to 15 kHz, measured -92 dBFS
+RMS), not bit for bit. A lossy output can still peak over the ceiling after the encoder; the
+step measures the written file, so it says so. An input whose rate a dry run cannot read is planned at 48 kHz.
 The typed dynamics flags speak dB where the filter takes a linear value: a knee
 (`--comp-knee`, `--gate-knee`) is 0..18.06 dB, the filters' linear 1..8, default 9.03 dB
 (2.82843); the defaults `--help` gives are ffmpeg's own, in the flag's unit (A135).
