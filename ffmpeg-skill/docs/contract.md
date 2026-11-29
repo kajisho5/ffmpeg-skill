@@ -26,7 +26,7 @@ The contract is derived from the code that runs, not maintained beside it:
 | Field | Meaning | Changes when |
 |---|---|---|
 | `contract_version` | shape of this document (`2.0`) | a key is renamed, removed or changes meaning |
-| `skill.version` | the npm / package.json version (`4.35.0`) | any release |
+| `skill.version` | the npm / package.json version (`4.36.0`) | any release |
 
 A release that adds a tool or a flag keeps `contract_version`; a breaking change to the
 ToolSpec shape bumps it. Consumers pin on `contract_version` and read `skill.version`
@@ -193,7 +193,7 @@ removes a tool, a flag or an output key.
   "deprecated": [],
   "removed": [{"what": "...", "since": "1.10.0", "replacement": "...", "removed_in": "2.0.0", "where": "cli | json | mcp | behaviour"},
               {"what": "running on FFmpeg 5.x (the requirements.ffmpeg floor)", "since": "2.14.0", "replacement": "FFmpeg 6.1 or later; ...", "removed_in": "3.0.0", "where": "behaviour"}],
-  "skill": {"id": "ffmpeg-skill", "version": "4.35.0", "execution_mode": "local", "kind": "execution",
+  "skill": {"id": "ffmpeg-skill", "version": "4.36.0", "execution_mode": "local", "kind": "execution",
             "entrypoints": {"cli": "...", "mcp": "...", "contract": "...", "doctor": "..."},
             "not_provided": ["AI reasoning", "decisions", "production plans", "project IR", "approvals", "network access", "transcription engine"]},
   "requirements": {"python": ">=3.10 (standard library only)", "ffmpeg": ">=6.1", "ffprobe": ">=6.1"},
@@ -1009,6 +1009,20 @@ beside the unchanged `measured`: the average level per octave or third-octave ba
 over the blocks a gate keeps, edges as used) and the L/R correlation and side-to-mid ratio. A level
 or a width that could not be measured is `null` with a note, never a number; `decode_passes` says
 how many decodes the block took (1; the `measured` pass is another). Details in `references/scripts.md`.
+
+`audio.py --eq BAND` / `--eq-file FILE` / `--eq-max-gain DB` (#804) is a typed parametric EQ on the main track
+(after `--voice`, before `--gain` and the dynamics; refused beside `--track`). A band is `TYPE:FREQ[:GAIN][:q=Q][:order=1|2]`,
+TYPE `peak`, `lowshelf`, `highshelf`, `highpass` or `lowpass`, or an object `{type, freq_hz, gain_db, q, order}` in a
+`{"bands": [...]}` file; a curve file is `{"grid": "octave" | "third_octave", "gains_db": {centre: dB}}`. Ranges: frequency
+20 Hz..min(20 kHz, 0.45 x the rate the bands run at, the track's or `--sample-rate` when that is lower), gain -24..+24 dB,
+Q 0.1..20, at most 31 bands; each is refused before ffmpeg runs, a dry run included, as `eq_out_of_range` (never clamped),
+an unreadable band as `eq_band_invalid`, a gain beyond `--eq-max-gain` (either sign; a curve is held to it as asked and as
+applied) as `eq_over_max_gain`, a centre the grid lacks as `eq_grid_centre`, a bad file as `eq_file_invalid`, and
+`--eq` with `--eq-file` (or `--eq-max-gain` with neither) as `eq_flags`. The result adds `eq`: the bands applied, in order,
+`{type, freq_hz, gain_db, q[, order][, target_db]}` (`gain_db` null for a pass band; a dry run lists the plan), and for a curve
+`eq_curve: {grid, q, max_fit_error_db}`. A band that can raise the level adds, in a real run, the verification step `eq_peak`:
+`{expected: "below -0.01 dBFS", measured: the written audio's sample peak, ok}`, `ok: false` with `reason: clipped` when the
+peak is at full scale, `not_measured` when it could not be read, `silent` for digital silence.
 
 `audio.py --pan`, `--music-pan` and `--effects-pan` (#809) add `pan`: one entry per panned source keyed by
 its flag, `{position, law, mode, gains_db: {left, right}}` (absent without a pan). `mode` is `place` for a mono
