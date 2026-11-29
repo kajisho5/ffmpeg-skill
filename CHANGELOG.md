@@ -6,6 +6,17 @@
 
 (nothing yet)
 
+## 4.34.0
+
+_Automated release: version and notes generated from pull requests merged since 4.33.0._
+
+### Added
+
+- `fit.py --crop-path FILE` moves the `--fit crop` window over time (#803): a `detection-skill/reframe@1` document or `{"width", "height", "points": [{"t", "x", "y"}]}`, with `--crop-path-interp step|linear` between points. Two points at one time, or a new shot, are a cut. The window is scaled to the output size; a path shorter than the clip holds its first and last points and says so. The result's `crop_path` reports it; a path that is not followed (odd or outside-the-frame window, a size that is not `--aspect`, times going back, an empty path) is refused before ffmpeg runs. `--crop-x/-y`, `--rect`, `--zoom`, `--duration`, `--rotate` and `--flip` are refused beside it.
+- feat(fit): --crop-path moves the crop window over time (#821)
+
+Closes: #803
+
 ## 4.33.0
 
 _Automated release: version and notes generated from pull requests merged since 4.32.0._
