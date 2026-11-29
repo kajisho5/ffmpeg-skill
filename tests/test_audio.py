@@ -935,10 +935,26 @@ class AudioTests(MediaFixtures):
                                                          {"t": 15.5, "gain_db": -6}, {"t": 15.7, "gain_db": 0}]}
 
     @staticmethod
-    def _gain_src(tmp, name, expr, seconds, *extra):
+    def _gain_src(tmp, name, expr, seconds):
+        """A mono 48 kHz 16-bit WAV of `expr` (an aevalsrc-style expression of t) written here, not by ffmpeg: a source
+        the test makes itself cannot differ between the FFmpeg builds the suite runs on (an ffmpeg-made one came back
+        empty on one macOS shard). The size is checked, so a short write names itself."""
+        import wave
         path = Path(tmp) / name
-        sh("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", f"aevalsrc='{expr}':s=48000:d={seconds}",
-           *extra, "-c:a", "pcm_s16le", path)
+        frames = round(seconds * 48000)
+        code = compile(expr.replace("PI", "pi"), "<expr>", "eval")
+        scope = {"__builtins__": {}}
+        names = {"sin": math.sin, "pi": math.pi}
+        pcm = bytearray()
+        for i in range(frames):
+            v = round(eval(code, scope, {**names, "t": i / 48000}) * 32768)  # noqa: S307 - the tests' own expressions
+            pcm += max(-32768, min(32767, v)).to_bytes(2, "little", signed=True)
+        with wave.open(str(path), "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(48000)
+            w.writeframes(bytes(pcm))
+        assert path.stat().st_size == 44 + 2 * frames, f"{path} is {path.stat().st_size} bytes, not {44 + 2 * frames}"
         return path
 
     def _window_db(self, pcm, start, seconds):
