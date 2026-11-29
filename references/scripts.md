@@ -2565,7 +2565,8 @@ ratio was `amount/3` (at least 2), so the depth followed the speech's level, not
 threshold ducks on quieter speech, a shorter release brings the bed back faster.
 `--json`'s `audio` block reports the settings the run actually used.
 `--music-start SECONDS` and `--effects-start SECONDS` (finite, 0..1000000; default 0) place a bed on
-the output timeline. For a non-zero start and known mix rate, the bed is resampled to that rate before
+the output timeline. A bed is mixed sample by sample with the main sound, so bed sound mixed after a gap in the main
+sound's timestamps plays later on the file timeline by the gap, with or without a start. For a non-zero start and known mix rate, the bed is resampled to that rate before
 a sample-unit `adelay` of `round((start - lead) * rate)` samples, where `lead` is a late main sound's
 start offset beside a copied picture (0 otherwise), however small. A zero start leaves the bed where it is without the option and adds neither filter;
 a dry run with an unknown rate plans an integer-millisecond `adelay`. The delayed music is what loops, fades and is ducked;

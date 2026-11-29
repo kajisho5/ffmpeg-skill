@@ -1841,7 +1841,7 @@ _ROWS = [
      "The bed drops by 12 dB whenever the speech-like track is active and comes back up in the pauses.",
      demo_bgm_ducking, "wave", None),
     ("bed_start", AUDIO, "Music bed placed at an exact time",
-     "The added music is silent for the first 2 seconds, then begins on sample 96000 of the 48 kHz mix.",
+     "The added music is absent for the first 2 seconds of the 8-second mix and comes in from there.",
      demo_bed_start, "wave", None),
     ("tempo_exact_length", AUDIO, "Faster at the same pitch, to an exact length",
      "The bed plays 1.25x faster without its pitch moving, resampled to 44.1 kHz, and is cut at sample 176400 (4 s): "

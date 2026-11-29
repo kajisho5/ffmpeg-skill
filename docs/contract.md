@@ -953,7 +953,8 @@ each is read back from the output by probe as a verification step, `sample_rate`
 (`{expected, measured}`; 1 channel, or 2 with `--stereo`; `reason: not_measured` when probe cannot
 read it).
 Since #816 the `audio` block also reports `music_start` with music and `effects_start` with effects,
-in seconds (default 0). For a non-zero start and known mix rate, the bed is resampled to that rate
+in seconds (default 0). A bed is mixed sample by sample with the main sound, so bed sound mixed after a gap in the main
+sound's timestamps plays later on the file timeline by the gap, with or without a start. For a non-zero start and known mix rate, the bed is resampled to that rate
 before a sample-unit `adelay` of `round((start - lead) * rate)` samples, where `lead` is a late main
 sound's start offset beside a copied picture (0 otherwise), however small; a dry run with no known
 rate plans an integer-millisecond delay. A zero start leaves the bed where it is without the option and adds
