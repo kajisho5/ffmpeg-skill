@@ -675,6 +675,17 @@ python3 scripts/audio.py demos/out/fixtures/motion.mp4 --music demos/out/fixture
 
 **Look for:** The bed drops by 12 dB whenever the speech-like track is active and comes back up in the pauses.
 
+### Pan a mono tone to the left
+
+![Pan a mono tone to the left](demos/audio_pan.gif)
+
+```bash
+python3 scripts/audio.py demos/out/audio_pan_tone.wav --stereo -o demos/out/audio_pan_centre.wav
+python3 scripts/audio.py demos/out/audio_pan_tone.wav --pan -0.5 -o demos/out/audio_pan_left.wav
+```
+
+**Look for:** The centre meters agree. Panning halfway left raises the left meter and lowers the right one, with the same total power.
+
 ### Faster at the same pitch, to an exact length
 
 ![Faster at the same pitch, to an exact length](demos/tempo_exact_length.gif)

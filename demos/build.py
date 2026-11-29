@@ -848,6 +848,21 @@ def demo_bgm_ducking(ctx):
     return before, after
 
 
+def demo_audio_pan(ctx):
+    tone = ctx.path("tone.wav")
+    ffmpeg("-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=2", "-af", "volume=12dB", str(tone))
+    centre, left = ctx.path("centre.wav"), ctx.path("left.wav")
+    ctx.script("audio.py", tone, "--stereo", "-o", centre)
+    ctx.script("audio.py", tone, "--pan", "-0.5", "-o", left)
+    before, after = ctx.path("before.mp4"), ctx.path("after.mp4")
+    for audio, video in ((centre, before), (left, after)):
+        ffmpeg("-i", str(audio), "-filter_complex",
+               "[0:a]showvolume=w=288:h=36:m=r:ds=log:p=1,format=yuv420p,"
+               "pad=320:180:(ow-iw)/2:(oh-ih)/2:color=0x101014[meter]",
+               "-map", "[meter]", "-c:v", "libx264", str(video))
+    return before, after
+
+
 def demo_tempo_exact_length(ctx):
     """The music bed 1.25x faster at the same pitch, resampled to 44.1 kHz and ended on an exact
     sample count (4 s at that rate); the output is PCM so the count is the file's own."""
@@ -1832,6 +1847,9 @@ _ROWS = [
     ("bgm_ducking", AUDIO, "Music bed with ducking",
      "The bed drops by 12 dB whenever the speech-like track is active and comes back up in the pauses.",
      demo_bgm_ducking, "wave", None),
+    ("audio_pan", AUDIO, "Pan a mono tone to the left",
+     "The centre meters agree. Panning halfway left raises the left meter and lowers the right one, with the same total power.",
+     demo_audio_pan, "video", None, ("CENTRE", "HALFWAY LEFT")),
     ("tempo_exact_length", AUDIO, "Faster at the same pitch, to an exact length",
      "The bed plays 1.25x faster without its pitch moving, resampled to 44.1 kHz, and is cut at sample 176400 (4 s): "
      "the right-hand plot holds more of the bed's pulses in half the time. The result's length_samples step counts the written samples.",
