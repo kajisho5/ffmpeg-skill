@@ -998,6 +998,14 @@ indices `cut.py --word-segments` takes. A run with `--find` measures nothing els
 is `status: completed` with `matches: []` and a note; a words file with an untimed word is refused,
 `kind: input`.
 
+`audio.py --gain-envelope FILE` / `--gain-point T=DB` (#808) adds `gain_envelope`: `{points, interpolation, target,
+first_t, last_t, measured}` and, in a real run of the main track where the envelope alone changes its level
+(`measured: true`), a verification step `gain_envelope`: `{tolerance: 0.5, windows: [{start, end, expected_db,
+measured_db, ok}], ok}` (`reason: not_measured`, `ok: false` when no window could be read). A dry run, a bed
+(`--gain-envelope-target music|effects`) and a run that changes the level some other way too have `measured: false`
+and no step. Refused before ffmpeg runs, kind `input`: `gain_envelope_invalid`, `gain_envelope_order`,
+`gain_envelope_range`, `gain_envelope_past_end`, `gain_envelope_conflict`.
+
 `audio.py --limit --limit-mode true-peak` (#806) adds `limiter`: `{mode: "true-peak", ceiling_dbtp,
 oversample: 4}` (absent in the default `sample` mode, which is unchanged), and, in a real run, a
 verification step `true_peak`: `{expected: the ceiling, measured: the written audio's true peak in dBTP, tolerance: 0.1,

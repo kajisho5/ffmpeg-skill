@@ -930,6 +930,213 @@ class AudioTests(MediaFixtures):
                       "--dry-run", "--json", expect_fail=True)
         self.assertEqual(json.loads(proc.stdout)["error"]["reason"], "track_rebuilds_sound")
 
+    # ---------------------------------------------------------------- --gain-envelope (#808)
+    GAIN_ENV = {"interpolation": "linear_db", "points": [{"t": 0.0, "gain_db": 0}, {"t": 12.0, "gain_db": 0}, {"t": 12.2, "gain_db": -6},
+                                                         {"t": 15.5, "gain_db": -6}, {"t": 15.7, "gain_db": 0}]}
+
+    @staticmethod
+    def _gain_src(tmp, name, expr, seconds, *extra):
+        path = Path(tmp) / name
+        sh("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", f"aevalsrc='{expr}':s=48000:d={seconds}",
+           *extra, "-c:a", "pcm_s16le", path)
+        return path
+
+    def _window_db(self, pcm, start, seconds):
+        return self._rms_dbfs(pcm[round(start * 48000):round((start + seconds) * 48000)])
+
+    def _gain_run(self, tmp, src, name, *flags, **kw):
+        out = Path(tmp) / name
+        proc = script("audio.py", src, *flags, "-o", out, "--json", **kw)
+        return out, json.loads(proc.stdout)
+
+    def test_gain_envelope_holds_the_levels_and_lands_the_ramp(self):
+        """#808 (1, 2): a steady -20 dBFS RMS sine through the envelope of the issue reads -20 +- 0.1 dB in 5-11 s and
+        17-20 s and -26 +- 0.1 in 13-15 s, and the middle of the 200 ms ramp at 12.1 s is -23 +- 0.5 in a 10 ms window."""
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            src = self._gain_src(tmp, "tone.wav", "0.141421356*sin(2*PI*1000*t)", 22)
+            ref = self._pcm(src)
+            for a, b in ((5, 11), (13, 15), (17, 20), (12.095, 12.105)):
+                self.assertAlmostEqual(self._window_db(ref, a, b - a), -20, delta=0.02, msg="the fixture is steady at -20 dBFS RMS")
+            env = Path(tmp) / "env.json"
+            env.write_text(json.dumps(self.GAIN_ENV))
+            out, doc = self._gain_run(tmp, src, "rode.wav", "--gain-envelope", env)
+            got = self._pcm(out)
+            for (a, b), want in (((5, 11), -20), ((13, 15), -26), ((17, 20), -20)):
+                self.assertAlmostEqual(self._window_db(got, a, b - a), want, delta=0.1, msg=f"{a}-{b} s")
+            self.assertAlmostEqual(self._window_db(got, 12.095, 0.01), -23, delta=0.5)
+            self.assertIn("aeval=", doc["commands"][0])
+            self.assertNotIn("volume=", doc["commands"][0], "per sample, not the per-frame volume filter")
+            self.assertEqual(doc["gain_envelope"], {"points": 5, "interpolation": "linear_db", "target": "main", "first_t": 0.0,
+                                                    "last_t": 15.7, "measured": True})
+            step = next(s for s in doc["verification"] if s["step"] == "gain_envelope")
+            self.assertTrue(step["ok"], step)
+            self.assertGreaterEqual(len(step["windows"]), 4)
+            self.assertTrue(doc["verified"])
+            # --gain-point says the same envelope: the same bytes
+            points = [x for p in self.GAIN_ENV["points"] for x in ("--gain-point", f"{p['t']}={p['gain_db']}")]
+            again, _ = self._gain_run(tmp, src, "rode_points.wav", *points)
+            self.assertEqual(again.read_bytes(), out.read_bytes())
+
+    def test_gain_envelope_step_changes_on_the_sample_of_each_point(self):
+        """#808 (3): with step interpolation the gain changes at the sample a point's time falls on, to within one
+        sample. The fixture is a sine riding a DC offset, so no sample is near zero and each one's gain can be read."""
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            src = self._gain_src(tmp, "offset.wav", "0.5+0.3*sin(2*PI*1000*t)", 20)
+            ref = self._pcm(src)
+            self.assertGreater(min(abs(s) for s in ref), 6000, "every sample of the fixture can be read")
+            times = (12.0, 15.5, 17.0003)  # the last is between two samples
+            points = ["--gain-point", "0=0"] + [x for t, db in zip(times, (-6, 0, -12)) for x in ("--gain-point", f"{t}={db}")]  # before the first point its value holds
+            out, doc = self._gain_run(tmp, src, "step.wav", *points, "--gain-interpolation", "step")
+            got = self._pcm(out)
+            self.assertEqual(len(got), len(ref))
+            ratio = [g / r for g, r in zip(got, ref)]
+            want_gain = lambda n: 1.0 if n < 12.0 * 48000 else 0.5 if n < 15.5 * 48000 else 1.0 if n < 17.0003 * 48000 else 0.25
+            changes = [n for n in range(1, len(ratio)) if abs(ratio[n] - ratio[n - 1]) > 0.1]
+            self.assertEqual(len(changes), 3, "three jumps and nothing between them")
+            for n, t in zip(changes, times):
+                self.assertLessEqual(abs(n - math.ceil(t * 48000)), 1, f"the jump at {t} s is at sample {n}")
+            for n in (0, 100, 12 * 48000 - 5, 12 * 48000 + 5, 15 * 48000, 16 * 48000, 19 * 48000):
+                self.assertAlmostEqual(ratio[n], want_gain(n), delta=0.01, msg=f"sample {n}")
+            self.assertEqual(doc["gain_envelope"]["interpolation"], "step")
+
+    def test_gain_envelope_interpolations_differ_where_the_midpoint_says(self):
+        """#808: from 0 dB at 2 s to -20 dB at 4 s, the middle (3 s) is -10 dB on linear_db and 20*log10(0.55) = -5.19 dB
+        on linear_amplitude (a straight line between 1 and 0.1), each +-0.3 in a 10 ms window; the file's `interpolation` is the one used."""
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            src = self._gain_src(tmp, "tone.wav", "0.141421356*sin(2*PI*1000*t)", 6)
+            self.assertAlmostEqual(self._window_db(self._pcm(src), 2.995, 0.01), -20, delta=0.02, msg="the fixture")
+            for interp, want in (("linear_db", -30.0), ("linear_amplitude", -20 + 20 * math.log10(0.55))):
+                with self.subTest(interp):
+                    env = Path(tmp) / f"{interp}.json"
+                    env.write_text(json.dumps({"interpolation": interp, "points": [{"t": 2, "gain_db": 0}, {"t": 4, "gain_db": -20}]}))
+                    out, doc = self._gain_run(tmp, src, f"{interp}.wav", "--gain-envelope", env)
+                    got = self._pcm(out)
+                    self.assertAlmostEqual(self._window_db(got, 2.995, 0.01), want, delta=0.3)
+                    self.assertAlmostEqual(self._window_db(got, 1, 0.5), -20, delta=0.05, msg="held before the first point")
+                    self.assertAlmostEqual(self._window_db(got, 5, 0.5), -40, delta=0.05, msg="held after the last point")
+                    self.assertEqual(doc["gain_envelope"]["interpolation"], interp)
+                    self.assertTrue(doc["verified"])
+
+    def test_gain_envelope_keeps_the_length_the_picture_and_the_sync(self):
+        """#808 (4): the same number of samples out as in on a WAV; beside a picture the video packets are the
+        source's (stream copy) and the sound starts and ends where it did."""
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            src = self._gain_src(tmp, "tone.wav", "0.141421356*sin(2*PI*1000*t)", 5)
+            ref = self._pcm(src)
+            out, _ = self._gain_run(tmp, src, "env.wav", "--gain-point", "1=0", "--gain-point", "2=-12")
+            self.assertEqual(len(self._pcm(out)), len(ref))
+            clip = Path(tmp) / "clip.mp4"
+            sh("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=160x90:r=10:d=5", "-i", src,
+               "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-shortest", clip)
+            rode, doc = self._gain_run(tmp, clip, "rode.mp4", "--gain-point", "1=0", "--gain-point", "2=-12")
+
+            def packets(path, kind):
+                lines = sh("ffprobe", "-v", "error", "-select_streams", kind, "-show_entries", "packet=pts_time,size",
+                           "-of", "csv=p=0", path).stdout.split()
+                return lines
+
+            self.assertEqual(packets(rode, "v:0"), packets(clip, "v:0"), "the picture is copied")
+            a, b = probe(str(clip))["audio"], probe(str(rode))["audio"]
+            self.assertAlmostEqual(float(b["start_time"] or 0), float(a["start_time"] or 0), delta=0.001)
+            self.assertAlmostEqual(float(b["duration"]), float(a["duration"]), delta=0.025)
+            self.assertTrue(doc["video"] and doc["verified"])
+
+    def test_an_envelope_of_zero_db_is_a_null_test(self):
+        """#808 (5): every point at 0 dB, on music-like material (three tones and noise-free): the output minus the
+        input is at most -90 dBFS RMS."""
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            src = self._gain_src(tmp, "mix.wav", "0.2*sin(2*PI*440*t)+0.15*sin(2*PI*3100*t)+0.1*sin(2*PI*9000*t)", 4)
+            ref = self._pcm(src)
+            self.assertGreater(self._rms_dbfs(ref), -20, "the fixture has a signal to null")
+            out, _ = self._gain_run(tmp, src, "zero.wav", "--gain-point", "0=0", "--gain-point", "2=0", "--gain-point", "3.5=0")
+            got = self._pcm(out)
+            self.assertEqual(len(got), len(ref))
+            self.assertLessEqual(self._rms_dbfs([a - b for a, b in zip(ref, got)]), -90)
+
+    def test_gain_envelope_rides_a_bed_before_it_is_mixed(self):
+        """#808: --gain-envelope-target music lowers the bed 6 dB from 2 s on while the (silent) main track stays as it
+        is; target main leaves the bed alone; a target with no such bed is refused."""
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            main = self._gain_src(tmp, "main.wav", "0", 6)
+            bed = self._gain_src(tmp, "bed.wav", "0.141421356*sin(2*PI*440*t)", 6)
+            self.assertAlmostEqual(self._window_db(self._pcm(bed), 3, 1), -20, delta=0.02, msg="the fixture")
+            points = ("--gain-point", "1.9=0", "--gain-point", "2=-6", "--music", bed, "--music-volume", "0")
+            out, doc = self._gain_run(tmp, main, "music.wav", *points, "--gain-envelope-target", "music")
+            got = self._pcm(out)
+            self.assertAlmostEqual(self._window_db(got, 0.5, 1), -20, delta=0.1)
+            self.assertAlmostEqual(self._window_db(got, 3, 2), -26, delta=0.1)
+            self.assertEqual((doc["gain_envelope"]["target"], doc["gain_envelope"]["measured"]), ("music", False))
+            self.assertNotIn("gain_envelope", [s["step"] for s in doc["verification"]], "a mixed bed is not measured against the source")
+            out, _ = self._gain_run(tmp, main, "main_target.wav", *points)
+            self.assertAlmostEqual(self._window_db(self._pcm(out), 3, 2), -20, delta=0.1, msg="the main track's envelope leaves the bed alone")
+            proc = script("audio.py", main, "--gain-point", "1=0", "--gain-envelope-target", "effects", "-o", Path(tmp) / "x.wav",
+                          "--dry-run", "--json", expect_fail=True)
+            self.assertEqual(json.loads(proc.stdout)["error"]["reason"], "gain_envelope_conflict")
+
+    def test_gain_envelope_refusals_come_before_ffmpeg_runs(self):
+        """#808 (6): a time that does not increase, a gain out of range, a point after the end of the media, both ways of
+        giving the envelope, --tempo, a broken file and --track are refused (kind input, a reason), with no output and no command."""
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            src = self._gain_src(tmp, "tone.wav", "0.1*sin(2*PI*1000*t)", 3)
+            doc_file = Path(tmp) / "env.json"
+
+            def refused(reason, *flags, doc=None, ext="wav"):
+                out = Path(tmp) / f"{reason}.{ext}"
+                if doc is not None:
+                    doc_file.write_text(doc if isinstance(doc, str) else json.dumps(doc))
+                proc = script("audio.py", src, *flags, "-o", out, "--json", expect_fail=True)
+                err = json.loads(proc.stdout)["error"]
+                self.assertEqual((err["kind"], err["reason"]), ("input", reason), proc.stdout)
+                self.assertFalse(out.exists())
+                self.assertFalse(json.loads(proc.stdout).get("commands"), "refused before any command was planned")
+
+            refused("gain_envelope_order", "--gain-point", "2=0", "--gain-point", "1=-3")
+            refused("gain_envelope_order", "--gain-point", "1=0", "--gain-point", "1=-3")  # equal times are a jump of step only
+            refused("gain_envelope_order", "--gain-point=-1=0")
+            refused("gain_envelope_range", "--gain-point", "1=-97")
+            refused("gain_envelope_range", "--gain-point", "1=24.5")
+            refused("gain_envelope_past_end", "--gain-point", "1=0", "--gain-point", "3.5=-3")
+            refused("gain_envelope_conflict", "--gain-envelope", doc_file, "--gain-point", "1=0", doc={"points": []})
+            refused("gain_envelope_conflict", "--gain-envelope", doc_file, "--gain-interpolation", "step", doc={"points": [{"t": 1, "gain_db": 0}]})
+            refused("gain_envelope_conflict", "--gain-point", "1=0", "--tempo", "1.1")
+            refused("gain_envelope_invalid", "--gain-point", "one=0")
+            refused("gain_envelope_invalid", "--gain-envelope", doc_file, doc="{not json")
+            refused("gain_envelope_invalid", "--gain-envelope", doc_file, doc={"points": []})
+            refused("gain_envelope_invalid", "--gain-envelope", doc_file, doc={"points": [{"t": "1", "gain_db": 0}]})
+            refused("gain_envelope_invalid", "--gain-envelope", doc_file, doc={"interpolation": "cubic", "points": [{"t": 1, "gain_db": 0}]})
+            refused("gain_envelope_invalid", "--gain-envelope", Path(tmp) / "missing.json")
+            refused("track_rebuilds_sound", "--gain-point", "1=0", "--track", src, ext="mkv")
+            # a jump is what step is for: equal times are accepted there
+            out = Path(tmp) / "jump.wav"
+            script("audio.py", src, "--gain-point", "1=0", "--gain-point", "1=-6", "--gain-interpolation", "step", "-o", out, "--json")
+            self.assertAlmostEqual(self._window_db(self._pcm(out), 2, 0.5), self._window_db(self._pcm(src), 2, 0.5) - 6, delta=0.05)
+
+    def test_gain_envelope_dry_run_plans_and_measures_nothing(self):
+        """#808: --dry-run shows the graph and the envelope's facts, runs no ffmpeg and has no gain_envelope step."""
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            doc = json.loads(script("audio.py", self.mic, "--gain-point", "0.1=0", "--gain-point", "0.2=-6", "-o", Path(tmp) / "plan.wav",
+                                    "--dry-run", "--json").stdout)
+            self.assertEqual(doc["gain_envelope"]["measured"], False)
+            self.assertEqual(len(doc["commands"]), 1)
+            self.assertIn("aeval=", doc["commands"][0])
+            self.assertNotIn("gain_envelope", [s["step"] for s in doc.get("verification", [])])
+
+    def test_a_long_envelope_is_one_balanced_expression_and_still_lands(self):
+        """#808: 6000 points (an automatic mixer's output: -6 dB and 0 dB alternating every 100 ms for 30 s) are a graph far
+        past one command-line argument, handed to ffmpeg in a file; the level in windows from the first to the last
+        stretch still follows the envelope."""
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            src = self._gain_src(tmp, "tone.wav", "0.141421356*sin(2*PI*1000*t)", 30)
+            points = [{"t": round(i * 0.005, 3), "gain_db": 0 if (i // 20) % 2 == 0 else -6} for i in range(6000)]
+            env = Path(tmp) / "long.json"
+            env.write_text(json.dumps({"interpolation": "step", "points": points}))
+            out, doc = self._gain_run(tmp, src, "long.wav", "--gain-envelope", env)
+            self.assertGreater(len(doc["commands"][0]), 100_000, "the fixture is a graph that needs a file")
+            got = self._pcm(out)
+            for start, want in ((0.02, -20), (0.12, -26), (14.52, -26), (29.72, -26), (29.82, -20)):
+                self.assertAlmostEqual(self._window_db(got, start, 0.05), want, delta=0.1, msg=f"at {start} s")
+            self.assertTrue(doc["verified"])
+
     def test_audio_pad_and_trim_are_exact_to_the_sample(self):
         """#478: the sound was conformed with `atrim=0:{dur:.3f}`, to the millisecond, so a length
         that is not a whole millisecond came out up to 24 samples (48 kHz) off. A replacement that
