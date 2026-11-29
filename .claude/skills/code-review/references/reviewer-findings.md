@@ -64,7 +64,10 @@ not the full list. To rebuild the list: the review comments of this repository, 
     #368, #383, #412, #427, #430, #434.) It checks the wiring or the documented bound, not a
     proxy. Expected values are computed per item. There is a test that forces the failure path.
     It skips where the platform cannot run it (Windows, no ffprobe, no `drawtext`) and keeps its
-    fixtures inside `OUT`.
+    fixtures inside `OUT`. A test that builds a fixture checks the property the outcome rests on
+    (an alignment of 0 s, a range clear of 0) before it asserts the outcome, so a build that happens
+    to land on the passing side proves nothing (#659, #779). This one is a judgement, not a scan:
+    `docs/defect-guards.json` says why no guard can see it.
 13. **With several inputs, is each one's own fact used?** (about 10: #412, #413, #416.) A hint, a
     timecode, a duration or a guard built from the first input is wrong for the second.
 14. **Is the capability checked before the path that needs it, and declared?** (about 10: #387,
