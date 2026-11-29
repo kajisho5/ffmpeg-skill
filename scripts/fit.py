@@ -466,7 +466,9 @@ def load_crop_path(path: str, sw: int, sh: int) -> dict:
     Returns {schema, width, height, points: [(t, x, y, cut)]}; `cut` marks a point that starts a new
     shot, which the window jumps to. sw/sh 0 (a dry run's pending input): the frame is not checked."""
     def bad(msg: str, reason: str = "crop_path_invalid", **details: Any) -> None:
-        refuse("input", reason, f"--crop-path {path}: {msg}", path=path, **details)
+        if reason == "crop_path_window":  # each reason spelt out, so the contract test sees what refuses with it
+            refuse("input", "crop_path_window", f"--crop-path {path}: {msg}", path=path, **details)
+        refuse("input", "crop_path_invalid", f"--crop-path {path}: {msg}", path=path, **details)
     try:
         if not os.path.isfile(path):
             bad("not a regular file" if os.path.exists(path) else f"{absent_word(path)}")
