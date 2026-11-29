@@ -1131,6 +1131,12 @@ class EditingTests(MediaFixtures):
                               "-f", "framemd5", "-"], stdout=subprocess.PIPE, text=True, check=True).stdout
         return [line.split(",")[-1].strip() for line in raw.splitlines() if line and not line.startswith("#")]
 
+    @staticmethod
+    def _audio_md5s(path):
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-map", "0:a:0",
+                              "-f", "framemd5", "-"], stdout=subprocess.PIPE, text=True, check=True).stdout
+        return [line.split(",")[-1].strip() for line in raw.splitlines() if line and not line.startswith("#")]
+
     def _source_indices(self, src, out):
         """The output's frames as source frame indices (framemd5); fails on a frame that is no source frame."""
         index = {md5: i for i, md5 in enumerate(self._frame_md5s(src))}
@@ -2687,6 +2693,10 @@ class EditingTests(MediaFixtures):
                                     "--json", "-o", d / f"ignored{i}.mp4").stdout)
             self.assertEqual((doc["transition"], doc["expected_duration"]), ("none", 5.0), doc)
             self.assertTrue(doc["verified"], doc["verification"])
+            self.assertEqual(self._frame_md5s(d / f"ignored{i}.mp4"), self._frame_md5s(d / "plain.mp4"),
+                             "an ignored --duration must not change the joined frames")
+            self.assertEqual(self._audio_md5s(d / f"ignored{i}.mp4"), self._audio_md5s(d / "plain.mp4"),
+                             "an ignored --duration must not change the joined sound")
         noted = json.loads(script("join.py", a, b, "--duration", "1", "--preset", "ultrafast",
                                   "--json", "-o", d / "ignored_noted.mp4").stdout)
         self.assertTrue(any("--duration 1" in n for n in noted.get("notes", [])), noted.get("notes"))

@@ -735,7 +735,7 @@ def main() -> int:
     # 4.26.0 refused it in a minor release. A non-zero value is named in the result's notes, so
     # a caller that meant a crossfade can see that its length went unused.
     if args.duration is not None and args.transition == "none" and args.duration > 0:
-        STATE_NOTES.append(f"--duration {args.duration:g} is a transition's length and this join has none (--transition none): it is ignored and the clips play end to end")
+        STATE_NOTES.append(f"--duration {args.duration:g} is a transition's length and this join has none (--transition none): it is ignored")
     args.duration = 0.5 if args.duration is None else args.duration
 
     cut_flag = "--audio-lead" if args.audio_lead is not None else "--audio-lag" if args.audio_lag is not None else None
