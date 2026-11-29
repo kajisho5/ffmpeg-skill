@@ -21,3 +21,8 @@
 - **A bed is panned where it enters the graph.** `--music-pan` and `--effects-pan` run before the bed's level, the ducking
   key and the mix, with the `--pan-law` of the run; a bed of more than two channels is refused rather than folded. Under a
   `--dry-run` a bed that does not exist yet is planned as stereo. Test: `test_a_bed_is_panned_before_it_is_mixed_and_ducked`.
+- **`--pan` is a number here and a direction in `insert.py`, and both keep the name.** `insert.py --pan left|right|up|down`
+  drifts the visible window of a zoomed picture; `audio.py --pan P` places a sound between the speakers. #809 names the
+  audio flag `--pan`, which is the word a mixer uses, and renaming it would hide it from the caller who looks for it. The two
+  never meet in one call, so the name is listed in `SAME_NAME_TWO_MEANINGS` (the list of names decided to carry two
+  meanings) rather than renamed. Test: `test_option_names_do_not_grow_apart`.

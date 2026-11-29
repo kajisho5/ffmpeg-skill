@@ -15079,7 +15079,7 @@ class StumbleLedgerTests(unittest.TestCase):
                    "language": {"caption"}, "silence_min": {"metadata"}, "seconds": {"cropdetect", "verify"}, "hold": {"freeze"},
                    "background": {"grid", "waveform"}, "fill_color": {"straighten"}, "scale_percent": {"overlay"}, "audio_from": {"grid"}}
     SAME_NAME_TWO_MEANINGS = {"at", "audio", "duration", "end", "fit", "gap", "limit", "list", "logo", "margin", "mode", "on_silent",
-                              "platform", "position", "preset", "scale", "segments", "stereo", "template", "zoom"}
+                              "pan", "platform", "position", "preset", "scale", "segments", "stereo", "template", "zoom"}
 
     def test_option_names_do_not_grow_apart(self):
         tools = {t["name"]: t["input_schema"]["properties"] for t in json.loads(sh(sys.executable, SCRIPTS / "_contract.py", "--json", "--static").stdout)["tools"]}
