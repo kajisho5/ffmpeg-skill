@@ -1168,6 +1168,7 @@
    "argv",
    "codec",
    "dry_run",
+   "end",
    "fast",
    "hw",
    "input",
@@ -1179,6 +1180,8 @@
    "preset",
    "quality",
    "segments",
+   "speed",
+   "start",
    "timeout"
   ],
   "required": []
