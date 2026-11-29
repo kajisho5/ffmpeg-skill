@@ -7834,11 +7834,9 @@ back), on FFmpeg 6.1.1 with a 3 s 320x240 30 fps libx264/AAC source.
   sheet, the review page's stills and the analysis decodes (`probe.seek_args`: cropdetect's
   windows, its motion centre, fit's crop check, `scenes.py --shots`) take the 10 s margin on
   those demuxers only, so their MP4 commands are
-  unchanged. A GOP longer than 10 s still decodes nothing before its next keyframe. Seen and not
-  changed: on a TS whose sound starts 21 ms before its picture, FFmpeg counts a video-only decode
-  from the picture's start, so `look.py --at T` shows the frame one later than the one
-  `cut.py --start T` starts on, at 25 fps; that difference was there before this change, and
-  pinning look to the file's start is its own question. Tests: `TimestampSeekTests` (`.ts`, `.m2ts`, `.mts`,
+  unchanged. A GOP longer than 10 s still decodes nothing before its next keyframe. Where the
+  decode of the picture alone counts from (the file's start, as a cut does) is #766, below.
+  Tests: `TimestampSeekTests` (`.ts`, `.m2ts`, `.mts`,
   `.mpg` and an MP4 control, one keyframe: look's frame against the decoded one, compare, sheet,
   the cut's first frame).
 ## After 4.17.0 — when a word is said: scenes.py --find (#692)

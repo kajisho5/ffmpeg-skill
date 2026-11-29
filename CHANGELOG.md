@@ -6,6 +6,61 @@
 
 (nothing yet)
 
+## 4.28.1
+
+_Automated release: version and notes generated from pull requests merged since 4.28.0._
+
+### Fixed
+
+- A frame grab or a seek into an MPEG-TS (`.ts`, `.m2ts`, `.mts`) or MPEG-PS (`.mpg`) file starts
+  far enough before its time to decode from a keyframe: `look.py --at`, `--compare` and the contact
+  sheet no longer fail with "not written" or show the next keyframe's picture, `cut.py --accurate`
+  no longer loses the picture or starts on another frame, and the review page's stills and
+  `cropdetect.py`'s readings are no longer missing (#696).
+- `fit.py --duration --method trim --from-center` with `--fade-in` or `--fade-out` draws the fades
+  on the frames it delivers: they ran inside the margin its seek drops, so the fade-in was lost and
+  the fade-out darkened the middle and left the rest black (#696).
+- `cropdetect.py` on an MPEG-TS file no longer reads the bars of the stretch before a window (#696).
+- `overlay.py --image --codec prores` on an 8-bit source leaves the main picture as it was: the
+  still is made YUV in the source's matrix instead of the whole picture going through RGB (#696).
+- `look.py --at T` shows the frame `cut.py --start T` starts on, on an MPEG-TS or MPEG-PS file whose
+  sound starts before its picture: a time read on the picture alone counted from the picture's
+  first frame, not the file's start. The same held for `look.py --compare` and the contact sheet,
+  the review page's stills, the times `scenes.py` gives its cuts (and `metadata.py --auto-chapters
+  --from scenes`), and the windows of `cropdetect.py`, fit's crop check and `scenes.py --shots`.
+  `check.py --levels` gives its worst frame's time from the file's start on every container; a
+  picture that starts late was counted from its own first frame (#766).
+- fix: a picture read alone counts its time from the file's start, so look --at and cut --start pick the same frame (#766) (#813)
+
+Closes: #766
+
+## 4.28.0
+
+_Automated release: version and notes generated from pull requests merged since 4.27.0._
+
+### Added
+
+- A local, opt-in record of how the tools are used (#689). Off by default: `FFMPEG_SKILL_USAGE_LOG=1`
+  (or an absolute file path) makes every tool run append one JSON line to
+  `~/.local/state/ffmpeg-skill/usage.jsonl` (`$XDG_STATE_HOME`; `%LOCALAPPDATA%` on Windows) holding
+  exactly the tool, the skill version, `completed` or `failed`, the failure's `error.kind` and
+  `error.reason`, the names of the options given, the seconds the run took and the FFmpeg major
+  version. Never an option's value, a path, a file name or text; nothing leaves the machine.
+  `_contract.py doctor --usage` prints the counts as JSON. A log path that is not absolute, is outside
+  `FFMPEG_SKILL_ROOTS`, is one of the run's files or cannot be written is a warning on stderr, never a
+  failed run. PRIVACY.md says what is written, where, and how to delete it.
+
+### Changed
+
+- **A new design decision is a file in `docs/design-decisions.d/`**, one per decision, so two open
+  PRs no longer conflict at the end of `docs/design-decisions.md` and in its contents list. The
+  file keeps its sections and points to the directory; the site builds the directory's page from
+  the files. `.github/scripts/move_decisions.py` converts a branch that appended a section.
+- feat: a local, opt-in record of how the tools are used (#689) (#781)
+- docs: one file per design decision in docs/design-decisions.d/ (#814)
+
+Closes: #689
+
 ## 4.27.0
 
 _Automated release: version and notes generated from pull requests merged since 4.26.5._
