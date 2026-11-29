@@ -4431,7 +4431,7 @@ Tests: `SmartCutTests` in `tests/test_cut_copy.py`.
   `filter_missing` and `details: {name}`, what the failed run already carried, so a caller keyed
   on those sees the same refusal earlier; `--codec av1`/`prores` keep their own `missing_tool`
   refusal, which is decided before a command exists. Left out on purpose: a `*_videotoolbox`
-  encoder (`--hw` has its own platform check and CPU retry), `copy`, a lavfi input and a
+  or `*_nvenc` encoder (`--hw` has its own platform check and CPU retry), `copy`, a lavfi input and a
   `-filter_complex_script`, every `run_analysis()` measurement (`loudness.measure()`'s loudnorm
   pass among them, which still fails in ffmpeg on a build without the filter; several callers take a failed
   reading as "no reading": cropdetect's windows, `probe.py --analyze`; the others now carry the
