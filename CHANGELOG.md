@@ -6,6 +6,29 @@
 
 (nothing yet)
 
+## 4.29.1
+
+_Automated release: version and notes generated from pull requests merged since 4.29.0._
+
+### Fixed
+
+- A SIGTERM or Ctrl-C that reached a tool while it was making or removing an output lock left the
+  lock beside the output (`.NAME.ffskill-lock`): a `verify.py` step stopped by its `--timeout`
+  could leave it in `--out`, which made a macOS CI run fail once. A signal that arrives then, or
+  between a child's start and the moment the tool starts tracking it, is now handled once that
+  step ends, so the lock is removed and the child (ffmpeg, a sibling script under `run_tool()`,
+  a `verify.py` step, a `batch.py` step) is stopped with its partial output instead of running on
+  (#465).
+
+### Changed
+
+- CI runs in two stages: the macOS and Windows test jobs start only after the Linux jobs pass on a pull request, so a change that breaks a test costs Linux minutes only; on `main` every job still runs (#680).
+- `tests/run_parallel.py --first ITEM[,ITEM]` starts the test modules of the changed files first (a test module, a file, or `git:REV`); the map from each tool to its test modules is read from the tests. CI passes `git:HEAD^1` (#680).
+- The "ffmpeg next" workflow runs the probe and the whole suite every week on the newest FFmpeg on the Windows feed, and opens or comments on one issue with the version and the failing tests' names when it fails (#680).
+- A test command killed at the harness limit has its ffmpeg killed first, so the failure message carries the tool's own report with ffmpeg's stderr tail; on Windows the whole tree is ended before the pipes are read (#680).
+- fix: a step stopped for its time limit removes its own output lock (#465) (#811)
+- ci: macOS and Windows after a green Linux stage, the changed area first, a weekly run on the next FFmpeg (#680) (#772)
+
 ## 4.29.0
 
 _Automated release: version and notes generated from pull requests merged since 4.28.1._
