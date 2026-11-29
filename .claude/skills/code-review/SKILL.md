@@ -29,6 +29,7 @@ working copy if it has moved.
 git fetch origin && git log --oneline -1 origin/main
 git diff --stat origin/main...HEAD          # what the branch actually changes
 git show origin/main:docs/design-decisions.md | head -40
+git ls-tree --name-only origin/main docs/design-decisions.d/   # the decisions added since, one file each
 ```
 
 At least one earlier review reported committed media that is not in git and
@@ -65,7 +66,7 @@ that pin each of these.
 
 ## Refuse to report what the repo already decided
 
-Grep `docs/design-decisions.md` before writing any "this looks wrong" sentence.
+Grep `docs/design-decisions.md` and `docs/design-decisions.d/` before writing any "this looks wrong" sentence.
 Each entry names the rationale *and* the test that pins it. If the change under
 review is about one of them, the report must say **which sentence there no longer
 holds** — otherwise it is a re-report and will be closed as one.

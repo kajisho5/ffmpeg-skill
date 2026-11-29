@@ -9,6 +9,10 @@ be checked against the tree, not against this note.
 Three earlier review rounds (2026-09-12) re-reported several of these; that is why the file
 exists. When a decision changes, edit the entry in the same PR.
 
+The decisions after this file's last section are files in
+[design-decisions.d/](design-decisions.d/), one each; a new decision is added there, never here
+(its README says how). Read both: `grep -rn WORD docs/design-decisions.md docs/design-decisions.d/`.
+
 <!-- contents:start -->
 **By topic:**
 
@@ -149,6 +153,8 @@ exists. When a decision changes, edit the entry in the same PR.
 - [After 4.18.0 — FLV is refused for B-frame video, and NUT, FLV and MPEG-TS lengths are read from packets (#762)](#after-4180--flv-is-refused-for-b-frame-video-and-nut-flv-and-mpeg-ts-lengths-are-read-from-packets-762)
 - [After 4.19.0 — the items of #696 closed here](#after-4190--the-items-of-696-closed-here)
 - [After 4.17.0 — when a word is said: scenes.py --find (#692)](#after-4170--when-a-word-is-said-scenespy---find-692)
+
+**After these:** one file per decision in [design-decisions.d/](design-decisions.d/), named by the date it was added.
 <!-- contents:end -->
 
 ## Time limits

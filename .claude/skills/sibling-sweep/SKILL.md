@@ -42,7 +42,7 @@ fix belongs (one shared helper, or one tool).
    an odd size in each of width and height. For a flag, run every choice of the
    flag, not the one reported.
 
-4. **Sort the rows.** For each differing row, read `docs/design-decisions.md`:
+4. **Sort the rows.** For each differing row, read `docs/design-decisions.md` and `docs/design-decisions.d/`:
    - a refusal with `kind: input` and a hint that names the way out is usually
      a decision: leave it, and say in the PR that it was seen;
    - `kind: ffmpeg`, an assertion, "Nothing was written", or a completed run

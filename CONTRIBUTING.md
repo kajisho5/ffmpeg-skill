@@ -95,6 +95,24 @@ would have caught the original bug isn't done yet.
   starting with `### Fixed`, `### Added` or `### Changed`, then its bullets (format in
   `changelog.d/README.md`). Two open PRs then never conflict in `CHANGELOG.md`; the release folds
   the fragments into the new version's section and deletes them.
+- **A new design decision is a file, not a section at the end of `docs/design-decisions.md`**:
+  `docs/design-decisions.d/<yyyy-mm-dd>-<slug>.md`, starting with its one `## After X.Y.Z — topic`
+  heading (format in `docs/design-decisions.d/README.md`). No contents line is added by hand; the
+  file's own list stops at its last section, and a section appended there fails
+  `test_design_decisions_contents_list_is_current_and_release_renames_unreleased`. A decision that
+  changes is edited where it is, in the file or in the directory. A branch opened before the split
+  that appended a section converts it, then merges main:
+
+  ```bash
+  git show origin/main:.github/scripts/move_decisions.py > /tmp/move_decisions.py
+  python3 /tmp/move_decisions.py --dry-run   # what moves: the new `## ` sections after the base's last one
+  python3 /tmp/move_decisions.py             # writes docs/design-decisions.d/<today>-<slug>.md, drops their contents lines
+  git add -A docs/design-decisions.md docs/design-decisions.d && git commit -m "docs: one file per decision"
+  git merge origin/main
+  ```
+
+  Edits the branch made to older sections stay where they are. A new heading that is not at the
+  end is reported and left in place; when the base's last section was renamed, nothing is written.
 - `SKILL.md` must stay under **16,000 bytes and 180 lines** — it is loaded into every session.
   Since 1.15 this is a test
   (`tests/test_contract.py::test_skill_md_stays_under_its_byte_budget`,
@@ -159,7 +177,8 @@ npm first (the release workflow does) and only then the registry. Clients run
 
 ## Reporting issues
 
-Read [docs/design-decisions.md](docs/design-decisions.md) first: it lists behaviours that look like
+Read [docs/design-decisions.md](docs/design-decisions.md) and the files in
+[docs/design-decisions.d/](docs/design-decisions.d/) first: they list behaviours that look like
 bugs but are decisions, with the reason and the test that pins each one. If your report is about
 one of them, say which sentence there no longer holds.
 
