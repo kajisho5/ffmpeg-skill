@@ -6,6 +6,35 @@
 
 (nothing yet)
 
+## 4.30.0
+
+_Automated release: version and notes generated from pull requests merged since 4.29.1._
+
+### Fixed
+
+- **`silence.py` suggests a `--threshold` that finds the pauses, not one that removes the speech
+  (#684).** When nothing sat below the threshold, the hint named the track's mean level + 6 dB; on a
+  talk whose room sits above -35 dBFS that is above the speech (`--threshold -9` removed 18.8 s of a
+  20 s talk). It names the peak of the quietest `--min-silence` stretch and the threshold 3 dB above
+  it now, which on the same talk removes the four pauses and keeps the talk, and the `hint` is the
+  third key of the result, after `status` and `wrote`. SKILL.md's "cut out the pauses" row says to
+  run again with that threshold.
+
+### Added
+
+- **A with/without-skill benchmark in the repository, and its page (#677).** `python3 benchmarks/run.py
+  MODEL --arm skill|raw --runs 3` gives 24 ordinary requests to a model through any OpenAI-compatible
+  endpoint named in `BENCH_API_URL` / `BENCH_API_KEY` (never committed), with one `bash` tool and a
+  limit of 20 calls, grades every output by measuring the file, and writes one results file under
+  `benchmarks/results/`. `--dry-run` lists the tasks and the requests with no endpoint. The page,
+  [docs/benchmark.md](docs/benchmark.md) and the Pages site, is generated from those files and shows
+  the latest result per model and arm with date, release, correct count, calls per request and cost.
+  It carries the figures published on 2026-11-21 (#633, #670, #675, #677, #684), each with its
+  source; a figure the source did not state reads "not measured". The `benchmark` workflow runs it
+  by hand after a release and needs two secrets the maintainer adds; CI does not call a model.
+  `benchmarks/calls.py` counts where each task's calls go from the transcripts (#684).
+- feat: a with/without-skill benchmark with its page, and silence.py's hint names the threshold that finds the pauses (#677, #684) (#770)
+
 ## 4.29.1
 
 _Automated release: version and notes generated from pull requests merged since 4.29.0._
