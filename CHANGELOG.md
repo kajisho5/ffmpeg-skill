@@ -6,6 +6,85 @@
 
 (nothing yet)
 
+## 4.29.0
+
+_Automated release: version and notes generated from pull requests merged since 4.28.1._
+
+### Fixed
+
+- A usage error's `try:` line is printed only when the tool's own parser takes the corrected command: 10 of the taught first-try mistakes were answered with a command that failed its own usage check (`caption.py --soft` given as `--mode`, `--size 1920x1080` as `--width`, `color.py --grade` as `--source-alpha-mode`), and `color.py --correct --brightness 0.1` with `--peak 0.1`, which ran (#676).
+
+### Added
+
+- `speedramp.py --speed FACTOR [--start TIME] [--end TIME]`: one span at that speed and the rest at 1x, the same command as the three `--segment` pieces it stands for (#676). A `--speed` that is not one factor is refused with the `--segment` form.
+- `color.py` and `batch.py` answer more first-try names: `--grade` (`--correct`), `--brightness` (`--exposure`, `--gamma`), `batch.py --config` (`--recipe`), `--parallel`/`--workers` (`--jobs`), `--no-cache` (`--force`); recorded in `docs/stumbles.jsonl` (#676).
+- `--platform reels`, `tiktok` and `shorts` keep text clear of the UI a phone draws today: Reels' safe zone is 13 % at the top, 22 % at the bottom and 17 % on the right (was 8/20/12 %), so a title or logo no longer sits under the status bar, the Reels header or the like/comment column. TikTok's top and right edges and Shorts' top, bottom and right edges were raised the same way.
+
+### Added
+
+- `tests/caption_delivery.py`: caption delivery checked on a phone capture you supply (an argument or `$FFMPEG_SKILL_PHONE_CAPTURE`, only read) and on a 30000/1001 CFR control it generates: accurate cut, caption mux and copy export, each cue's delivered start within one frame of the request, the sample rate at every step, the CFR grid and the delivery's lengths, as a JSON and a Markdown report. The control's report is in `docs/caption-delivery/`; no phone footage is committed or downloaded (#729).
+
+### Changed
+
+- The social card (`brand/og.png`, `site/brand/og.png`) is drawn by `brand/og.py` with the tool count read from the contract and records the line it shows; a test fails when that line, or README's alt text for the card, is not the contract's count, so a change of the count redraws the card.
+- fix: the vertical apps' safe zones clear the status bar, header and icon column a phone draws (#802)
+- feat: speedramp --speed/--start/--end, try: lines the tool's parser takes, a caption delivery harness (#676, #729) (#775)
+
+## 4.28.1
+
+_Automated release: version and notes generated from pull requests merged since 4.28.0._
+
+### Fixed
+
+- A frame grab or a seek into an MPEG-TS (`.ts`, `.m2ts`, `.mts`) or MPEG-PS (`.mpg`) file starts
+  far enough before its time to decode from a keyframe: `look.py --at`, `--compare` and the contact
+  sheet no longer fail with "not written" or show the next keyframe's picture, `cut.py --accurate`
+  no longer loses the picture or starts on another frame, and the review page's stills and
+  `cropdetect.py`'s readings are no longer missing (#696).
+- `fit.py --duration --method trim --from-center` with `--fade-in` or `--fade-out` draws the fades
+  on the frames it delivers: they ran inside the margin its seek drops, so the fade-in was lost and
+  the fade-out darkened the middle and left the rest black (#696).
+- `cropdetect.py` on an MPEG-TS file no longer reads the bars of the stretch before a window (#696).
+- `overlay.py --image --codec prores` on an 8-bit source leaves the main picture as it was: the
+  still is made YUV in the source's matrix instead of the whole picture going through RGB (#696).
+- `look.py --at T` shows the frame `cut.py --start T` starts on, on an MPEG-TS or MPEG-PS file whose
+  sound starts before its picture: a time read on the picture alone counted from the picture's
+  first frame, not the file's start. The same held for `look.py --compare` and the contact sheet,
+  the review page's stills, the times `scenes.py` gives its cuts (and `metadata.py --auto-chapters
+  --from scenes`), and the windows of `cropdetect.py`, fit's crop check and `scenes.py --shots`.
+  `check.py --levels` gives its worst frame's time from the file's start on every container; a
+  picture that starts late was counted from its own first frame (#766).
+- fix: a picture read alone counts its time from the file's start, so look --at and cut --start pick the same frame (#766) (#813)
+
+Closes: #766
+
+## 4.28.0
+
+_Automated release: version and notes generated from pull requests merged since 4.27.0._
+
+### Added
+
+- A local, opt-in record of how the tools are used (#689). Off by default: `FFMPEG_SKILL_USAGE_LOG=1`
+  (or an absolute file path) makes every tool run append one JSON line to
+  `~/.local/state/ffmpeg-skill/usage.jsonl` (`$XDG_STATE_HOME`; `%LOCALAPPDATA%` on Windows) holding
+  exactly the tool, the skill version, `completed` or `failed`, the failure's `error.kind` and
+  `error.reason`, the names of the options given, the seconds the run took and the FFmpeg major
+  version. Never an option's value, a path, a file name or text; nothing leaves the machine.
+  `_contract.py doctor --usage` prints the counts as JSON. A log path that is not absolute, is outside
+  `FFMPEG_SKILL_ROOTS`, is one of the run's files or cannot be written is a warning on stderr, never a
+  failed run. PRIVACY.md says what is written, where, and how to delete it.
+
+### Changed
+
+- **A new design decision is a file in `docs/design-decisions.d/`**, one per decision, so two open
+  PRs no longer conflict at the end of `docs/design-decisions.md` and in its contents list. The
+  file keeps its sections and points to the directory; the site builds the directory's page from
+  the files. `.github/scripts/move_decisions.py` converts a branch that appended a section.
+- feat: a local, opt-in record of how the tools are used (#689) (#781)
+- docs: one file per design decision in docs/design-decisions.d/ (#814)
+
+Closes: #689
+
 ## 4.27.0
 
 _Automated release: version and notes generated from pull requests merged since 4.26.5._
