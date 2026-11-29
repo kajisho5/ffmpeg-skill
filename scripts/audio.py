@@ -56,6 +56,16 @@ VOICE_LEVELS = {
 
 
 
+def bed_delay(flag: str, start: float, rate: int, end: float) -> List[str]:
+    """The filters that start a bed `start` seconds into the output, counted in samples at the mix
+    rate (the bed is resampled to it first, so the count is the bed's own): `adelay=<round(start*rate)>S:all=1`
+    (#816). Refused, never clamped, at or after `end`, where the main track stops (0 when unknown)."""
+    if end and start >= end:
+        refuse("input", "bed_starts_after_end", f"{flag} {start:g} is at or after the end of the main track ({end:.3f} s), where the bed would be cut off unheard",
+               hint=f"give {flag} a time before {end:.3f} s", flag=flag, start=start, end=end)
+    return [f"aresample={rate}", f"adelay={round(start * rate)}S:all=1"] if start else []
+
+
 def voice_chain(level: str, denoise_strength: "float | None") -> str:
     """The --voice chain, with --denoise in it when asked (A136). `light` has no denoise of its
     own, so --voice light --denoise used to drop the denoise without a word: it goes after the
@@ -482,6 +492,11 @@ def main() -> int:
     music.add_argument("--duck-release", type=float, default=400.0, help="ms the bed takes to come back up after speech (default 400)")
     music.add_argument("--effects", help="a third track (sound effects/atmos) mixed in at --effects-volume; never ducked")
     music.add_argument("--effects-volume", type=float, default=-14.0, help="effects level in dB relative to full scale (default -14)")
+    music.add_argument("--music-start", type=float, default=0.0, metavar="SECONDS",
+                       help="where in the output the --music bed begins, 0..86400 seconds (default 0): written as adelay in samples at the main track's rate "
+                            "(round(seconds * rate)), so the bed's first sample lands on that sample; refused at or after the end of the main track")
+    music.add_argument("--effects-start", type=float, default=0.0, metavar="SECONDS",
+                       help="where in the output the --effects track begins, 0..86400 seconds (default 0); the same sample count and refusal as --music-start")
     music.add_argument("--music-loop", action="store_true", help="loop the music if shorter than the video")
     fades = ap.add_argument_group("fades / layout")
     fades.add_argument("--fade-in", type=float, default=0.0, help="seconds")
@@ -568,12 +583,13 @@ def main() -> int:
     # A141: the same rule for the other parameters of a switch that is off. Each was accepted and
     # did nothing: --music-fade-out 2 without --music faded nothing, --denoise-strength 40 without
     # --denoise (also under --voice, whose own denoise stayed at 25) removed nothing more
-    bed_params = [flag for flag, name in (("--music-volume", "music_volume"), ("--music-fade-out", "music_fade_out"))
+    bed_params = [flag for flag, name in (("--music-volume", "music_volume"), ("--music-fade-out", "music_fade_out"), ("--music-start", "music_start"))
                   if getattr(args, name) != ap.get_default(name)] + (["--music-loop"] if args.music_loop else [])
     if not args.music and bed_params:
         die(f"--music is off but {bed_params[0]} was given; add --music FILE")
-    if not args.effects and args.effects_volume != ap.get_default("effects_volume"):
-        die("--effects is off but --effects-volume was given; add --effects FILE")
+    for flag, name in (("--effects-volume", "effects_volume"), ("--effects-start", "effects_start")):
+        if not args.effects and getattr(args, name) != ap.get_default(name):
+            die(f"--effects is off but {flag} was given; add --effects FILE")
     if not args.denoise and args.denoise_strength != ap.get_default("denoise_strength"):
         die("--denoise is off but --denoise-strength was given; add --denoise"
             + (f" (--voice {args.voice} then denoises at that strength)" if args.voice else ""))
@@ -769,6 +785,7 @@ def main() -> int:
             f"the file would not hold {args.length_samples} samples",
             kind="input", hint="add --sample-rate 48000 and give the length in 48 kHz samples, or write .wav/.flac")
 
+    mix_rate = main_track_rate(args, meta) or 48000  # the rate amix mixes at; a pending input is planned at 48 kHz
     graph: List[str] = []
     graph.append(f"[{main_src}]{','.join(fx) if fx else 'anull'}[main]")
     last = "main"
@@ -780,7 +797,7 @@ def main() -> int:
             inputs += ["-i", args.music]
         m = f"{idx}:a:0"
         idx += 1
-        mfx = clock(args.music) + [f"volume={args.music_volume:g}dB", f"atrim=0:{main_dur:.6f}" if main_dur else "anull"]
+        mfx = clock(args.music) + bed_delay("--music-start", args.music_start, mix_rate, end_dur) + [f"volume={args.music_volume:g}dB", f"atrim=0:{main_dur:.6f}" if main_dur else "anull"]
         # A142: a bed shorter than the output (and not looped) stops at its own end, so its fade
         # ends there: timed on the output's end it started after the bed had stopped at full level
         # ... and at the main track's end when the output runs past it (--length-samples): the
@@ -792,7 +809,7 @@ def main() -> int:
             bed_meta = probe(args.music)
             bed_stop = stream_end(bed_meta, "audio")
             if bed_stop is not None and bed_stop - file_origin(bed_meta) > 0:
-                ends.append(bed_stop - file_origin(bed_meta))
+                ends.append(bed_stop - file_origin(bed_meta) + args.music_start)
         bed_end = min(ends) if ends else None
         if args.music_fade_out and bed_end:
             # a fade longer than the bed is cut to it, so the bed still ends silent (a 5 s fade on
@@ -814,7 +831,7 @@ def main() -> int:
         inputs += ["-i", args.effects]
         e = f"{idx}:a:0"
         idx += 1
-        efx = clock(args.effects) + [f"volume={args.effects_volume:g}dB", f"atrim=0:{main_dur:.6f}" if main_dur else "anull"]
+        efx = clock(args.effects) + bed_delay("--effects-start", args.effects_start, mix_rate, end_dur) + [f"volume={args.effects_volume:g}dB", f"atrim=0:{main_dur:.6f}" if main_dur else "anull"]
         graph.append(f"[{e}]{','.join(efx)}[effects]")
         graph.append(f"[{last}][effects]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[mixfx]")
         last = "mixfx"
@@ -878,8 +895,11 @@ def main() -> int:
          + (", video stream-copied" if has_video and not audio_out else ", video dropped" if has_video else "") + ")")
     audio_block: Dict[str, Any] = {"voice": args.voice, "stereo_widen": args.stereo_widen,
                                    "effects": bool(args.effects), "effects_volume": args.effects_volume if args.effects else None}
+    if args.effects:
+        audio_block["effects_start"] = {"seconds": args.effects_start, "samples": round(args.effects_start * mix_rate), "rate": mix_rate}
     if args.music:
         audio_block["music_volume"] = args.music_volume
+        audio_block["music_start"] = {"seconds": args.music_start, "samples": round(args.music_start * mix_rate), "rate": mix_rate}
         audio_block["duck"] = ({"amount_db": args.duck_amount, "threshold_db": round(args.duck_threshold, 4),
                                 "threshold_linear": float(f"{db_to_linear(args.duck_threshold):.6g}"),
                                 "ratio": DUCK_GATE_RATIO,

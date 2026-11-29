@@ -930,6 +930,101 @@ class AudioTests(MediaFixtures):
                       "--dry-run", "--json", expect_fail=True)
         self.assertEqual(json.loads(proc.stdout)["error"]["reason"], "track_rebuilds_sound")
 
+    # ---------------------------------------------------------------- --music-start / --effects-start (#816)
+    @staticmethod
+    def _bed_wav(path, rate, samples, impulse_at=None, level=20000):
+        """A mono 16-bit WAV of silence, with one sample at `level` where asked, or (impulse_at None) a constant `level`."""
+        import struct
+        import wave
+        data = [level] * samples if impulse_at is None else [level if n == impulse_at else 0 for n in range(samples)]
+        with wave.open(str(path), "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(rate)
+            w.writeframes(struct.pack(f"<{samples}h", *data))
+        return path
+
+    def test_a_bed_starts_on_the_sample_asked(self):
+        """#816: an impulse bed (its one sample at index 0, checked first) started at 1.2345678 s lands on sample
+        round(seconds * rate) of the output, which is not a whole millisecond, for --music and --effects, at
+        48 kHz and 44.1 kHz and from a bed of the other rate; the length is the main track's."""
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            tmp = Path(tmp)
+            seconds = 1.2345678
+            for rate, bed_rate in ((48000, 48000), (44100, 44100), (48000, 44100)):
+                main = self._bed_wav(tmp / f"main_{rate}.wav", rate, 2 * rate, level=0)
+                bed = self._bed_wav(tmp / f"bed_{rate}_{bed_rate}.wav", bed_rate, bed_rate // 10, impulse_at=0)
+                fixture = self._pcm(bed)
+                self.assertEqual(max(range(len(fixture)), key=lambda i: abs(fixture[i])), 0, "the fixture's impulse is its first sample")
+                expected = round(seconds * rate)
+                self.assertNotEqual(expected, round(round(seconds, 3) * rate), "not a whole millisecond")
+                for flag, volume in (("music", "--music-volume"), ("effects", "--effects-volume")):
+                    with self.subTest(rate=rate, bed_rate=bed_rate, flag=flag):
+                        out = tmp / f"out_{flag}_{rate}_{bed_rate}.wav"
+                        doc = json.loads(script("audio.py", main, f"--{flag}", bed, volume, "0", f"--{flag}-start", str(seconds),
+                                                "-o", out, "--json").stdout)
+                        got = self._pcm(out)
+                        self.assertEqual(len(got), 2 * rate)
+                        self.assertEqual(max(range(len(got)), key=lambda i: abs(got[i])), expected)
+                        self.assertGreater(abs(got[expected]), 15000)
+                        self.assertEqual(doc["audio"][f"{flag}_start"], {"seconds": seconds, "samples": expected, "rate": rate})
+                        self.assertIn(f"adelay={expected}S:all=1", doc["commands"][0])
+
+    def test_a_bed_with_no_start_is_the_graph_it_always_was(self):
+        """#816: no start, and --music-start 0, write the same graph and the same bytes; no delay filter is in it."""
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            tmp = Path(tmp)
+            main = self._bed_wav(tmp / "main.wav", 48000, 48000, level=0)
+            bed = self._bed_wav(tmp / "bed.wav", 48000, 4800, impulse_at=0)
+            runs = []
+            for n, extra in enumerate(((), ("--music-start", "0"))):
+                out = tmp / f"out_{n}.wav"
+                doc = json.loads(script("audio.py", main, "--music", bed, *extra, "-o", out, "--json").stdout)
+                runs.append((out.read_bytes(), doc["commands"][0].replace(str(out), "OUT")))
+            self.assertEqual(runs[0], runs[1])
+            self.assertNotIn("adelay", runs[0][1])
+
+    def test_a_late_bed_fades_out_with_the_output(self):
+        """#816: a constant bed started 0.5 s in and faded over the last second of a 2 s output: silent before its start,
+        at its level just before the fade (1.0 s), and silent at the end, where the fade ends (the bed outlasts the output)."""
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            tmp = Path(tmp)
+            main = self._bed_wav(tmp / "main.wav", 48000, 96000, level=0)
+            bed = self._bed_wav(tmp / "bed.wav", 48000, 144000, level=10000)
+            self.assertEqual(set(self._pcm(bed)), {10000}, "the fixture is constant")
+            out = tmp / "out.wav"
+            script("audio.py", main, "--music", bed, "--music-volume", "0", "--music-start", "0.5", "--music-fade-out", "1", "-o", out)
+            got = self._pcm(out)
+            self.assertEqual(len(got), 96000)
+            self.assertEqual(max(abs(s) for s in got[:23990]), 0)
+            self.assertGreater(got[24100], 9900)
+            self.assertGreater(got[47990], 9900)
+            self.assertLess(abs(got[-1]), 50)
+
+    def test_a_bed_start_that_cannot_be_heard_is_refused(self):
+        """#816: a start at or after the main track's end is refused and nothing is written; so is a start without its bed,
+        a negative start and one past the range."""
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            tmp = Path(tmp)
+            main = self._bed_wav(tmp / "main.wav", 48000, 96000, level=0)
+            bed = self._bed_wav(tmp / "bed.wav", 48000, 4800, impulse_at=0)
+            for flag in ("music", "effects"):
+                for value in ("2", "3.5"):
+                    out = tmp / f"late_{flag}_{value}.wav"
+                    proc = script("audio.py", main, f"--{flag}", bed, f"--{flag}-start", value, "-o", out, "--json", expect_fail=True)
+                    err = json.loads(proc.stdout)["error"]
+                    self.assertEqual(err["reason"], "bed_starts_after_end")
+                    self.assertEqual(err["details"]["flag"], f"--{flag}-start")
+                    self.assertFalse(out.exists())
+                just = script("audio.py", main, f"--{flag}", bed, f"--{flag}-start", "1.99999", "-o", tmp / f"just_{flag}.wav", "--json")
+                self.assertEqual(json.loads(just.stdout)["audio"][f"{flag}_start"]["samples"], round(1.99999 * 48000))
+                proc = script("audio.py", main, f"--{flag}-start", "1", "-o", tmp / "nobed.wav", expect_fail=True)
+                self.assertIn(f"--effects is off but --effects-start" if flag == "effects" else "--music is off but --music-start", proc.stderr)
+                for value in ("-1", "90000"):
+                    proc = script("audio.py", main, f"--{flag}", bed, f"--{flag}-start", value, "-o", tmp / "range.wav", expect_fail=True)
+                    self.assertIn(f"--{flag}-start", proc.stderr)
+                    self.assertIn("outside", proc.stderr)
+
     def test_audio_pad_and_trim_are_exact_to_the_sample(self):
         """#478: the sound was conformed with `atrim=0:{dur:.3f}`, to the millisecond, so a length
         that is not a whole millisecond came out up to 24 samples (48 kHz) off. A replacement that

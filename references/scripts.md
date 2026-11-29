@@ -2520,8 +2520,8 @@ completing with the old tags.
 ```
 audio.py INPUT [--voice [light|medium|strong]] [--denoise [--denoise-strength 25]] [--gain dB]
          [--music FILE [--music-volume -14] [--duck [--duck-amount 12] [--duck-threshold -26.02]
-          [--duck-attack 20] [--duck-release 400]] [--music-loop]]
-         [--effects FILE [--effects-volume -14]] [--stereo-widen 0..1]
+          [--duck-attack 20] [--duck-release 400]] [--music-loop] [--music-start SECONDS]]
+         [--effects FILE [--effects-volume -14] [--effects-start SECONDS]] [--stereo-widen 0..1]
          [--fade-in S] [--fade-out S] [--stereo | --mono | --downmix] [--replace FILE]
          [--tempo FACTOR] [--length-samples N] [--channel N] [--sample-rate HZ] [-o OUT]
 audio.py INPUT --track FILE [--track FILE ...] [--track-name NAME ...] [--track-lang CODE ...] [--audio-stream N] -o OUT.mov|.mkv|.mp4
@@ -2553,6 +2553,14 @@ highpass, and `medium`/`strong` run their own denoise stage at that strength
 that is off is refused, as the `--duck-*` flags are: `--denoise-strength` without
 `--denoise`, `--music-volume`, `--music-fade-out` or `--music-loop` without `--music`,
 `--effects-volume` without `--effects` (a value equal to the default is not seen as given).
+`--music-start SECONDS` and `--effects-start SECONDS` (#816; 0..86400, default 0) begin the bed that
+many seconds into the output: `aresample=R,adelay=<round(seconds*R)>S:all=1`, R the main track's rate
+(the mix rate), so the bed's first sample lands on that sample and not on a whole millisecond
+(measured: an impulse bed started at 1.2345678 s lands on sample 59259 at 48 kHz, from a 48 kHz and a 44.1 kHz bed).
+A start at or after the end of the main track is refused (`kind: input`, reason `bed_starts_after_end`),
+never clamped; a start without its bed is refused like `--music-volume`. `--music-fade-out` ends at the output's
+end as before. With `--sample-rate` the mix is resampled after it, so the position holds in time, not on a sample of the new rate.
+The `audio` block reports `music_start` / `effects_start`: `{seconds, samples, rate}`.
 `--duck` lowers the music by `--duck-amount` dB (0..60, default 12) while the speech is above
 `--duck-threshold`, and leaves it at its level in the pauses: a sidechain gate keyed by the
 speech passes the bed under speech, and that part, scaled by `-(1 - 10^(-amount/20))`, is added

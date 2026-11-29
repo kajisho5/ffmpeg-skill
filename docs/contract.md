@@ -936,6 +936,11 @@ refusal's `problems` with reason `"silent (peak X dBFS)"`. A real run measures e
 that exists. `export.py`'s `loudness` gains `silent: true` for a silent output, whose note
 says "output audio is silent" instead of recommending `loudness.py`.
 
+`audio.py --music-start` / `--effects-start` (#816) begin a bed that many seconds into the output,
+counted in samples at the main track's rate (`adelay=<round(seconds*rate)>S:all=1`); the `audio` block
+gains `music_start` / `effects_start`: `{seconds, samples, rate}`. A start at or after the main track's end
+is refused, `kind: input`, reason `bed_starts_after_end`, `details: {flag, start, end}`.
+
 Per-tool keys added in 1.13: `audio` (`audio.py`) reports the mix it built — the
 `--voice` level, `stereo_widen`, whether an `--effects` bed was mixed, and with
 `--music` the `music_volume` plus a `duck` object naming the threshold (dB and
