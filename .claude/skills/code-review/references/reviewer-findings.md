@@ -93,5 +93,5 @@ not the full list. To rebuild the list: the review comments of this repository, 
   (`.claude/skills/sibling-sweep/SKILL.md`) before fixing the one place.
 - A finding the reviewer raises that fits no question above is new: add the question here in the
   PR that answers the finding, with the PR number.
-- Not every finding is right. Check it against the tree and `docs/design-decisions.md` first; a
+- Not every finding is right. Check it against the tree and `docs/design-decisions.md` (and `docs/design-decisions.d/`) first; a
   request to split a batched PR, or for docstring coverage, is declined with a reason.

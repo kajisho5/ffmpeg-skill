@@ -2598,7 +2598,7 @@ sys.exit(fit.main())
         # in the listing; the full profile had 50 bytes of room, the default 250)
         profiles = (
             ({}, 12, 76_800),  # +200 for render.py --staged (#357, 76750 measured), +500 for render.py --preview, cut.py --audition and --audition-seconds (#581 part 2, 76569 measured), +150 for check.py --expect-audio-changed (#442), +650 for cut.py --words and its five options (#449), +200 for check.py --expect-removed (#442, 162 bytes), +500 for fit.py --zoom and its three options (#647, 74913 measured), +300 for silence.py --audition and --audition-seconds (#581, 75214 measured), +300 for render.py --compare-project (#442 phase 4), +200 for fit.py --rect (#683, 75745 measured), +200 for check.py --change-grid (#442, 75926 measured), +100 for caption.py's cue ended with the picture (#776, 76016 measured)
-            ({"FFMPEG_SKILL_MCP_FULL": "1"}, 41, 194_900),  # +100 for join.py --transition none by default (#681, 194826 measured), +100 for render.py --staged (#357, 194781 measured), +200 for render.py --preview and cut.py --audition (#581 part 2, 194600 measured), +500 more for color.py --source-alpha-mode (#453), +200 for check.py --expect-removed (#442), +400 for fit.py --zoom (#647, 196549 measured), +300 for silence.py --audition (#581, 196850 measured), +300 for render.py --compare-project (#442 phase 4); 41 tools, crop an alias not listed (#683, 194151 measured), +100 for main at 4.20.2 (194215 measured), +100 for check.py --change-grid (#442, 194412 measured)
+            ({"FFMPEG_SKILL_MCP_FULL": "1"}, 41, 195_200),  # +300 for scenes.py --find, --words and --nth (#692, 195092 measured), +100 for join.py --transition none by default (#681, 194826 measured), +100 for render.py --staged (#357, 194781 measured), +200 for render.py --preview and cut.py --audition (#581 part 2, 194600 measured), +500 more for color.py --source-alpha-mode (#453), +200 for check.py --expect-removed (#442), +400 for fit.py --zoom (#647, 196549 measured), +300 for silence.py --audition (#581, 196850 measured), +300 for render.py --compare-project (#442 phase 4); 41 tools, crop an alias not listed (#683, 194151 measured), +100 for main at 4.20.2 (194215 measured), +100 for check.py --change-grid (#442, 194412 measured)
             ({"FFMPEG_SKILL_MCP_TOOLS": "probe,cut,fit,export,check"}, 5, 27_000),  # +300 for cut.py --audition and --audition-seconds (#581 part 2, 26943 measured), +600 for the same and check.py --expect-audio-changed (#442, #449), +200 for --expect-removed (#442), +500 for fit.py --zoom (#647, 26194 measured), +200 for fit.py --rect (#683, 26404 measured), +100 for check.py --change-grid (#442, 26616 measured)
         )
         for env, count, limit in profiles:
@@ -2859,6 +2859,89 @@ sys.exit(fit.main())
         self.assertIn("\n## 9.9.9 — a new topic\n", out)
         self.assertIn("- [9.9.9 — a new topic](#999--a-new-topic)", out)
         self.assertIn("docs/design-decisions.md", (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8"))
+        # the decisions after the file's last section are files in docs/design-decisions.d/
+        self.assertEqual(idx.problems(text, idx.entries()), [])
+        self.assertTrue(idx.entries(), "docs/design-decisions.d/ holds the decisions added since the split")
+
+    def test_two_decisions_add_files_without_a_conflict(self):
+        """Every PR appended its `## After X.Y.Z` section to the end of docs/design-decisions.md and
+        a line to its contents list, so each merge made every other open PR conflict there and
+        re-run CI. A decision is a file under docs/design-decisions.d/: two branches that each add
+        one merge with no conflict and touch no shared line; a section appended to the file fails
+        the check with the command that moves it; and move_decisions.py turns a branch that
+        appended (and also edited an older section) into one that adds a file and keeps its edit,
+        which then merges with main without a conflict."""
+        import importlib.util
+        import tempfile
+        mods = {}
+        for name in ("design_decisions_index", "move_decisions", "build_pages"):
+            spec = importlib.util.spec_from_file_location(name, ROOT / ".github" / "scripts" / f"{name}.py")
+            mods[name] = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mods[name])
+        idx, mover = mods["design_decisions_index"], mods["move_decisions"]
+        last = idx.LAST_SECTION
+        entry = lambda h: f"## {h}\n\n- **A decision.** Why. Test: `test_x`.\n"
+        # the checks: name, one heading, no repeat of the file's or another entry's, no Unreleased
+        base = f"# T\n\n## Time limits\n\nx\n\n## {last}\n\n- old.\n"
+        self.assertEqual(idx.problems(base, [("2026-11-28-a.md", entry("After 1.0.0 — a"))]), [])
+        self.assertEqual(len(idx.problems(base + "\n## After 9.9.9 — appended\n\nx\n", [])), 1)
+        self.assertIn("move_decisions.py", idx.problems(base + "\n## After 9.9.9 — appended\n", [])[0])
+        for name, body in (("a.md", entry("After 1.0.0 — a")), ("2026-11-28-A.md", entry("After 1.0.0 — a")),
+                           ("2026-11-28-a.md", entry("After 1.0.0 — a") + "\n## Second\n"),
+                           ("2026-11-28-a.md", "intro\n\n" + entry("After 1.0.0 — a")),
+                           ("2026-11-28-a.md", entry("Time limits")), ("2026-11-28-a.md", entry("Unreleased — a"))):
+            self.assertEqual(len(idx.problems(base, [(name, body)])), 1, (name, body))
+        self.assertEqual(len(idx.problems(base, [("2026-11-28-a.md", entry("X")), ("2026-11-28-b.md", entry("X"))])), 1)
+        # the site's page: a contents list, then every entry; no hand-kept list anywhere
+        page = idx.page([("2026-11-28-a.md", entry("After 1.0.0 — a (#5)")), ("2026-11-29-b.md", entry("After 1.0.0 — b"))])
+        self.assertIn("- [After 1.0.0 — a (#5)](#after-100--a-5)\n- [After 1.0.0 — b](#after-100--b)\n\n## After 1.0.0 — a (#5)", page)
+        self.assertIn("docs/design-decisions.d/README.md", mods["build_pages"].PAGES)
+        main_text = (ROOT / "docs" / "design-decisions.md").read_text(encoding="utf-8")
+        self.assertIn("(design-decisions.d/)", main_text[:main_text.index(idx.START)], "the file's opening points to the directory")
+        with tempfile.TemporaryDirectory() as repo:
+            env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+            run = lambda *a: subprocess.run(["git", "-C", repo, *a], env=env, check=True, capture_output=True, text=True).stdout
+            root = Path(repo)
+            path, directory = root / "docs" / "design-decisions.md", root / "docs" / "design-decisions.d"
+            directory.mkdir(parents=True)
+            (directory / "README.md").write_text("format\n", encoding="utf-8")
+            path.write_text(idx.apply(base), encoding="utf-8")
+            run("init", "-q", "-b", "main"); run("add", "-A"); run("commit", "-q", "-m", "base")
+            # a branch opened before the split: an edit of an older section, a section and its
+            # contents line appended
+            run("checkout", "-q", "-b", "old", "main")
+            old = path.read_text(encoding="utf-8").replace("\nx\n", "\nx, edited\n", 1)
+            old = old.replace(f"\n{idx.END}", "\n- [After 2.0.0 — appended (#7)](#after-200--appended-7)\n" + idx.END, 1)
+            path.write_text(old + "\n## After 2.0.0 — appended (#7)\n\n- new.\n  more.\n", encoding="utf-8")
+            run("commit", "-q", "-am", "old style")
+            for n in (2, 3):
+                run("checkout", "-q", "-b", f"b{n}", "main")
+                (directory / f"2026-11-28-{n}.md").write_text(entry(f"After 2.0.0 — decision {n}"), encoding="utf-8")
+                run("add", "-A"); run("commit", "-q", "-m", f"decision {n}")
+                self.assertEqual(run("diff", "--name-only", "main", f"b{n}").split(), [f"docs/design-decisions.d/2026-11-28-{n}.md"])
+            run("checkout", "-q", "b2")
+            run("merge", "-q", "--no-edit", "b3")  # check=True: a conflict fails here
+            self.assertEqual(idx.problems(path.read_text(encoding="utf-8"), idx.entries(directory)), [])
+            run("checkout", "-q", "main"); run("merge", "-q", "--no-edit", "b2")
+            # the old branch would conflict with main at the file's end if it had appended to it;
+            # moved, it adds a file and keeps its edit
+            run("checkout", "-q", "old")
+            self.assertTrue(idx.problems(path.read_text(encoding="utf-8"), []))
+            proc = subprocess.run([sys.executable, str(ROOT / ".github" / "scripts" / "move_decisions.py"), "--base", "main",
+                                   "--date", "2026-11-29"], cwd=repo, capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            moved = directory / "2026-11-29-7-appended.md"
+            self.assertEqual(moved.read_text(encoding="utf-8"), "## After 2.0.0 — appended (#7)\n\n- new.\n  more.\n")
+            self.assertEqual(path.read_text(encoding="utf-8"), idx.apply(base).replace("\nx\n", "\nx, edited\n", 1))
+            run("add", "-A"); run("commit", "-q", "-m", "moved")
+            run("merge", "-q", "--no-edit", "main")  # check=True: a conflict fails here
+            self.assertEqual(idx.problems(path.read_text(encoding="utf-8"), idx.entries(directory)), [])
+            self.assertEqual(len(idx.entries(directory)), 3)
+            # nothing left to move: a second run changes nothing
+            again = subprocess.run([sys.executable, str(ROOT / ".github" / "scripts" / "move_decisions.py"), "--base", "main"],
+                                   cwd=repo, capture_output=True, text=True)
+            self.assertEqual(again.returncode, 0, again.stderr)
+            self.assertEqual(run("status", "--porcelain"), "")
 
     def test_release_contract_md_bump_moves_only_the_current_version(self):
         """.github/scripts/bump_contract_md.py (release.yml's auto-bump): only the two
@@ -14681,6 +14764,145 @@ class StumbleLedgerTests(unittest.TestCase):
         # a flag the tool has, an abbreviation argparse accepts and a negative number are left alone
         proc = subprocess.run([sys.executable, str(ROOT / "scripts" / "silence.py"), "--thresh", "-30", "--min-silence=0.4"], capture_output=True, text=True)
         self.assertNotIn("is not an option", proc.stderr)
+
+
+class UsageRecordTests(unittest.TestCase):
+    """#689: FFMPEG_SKILL_USAGE_LOG turns on a local record of how the tools are used, one JSON line
+    per run holding names and codes only. Off by default, and a log it cannot write never fails a run."""
+
+    FIELDS = {"tool", "version", "status", "kind", "reason", "flags", "seconds", "ffmpeg_major"}
+
+    @classmethod
+    def setUpClass(cls):
+        require_ffmpeg_or_skip("ffmpeg", "ffprobe")
+        cls.work = Path(OUT) / "usage_record"
+        shutil.rmtree(cls.work, ignore_errors=True)
+        cls.work.mkdir(parents=True)
+        cls.src = cls.work / "clip.mp4"
+        ffmpeg("-f", "lavfi", "-i", "testsrc2=size=160x90:rate=25", "-f", "lavfi", "-i", "sine=d=2", "-t", "2",
+               "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac", cls.src)
+
+    def env(self, home, value=None):
+        env = {k: v for k, v in os.environ.items() if k not in ("FFMPEG_SKILL_USAGE_LOG", "FFMPEG_SKILL_ROOTS")}
+        env.update(HOME=str(home), USERPROFILE=str(home), XDG_STATE_HOME=str(home / "state"), LOCALAPPDATA=str(home / "local"))
+        if value is not None:
+            env["FFMPEG_SKILL_USAGE_LOG"] = str(value)
+        return env
+
+    def lines(self, log):
+        return [json.loads(line) for line in Path(log).read_text(encoding="utf-8").splitlines()]
+
+    def test_usage_record_is_off_unless_the_variable_turns_it_on(self):
+        home = self.work / "home_off"
+        shutil.rmtree(home, ignore_errors=True); home.mkdir()
+        for value in (None, "", "0"):
+            with self.subTest(value=value):
+                tool("probe", self.src, env=self.env(home, value))
+                tool("cut", self.src, "--start", "0", "--end", "1", "-o", home.parent / "off.mp4", "--overwrite", "--json",
+                     env=self.env(home, value), cwd=home)
+                self.assertEqual([p for p in home.rglob("*")], [], "a run with the record off wrote under the user's directories")
+        tool("probe", self.src, env=self.env(home, "1"))
+        log = home / ("local" if os.name == "nt" else "state") / "ffmpeg-skill" / "usage.jsonl"
+        self.assertEqual([p for p in home.rglob("*") if p.is_file()], [log])
+        [rec] = self.lines(log)
+        self.assertEqual(set(rec), self.FIELDS)
+        self.assertEqual((rec["tool"], rec["status"], rec["flags"], rec["version"]), ("probe", "completed", [], _contract.skill_version()))
+
+    def test_usage_record_holds_option_names_never_a_value_a_path_or_text(self):
+        home, log = self.work / "home_names", self.work / "names.jsonl"
+        shutil.rmtree(home, ignore_errors=True); home.mkdir(); log.unlink(missing_ok=True)
+        folder = self.work / "zq_private_folder"; folder.mkdir(exist_ok=True)
+        src = folder / "zq_private_name.mp4"; shutil.copy(self.src, src)
+        tool("cut", src, "--start=0.137", "--end", "1.379", "-o", folder / "zq_secret_out.mp4", "--tol", "0.5", "--json", env=self.env(home, log))
+        tool("graphics", "--template", "lower-third", "--name", "Zq Person Name", "--title=zq words typed",
+             "-o", folder / "zq_g.mp4", "--dry-run", "--json", "--", src, env=self.env(home, log))
+        text = log.read_text(encoding="utf-8")
+        for value in ("zq", "0.137", "1.379", "lower-third", "Person", str(self.work), "private"):
+            self.assertNotIn(value, text)
+        cut, graphics = self.lines(log)
+        for rec in (cut, graphics):
+            self.assertEqual(set(rec), self.FIELDS)
+            self.assertIsInstance(rec["seconds"], float)
+            self.assertEqual(rec["ffmpeg_major"], _common.runner.ffmpeg_version()[0])
+        # the spellings the tool defines, sorted; an abbreviation is recorded as the option it meant
+        self.assertEqual(cut["flags"], ["--end", "--json", "--start", "--tolerance", "-o"])
+        self.assertEqual(graphics["flags"], ["--dry-run", "--json", "--name", "--template", "--title", "-o"])
+        # doctor --usage counts it, and the document a user pastes holds no path
+        proc = sh(sys.executable, SCRIPTS / "_contract.py", "doctor", "--usage", env=self.env(home, log))
+        summary = json.loads(proc.stdout)
+        self.assertEqual((summary["records"], summary["runs"]), (2, {"cut": {"completed": 1}, "graphics": {"completed": 1}}))
+        self.assertEqual(summary["flags"]["cut --start"], 1)
+        self.assertNotIn(str(self.work), proc.stdout)
+        self.assertIn(str(log), proc.stderr)
+
+    def test_usage_record_of_a_failed_run_has_its_kind_and_reason(self):
+        home, log = self.work / "home_failed", self.work / "failed.jsonl"
+        shutil.rmtree(home, ignore_errors=True); home.mkdir(); log.unlink(missing_ok=True)
+        taken = self.work / "taken.mp4"; taken.write_bytes(b"theirs")
+        tool("cut", self.src, "--start", "0", "--end", "1", "-o", taken, "--json", check=False, env=self.env(home, log))
+        tool("cut", self.src, "--start", "zq_not_a_time", "--json", check=False, env=self.env(home, log))
+        tool("cut", self.src, "--zq-unknown", check=False, env=self.env(home, log))
+        exists, bad_time, usage = self.lines(log)
+        self.assertEqual((exists["status"], exists["kind"], exists["reason"]), ("failed", "input", "output_exists"))
+        self.assertEqual((bad_time["status"], bad_time["kind"]), ("failed", "input"))
+        self.assertEqual((usage["status"], usage["kind"], usage["reason"], usage["flags"]), ("failed", "usage", None, []))
+        self.assertNotIn("zq", log.read_text(encoding="utf-8"))
+        self.assertEqual(taken.read_bytes(), b"theirs")
+
+    def test_usage_record_that_cannot_be_written_never_fails_the_tool(self):
+        home = self.work / "home_unwritable"
+        shutil.rmtree(home, ignore_errors=True); home.mkdir()
+        blocker = self.work / "a_file"; blocker.write_text("x", encoding="utf-8")
+        before = self.src.read_bytes()
+        # the temp directory is always allowed, so it is one of this test's own, beside the roots
+        inside, tmp = self.work / "roots_in", self.work / "roots_tmp"
+        for d in (inside, tmp):
+            d.mkdir(exist_ok=True)
+        roots = dict(self.env(home, home / "outside.jsonl"), FFMPEG_SKILL_ROOTS=str(inside), TMPDIR=str(tmp), TEMP=str(tmp), TMP=str(tmp))
+        shutil.copy(self.src, inside / "clip.mp4")
+        proc = tool("probe", inside / "clip.mp4", env=roots)
+        self.assertIn("video", json.loads(proc.stdout))
+        self.assertIn("outside the directories FFMPEG_SKILL_ROOTS allows", proc.stderr)
+        # known before the run: a warning in the document; found only at exit (an OS error): the one `usage record:` line
+        for name, env, late in (("in a file", self.env(home, blocker / "log.jsonl"), True), ("relative", self.env(home, "usage.jsonl"), False),
+                                ("the input", self.env(home, self.src), False), ("a directory", self.env(home, self.work), False)):
+            with self.subTest(log=name):
+                proc = tool("cut", self.src, "--start", "0", "--end", "1", "-o", self.work / "w.mp4", "--overwrite", "--json", env=env)
+                doc = json.loads(proc.stdout)
+                self.assertEqual(doc["status"], "completed")
+                codes = [w["code"] for w in (doc.get("diagnostics") or {}).get("warnings", [])]
+                self.assertEqual("usage_record_refused" in codes, not late)
+                self.assertEqual("usage record: not appended" in proc.stderr, late)
+                self.assertNotIn("warning: no usage record", proc.stderr)
+        self.assertEqual(self.src.read_bytes(), before, "the log was appended to the input")
+        self.assertFalse((home / "outside.jsonl").exists())
+        self.assertFalse((Path.cwd() / "usage.jsonl").exists())
+
+    def test_usage_record_path_the_run_cannot_use_is_a_warning_in_the_document(self):
+        """A log path judged before the run (relative, or the -o output, existing or not) is a
+        usage_record_refused warning in --json diagnostics; no record is written and the exit code
+        is the run's own, success or failure."""
+        home = self.work / "home_refused"
+        shutil.rmtree(home, ignore_errors=True); home.mkdir()
+        out = self.work / "refused_out.mp4"
+        for name, value, why in (("relative", "usage.jsonl", "not_absolute"), ("the -o output", out, "named_on_command_line")):
+            for fails in (False, True):
+                with self.subTest(log=name, fails=fails):
+                    out.unlink(missing_ok=True)
+                    args = ["--start", "zq_not_a_time"] if fails else ["--start", "0", "--end", "1"]
+                    proc = tool("cut", self.src, *args, "-o", out, "--json", check=False, env=self.env(home, value), cwd=home)
+                    plain = tool("cut", self.src, *args, "-o", self.work / "refused_plain.mp4", "--overwrite", "--json",
+                                 check=False, env=self.env(home))
+                    self.assertEqual(proc.returncode, plain.returncode)
+                    doc = json.loads(proc.stdout)
+                    self.assertEqual(doc["status"], "failed" if fails else "completed")
+                    [warning] = [w for w in doc["diagnostics"]["warnings"] if w["code"] == "usage_record_refused"]
+                    self.assertEqual(warning["why"], why)
+                    self.assertIn("FFMPEG_SKILL_USAGE_LOG", warning["message"])
+                    self.assertNotIn("usage record:", proc.stderr)
+                    self.assertEqual([p for p in home.rglob("*")], [], "a refused log path wrote a record")
+                    if not fails:
+                        self.assertNotIn(b'"tool"', out.read_bytes()[-400:], "the record was appended to the output")
 
 
 class TestOutIsolationTests(unittest.TestCase):
