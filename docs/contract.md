@@ -953,8 +953,9 @@ each is read back from the output by probe as a verification step, `sample_rate`
 (`{expected, measured}`; 1 channel, or 2 with `--stereo`; `reason: not_measured` when probe cannot
 read it).
 Since #816 the `audio` block also reports `music_start` with music and `effects_start` with effects,
-in seconds (default 0). Each bed is resampled to the main track's mix rate before a sample-unit
-`adelay`, so its first sample lands at `round(start * rate)`. A non-zero start must not precede a
+in seconds (default 0). For a non-zero start and known mix rate, the bed is resampled to that rate
+before a sample-unit `adelay` of `round((start - lead) * rate)` samples, where `lead` is a late main
+sound's lead beside a copied picture (0 otherwise); a dry run with no known rate plans the delay in seconds. A zero start leaves the bed where it is without the option and adds neither filter. A non-zero start must not precede a
 late main sound, and must be strictly before both the processed main sound's end and the written
 output end; `--length-samples` may shorten that bound but does not extend it. A dry run whose timing
 is unknown defers only the timing-bound checks.

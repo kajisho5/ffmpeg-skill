@@ -814,18 +814,18 @@ def main() -> int:
         # ... and at the main track's end when the output runs past it (--length-samples): the
         # atrim above has cut the bed there. Without an explicit start these are timestamps, which
         # is what afade reads: a bed whose sound runs from 2 to 5 s fades at 5, not at its 3 s
-        # length. With a start, asetpts reset that lead, so only the sound's own length remains.
-        ends = [t for t in (end_dur, main_dur) if t]
+        # length. With a start, every end (including the sound's) is on the filter clock, less its lead.
+        ends = [t - sound_lead if args.music_start else t for t in (end_dur, main_dur, sound_end if args.music_start else None) if t]
         if args.music_fade_out and not args.music_loop and not dry_run_input_pending(args.music):
             bed_meta = probe(args.music)
             bed_stop = stream_end(bed_meta, "audio")
             if bed_stop is not None and bed_stop - file_origin(bed_meta) > 0:
-                ends.append(args.music_start + (own_length(bed_meta.get("audio")) or 0) if args.music_start else bed_stop - file_origin(bed_meta))
+                ends.append(args.music_start - sound_lead + (own_length(bed_meta.get("audio")) or 0) if args.music_start else bed_stop - file_origin(bed_meta))
         bed_end = min(ends) if ends else None
         if args.music_fade_out and bed_end:
             # a fade longer than the bed is cut to it, so the bed still ends silent (a 5 s fade on
             # a 2 s bed started at 0 and stopped at 60% gain)
-            m_fade = min(args.music_fade_out, bed_end - args.music_start)
+            m_fade = min(args.music_fade_out, bed_end - (args.music_start - sound_lead if args.music_start else 0))
             mfx.append(f"afade=t=out:st={bed_end - m_fade:.3f}:d={m_fade:g}")
         graph.append(f"[{m}]{','.join(mfx)}[music]")
         if args.duck:

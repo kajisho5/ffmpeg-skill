@@ -883,6 +883,66 @@ class AudioTests(MediaFixtures):
                       "--json", expect_fail=True)
         self.assertIn("before the main sound begins at", json.loads(proc.stdout)["error"]["message"])
 
+    def test_audio_music_fade_uses_a_late_main_sounds_filter_clock(self):
+        """#816 review: the delayed bed's fade is timed on its rebased filter clock, whether
+        its own end, the output end, the main sound's end or a loop determines the audible end."""
+        late = OUT / "start_fade_main_late.mp4"
+        short, long = OUT / "start_fade_short.wav", OUT / "start_fade_long.wav"
+        sh("ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=black:s=64x64:r=25:d=6",
+           "-itsoffset", "2", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono:d=4", "-map", "0:v", "-map", "1:a",
+           "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", late)
+        for path, duration in ((short, 2), (long, 10)):
+            sh("ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"sine=f=1000:r=48000:d={duration}",
+               "-c:a", "pcm_s16le", path)
+
+        def planned(*extra):
+            return json.loads(script("audio.py", late, "--music", short, "--music-fade-out", "1", *extra,
+                                     "-o", OUT / "start_fade_plan.mp4", "--dry-run", "--json").stdout)["commands"][-1]
+
+        unchanged = planned()
+        self.assertEqual(planned("--music-start", "0"), unchanged, "an explicit zero keeps the old graph")
+        music_chain = re.search(r"(\[1:a:0\].*?\[music\])", unchanged).group(1)
+        effects_only = planned("--effects", short, "--effects-start", "2.5")
+        self.assertIn(music_chain, effects_only, "an effects start does not re-clock music with no music start")
+
+        def level(pcm, start, end):
+            return self._rms_dbfs(pcm[round(start * 48000):round(end * 48000)])
+
+        cases = (("short", short, (), (2.8, 3.2), (3.3, 3.45), (4.25, 4.45)),
+                 ("long", long, (), (3.0, 4.5), (4.7, 4.9), (5.75, 5.95)),
+                 ("looped", short, ("--music-loop",), (3.0, 4.5), (4.7, 4.9), (5.75, 5.95)))
+        for name, bed, extra, steady_window, pre_fade_window, faded_window in cases:
+            with self.subTest(name=name):
+                out = OUT / f"start_fade_{name}.mp4"
+                script("audio.py", late, "--music", bed, "--music-volume", "0", "--music-start", "2.5",
+                       "--music-fade-out", "1", *extra, "-o", out)
+                pcm = self._timeline_pcm(out)
+                steady = level(pcm, *steady_window)
+                self.assertGreater(level(pcm, *pre_fade_window), steady - 1, "the fade does not begin early")
+                self.assertLess(level(pcm, *faded_window), steady - 10, "the bed fades before its audible end")
+
+        ends_early = OUT / "start_fade_main_ends_early.mp4"
+        sh("ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=black:s=64x64:r=25:d=6",
+           "-itsoffset", "2", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono:d=2", "-map", "0:v", "-map", "1:a",
+           "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", ends_early)
+        early_out = OUT / "start_fade_main_ends_early_out.mp4"
+        script("audio.py", ends_early, "--music", long, "--music-volume", "0", "--music-start", "2.5",
+               "--music-fade-out", "1", "-o", early_out)
+        early_pcm = self._timeline_pcm(early_out)
+        steady = level(early_pcm, 2.6, 2.9)
+        self.assertGreater(level(early_pcm, 2.9, 3.0), steady - 1, "the fade does not begin early")
+        self.assertLess(level(early_pcm, 3.8, 3.95), steady - 10,
+                        "the bed fades before amix ends with the main sound")
+
+        capped = OUT / "start_fade_capped.mp4"
+        script("audio.py", late, "--music", short, "--music-volume", "0", "--music-start", "2.5",
+               "--music-loop", "--music-fade-out", "10", "-o", capped)
+        pcm = self._timeline_pcm(capped)
+        early = level(pcm, 2.6, 2.8)
+        self.assertLess(level(pcm, 4.0, 4.2), early - 2.5,
+                        "a fade capped to the remaining bed begins at the bed's audible start")
+        self.assertLess(level(pcm, 5.75, 5.95), early - 15, "the capped fade is silent by the output end")
+
     def test_audio_bed_start_refusals_cover_presence_range_track_and_output_end(self):
         out, bed = OUT / "start_refused.wav", self.mic
         for flag in ("--music-start", "--effects-start"):

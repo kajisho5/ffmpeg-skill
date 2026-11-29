@@ -19,7 +19,7 @@ For the output, before ffmpeg runs: `output_extension_missing` and
 `output_extension_unknown` (an extension the installed FFmpeg has no muxer for, such as
 `out.xyz`; a command that names its format with `-f` is exempt).
 
-## Time grammar (every time-taking flag, 1.9)
+## Time grammar (time-taking flags except audio bed starts, 1.9)
 
 One parser, `time_arg()`, behind every `--start`, `--end`, `--at`, `--from`,
 `--duration`, `--segments`, cue file and project field: seconds (`12.5`),
@@ -29,7 +29,7 @@ source's frame rate; append `@fps` (`00:01:02:15@29.97`) to name the rate
 yourself, which is the only way for a tool with no input file (`caption.py
 --text` without a video, and `--fps` there). A four-part value with no fps
 anywhere is `kind: input` naming the flag. Nothing else about times differs
-between tools.
+between tools. `audio.py --music-start` and `--effects-start` instead take numeric seconds only.
 
 ## Verdict thresholds (what passes)
 
@@ -2555,9 +2555,10 @@ ratio was `amount/3` (at least 2), so the depth followed the speech's level, not
 threshold ducks on quieter speech, a shorter release brings the bed back faster.
 `--json`'s `audio` block reports the settings the run actually used.
 `--music-start SECONDS` and `--effects-start SECONDS` (finite, at least 0; default 0) place a bed on
-the output timeline. The bed is resampled to the main track's mix rate before
-`adelay=round(SECONDS*rate)S:all=1`, so unlike millisecond delay it lands on the requested sample
-when the two files have different rates. The delayed music is what loops, fades and is ducked;
+the output timeline. For a non-zero start and known mix rate, the bed is resampled to that rate before
+a sample-unit `adelay` of `round((start - lead) * rate)` samples, where `lead` is a late main sound's
+lead beside a copied picture (0 otherwise). A zero start leaves the bed where it is without the option and adds neither filter;
+a dry run with an unknown rate plans an `adelay` in seconds. The delayed music is what loops, fades and is ducked;
 effects remain outside ducking. A non-zero start before a copied picture's late main sound is
 refused with the sound's start time. A start whose rounded sample is at or after the earliest of
 the processed main sound's end and the output end is also refused: `--length-samples` can shorten
@@ -2827,4 +2828,3 @@ x264/x265 preset, keeps the source's own dynamic range (HDR stays HDR;
 run `color.py --to-sdr` first if SDR is wanted) and keeps a subtitle/data
 track when the container can hold it (`dropped_non_av_streams`). Only executes the spec
 given — does not decide which asset to proxy or what for.
-
