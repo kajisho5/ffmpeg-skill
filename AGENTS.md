@@ -2,7 +2,8 @@
 
 - Runtime use of the skill is documented in `SKILL.md`; this file is for agents that review,
   audit or change the repository itself.
-- **Before reporting a defect, read `docs/design-decisions.md`.** It lists behaviours that look
+- **Before reporting a defect, read `docs/design-decisions.md` and `docs/design-decisions.d/`**
+  (one file per decision after the file's last section). They list behaviours that look
   like bugs but are decisions, each with its rationale and the test that pins it. Report one of
   them only if the rationale no longer holds, and say which sentence is wrong.
 - Verify a finding against the tree at the commit you are reviewing, not against a summary: at
