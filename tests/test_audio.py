@@ -2189,6 +2189,24 @@ class AudioTracksTests(unittest.TestCase):
         self.assertEqual(doc["tracks"][0]["title"], None, "a name that was not asked for is not reported from the handler's default")
         self.assertTrue(doc["verified"], doc["verification"])
 
+    def test_the_inputs_own_track_can_be_named_without_adding_another(self):
+        def picture_packets(path):
+            return json.loads(sh("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_packets",
+                                 "-show_entries", "packet=data_hash", "-show_data_hash", "sha256",
+                                 "-of", "json", path).stdout)["packets"]
+
+        original_packets = picture_packets(self.pic)
+        self.assertTrue(original_packets)
+        for ext, codec in ((".mov", "pcm_s24le"), (".mkv", "pcm_s24le"), (".mp4", "aac")):
+            with self.subTest(ext):
+                out = self.dir / f"labelled{ext}"
+                doc = json.loads(script("audio.py", self.pic, "--track-name", "Dialogue",
+                                        "--track-lang", "eng", "-o", out, "--json").stdout)
+                self.assertEqual(self.streams(out), [(codec, 2, "48000", "eng", "Dialogue")])
+                self.assertEqual(picture_packets(out), original_packets)
+                self.assertEqual(len(doc["tracks"]), 1)
+                self.assertTrue(doc["verified"], doc["verification"])
+
     def test_a_track_that_a_container_did_not_keep_fails_the_tags_step(self):
         """QuickTime has no code for `zxx`: the .mov reads back with no language, and the result says so."""
         out = self.dir / "zxx.mov"
@@ -2231,8 +2249,15 @@ class AudioTracksTests(unittest.TestCase):
                 proc = script(*base, *flags, expect_fail=True)
                 self.assertEqual(json.loads(proc.stdout)["error"]["reason"], reason, proc.stdout)
         self.assertIn("--bitrate", script(*base, "-o", mov, "--bitrate", "128k", expect_fail=True).stderr)
-        proc = script("audio.py", self.pic, "--track-name", "a", "-o", mov, "--dry-run", expect_fail=True)
-        self.assertIn("--track is off", proc.stderr)
+        label = ("audio.py", self.pic, "--track-name", "a", "--dry-run", "--json")
+        proc = script(*label, "--track-name", "b", "-o", mov, expect_fail=True)
+        self.assertEqual(json.loads(proc.stdout)["error"]["reason"], "track_labels")
+        for flags, reason in ((("-o", self.dir / "label.wav"), "track_container"),
+                              (("-o", mov, "--gain", "-3"), "track_rebuilds_sound")):
+            with self.subTest(flags):
+                proc = script(*label, *flags, expect_fail=True)
+                self.assertEqual(json.loads(proc.stdout)["error"]["reason"], reason)
+                self.assertIn("--track-name", proc.stderr)
 
     def test_a_track_file_is_checked_and_the_output_may_not_be_one(self):
         taken = self.dir / "taken.mov"

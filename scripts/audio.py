@@ -339,19 +339,17 @@ ISO639_2 = re.compile(r"^[a-z]{3}$")
 
 
 def check_track_flags(ap: argparse.ArgumentParser, args: argparse.Namespace, output: str) -> None:
-    """What --track refuses before anything is probed: an output that holds one stream or cannot name
-    them, a flag that rebuilds the sound, a language that is not a three-letter code."""
+    """Validate the container, conflicting sound edits and language codes before probing."""
+    flag = "--track" if args.track else "--track-name" if args.track_name else "--track-lang"
     ext = Path(output).suffix.lower()
     if ext not in TRACK_CONTAINERS:
-        refuse("input", "track_container", f"--track writes one audio stream per track, and {output!r} cannot hold them with a name and a language each",
+        refuse("input", "track_container", f"{flag} requires an output that can hold named, language-tagged audio tracks; {output!r} is unsupported",
                hint="write -o NAME.mov, .mkv or .mp4 (a WAV, FLAC or MP3 holds one stream; FFmpeg's MXF muxer writes no track names or languages "
                     "and cuts every track to the shortest)", output=output, extension=ext)
     clash = [f"--{n.replace('_', '-')}" for n in TRACK_REFUSED if getattr(args, n) != ap.get_default(n)]
     if clash:
-        refuse("input", "track_rebuilds_sound", f"{clash[0]} changes the sound, and --track writes every track as it is",
-               hint="run audio.py on each stem first (-o stem.wav), then add the results with --track", flags=clash)
-    if not args.track and (args.track_name or args.track_lang):
-        die("--track is off but --track-name / --track-lang was given; add --track FILE")
+        refuse("input", "track_rebuilds_sound", f"{clash[0]} changes the sound, and {flag} writes every track as it is",
+               hint="run audio.py on the sound first, then write its track labels or add other files with --track", flags=clash)
     for code in args.track_lang or []:
         if code and not ISO639_2.match(code):
             refuse("input", "track_language", f"--track-lang {code!r} is not an ISO 639-2 language code (three lowercase letters)",
@@ -385,7 +383,8 @@ def write_tracks(args: argparse.Namespace, meta: Dict[str, Any], output: str) ->
     FILE, one audio stream apiece after the picture (stream-copied), each with its own channels and
     length and its --track-name / --track-lang, as PCM (AAC in .mp4). No filter runs."""
     has_video, ext = bool(meta.get("video")), Path(output).suffix.lower()
-    sources = ([args.input] if meta.get("audio") else []) + list(args.track)
+    extras = args.track or []
+    sources = ([args.input] if meta.get("audio") else []) + extras
     titles, langs = list(args.track_name or []), list(args.track_lang or [])
     for flag, given in (("--track-name", titles), ("--track-lang", langs)):
         if len(given) > len(sources):
@@ -393,9 +392,9 @@ def write_tracks(args: argparse.Namespace, meta: Dict[str, Any], output: str) ->
                    hint="the input's own sound is track 0, then each --track in order; an empty value leaves a track as it is",
                    flag=flag, given=len(given), tracks=len(sources))
     titles, langs = (given + [""] * (len(sources) - len(given)) for given in (titles, langs))
-    cmd = ffmpeg_base() + ["-i", args.input] + [x for t in args.track for x in ("-i", t)]
+    cmd = ffmpeg_base() + ["-i", args.input] + [x for t in extras for x in ("-i", t)]
     cmd += (["-map", "0:v:0", "-c:v", "copy"] if has_video else []) + (["-map", f"0:a:{args.audio_stream}"] if meta.get("audio") else [])
-    cmd += [x for i in range(len(args.track)) for x in ("-map", f"{i + 1}:a:0")]
+    cmd += [x for i in range(len(extras)) for x in ("-map", f"{i + 1}:a:0")]
     cmd += audio_codec_for(output, args.bitrate) if ext == ".mp4" else ["-c:a", "pcm_s24le"]
     for i, (title, lang) in enumerate(zip(titles, langs)):
         tags = {"title": title, "language": lang}
@@ -561,7 +560,8 @@ def main() -> int:
         if not (lo <= value <= hi):
             die(f"{flag} {value:g} is outside {lo:g}..{hi:g}")
 
-    if args.track or args.track_name or args.track_lang:
+    track_mode = args.track or args.track_name or args.track_lang
+    if track_mode:
         check_track_flags(ap, args, args.output or default_output(args.input, "audio"))
     problems = preflight_beds(args)
     silent = find_silent_tracks(args, problems)
@@ -585,7 +585,7 @@ def main() -> int:
     meta = probe(args.input)
     dur = meta.get("duration") or 0.0
     has_video = bool(meta.get("video"))
-    if not meta.get("audio") and not args.replace and not args.track:
+    if not meta.get("audio") and not args.replace and not track_mode:
         die("input has no audio stream (use --replace to add one)")
     output = args.output or default_output(args.input, "audio")
     audio_out = is_audio_output(output)
@@ -606,7 +606,7 @@ def main() -> int:
     # the channels of the track the graph processes (main_src below): the --audio-stream track,
     # or --replace's first track. meta["audio"] is the input's first track, so a mono a:0 left a
     # stereo --audio-stream 1 unfolded by --mono, and a stereo a:0 halved a mono one (A128)
-    if args.track:
+    if track_mode:
         return write_tracks(args, meta, output)
     in_channels = main_track_channels(args, meta)
     keep_video = has_video and not audio_out

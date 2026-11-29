@@ -1,0 +1,8 @@
+{
+  "date": "2026-11-29",
+  "issue": 807,
+  "class": "surface",
+  "what": "The CLI could name the input's audio as the first track of a multi-track output but refused the same labels for a single-track output.",
+  "escaped": "The named-track tests supplied an extra input or asserted the early refusal for labels without an extra input.",
+  "mechanism": "The CLI uses the same verified track-writing path for labels on the selected input stream and labels on added tracks. The regression reads back the name and language in MOV, MKV and MP4 and compares the copied video packet hashes."
+}

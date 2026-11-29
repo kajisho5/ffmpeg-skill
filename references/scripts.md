@@ -2511,6 +2511,7 @@ audio.py INPUT [--voice [light|medium|strong]] [--denoise [--denoise-strength 25
          [--fade-in S] [--fade-out S] [--stereo | --mono | --downmix] [--replace FILE]
          [--tempo FACTOR] [--length-samples N] [--channel N] [--sample-rate HZ] [-o OUT]
 audio.py INPUT --track FILE [--track FILE ...] [--track-name NAME ...] [--track-lang CODE ...] [--audio-stream N] -o OUT.mov|.mkv|.mp4
+audio.py INPUT [--track-name NAME] [--track-lang CODE] [--audio-stream N] -o OUT.mov|.mkv|.mp4
 ```
 `--denoise` is `afftdn=nf=-N:tn=1`, where N is `--denoise-strength`, the noise
 floor in dB below full scale (20..60, default 25). It is the starting floor that
@@ -2617,7 +2618,8 @@ input's picture (stream-copied; an audio input writes no picture). Each track is
 (no filter runs): its own channel layout, sample rate and length (nothing is padded or trimmed), as
 PCM 24-bit in `.mov` and `.mkv` and AAC (`--bitrate`, default 192k) in `.mp4`. `--track-name NAME`
 (alias `--track-title`, as caption.py's) and `--track-lang CODE` (alias `--track-language`) are repeated in the same
-order, the input's own sound first; an empty value leaves that track as its source has it. A
+order, the input's own sound first; an empty value leaves that track as its source has it.
+Use either label option without `--track` to label only the selected input audio stream. A
 language is an ISO 639-2 code of three lowercase letters. `.mov` keeps only the languages QuickTime
 has a code for (`eng`, `jpn`, `fra`, `ger`, `chi` ...; `deu` and `zho` read back as none), `.mp4` and `.mkv` keep
 any; a name is the title tag in `.mkv` and the handler name in `.mov` and `.mp4`. The result's `tracks`
