@@ -315,6 +315,30 @@ def length_step(path: str, codec: str, expected: int) -> Dict[str, Any]:
     return dict(step, ok=abs(measured - expected) <= tolerance)
 
 
+TRUE_PEAK_OVERSAMPLE = 4  # BS.1770-4's own factor for measuring a true peak: 48 kHz -> 192 kHz
+TRUE_PEAK_TOLERANCE_DB = 0.1  # the resampler back to the sample rate is not exact: what the step lets through
+
+
+def true_peak_limiter(limiter: str, rate: int) -> str:
+    """`limiter` run at TRUE_PEAK_OVERSAMPLE x `rate`, where a peak between two samples is a sample, and
+    returned to `rate` (#806). alimiter's latency=1 is in time, so the oversampled stage adds no delay."""
+    return f"aresample={rate * TRUE_PEAK_OVERSAMPLE},{limiter},aresample={rate}"
+
+
+def true_peak_step(path: str, ceiling: float) -> Dict[str, Any]:
+    """The `true_peak` verification step (#806): the written audio's true peak (ebur128, 4x oversampled)
+    against --limit-ceiling, within TRUE_PEAK_TOLERANCE_DB; `reason: not_measured` when it could not be read."""
+    proc = run([require_tool("ffmpeg"), "-hide_banner", "-nostats", "-i", path, "-map", "0:a:0", "-af", "ebur128=peak=true",
+                "-f", "null", "-"], quiet=True, check=False)
+    found = re.findall(r"True peak:\s*Peak:\s*(-?[\d.]+|-inf)\s*dBFS", proc.stderr or "")
+    step: Dict[str, Any] = {"step": "true_peak", "expected": ceiling, "tolerance": TRUE_PEAK_TOLERANCE_DB}
+    if proc.returncode != 0 or not found:
+        return dict(step, measured=None, ok=False, reason="not_measured")
+    if found[-1] == "-inf":  # digital silence: nothing to exceed the ceiling
+        return dict(step, measured=None, ok=True, reason="silent")
+    return dict(step, measured=float(found[-1]), ok=float(found[-1]) <= ceiling + TRUE_PEAK_TOLERANCE_DB)
+
+
 SAMPLE_RATE_RANGE = (1000, 768000)
 OPUS_DECODED_RATE = 48000  # what an Opus stream decodes at, whatever rate was encoded (measured: 16 kHz in, 48 kHz out)
 
@@ -494,7 +518,10 @@ def main() -> int:
     dyn.add_argument("--comp-makeup", type=float, help="make-up gain dB 0..36 (default 0)")
     dyn.add_argument("--comp-knee", type=float, help="knee width dB 0..18.06 (ffmpeg's linear 1..8; default 9.03, its 2.82843)")
     dyn.add_argument("--limit", action="store_true", help="look-ahead limiter (alimiter), level left as is")
-    dyn.add_argument("--limit-ceiling", type=float, help="ceiling dBFS -24..0 (default 0)")
+    dyn.add_argument("--limit-mode", choices=("sample", "true-peak"), default=None,
+                     help="sample (default): the ceiling holds for the samples; true-peak: the limiter runs at 4x the sample rate, "
+                          "so the ceiling holds between them too, in dBTP (the result's true_peak step measures it)")
+    dyn.add_argument("--limit-ceiling", type=float, help="ceiling dBFS (dBTP with --limit-mode true-peak) -24..0 (default 0)")
     dyn.add_argument("--limit-attack", type=float, help="ms 0.1..80 (default 5)")
     dyn.add_argument("--limit-release", type=float, help="ms 1..8000 (default 50)")
     dyn.add_argument("--gate", action="store_true", help="noise gate (agate)")
@@ -524,7 +551,8 @@ def main() -> int:
     args = ap.parse_args()
     apply_common(args)
     for flag_group, switch in (("acompressor", "compress"), ("alimiter", "limit"), ("agate", "gate")):
-        if not getattr(args, switch) and any(getattr(args, f) is not None for f in DYNAMICS[flag_group]):
+        if not getattr(args, switch) and (any(getattr(args, f) is not None for f in DYNAMICS[flag_group])
+                                          or (switch == "limit" and args.limit_mode)):
             die(f"--{switch} is off but one of its parameters was given; add --{switch}")
 
     # Same rule as the typed dynamics above, for the ducking knobs: a parameter for a switch that
@@ -703,7 +731,10 @@ def main() -> int:
     if args.compress:
         fx.append(dynamics_filter("acompressor", args))
     if args.limit:
-        (post_limit if limit_after_mix else fx).append(dynamics_filter("alimiter", args))
+        limiter = dynamics_filter("alimiter", args)
+        if args.limit_mode == "true-peak":
+            limiter = true_peak_limiter(limiter, main_track_rate(args, meta) or 48000)  # a pending input is planned at 48 kHz
+        (post_limit if limit_after_mix else fx).append(limiter)
     if args.mono:
         # after --downmix the track is the stereo fold-down, whatever the source had
         in_ch = 2 if args.downmix else (in_channels or 2)
@@ -861,11 +892,16 @@ def main() -> int:
         verification.append(property_step("sample_rate", args.sample_rate, a.get("sample_rate")))
     if args.channel is not None and not STATE.dry_run:
         verification.append(property_step("channels", 2 if args.stereo else 1, a.get("channels")))
+    true_peak = args.limit and args.limit_mode == "true-peak"
+    ceiling = args.limit_ceiling if args.limit_ceiling is not None else 0.0
+    if true_peak and not STATE.dry_run:
+        verification.append(true_peak_step(output, ceiling))
     audio_block["channel"] = args.channel
     audio_block["sample_rate"] = args.sample_rate
     timing_block = {"tempo": args.tempo, "atempo": tempo_steps, "length_samples": args.length_samples,
                     "sample_rate": rate or None}
     emit(output, audio=audio_block, timing=timing_block, **({"verification": verification} if verification else {}), video=bool(has_video and not audio_out), audio_stream=args.audio_stream,
+         **({"limiter": {"mode": "true-peak", "ceiling_dbtp": ceiling, "oversample": TRUE_PEAK_OVERSAMPLE}} if true_peak else {}),
          dynamics=[f for f in (args.gate and "agate", args.compress and "acompressor", args.limit and "alimiter") if f],
          dropped_non_av_streams=dropped_streams,
          **({"silent": silent, "notes": notes} if silent else {}))
