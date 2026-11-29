@@ -2536,5 +2536,202 @@ class AudioTracksTests(unittest.TestCase):
         self.assertNotIn("-filter_complex", command)
 
 
+class PanTests(unittest.TestCase):
+    """#809: audio.py --pan, --pan-law, --music-pan and --effects-pan, each acceptance criterion measured on sound
+    made here with ffmpeg and read back as float samples in Python (not through a filter). Every test states
+    its fixture's own level first. Each test has its own OUT directory (the shared test isolation)."""
+
+    RATE = 48000
+
+    @classmethod
+    def setUpClass(cls):
+        if not shutil.which("ffmpeg"):
+            raise unittest.SkipTest("ffmpeg not on PATH")
+
+    def make(self, name, hertz, seconds=2):
+        """A WAV with one sine per channel at -20 dBFS RMS (amplitude 0.1414); `hertz` lists the channels' frequencies, 0 = silent."""
+        amp = 10 ** (-20 / 20) * math.sqrt(2)
+        terms = "|".join(f"{amp}*sin(2*PI*{hz}*t)" if hz else "0" for hz in hertz)
+        path = OUT / name
+        sh("ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"aevalsrc={terms}:s={self.RATE}:d={seconds}:c={'mono' if len(hertz) == 1 else 'stereo'}",
+           "-c:a", "pcm_s16le", path)
+        return path
+
+    def surround(self):
+        path = OUT / "six.wav"
+        sh("ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=f=500:d=1:sample_rate=48000,aformat=channel_layouts=5.1", "-c:a", "pcm_s16le", path)
+        return path
+
+    def samples(self, path, channels=2):
+        """Per-channel float samples of the first audio track: ffmpeg decodes to raw f32, the channels are split here."""
+        import array
+        raw = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-i", str(path), "-map", "0:a:0", "-ac", str(channels),
+                              "-f", "f32le", "-"], stdout=subprocess.PIPE, check=True).stdout
+        pcm = array.array("f")
+        pcm.frombytes(raw[:len(raw) // 4 * 4])
+        if sys.byteorder == "big":
+            pcm.byteswap()
+        return [pcm[c::channels] for c in range(channels)]
+
+    @staticmethod
+    def rms(values):
+        return 20 * math.log10(max(math.sqrt(sum(v * v for v in values) / len(values)), 1e-12))
+
+    def run_pan(self, src, *flags, name="out.wav"):
+        out = OUT / name
+        return out, json.loads(script("audio.py", src, *flags, "-o", out, "--json").stdout)
+
+    def refusal(self, src, *flags, output="refused.wav"):
+        proc = script("audio.py", src, *flags, "-o", OUT / output, "--json", expect_fail=True)
+        self.assertFalse((OUT / output).exists())
+        return json.loads(proc.stdout)["error"]
+
+    def graph_of(self, src, *flags):
+        doc = json.loads(script("audio.py", src, *flags, "-o", OUT / "plan.wav", "--dry-run", "--json").stdout)
+        last = doc["commands"][-1]
+        return doc, last if isinstance(last, str) else " ".join(map(str, last))
+
+    def test_a_mono_source_at_the_centre_loses_3_dB_a_side_as_stereo_does(self):
+        """#809 (1): a -20 dBFS RMS mono sine at --pan 0 (law -3) is -23.01 dB in each channel, the samples --stereo wrote."""
+        src = self.make("mono.wav", [440])
+        self.assertAlmostEqual(self.rms(self.samples(src, 1)[0]), -20.0, delta=0.05, msg="the fixture is -20 dBFS RMS")
+        out, doc = self.run_pan(src, "--pan", "0", "--pan-law", "-3")
+        left, right = self.samples(out)
+        self.assertAlmostEqual(self.rms(left), -23.01, delta=0.05)
+        self.assertAlmostEqual(self.rms(right), -23.01, delta=0.05)
+        self.assertEqual(doc["pan"]["--pan"], {"position": 0.0, "law": -3.0, "mode": "place", "gains_db": {"left": -3.01, "right": -3.01}})
+        stereo = self.samples(self.run_pan(src, "--stereo", name="stereo.wav")[0])
+        self.assertLessEqual(max(abs(a - b) for a, b in zip(left, stereo[0])), 2 / 32768, "the same samples --stereo wrote")
+        self.assertLessEqual(max(abs(a - b) for a, b in zip(right, stereo[1])), 2 / 32768)
+
+    def test_a_full_pan_puts_the_whole_level_on_one_side_and_nothing_on_the_other(self):
+        """#809 (2): -1 gives L -20 +-0.05 dB and R at or below -90 dBFS; +1 is the mirror, in every law."""
+        src = self.make("mono.wav", [440])
+        self.assertAlmostEqual(self.rms(self.samples(src, 1)[0]), -20.0, delta=0.05, msg="the fixture is -20 dBFS RMS")
+        for law in ("-3", "-4.5", "-6", "0"):
+            for position, loud, quiet in (("-1", 0, 1), ("1", 1, 0)):
+                with self.subTest(law=law, position=position):
+                    out, doc = self.run_pan(src, "--pan", position, "--pan-law", law)
+                    sides = self.samples(out)
+                    self.assertAlmostEqual(self.rms(sides[loud]), -20.0, delta=0.05)
+                    self.assertLessEqual(self.rms(sides[quiet]), -90.0)
+                    self.assertIsNone(doc["pan"]["--pan"]["gains_db"][("left", "right")[quiet]])
+
+    def test_a_mono_source_follows_each_pan_law_and_the_constant_power_law_keeps_its_power(self):
+        """#809 (3): at -0.5 and 0.25 the levels are the law's gains within 0.1 dB, the laws written out here (cos/sin of (P+1)pi/4 at -3,
+        linear at -6, their geometric mean at -4.5, min(1, 1 -+ P) at 0); at -3 the summed power stays the input's within 0.1 dB."""
+        src = self.make("mono.wav", [440])
+        self.assertAlmostEqual(self.rms(self.samples(src, 1)[0]), -20.0, delta=0.05, msg="the fixture is -20 dBFS RMS")
+
+        def power(p):
+            return math.cos((p + 1) * math.pi / 4), math.sin((p + 1) * math.pi / 4)
+
+        def linear(p):
+            return (1 - p) / 2, (1 + p) / 2
+        for law, gains in (("-3", power), ("-6", linear), ("-4.5", lambda p: tuple(math.sqrt(a * b) for a, b in zip(power(p), linear(p)))),
+                           ("0", lambda p: (min(1, 1 - p), min(1, 1 + p)))):
+            for position in (-0.5, 0.25):
+                with self.subTest(law=law, position=position):
+                    out, _ = self.run_pan(src, "--pan", str(position), "--pan-law", law)
+                    left, right = (self.rms(c) for c in self.samples(out))
+                    want = [-20 + 20 * math.log10(g) for g in gains(position)]
+                    self.assertAlmostEqual(left, want[0], delta=0.1)
+                    self.assertAlmostEqual(right, want[1], delta=0.1)
+                    if law == "-3":
+                        self.assertAlmostEqual(10 * math.log10(10 ** (left / 10) + 10 ** (right / 10)), -20.0, delta=0.1)
+
+    def test_a_stereo_source_is_balanced_not_summed(self):
+        """#809 (4): L 440 Hz and R 660 Hz at -20 dBFS each, --pan 0.5: L falls by the law's gain over its centre gain
+        (-5.33 dB at -3, -6.02 dB at -6), R is unchanged within 0.05 dB; a left-only tone leaves nothing in R (at or below -90 dBFS)."""
+        both = self.make("both.wav", [440, 660])
+        only = self.make("left_only.wav", [440, 0])
+        left, right = (self.rms(c) for c in self.samples(both))
+        self.assertAlmostEqual(left, -20.0, delta=0.05)
+        self.assertAlmostEqual(right, -20.0, delta=0.05)
+        self.assertLessEqual(self.rms(self.samples(only)[1]), -90.0, "the fixture's right channel is silent")
+        for law, drop in (("-3", 20 * math.log10(math.cos(3 * math.pi / 8) / math.cos(math.pi / 4))), ("-6", 20 * math.log10(0.25 / 0.5))):
+            with self.subTest(law=law):
+                out, doc = self.run_pan(both, "--pan", "0.5", "--pan-law", law)
+                left, right = (self.rms(c) for c in self.samples(out))
+                self.assertAlmostEqual(left, -20.0 + drop, delta=0.05)
+                self.assertAlmostEqual(right, -20.0, delta=0.05)
+                self.assertEqual(doc["pan"]["--pan"]["mode"], "balance")
+                self.assertAlmostEqual(doc["pan"]["--pan"]["gains_db"]["left"], drop, delta=0.01)
+                self.assertEqual(doc["pan"]["--pan"]["gains_db"]["right"], 0.0)
+                bled = self.samples(self.run_pan(only, "--pan", "0.5", "--pan-law", law, name="only_out.wav")[0])
+                self.assertLessEqual(self.rms(bled[1]), -90.0, "no left-to-right bleed")
+                self.assertAlmostEqual(self.rms(bled[0]), -20.0 + drop, delta=0.05)
+
+    def test_the_centre_of_a_stereo_source_is_a_null_and_the_length_and_sync_are_kept(self):
+        """#809 (5): --pan 0 on a stereo source differs from it by at most -90 dBFS RMS; the sample count of a mono and a stereo
+        source is unchanged; beside a picture the picture is copied and the file is as long as it was."""
+        both = self.make("both.wav", [440, 660])
+        out, _ = self.run_pan(both, "--pan", "0")
+        ref, got = self.samples(both), self.samples(out)
+        self.assertEqual([len(c) for c in ref], [len(c) for c in got])
+        self.assertLessEqual(self.rms([a - b for r, g in zip(ref, got) for a, b in zip(r, g)]), -90.0)
+        mono = self.make("mono.wav", [440])
+        self.assertEqual(len(self.samples(self.run_pan(mono, "--pan", "-0.3", name="mono_out.wav")[0])[0]), len(self.samples(mono, 1)[0]))
+        clip = OUT / "clip.mp4"
+        sh("ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=160x120:r=10:d=2", "-i", both, "-map", "0:v", "-map", "1:a",
+           "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", clip)
+        video, doc = self.run_pan(clip, "--pan", "0.4", name="clip_out.mp4")
+        self.assertTrue(doc["verified"], doc.get("verification"))
+        before, after = probe(str(clip)), probe(str(video))
+        self.assertTrue(doc["video"])
+        self.assertEqual(after["video"]["codec"], before["video"]["codec"], "the picture was copied")
+        self.assertAlmostEqual(after["duration"], before["duration"], delta=0.05)
+        self.assertAlmostEqual(after["audio"]["duration"], before["audio"]["duration"], delta=0.05)
+
+    def test_a_bed_is_panned_before_it_is_mixed_and_ducked(self):
+        """#809: --music-pan and --effects-pan 1 put a mono -20 dBFS bed under a silent voice on the right (L at or below -90 dBFS,
+        R -20), and the graph pans the voice, then the bed, ahead of --duck's sidechain."""
+        voice = self.make("voice.wav", [0, 0])
+        bed = self.make("bed.wav", [440])
+        self.assertAlmostEqual(self.rms(self.samples(bed, 1)[0]), -20.0, delta=0.05, msg="the fixture is -20 dBFS RMS")
+        for flag, other in (("--music-pan", ("--music", bed, "--music-volume", "0")), ("--effects-pan", ("--effects", bed, "--effects-volume", "0"))):
+            with self.subTest(flag=flag):
+                out, doc = self.run_pan(voice, flag, "1", "--pan-law", "-6", *other)
+                left, right = self.samples(out)
+                self.assertLessEqual(self.rms(left), -90.0)
+                self.assertAlmostEqual(self.rms(right), -20.0, delta=0.1)
+                self.assertEqual(list(doc["pan"]), [flag])
+        doc, graph = self.graph_of(voice, "--music", bed, "--duck", "--music-pan", "-0.5", "--pan", "0.2")
+        self.assertLess(graph.index("[0:a:0]pan=stereo"), graph.index("[1:a:0]pan=stereo"))
+        self.assertLess(graph.index("[1:a:0]pan=stereo"), graph.index("sidechaingate"))
+        self.assertEqual(sorted(doc["pan"]), ["--music-pan", "--pan"])
+
+    def test_the_order_is_channel_or_downmix_then_widening_then_the_pan(self):
+        """#809: --channel keeps one channel and the pan places it; --downmix folds 5.1 first and the pan balances the fold-down;
+        --stereo-widen is in the graph before the pan."""
+        both = self.make("both.wav", [440, 660])
+        out, doc = self.run_pan(both, "--channel", "1", "--pan", "-1")
+        left, right = self.samples(out)
+        self.assertAlmostEqual(self.rms(left), -20.0, delta=0.05, msg="channel 1 (660 Hz) placed at the left")
+        self.assertLessEqual(self.rms(right), -90.0)
+        self.assertEqual(doc["pan"]["--pan"]["mode"], "place")
+        out, doc = self.run_pan(self.surround(), "--downmix", "--pan", "0.5")
+        self.assertEqual(doc["pan"]["--pan"]["mode"], "balance")
+        self.assertEqual(probe(str(out))["audio"]["channels"], 2)
+        graph = self.graph_of(both, "--stereo-widen", "0.5", "--pan", "0.5")[1]
+        self.assertLess(graph.index("extrastereo"), graph.index("pan=stereo"))
+
+    def test_a_pan_that_cannot_be_placed_is_refused_before_anything_is_written(self):
+        """#809 (6): |P| over 1, a law that is not -3, -4.5, -6 or 0, --pan-law with nothing to pan, a bed pan with no
+        bed, --pan beside --mono / --stereo, more than two channels without --downmix, and --pan beside --track."""
+        both = self.make("both.wav", [440, 660])
+        for src, flags, reason in ((both, ("--pan", "1.01"), "pan_range"), (both, ("--pan", "-2"), "pan_range"),
+                                   (both, ("--pan", "0.2", "--pan-law", "-2"), "pan_range"), (both, ("--pan-law", "-3"), "pan_conflict"),
+                                   (both, ("--music-pan", "0.5"), "pan_conflict"), (both, ("--effects-pan", "0.5"), "pan_conflict"),
+                                   (both, ("--pan", "0.5", "--mono"), "pan_conflict"), (both, ("--pan", "0.5", "--stereo"), "pan_conflict"),
+                                   (self.surround(), ("--pan", "0.5"), "pan_channels")):
+            with self.subTest(flags=flags):
+                error = self.refusal(src, *flags)
+                self.assertEqual((error["kind"], error["reason"]), ("input", reason))
+        self.assertEqual(self.refusal(both, "--pan", "nan")["kind"], "input", "not a number is refused by the shared number step")
+        error = self.refusal(both, "--pan", "0.5", "--track", both, output="refused.mov")
+        self.assertEqual((error["kind"], error["reason"]), ("input", "track_rebuilds_sound"))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
