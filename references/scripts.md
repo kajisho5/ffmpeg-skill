@@ -2552,8 +2552,8 @@ afterwards with `loudness.py`, or use `strong`, which measures quieter and safer
 highpass, and `medium`/`strong` run their own denoise stage at that strength
 (25 by default, the chain they have without `--denoise`). A parameter of a switch
 that is off is refused, as the `--duck-*` flags are: `--denoise-strength` without
-`--denoise`, `--music-volume`, `--music-fade-out` or `--music-loop` without `--music`,
-`--effects-volume` without `--effects` (a value equal to the default is not seen as given).
+`--denoise`, `--music-volume`, `--music-fade-out`, `--music-start` or `--music-loop` without `--music`,
+`--effects-volume` or `--effects-start` without `--effects` (a value equal to the default is not seen as given).
 `--duck` lowers the music by `--duck-amount` dB (0..60, default 12) while the speech is above
 `--duck-threshold`, and leaves it at its level in the pauses: a sidechain gate keyed by the
 speech passes the bed under speech, and that part, scaled by `-(1 - 10^(-amount/20))`, is added
@@ -2646,7 +2646,11 @@ The typed dynamics flags speak dB where the filter takes a linear value: a knee
 `--bitrate` is the AAC rate beside a picture (192k) and the rate of a lossy audio output's
 codec (`.m4a`/`.aac` 256k, `.mp3` `-q:a 0`, `.ogg` `-q:a 6`, `.opus` 128k when it is not given);
 `.wav`, `.aif`/`.aiff` and `.caf` (PCM), and `.flac` and `.mka` (FLAC), refuse it (A143). A `--music-fade-out` on a bed shorter than the output (and
-not `--music-loop`ed) ends where the bed ends (A142).
+not `--music-loop`ed) ends where the bed ends (A142). `--music-start` and `--effects-start`
+delay a bed's start by that many seconds (#816): the delay is an `adelay` counted in samples
+at the bed's own rate, so the first bed sample lands on exactly `round(start × rate)`; a
+`--music-fade-out` is timed from the delayed end. A start at or after the main track's end is
+refused, as the bed would never be heard.
 With `--replace`, `--music` or a kept picture the sound is padded with silence or trimmed to the
 source's length counted in samples at the track's rate (`apad=whole_len=N,atrim=end_sample=N`),
 so it is exact to the sample, not to the millisecond (#478). Sound that starts after the picture

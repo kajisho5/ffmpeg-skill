@@ -3011,5 +3011,74 @@ class PanTests(unittest.TestCase):
         self.assertEqual((error["kind"], error["reason"]), ("input", "track_rebuilds_sound"))
 
 
+class BedStartTests(MediaFixtures):
+    """#816: --music-start / --effects-start hold a bed back by a number of seconds, counted
+    in samples at the bed's own rate, so the first audible sample lands exactly on the ask."""
+
+    def _wav(self, path, value, rate=48000, seconds=2):
+        import struct
+        import wave
+        with wave.open(str(path), "wb") as wav:
+            wav.setparams((1, 2, rate, 0, "NONE", "not compressed"))
+            wav.writeframes(struct.pack("<h", value) * (rate * seconds))
+        return path
+
+    def _first_nonzero(self, path):
+        import struct
+        raw = subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(path),
+                                       "-c:a", "pcm_s16le", "-f", "s16le", "-"])
+        for index, (sample,) in enumerate(struct.iter_unpack("<h", raw)):
+            if sample != 0:
+                return index
+        return None
+
+    def test_music_start_delays_the_bed_by_whole_samples(self):
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            root = Path(tmp)
+            main = self._wav(root / "main.wav", 0)
+            bed = self._wav(root / "bed.wav", 8000)
+            out = root / "out.wav"
+            doc = json.loads(script("audio.py", main, "--music", bed, "--music-start", "0.5001",
+                                    "-o", out, "--json").stdout)
+            self.assertEqual(doc["audio"]["music_start"], 0.5001)
+            # 0.5001 s at the bed's 48000 Hz is 24004.8, counted as 24005 whole samples
+            self.assertEqual(self._first_nonzero(out), 24005)
+
+    def test_effects_start_delays_the_effects_bed_by_whole_samples(self):
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            root = Path(tmp)
+            main = self._wav(root / "main.wav", 0)
+            bed = self._wav(root / "bed.wav", 8000)
+            out = root / "out.wav"
+            doc = json.loads(script("audio.py", main, "--effects", bed, "--effects-start", "0.25",
+                                    "-o", out, "--json").stdout)
+            self.assertEqual(doc["audio"]["effects_start"], 0.25)
+            self.assertEqual(self._first_nonzero(out), 12000)
+
+    def test_music_start_without_music_is_refused(self):
+        doc = json.loads(script("audio.py", self.src, "--music-start", "1", "-o", OUT / "nostart.mp4",
+                                "--json", expect_fail=True).stdout)
+        self.assertEqual(doc["error"]["kind"], "input")
+        self.assertIn("--music-start", doc["error"]["message"])
+        self.assertIn("--music", doc["error"]["message"])
+
+    def test_effects_start_without_effects_is_refused(self):
+        doc = json.loads(script("audio.py", self.src, "--effects-start", "1", "-o", OUT / "nostart.mp4",
+                                "--json", expect_fail=True).stdout)
+        self.assertEqual(doc["error"]["kind"], "input")
+        self.assertIn("--effects-start", doc["error"]["message"])
+        self.assertIn("--effects", doc["error"]["message"])
+
+    def test_music_start_at_or_after_the_main_track_end_is_refused(self):
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            root = Path(tmp)
+            main = self._wav(root / "main.wav", 0)
+            bed = self._wav(root / "bed.wav", 8000)
+            doc = json.loads(script("audio.py", main, "--music", bed, "--music-start", "2.5",
+                                    "-o", root / "out.wav", "--json", expect_fail=True).stdout)
+            self.assertEqual(doc["error"]["kind"], "input")
+            self.assertIn("--music-start", doc["error"]["message"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

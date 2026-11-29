@@ -227,6 +227,18 @@ def bed_channels(path: str) -> int:
     return 0 if dry_run_input_pending(path) else (probe(path, required=False).get("audio") or {}).get("channels") or 0
 
 
+def bed_rate(path: str) -> int:
+    """Sample rate of a bed's first audio stream; 48000 when not known yet (a dry run's pending
+    file), the rate a pending bed's --music-start / --effects-start delay is planned at (#816)."""
+    return 48000 if dry_run_input_pending(path) else int((probe(path, required=False).get("audio") or {}).get("sample_rate") or 48000)
+
+
+def bed_start_chain(start: float, path: str) -> List[str]:
+    """The delay that starts a bed `start` seconds into the output (#816): adelay counts in
+    samples at the bed's own rate, so the offset lands on the same sample at any rate."""
+    return [f"adelay={round(start * bed_rate(path))}S:all=1"] if start else []
+
+
 def main_track_channels(args: argparse.Namespace, meta: Dict[str, Any]) -> int:
     """Channel count of the track audio.py processes: --replace's first audio track, else the
     input's --audio-stream track; 0 when it is not known (a dry run's pending input)."""
@@ -531,6 +543,8 @@ def main() -> int:
     fades.add_argument("--fade-in", type=float, default=0.0, help="seconds")
     fades.add_argument("--fade-out", type=float, default=0.0, help="seconds; fades the whole final mix (voice included)")
     music.add_argument("--music-fade-out", type=float, default=0.0, help="seconds; fades only the music bed at the end, voice untouched")
+    music.add_argument("--music-start", type=float, default=0.0, help="seconds; delay the music bed's start by this much, sample-accurate at the bed's own rate (#816)")
+    music.add_argument("--effects-start", type=float, default=0.0, help="seconds; delay the effects bed's start by this much, sample-accurate at the bed's own rate (#816)")
     channels = fades.add_mutually_exclusive_group()
     channels.add_argument("--stereo", action="store_true", help="force 2-channel output (mono is mixed into both sides at about -3.01 dB each, including after --channel)")
     channels.add_argument("--mono", action="store_true", help="force 1-channel output")
@@ -629,17 +643,21 @@ def main() -> int:
     # A141: the same rule for the other parameters of a switch that is off. Each was accepted and
     # did nothing: --music-fade-out 2 without --music faded nothing, --denoise-strength 40 without
     # --denoise (also under --voice, whose own denoise stayed at 25) removed nothing more
-    bed_params = [flag for flag, name in (("--music-volume", "music_volume"), ("--music-fade-out", "music_fade_out"))
+    bed_params = [flag for flag, name in (("--music-volume", "music_volume"), ("--music-fade-out", "music_fade_out"),
+                                          ("--music-start", "music_start"))
                   if getattr(args, name) != ap.get_default(name)] + (["--music-loop"] if args.music_loop else [])
     if not args.music and bed_params:
         die(f"--music is off but {bed_params[0]} was given; add --music FILE")
     if not args.effects and args.effects_volume != ap.get_default("effects_volume"):
         die("--effects is off but --effects-volume was given; add --effects FILE")
+    if not args.effects and args.effects_start != ap.get_default("effects_start"):
+        die("--effects is off but --effects-start was given; add --effects FILE")
     if not args.denoise and args.denoise_strength != ap.get_default("denoise_strength"):
         die("--denoise is off but --denoise-strength was given; add --denoise"
             + (f" (--voice {args.voice} then denoises at that strength)" if args.voice else ""))
     # afftdn's nf accepts -80..-20 only; 10..19.99 used to pass here and then fail inside ffmpeg.
-    for flag, value in (("--fade-in", args.fade_in), ("--fade-out", args.fade_out), ("--music-fade-out", args.music_fade_out)):
+    for flag, value in (("--fade-in", args.fade_in), ("--fade-out", args.fade_out), ("--music-fade-out", args.music_fade_out),
+                        ("--music-start", args.music_start), ("--effects-start", args.effects_start)):
         if value < 0:  # a negative length reached afade, which refused it (kind ffmpeg)
             die(f"{flag} must be 0 or more seconds, got {value:g}")
 
@@ -864,7 +882,10 @@ def main() -> int:
             inputs += ["-i", args.music]
         m = f"{idx}:a:0"
         idx += 1
-        mfx = clock(args.music) + pan_source(pans, "--music-pan", args.music_pan, args.pan_law, bed_channels(args.music)) + [f"volume={args.music_volume:g}dB", f"atrim=0:{main_dur:.6f}" if main_dur else "anull"]
+        if args.music_start and main_dur and args.music_start >= main_dur:
+            die(f"--music-start {args.music_start:g} is at or after the end of the main track ({main_dur:.3f}s); the bed would never be heard",
+                kind="input", hint="give a start before the main track ends")
+        mfx = clock(args.music) + bed_start_chain(args.music_start, args.music) + pan_source(pans, "--music-pan", args.music_pan, args.pan_law, bed_channels(args.music)) + [f"volume={args.music_volume:g}dB", f"atrim=0:{main_dur:.6f}" if main_dur else "anull"]
         # A142: a bed shorter than the output (and not looped) stops at its own end, so its fade
         # ends there: timed on the output's end it started after the bed had stopped at full level
         # ... and at the main track's end when the output runs past it (--length-samples): the
@@ -876,7 +897,8 @@ def main() -> int:
             bed_meta = probe(args.music)
             bed_stop = stream_end(bed_meta, "audio")
             if bed_stop is not None and bed_stop - file_origin(bed_meta) > 0:
-                ends.append(bed_stop - file_origin(bed_meta))
+                # a --music-start bed's sound ends that much later (#816)
+                ends.append(bed_stop - file_origin(bed_meta) + args.music_start)
         bed_end = min(ends) if ends else None
         if args.music_fade_out and bed_end:
             # a fade longer than the bed is cut to it, so the bed still ends silent (a 5 s fade on
@@ -898,7 +920,10 @@ def main() -> int:
         inputs += ["-i", args.effects]
         e = f"{idx}:a:0"
         idx += 1
-        efx = clock(args.effects) + pan_source(pans, "--effects-pan", args.effects_pan, args.pan_law, bed_channels(args.effects)) + [f"volume={args.effects_volume:g}dB", f"atrim=0:{main_dur:.6f}" if main_dur else "anull"]
+        if args.effects_start and main_dur and args.effects_start >= main_dur:
+            die(f"--effects-start {args.effects_start:g} is at or after the end of the main track ({main_dur:.3f}s); the bed would never be heard",
+                kind="input", hint="give a start before the main track ends")
+        efx = clock(args.effects) + bed_start_chain(args.effects_start, args.effects) + pan_source(pans, "--effects-pan", args.effects_pan, args.pan_law, bed_channels(args.effects)) + [f"volume={args.effects_volume:g}dB", f"atrim=0:{main_dur:.6f}" if main_dur else "anull"]
         graph.append(f"[{e}]{','.join(efx)}[effects]")
         graph.append(f"[{last}][effects]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[mixfx]")
         last = "mixfx"
@@ -961,9 +986,11 @@ def main() -> int:
     info(f"wrote {output} ({fmt_secs(r['duration'])}, audio {a['codec']} {a['channels']}ch {a['sample_rate']}Hz"
          + (", video stream-copied" if has_video and not audio_out else ", video dropped" if has_video else "") + ")")
     audio_block: Dict[str, Any] = {"voice": args.voice, "stereo_widen": args.stereo_widen,
-                                   "effects": bool(args.effects), "effects_volume": args.effects_volume if args.effects else None}
+                                   "effects": bool(args.effects), "effects_volume": args.effects_volume if args.effects else None,
+                                   "effects_start": args.effects_start if args.effects else None}
     if args.music:
         audio_block["music_volume"] = args.music_volume
+        audio_block["music_start"] = args.music_start
         audio_block["duck"] = ({"amount_db": args.duck_amount, "threshold_db": round(args.duck_threshold, 4),
                                 "threshold_linear": float(f"{db_to_linear(args.duck_threshold):.6g}"),
                                 "ratio": DUCK_GATE_RATIO,
