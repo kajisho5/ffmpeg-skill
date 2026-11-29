@@ -955,10 +955,14 @@ read it).
 Since #816 the `audio` block also reports `music_start` with music and `effects_start` with effects,
 in seconds (default 0). For a non-zero start and known mix rate, the bed is resampled to that rate
 before a sample-unit `adelay` of `round((start - lead) * rate)` samples, where `lead` is a late main
-sound's lead beside a copied picture (0 otherwise); a dry run with no known rate plans the delay in seconds. A zero start leaves the bed where it is without the option and adds neither filter. A non-zero start must not precede a
-late main sound, and must be strictly before both the processed main sound's end and the written
-output end; `--length-samples` may shorten that bound but does not extend it. A dry run whose timing
-is unknown defers only the timing-bound checks.
+sound's start offset beside a copied picture (0 otherwise), however small; a dry run with no known
+rate plans an integer-millisecond delay. A zero start leaves the bed where it is without the option and adds
+neither filter. A non-zero start must not precede that offset, and must be strictly before the
+earliest known of the processed main sound's end, the written output end and the input length the
+bed is cut to (`--length-samples` may shorten that bound but does not extend it). An end that is not
+known is left out of the bound; with none known (a pending input under `--dry-run`) there is no such
+check. Beside a copied picture, a non-zero start is refused when an MPEG-TS/PS `--replace` file has
+its own picture and a positive sound offset; extract its sound to WAV or FLAC first.
 `loudness.py` reports `measured` (the input's loudnorm measurement,
 including `input_lra`) and `targets` (the requested lufs / tp / lra).
 `check.py --platform podcast` adds two informational rows to `checks`,

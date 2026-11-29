@@ -2564,16 +2564,18 @@ ratio was `amount/3` (at least 2), so the depth followed the speech's level, not
 `--duck-attack MS` (20) and `--duck-release MS` (400) move each one; a lower
 threshold ducks on quieter speech, a shorter release brings the bed back faster.
 `--json`'s `audio` block reports the settings the run actually used.
-`--music-start SECONDS` and `--effects-start SECONDS` (finite, at least 0; default 0) place a bed on
+`--music-start SECONDS` and `--effects-start SECONDS` (finite, 0..1000000; default 0) place a bed on
 the output timeline. For a non-zero start and known mix rate, the bed is resampled to that rate before
 a sample-unit `adelay` of `round((start - lead) * rate)` samples, where `lead` is a late main sound's
-lead beside a copied picture (0 otherwise). A zero start leaves the bed where it is without the option and adds neither filter;
-a dry run with an unknown rate plans an `adelay` in seconds. The delayed music is what loops, fades and is ducked;
+start offset beside a copied picture (0 otherwise), however small. A zero start leaves the bed where it is without the option and adds neither filter;
+a dry run with an unknown rate plans an integer-millisecond `adelay`. The delayed music is what loops, fades and is ducked;
 effects remain outside ducking. A non-zero start before a copied picture's late main sound is
-refused with the sound's start time. A start whose rounded sample is at or after the earliest of
-the processed main sound's end and the output end is also refused: `--length-samples` can shorten
-that bound but does not extend it. Under `--dry-run`, unknown timing leaves these checks to the real
-run. A start option without its bed, and either start beside `--track`, is refused.
+refused with the sound's start time. A start whose rounded sample is at or after the earliest
+known of the processed main sound's end, the output end and the input length the bed is cut to is
+also refused: `--length-samples` can shorten that bound but does not extend it. An end that is not
+known is left out; with none known (a pending input under `--dry-run`) there is no such check. Beside
+a copied picture, a non-zero start is refused when an MPEG-TS/PS `--replace` has its own picture and
+a positive sound offset; extract its sound to WAV or FLAC first. A start option without its bed, and either start beside `--track`, is refused.
 `--effects FILE` mixes a third track (sound effects, atmos) at
 `--effects-volume` and is never ducked — effects are cut to the picture.
 Every `--music` / `--effects` / `--replace` file is checked before ffmpeg runs (under
