@@ -2977,6 +2977,32 @@ class BandLevelTests(unittest.TestCase):
         self.assertEqual(set(first), {"centre_hz", "low_hz", "high_hz", "level_db"})
         self.assertAlmostEqual(first["high_hz"] / first["low_hz"], 2 ** (1 / 3), places=2, msg="the edges are the band's own, a third of an octave apart")
 
+    def test_a_window_that_reaches_past_the_sound_reads_as_one_that_ends_with_it(self):
+        """#805: --end beyond the sound's end is the sound's end, whatever its size. The blocks were sized from the
+        requested end, so --end 100000 made one block longer than the sound (every band null) and --end 1000000000
+        made ffmpeg fail. Measured for real: a dry run measures nothing, so the edge-value guard cannot see this."""
+        src = self.sine("past_end.wav", 1000, seconds=4)
+        whole = self.measure(src, "--bands", "octave")
+        self.assertAlmostEqual(whole["bands"]["window"]["end"], 4.0, delta=0.1, msg="the fixture: the window is the whole 4 s sound")
+        base = self.levels(whole)
+        self.assertIsNotNone(base[1000.0], "the fixture: the 1 kHz band is measured")
+        for end in ("4", "4.5", "100", "100000", "1000000000"):
+            with self.subTest(end=end):
+                doc = self.measure(src, "--bands", "octave", "--end", end)
+                self.assertEqual(doc["bands"]["window"], whole["bands"]["window"])
+                self.assertEqual(self.levels(doc), base)
+                self.assertEqual(doc["bands"]["notes"], [])
+
+    def test_a_start_at_or_after_the_end_of_the_sound_is_not_measured_and_says_so(self):
+        """#805: a window that starts where the sound ends holds nothing: every level is null with the reason, never a number."""
+        src = self.sine("empty_window.wav", 1000, seconds=4)
+        for start in ("4", "100000", "1000000000"):
+            with self.subTest(start=start):
+                doc = self.measure(src, "--bands", "octave", "--stereo-width", "--start", start)
+                self.assertEqual({v for v in self.levels(doc).values()}, {None})
+                self.assertTrue(any("starts at or after the end of the sound" in n for n in doc["bands"]["notes"]), doc["bands"]["notes"])
+                self.assertIn("starts at or after the end of the sound", doc["stereo_width"]["note"])
+
     def test_the_octave_grid_and_bands_above_nyquist(self):
         source = self.make("sine1k_44.wav", "aevalsrc=0.1*sin(2*PI*1000*t):d=5:s=44100:c=stereo")
         doc = self.measure(self.sine("sine1k.wav", 1000), "--bands", "octave")

@@ -1,0 +1,9 @@
+{
+ "date": "2026-11-30",
+ "issue": 805,
+ "class": "numeric",
+ "what": "loudness.py --measure-only --bands --end N: the blocks the bands are measured in were sized from N, not from the sound. --end 1000 on a 4 s clip measured; --end 100000 made one block longer than the clip, so every band was null with `completed`; --end 1000000000 made atrim=end_sample too large and ffmpeg failed (kind ffmpeg, no way out named).",
+ "escaped": "the edge-value guard gives each numeric option 0, -1 and 1000000000 on the tool's minimal call in a dry run: --start and --end only exist beside --measure-only --bands, so the minimal call refused them for the missing companion, and a dry run measures nothing in any case. The feature's own tests used ends inside the clip.",
+ "mechanism": "test_a_window_that_reaches_past_the_sound_reads_as_one_that_ends_with_it runs the real measurement for ends of 4, 4.5, 100, 100000 and 1000000000 on a 4 s sound and requires the same window and the same levels as the plain run; bands.measure() takes the length of the window from min(end, the sound's duration). Where an option needs a companion flag and only a real run reaches the check, the guard cannot see it: the property test is the guard for this tool.",
+ "size_reason": "the fix is five lines in one function; the length it adds is the clamp and a more exact reason for an empty window"
+}
