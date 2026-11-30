@@ -571,8 +571,8 @@ def main() -> int:
     add_pad_fill_args(a)
     a.add_argument("--crop-x", type=float, default=0.5, help="with --fit crop or --zoom, horizontal anchor 0=left, 0.5=centre (default), 1=right")
     a.add_argument("--crop-y", type=float, default=0.5, help="with --fit crop or --zoom, vertical anchor 0=top, 0.5=centre (default), 1=bottom")
-    a.add_argument("--crop-path", metavar="FILE", help="with --fit crop and --aspect, a window that moves over time: a "
-                   "detection-skill/reframe@1 document or {width, height, points: [{t, x, y}]} (seconds, even top-left); equal times "
+    a.add_argument("--crop-path", metavar="FILE", help="with --fit crop and --aspect, a window that moves over time, to follow a subject: a tracking file, "
+                   "a detection-skill/reframe@1 document or {width, height, points: [{t, x, y}]} (seconds, even top-left); equal times "
                    "or a new shot are a cut")
     a.add_argument("--crop-path-interp", choices=["step", "linear"], help="between --crop-path points: step, or linear (default)")
     a.add_argument("--zoom", choices=["in", "out"], help="timed linear push-in/pull-out toward --crop-x/-y")
