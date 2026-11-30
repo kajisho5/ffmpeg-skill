@@ -957,7 +957,8 @@ in seconds (default 0). A bed is mixed sample by sample with the main sound, so 
 sound's timestamps plays later on the file timeline by the gap, with or without a start. For a non-zero start and known mix rate, the bed is resampled to that rate
 before a sample-unit `adelay` of `round((start - lead) * rate)` samples, where `lead` is a late main
 sound's start offset beside a copied picture (0 otherwise), however small; a dry run with no known
-rate plans an integer-millisecond delay. A zero start leaves the bed where it is without the option and adds
+rate plans an integer-millisecond delay. The delayed bed's timestamps are then set from its sample count
+(`asetpts=N/SR/TB`), because on FFmpeg 7.1 and 8.0 `adelay` padding can have unset timestamps that the bed's trim drops. A zero start leaves the bed where it is without the option and adds
 neither filter. A non-zero start must not precede that offset, and must be strictly before the
 earliest known of the processed main sound's end, the written output end and the input length the
 bed is cut to (`--length-samples` may shorten that bound but does not extend it). An end that is not

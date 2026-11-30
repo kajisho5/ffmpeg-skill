@@ -2567,12 +2567,13 @@ ratio was `amount/3` (at least 2), so the depth followed the speech's level, not
 `--duck-attack MS` (20) and `--duck-release MS` (400) move each one; a lower
 threshold ducks on quieter speech, a shorter release brings the bed back faster.
 `--json`'s `audio` block reports the settings the run actually used.
-`--music-start SECONDS` and `--effects-start SECONDS` (finite, 0..1000000; default 0) place a bed on
+`--music-start SECONDS` and `--effects-start SECONDS` (finite, 0..100000; default 0) place a bed on
 the output timeline. A bed is mixed sample by sample with the main sound, so bed sound mixed after a gap in the main
 sound's timestamps plays later on the file timeline by the gap, with or without a start. For a non-zero start and known mix rate, the bed is resampled to that rate before
 a sample-unit `adelay` of `round((start - lead) * rate)` samples, where `lead` is a late main sound's
 start offset beside a copied picture (0 otherwise), however small. A zero start leaves the bed where it is without the option and adds neither filter;
-a dry run with an unknown rate plans an integer-millisecond `adelay`. The delayed music is what loops, fades and is ducked;
+a dry run with an unknown rate plans an integer-millisecond `adelay`. The delayed bed's timestamps are then set from its sample count
+(`asetpts=N/SR/TB`), because on FFmpeg 7.1 and 8.0 `adelay` padding can have unset timestamps that the bed's trim drops. The delayed music is what loops, fades and is ducked;
 effects remain outside ducking. A non-zero start before a copied picture's late main sound is
 refused with the sound's start time. A start whose rounded sample is at or after the earliest
 known of the processed main sound's end, the output end and the input length the bed is cut to is

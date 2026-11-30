@@ -822,7 +822,7 @@ class AudioTests(MediaFixtures):
                 self.assertEqual(doc["audio"][start_flag[2:].replace("-", "_")], start)
                 command = doc["commands"][-1]
                 self.assertLess(command.index("asetpts=PTS-STARTPTS"), command.index("volume="))
-                self.assertIn(f"aresample={main_rate},adelay={expected}S:all=1", command)
+                self.assertIn(f"aresample={main_rate},adelay={expected}S:all=1,asetpts=N/SR/TB", command)
 
     def test_audio_music_start_precedes_loop_duck_and_a_clipped_fade(self):
         """#816: the loop begins at the offset, duck sees the delayed bed, and a fade longer
@@ -843,7 +843,7 @@ class AudioTests(MediaFixtures):
         self.assertEqual(self._onset(fpcm, 100), 36001)
         self.assertGreater(max(abs(v) for v in fpcm[36500:37500]), 5 * max(abs(v) for v in fpcm[47500:47900]))
         graph, _ = self._audio_filters(main, "--music", bed, "--music-start", "0.25", "--duck", "-o", OUT / "start_duck.wav")
-        self.assertLess(graph.index("adelay=12000S:all=1"), graph.index("[music]asplit"), "duck receives the delayed bed")
+        self.assertLess(graph.index("adelay=12000S:all=1,asetpts=N/SR/TB"), graph.index("[music]asplit"), "duck receives the delayed bed")
         clocked = OUT / "start_clocked.ts"
         sh("ffmpeg", "-y", "-v", "error", "-itsoffset", "0.5", "-f", "lavfi", "-i",
            "sine=f=900:r=48000:d=0.2", "-c:a", "aac", "-f", "mpegts", clocked)
@@ -851,7 +851,7 @@ class AudioTests(MediaFixtures):
         doc = json.loads(script("audio.py", main, "--effects", clocked, "--effects-volume", "0",
                                 "--effects-start", "0.25", "-o", clocked_out, "--json").stdout)
         self.assertIn("-copyts", doc["commands"][-1])
-        self.assertRegex(doc["commands"][-1], r"asetpts=PTS-[0-9.]+/TB,asetpts=PTS-STARTPTS,volume=0dB,aresample=48000,adelay=12000S:all=1")
+        self.assertRegex(doc["commands"][-1], r"asetpts=PTS-[0-9.]+/TB,asetpts=PTS-STARTPTS,volume=0dB,aresample=48000,adelay=12000S:all=1,asetpts=N/SR/TB")
         self.assertAlmostEqual(self._onset(self._pcm(clocked_out), 100), 12000, delta=1200,
                                msg="the explicit start is applied after the MPEG-TS clock is reset")
 
@@ -911,7 +911,7 @@ class AudioTests(MediaFixtures):
         sh("ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono:d=1", bed)
         doc = json.loads(script("audio.py", late, "--music", bed, "--music-start", "1",
                                 "-o", OUT / "start_tiny_lead_out.nut", "--dry-run", "--json").stdout)
-        self.assertIn("adelay=47988S:all=1", doc["commands"][-1])
+        self.assertIn("adelay=47988S:all=1,asetpts=N/SR/TB", doc["commands"][-1])
 
     def test_audio_bed_start_refuses_a_late_mpegts_replacement_with_its_own_picture(self):
         """#816 review: FFmpeg rebases the only mapped stream from an MPEG-TS replacement."""
@@ -1041,7 +1041,7 @@ class AudioTests(MediaFixtures):
         help_text = " ".join(script("audio.py", "--help").stdout.split())
         for flag, bed_name in (("--music-start", "music"), ("--effects-start", "effects")):
             self.assertIn(f"{flag} SECONDS", help_text)
-            self.assertIn(f"start the {bed_name} at SECONDS on the output timeline, 0..1000000 seconds", help_text)
+            self.assertIn(f"start the {bed_name} at SECONDS on the output timeline, 0..100000 seconds", help_text)
             bed_flag = flag.removesuffix("-start")
             with self.subTest(flag=flag, why="default is accepted"):
                 doc = json.loads(script("audio.py", self.src, bed_flag, bed, "-o", out,
@@ -1054,7 +1054,7 @@ class AudioTests(MediaFixtures):
             with self.subTest(flag=flag, why="no bed"):
                 proc = script("audio.py", self.src, flag, "1", "-o", out, "--json", expect_fail=True)
                 self.assertIn(f"{flag} was given", json.loads(proc.stdout)["error"]["message"])
-            for value in ("-0.1", "nan", "inf", "1000000.1"):
+            for value in ("-0.1", "nan", "inf", "100000.1"):
                 with self.subTest(flag=flag, value=value):
                     proc = script("audio.py", self.src, bed_flag, bed, flag, value, "-o", out, "--json", expect_fail=True)
                     self.assertIn(flag, json.loads(proc.stdout)["error"]["message"])
@@ -1098,7 +1098,7 @@ class AudioTests(MediaFixtures):
         for flag in ("--music-start", "--effects-start"):
             bed_flag = flag.removesuffix("-start")
             with self.subTest(flag=flag, why="inclusive upper bound"):
-                doc = json.loads(script("audio.py", pending, bed_flag, bed, flag, "1000000", "-o", out,
+                doc = json.loads(script("audio.py", pending, bed_flag, bed, flag, "100000", "-o", out,
                                         "--dry-run", "--json").stdout)
                 self.assertEqual(doc["status"], "completed")
         doc = json.loads(script("audio.py", pending, "--music", bed, "--music-start", "2", "-o", out,
@@ -1106,7 +1106,7 @@ class AudioTests(MediaFixtures):
         self.assertTrue(doc["dry_run"], "an unknown dry-run duration has no duration-bound refusal")
         command = doc["commands"][-1]
         self.assertLess(command.index("asetpts=PTS-STARTPTS"), command.index("volume="))
-        self.assertIn("volume=-14dB,adelay=2000:all=1", command)
+        self.assertIn("volume=-14dB,adelay=2000:all=1,asetpts=N/SR/TB", command)
 
     def test_audio_bed_start_is_before_the_picture_length_that_trims_the_bed(self):
         """#816 review: a long replacement and output do not extend a bed past its picture trim."""
