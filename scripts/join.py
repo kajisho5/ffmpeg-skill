@@ -730,7 +730,11 @@ def main() -> int:
     # nan and inf are refused by the parser (finite_float) and a negative length by apply_common: it
     # was taken as the one-frame minimum and the join succeeded with a transition nobody asked for
 
-    if args.duration is not None and args.transition == "none":
+    # `--duration 0` is the explicit spelling of "no transition length" and
+    # was accepted (and ignored) before 4.26.0. Keep that form working for
+    # callers that always pass both flags; only a non-zero length contradicts
+    # `--transition none`.
+    if args.duration and args.transition == "none":
         die(f"--duration {args.duration:g} is a transition's length, and this join has none (--transition none, the default)", hint="--transition fade --duration S crossfades; without --duration the clips play end to end")
     args.duration = 0.5 if args.duration is None else args.duration
 
