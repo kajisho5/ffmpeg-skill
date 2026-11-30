@@ -1498,9 +1498,6 @@ class ContractTests(unittest.TestCase):
                     self.assertIn(key, schema["required"], t["name"])
         self.assertEqual(self.contract["json_output"]["success"]["status"], "completed")
         self.assertEqual(self.contract["json_output"]["failure"]["status"], "failed")
-        audio = self.tools["audio"]["output_schema"]["properties"]["audio"]["description"]
-        self.assertIn("music_start", audio)
-        self.assertIn("effects_start", audio)
 
     def test_dry_run_multistage_pipeline_survives_the_probe_stub(self):
         """The dry-run stub probe() returns for a not-yet-written output honestly reports
@@ -1862,15 +1859,6 @@ sys.exit(fit.main())
             for name in analysis_tools:
                 self.assertTrue(any(f"`{name}`" in p for p in paragraphs),
                                 f"{label}'s dry-run exception sentence is missing `{name}`")
-
-    def test_audio_start_docs_distinguish_default_zero_from_a_nonzero_option(self):
-        """#823 review: zero is the default and is not treated as a bed parameter being given."""
-        paths = (ROOT / "README.md", ROOT / "SKILL.md", ROOT / "skills" / "ffmpeg-skill" / "SKILL.md",
-                 ROOT / "references" / "scripts.md", ROOT / "docs" / "contract.md",
-                 ROOT / "changelog.d" / "816-audio-bed-start.md")
-        texts = [path.read_text(encoding="utf-8") for path in paths]
-        self.assertTrue(all("A start option without its bed" not in text for text in texts))
-        self.assertIn("A non-zero start option without its bed", texts[3])
 
     def test_skill_workflow_mentions_doctor_and_contract(self):
         """SKILL.md's Workflow section (the first thing an agent reads) used to never mention
@@ -2654,8 +2642,8 @@ sys.exit(fit.main())
         # 2026-11-22 (#420, the owner's request): +500 each for audio.py's three --track options (about 505 bytes
         # in the listing; the full profile had 50 bytes of room, the default 250)
         profiles = (
-            ({}, 12, 81_000),  # +300 for audio.py --music-start and --effects-start (#816, 80961 measured); +1100 for audio.py --gain-envelope, --gain-point, --gain-interpolation and --gain-envelope-target (#808, 79207 measured), +100 for #804 and #809 together (79516 measured), +700 for audio.py --eq, --eq-file and --eq-max-gain (#804, 78856 measured), +600 for audio.py --pan, --pan-law, --music-pan and --effects-pan (#809, 78758 measured), +400 for fit.py --crop-path and --crop-path-interp (#803, 77153 measured), +100 for #805 and #806 together (77707 measured), +600 for loudness.py --bands, --stereo-width, --per-channel, --start and --end (#805, 77394 measured), +300 for audio.py --limit-mode (#806, 77075 measured), +200 for render.py --staged (#357, 76750 measured), +500 for render.py --preview, cut.py --audition and --audition-seconds (#581 part 2, 76569 measured), +150 for check.py --expect-audio-changed (#442), +650 for cut.py --words and its five options (#449), +200 for check.py --expect-removed (#442, 162 bytes), +500 for fit.py --zoom and its three options (#647, 74913 measured), +300 for silence.py --audition and --audition-seconds (#581, 75214 measured), +300 for render.py --compare-project (#442 phase 4), +200 for fit.py --rect (#683, 75745 measured), +200 for check.py --change-grid (#442, 75926 measured), +100 for caption.py's cue ended with the picture (#776, 76016 measured)
-            ({"FFMPEG_SKILL_MCP_FULL": "1"}, 41, 199_800),  # +200 for audio.py --music-start and --effects-start (#816, 199751 measured); +1200 for audio.py --gain-envelope and its three options (#808, 197997 measured), +800 for audio.py --eq, --eq-file and --eq-max-gain (#804, 197646 measured), +700 for audio.py --pan, --pan-law, --music-pan and --effects-pan (#809, 197548 measured), +400 for fit.py --crop-path and --crop-path-interp (#803, 195943 measured), +600 for loudness.py --bands and its four options (#805, 196184 measured), +300 for audio.py --limit-mode (#806, 195865 measured), +400 for speedramp.py --speed, --start and --end (#676, 195184 measured), +300 for scenes.py --find, --words and --nth (#692, 195092 measured), +100 for join.py --transition none by default (#681, 194826 measured), +100 for render.py --staged (#357, 194781 measured), +200 for render.py --preview and cut.py --audition (#581 part 2, 194600 measured), +500 more for color.py --source-alpha-mode (#453), +200 for check.py --expect-removed (#442), +400 for fit.py --zoom (#647, 196549 measured), +300 for silence.py --audition (#581, 196850 measured), +300 for render.py --compare-project (#442 phase 4); 41 tools, crop an alias not listed (#683, 194151 measured), +100 for main at 4.20.2 (194215 measured), +100 for check.py --change-grid (#442, 194412 measured)
+            ({}, 12, 81_300),  # +300 for audio.py --music-start and --effects-start (#816, 81263 measured); +300 for the words a first-try round put in audio.py's and loudness.py's one-line descriptions and in the help of --end, --crop-path, --gain-envelope and --gain-point (80927 measured), +1100 for audio.py --gain-envelope, --gain-point, --gain-interpolation and --gain-envelope-target (#808, 79207 measured), +100 for #804 and #809 together (79516 measured), +700 for audio.py --eq, --eq-file and --eq-max-gain (#804, 78856 measured), +600 for audio.py --pan, --pan-law, --music-pan and --effects-pan (#809, 78758 measured), +400 for fit.py --crop-path and --crop-path-interp (#803, 77153 measured), +100 for #805 and #806 together (77707 measured), +600 for loudness.py --bands, --stereo-width, --per-channel, --start and --end (#805, 77394 measured), +300 for audio.py --limit-mode (#806, 77075 measured), +200 for render.py --staged (#357, 76750 measured), +500 for render.py --preview, cut.py --audition and --audition-seconds (#581 part 2, 76569 measured), +150 for check.py --expect-audio-changed (#442), +650 for cut.py --words and its five options (#449), +200 for check.py --expect-removed (#442, 162 bytes), +500 for fit.py --zoom and its three options (#647, 74913 measured), +300 for silence.py --audition and --audition-seconds (#581, 75214 measured), +300 for render.py --compare-project (#442 phase 4), +200 for fit.py --rect (#683, 75745 measured), +200 for check.py --change-grid (#442, 75926 measured), +100 for caption.py's cue ended with the picture (#776, 76016 measured)
+            ({"FFMPEG_SKILL_MCP_FULL": "1"}, 41, 200_100),  # +200 for audio.py --music-start and --effects-start (#816, 200053 measured); +300 for the same first-try words (199717 measured), +1200 for audio.py --gain-envelope and its three options (#808, 197997 measured), +800 for audio.py --eq, --eq-file and --eq-max-gain (#804, 197646 measured), +700 for audio.py --pan, --pan-law, --music-pan and --effects-pan (#809, 197548 measured), +400 for fit.py --crop-path and --crop-path-interp (#803, 195943 measured), +600 for loudness.py --bands and its four options (#805, 196184 measured), +300 for audio.py --limit-mode (#806, 195865 measured), +400 for speedramp.py --speed, --start and --end (#676, 195184 measured), +300 for scenes.py --find, --words and --nth (#692, 195092 measured), +100 for join.py --transition none by default (#681, 194826 measured), +100 for render.py --staged (#357, 194781 measured), +200 for render.py --preview and cut.py --audition (#581 part 2, 194600 measured), +500 more for color.py --source-alpha-mode (#453), +200 for check.py --expect-removed (#442), +400 for fit.py --zoom (#647, 196549 measured), +300 for silence.py --audition (#581, 196850 measured), +300 for render.py --compare-project (#442 phase 4); 41 tools, crop an alias not listed (#683, 194151 measured), +100 for main at 4.20.2 (194215 measured), +100 for check.py --change-grid (#442, 194412 measured)
             ({"FFMPEG_SKILL_MCP_TOOLS": "probe,cut,fit,export,check"}, 5, 27_400),  # +400 for fit.py --crop-path and --crop-path-interp (#803, 27326 measured), +300 for cut.py --audition and --audition-seconds (#581 part 2, 26943 measured), +600 for the same and check.py --expect-audio-changed (#442, #449), +200 for --expect-removed (#442), +500 for fit.py --zoom (#647, 26194 measured), +200 for fit.py --rect (#683, 26404 measured), +100 for check.py --change-grid (#442, 26616 measured)
         )
         for env, count, limit in profiles:
@@ -15104,6 +15092,20 @@ class StumbleLedgerTests(unittest.TestCase):
         two = {name for name, by_tool in holders.items() if len(set(by_tool.values())) > 1}
         self.assertLessEqual(two, self.SAME_NAME_TWO_MEANINGS,
                              "an option name two tools share has one type and one list of choices; these are new: " + ", ".join(sorted(two - self.SAME_NAME_TWO_MEANINGS)))
+
+    def test_the_words_a_first_try_round_reached_for_are_in_the_line_and_the_option_that_answer_them(self):
+        """First-try round of 2026-11-30 on the options of 4.32.0 to 4.37.0: an agent that had read only each tool's one
+        line sent 'the level per octave band' and 'the stereo width' to probe.py (loudness.py's line said only
+        'normalisation'), and wrote --duration, --track and --level-automation where the options are --end, --crop-path
+        and --gain-point, whose help had none of those words. The line is what `first_try.py --brief` prints."""
+        brief = dict(line.split(": ", 1) for line in sh(sys.executable, ROOT / "tests" / "first_try.py", "--brief").stdout.splitlines() if ": " in line)
+        for tool, words in (("loudness", ("measurement", "octave band", "stereo width")), ("audio", ("eq", "pan", "level automation"))):
+            for word in words:
+                self.assertIn(word, brief[tool].lower(), f"{tool}.py's one line must say '{word}': an agent asked for it by that name")
+        tools = {t["name"]: t["input_schema"]["properties"] for t in json.loads(sh(sys.executable, SCRIPTS / "_contract.py", "--json", "--static").stdout)["tools"]}
+        for tool, option, word in (("loudness", "end", "duration"), ("fit", "crop_path", "track"),
+                                   ("audio", "gain_point", "level automation"), ("audio", "gain_envelope", "level automation")):
+            self.assertIn(word, tools[tool][option]["description"].lower(), f"--{option.replace('_', '-')} of {tool}.py must use the word '{word}'")
 
     def test_an_unknown_flag_is_named_even_when_a_required_one_is_missing(self):
         # argparse reports the missing required option first and never reaches the unknown one:

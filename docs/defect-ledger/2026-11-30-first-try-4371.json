@@ -1,0 +1,9 @@
+{
+ "date": "2026-11-30",
+ "issue": null,
+ "class": "surface",
+ "what": "Twelve requests written blind from each tool's one line, for the options of 4.32.0 to 4.37.0: two went to probe.py (a level per octave band, the stereo width) because loudness.py's line said only 'loudness normalisation'; loudness.py --duration 30 was answered with thirteen other tools and none of its own options, fit.py --track FILE with --audio-stream (an audio track), and audio.py's own new word 'level automation' with nothing.",
+ "escaped": "each new option was tested with the names its author knew; nothing asked an agent that had read only the tool's one line, and the one-line descriptions had not been rewritten since the options were added",
+ "mechanism": "StumbleLedgerTests replays the three answers that now name the way out (fit --track, loudness --duration, audio --level-automation); the choice of tool is the one-line description, which first_try.py --brief prints and a second blind round used: both measurement requests went to loudness.py. The round is the check for a new option, as .claude/skills/first-try-probe/SKILL.md says; this entry is its record for 4.32 to 4.37.",
+ "size_reason": "no code changed: docstrings and help strings, one line each"
+}
