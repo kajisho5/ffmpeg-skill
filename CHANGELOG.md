@@ -6,6 +6,28 @@
 
 (nothing yet)
 
+## 4.37.0
+
+_Automated release: version and notes generated from pull requests merged since 4.36.0._
+
+### Added
+
+- `audio.py --gain-envelope FILE` / `--gain-point T=DB` ride the level over time, per sample: a list of (time, dB) points with `linear_db`, `linear_amplitude` or `step` between them (`--gain-interpolation`), applied to the main track or, with `--gain-envelope-target music|effects`, to a bed before it is mixed. Refusals before ffmpeg runs (`gain_envelope_invalid`, `_order`, `_range`, `_past_end`, `_conflict`); the result's `gain_envelope` and, where the envelope alone changes the level, a `gain_envelope` step measured in windows (#808).
+- feat(audio): --gain-envelope and --gain-point apply a time-varying gain per sample (#825)
+
+Closes: #808
+
+## 4.36.0
+
+_Automated release: version and notes generated from pull requests merged since 4.35.0._
+
+### Added
+
+- `audio.py --eq BAND`, `--eq-file FILE` and `--eq-max-gain DB`: a typed parametric EQ (peak, low and high shelf, high-pass and low-pass bands, each with a frequency, a gain of -24..+24 dB and a Q), or a curve on the octave or third-octave grid. Everything is range-checked before ffmpeg runs and a band over `--eq-max-gain` is refused, never clamped. The filters are IIR biquads, so the sound is not delayed and the length is kept. The result lists the bands applied (`eq`, `eq_curve`), and a boost that clips the written file fails the new `eq_peak` verification step (#804).
+- feat(audio): --eq, --eq-file and --eq-max-gain apply a typed parametric EQ (#827)
+
+Closes: #804
+
 ## 4.35.0
 
 _Automated release: version and notes generated from pull requests merged since 4.34.0._

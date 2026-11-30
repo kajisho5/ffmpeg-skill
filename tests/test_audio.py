@@ -21,6 +21,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _fixtures import (MULTI_PROBED, MediaFixtures, OUT, SCRIPTS, _is_faststart, frame_rgb, integrated_lufs,  # noqa: E402
                        make_multistream, script, sh, written_track)
 from _common import probe  # noqa: E402
+from _common.runner import riff_wave_args  # noqa: E402
+from _common.bands import GRIDS  # noqa: E402
 from _common.decision import AUDIO_CODECS  # noqa: E402
 
 
@@ -767,7 +769,9 @@ class AudioTests(MediaFixtures):
     @staticmethod
     def _pcm(path):
         """The first audio track's first channel as signed 16-bit samples at its own rate."""
-        raw = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-i", str(path), "-map", "0:a:0",
+        # riff_wave_args: FFmpeg 9.0.2 on macOS probes a pure 1 kHz or 500 Hz tone at -20 dBFS RMS as MPEG-TS (its samples
+        # repeat 0x47 every 192 bytes, a run of ~1000 sync bytes), so a WAV is read as a WAV, as the tools themselves read it
+        raw = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", *riff_wave_args(str(path)), "-i", str(path), "-map", "0:a:0",
                               "-af", "pan=mono|c0=c0", "-f", "s16le", "-acodec", "pcm_s16le", "-"],
                              stdout=subprocess.PIPE, check=True).stdout
         import array
@@ -817,7 +821,8 @@ class AudioTests(MediaFixtures):
                                  "amix runs at the first (main) input's rate")
                 self.assertEqual(doc["audio"][start_flag[2:].replace("-", "_")], start)
                 command = doc["commands"][-1]
-                self.assertIn(f"asetpts=PTS-STARTPTS,aresample={main_rate},adelay={expected}S:all=1", command)
+                self.assertLess(command.index("asetpts=PTS-STARTPTS"), command.index("volume="))
+                self.assertIn(f"aresample={main_rate},adelay={expected}S:all=1", command)
 
     def test_audio_music_start_precedes_loop_duck_and_a_clipped_fade(self):
         """#816: the loop begins at the offset, duck sees the delayed bed, and a fade longer
@@ -846,7 +851,7 @@ class AudioTests(MediaFixtures):
         doc = json.loads(script("audio.py", main, "--effects", clocked, "--effects-volume", "0",
                                 "--effects-start", "0.25", "-o", clocked_out, "--json").stdout)
         self.assertIn("-copyts", doc["commands"][-1])
-        self.assertRegex(doc["commands"][-1], r"asetpts=PTS-[0-9.]+/TB,volume=0dB,asetpts=PTS-STARTPTS,aresample=48000,adelay=12000S:all=1")
+        self.assertRegex(doc["commands"][-1], r"asetpts=PTS-[0-9.]+/TB,asetpts=PTS-STARTPTS,volume=0dB,aresample=48000,adelay=12000S:all=1")
         self.assertAlmostEqual(self._onset(self._pcm(clocked_out), 100), 12000, delta=1200,
                                msg="the explicit start is applied after the MPEG-TS clock is reset")
 
@@ -1099,7 +1104,9 @@ class AudioTests(MediaFixtures):
         doc = json.loads(script("audio.py", pending, "--music", bed, "--music-start", "2", "-o", out,
                                 "--dry-run", "--json").stdout)
         self.assertTrue(doc["dry_run"], "an unknown dry-run duration has no duration-bound refusal")
-        self.assertIn("asetpts=PTS-STARTPTS,adelay=2000:all=1", doc["commands"][-1])
+        command = doc["commands"][-1]
+        self.assertLess(command.index("asetpts=PTS-STARTPTS"), command.index("volume="))
+        self.assertIn("volume=-14dB,adelay=2000:all=1", command)
 
     def test_audio_bed_start_is_before_the_picture_length_that_trims_the_bed(self):
         """#816 review: a long replacement and output do not extend a bed past its picture trim."""
@@ -1267,6 +1274,337 @@ class AudioTests(MediaFixtures):
         proc = script("audio.py", self.mic, "--track", self.mic, "--limit", "--limit-mode", "true-peak", "-o", OUT / "tp_bad.mkv",
                       "--dry-run", "--json", expect_fail=True)
         self.assertEqual(json.loads(proc.stdout)["error"]["reason"], "track_rebuilds_sound")
+
+    # ---------------------------------------------------------------- --gain-envelope (#808)
+    GAIN_ENV = {"interpolation": "linear_db", "points": [{"t": 0.0, "gain_db": 0}, {"t": 12.0, "gain_db": 0}, {"t": 12.2, "gain_db": -6},
+                                                         {"t": 15.5, "gain_db": -6}, {"t": 15.7, "gain_db": 0}]}
+
+    @staticmethod
+    def _gain_src(tmp, name, expr, seconds):
+        """A mono 48 kHz 16-bit WAV of `expr` (an aevalsrc-style expression of t) written here, not by ffmpeg: a source
+        the test makes itself cannot differ between the FFmpeg builds the suite runs on (an ffmpeg-made one came back
+        empty on one macOS shard). The size is checked, so a short write names itself."""
+        import wave
+        path = Path(tmp) / name
+        frames = round(seconds * 48000)
+        code = compile(expr.replace("PI", "pi"), "<expr>", "eval")
+        scope = {"__builtins__": {}}
+        names = {"sin": math.sin, "pi": math.pi}
+        pcm = bytearray()
+        for i in range(frames):
+            v = round(eval(code, scope, {**names, "t": i / 48000}) * 32768)  # noqa: S307 - the tests' own expressions
+            pcm += max(-32768, min(32767, v)).to_bytes(2, "little", signed=True)
+        with wave.open(str(path), "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(48000)
+            w.writeframes(bytes(pcm))
+        assert path.stat().st_size == 44 + 2 * frames, f"{path} is {path.stat().st_size} bytes, not {44 + 2 * frames}"
+        return path
+
+    def _window_db(self, pcm, start, seconds):
+        return self._rms_dbfs(pcm[round(start * 48000):round((start + seconds) * 48000)])
+
+    def _gain_run(self, tmp, src, name, *flags, **kw):
+        out = Path(tmp) / name
+        proc = script("audio.py", src, *flags, "-o", out, "--json", **kw)
+        return out, json.loads(proc.stdout)
+
+    def test_gain_envelope_holds_the_levels_and_lands_the_ramp(self):
+        """#808 (1, 2): a steady -20 dBFS RMS sine through the envelope of the issue reads -20 +- 0.1 dB in 5-11 s and
+        17-20 s and -26 +- 0.1 in 13-15 s, and the middle of the 200 ms ramp at 12.1 s is -23 +- 0.5 in a 10 ms window."""
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            src = self._gain_src(tmp, "tone.wav", "0.141421356*sin(2*PI*1000*t)", 22)
+            ref = self._pcm(src)
+            for a, b in ((5, 11), (13, 15), (17, 20), (12.095, 12.105)):
+                self.assertAlmostEqual(self._window_db(ref, a, b - a), -20, delta=0.02, msg="the fixture is steady at -20 dBFS RMS")
+            env = Path(tmp) / "env.json"
+            env.write_text(json.dumps(self.GAIN_ENV))
+            out, doc = self._gain_run(tmp, src, "rode.wav", "--gain-envelope", env)
+            got = self._pcm(out)
+            for (a, b), want in (((5, 11), -20), ((13, 15), -26), ((17, 20), -20)):
+                self.assertAlmostEqual(self._window_db(got, a, b - a), want, delta=0.1, msg=f"{a}-{b} s")
+            self.assertAlmostEqual(self._window_db(got, 12.095, 0.01), -23, delta=0.5)
+            self.assertIn("aeval=", doc["commands"][0])
+            self.assertNotIn("volume=", doc["commands"][0], "per sample, not the per-frame volume filter")
+            self.assertEqual(doc["gain_envelope"], {"points": 5, "interpolation": "linear_db", "target": "main", "first_t": 0.0,
+                                                    "last_t": 15.7, "measured": True})
+            step = next(s for s in doc["verification"] if s["step"] == "gain_envelope")
+            self.assertTrue(step["ok"], step)
+            self.assertGreaterEqual(len(step["windows"]), 4)
+            self.assertTrue(doc["verified"])
+            # --gain-point says the same envelope: the same bytes
+            points = [x for p in self.GAIN_ENV["points"] for x in ("--gain-point", f"{p['t']}={p['gain_db']}")]
+            again, _ = self._gain_run(tmp, src, "rode_points.wav", *points)
+            self.assertEqual(again.read_bytes(), out.read_bytes())
+
+    def test_gain_envelope_step_changes_on_the_sample_of_each_point(self):
+        """#808 (3): with step interpolation the gain changes at the sample a point's time falls on, to within one
+        sample. The fixture is a sine riding a DC offset, so no sample is near zero and each one's gain can be read."""
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            src = self._gain_src(tmp, "offset.wav", "0.5+0.3*sin(2*PI*1000*t)", 20)
+            ref = self._pcm(src)
+            self.assertGreater(min(abs(s) for s in ref), 6000, "every sample of the fixture can be read")
+            times = (12.0, 15.5, 17.0003)  # the last is between two samples
+            points = ["--gain-point", "0=0"] + [x for t, db in zip(times, (-6, 0, -12)) for x in ("--gain-point", f"{t}={db}")]  # before the first point its value holds
+            out, doc = self._gain_run(tmp, src, "step.wav", *points, "--gain-interpolation", "step")
+            got = self._pcm(out)
+            self.assertEqual(len(got), len(ref))
+            ratio = [g / r for g, r in zip(got, ref)]
+            want_gain = lambda n: 1.0 if n < 12.0 * 48000 else 0.5 if n < 15.5 * 48000 else 1.0 if n < 17.0003 * 48000 else 0.25
+            changes = [n for n in range(1, len(ratio)) if abs(ratio[n] - ratio[n - 1]) > 0.1]
+            self.assertEqual(len(changes), 3, "three jumps and nothing between them")
+            for n, t in zip(changes, times):
+                self.assertLessEqual(abs(n - math.ceil(t * 48000)), 1, f"the jump at {t} s is at sample {n}")
+            for n in (0, 100, 12 * 48000 - 5, 12 * 48000 + 5, 15 * 48000, 16 * 48000, 19 * 48000):
+                self.assertAlmostEqual(ratio[n], want_gain(n), delta=0.01, msg=f"sample {n}")
+            self.assertEqual(doc["gain_envelope"]["interpolation"], "step")
+
+    def test_gain_envelope_interpolations_differ_where_the_midpoint_says(self):
+        """#808: from 0 dB at 2 s to -20 dB at 4 s, the middle (3 s) is -10 dB on linear_db and 20*log10(0.55) = -5.19 dB
+        on linear_amplitude (a straight line between 1 and 0.1), each +-0.3 in a 10 ms window; the file's `interpolation` is the one used."""
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            src = self._gain_src(tmp, "tone.wav", "0.141421356*sin(2*PI*1000*t)", 6)
+            self.assertAlmostEqual(self._window_db(self._pcm(src), 2.995, 0.01), -20, delta=0.02, msg="the fixture")
+            for interp, want in (("linear_db", -30.0), ("linear_amplitude", -20 + 20 * math.log10(0.55))):
+                with self.subTest(interp):
+                    env = Path(tmp) / f"{interp}.json"
+                    env.write_text(json.dumps({"interpolation": interp, "points": [{"t": 2, "gain_db": 0}, {"t": 4, "gain_db": -20}]}))
+                    out, doc = self._gain_run(tmp, src, f"{interp}.wav", "--gain-envelope", env)
+                    got = self._pcm(out)
+                    self.assertAlmostEqual(self._window_db(got, 2.995, 0.01), want, delta=0.3)
+                    self.assertAlmostEqual(self._window_db(got, 1, 0.5), -20, delta=0.05, msg="held before the first point")
+                    self.assertAlmostEqual(self._window_db(got, 5, 0.5), -40, delta=0.05, msg="held after the last point")
+                    self.assertEqual(doc["gain_envelope"]["interpolation"], interp)
+                    self.assertTrue(doc["verified"])
+
+    def test_gain_envelope_keeps_the_length_the_picture_and_the_sync(self):
+        """#808 (4): the same number of samples out as in on a WAV; beside a picture the video packets are the
+        source's (stream copy) and the sound starts and ends where it did."""
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            src = self._gain_src(tmp, "tone.wav", "0.141421356*sin(2*PI*1000*t)", 5)
+            ref = self._pcm(src)
+            out, _ = self._gain_run(tmp, src, "env.wav", "--gain-point", "1=0", "--gain-point", "2=-12")
+            self.assertEqual(len(self._pcm(out)), len(ref))
+            clip = Path(tmp) / "clip.mp4"
+            sh("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=160x90:r=10:d=5", *riff_wave_args(str(src)), "-i", src,
+               "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-shortest", clip)
+            rode, doc = self._gain_run(tmp, clip, "rode.mp4", "--gain-point", "1=0", "--gain-point", "2=-12")
+
+            def packets(path, kind):
+                lines = sh("ffprobe", "-v", "error", "-select_streams", kind, "-show_entries", "packet=pts_time,size",
+                           "-of", "csv=p=0", path).stdout.split()
+                return lines
+
+            self.assertEqual(packets(rode, "v:0"), packets(clip, "v:0"), "the picture is copied")
+            a, b = probe(str(clip))["audio"], probe(str(rode))["audio"]
+            self.assertAlmostEqual(float(b["start_time"] or 0), float(a["start_time"] or 0), delta=0.001)
+            self.assertAlmostEqual(float(b["duration"]), float(a["duration"]), delta=0.025)
+            self.assertTrue(doc["video"] and doc["verified"])
+
+    def test_an_envelope_of_zero_db_is_a_null_test(self):
+        """#808 (5): every point at 0 dB, on music-like material (three tones and noise-free): the output minus the
+        input is at most -90 dBFS RMS."""
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            src = self._gain_src(tmp, "mix.wav", "0.2*sin(2*PI*440*t)+0.15*sin(2*PI*3100*t)+0.1*sin(2*PI*9000*t)", 4)
+            ref = self._pcm(src)
+            self.assertGreater(self._rms_dbfs(ref), -20, "the fixture has a signal to null")
+            out, _ = self._gain_run(tmp, src, "zero.wav", "--gain-point", "0=0", "--gain-point", "2=0", "--gain-point", "3.5=0")
+            got = self._pcm(out)
+            self.assertEqual(len(got), len(ref))
+            self.assertLessEqual(self._rms_dbfs([a - b for a, b in zip(ref, got)]), -90)
+
+    def test_gain_envelope_rides_a_bed_before_it_is_mixed(self):
+        """#808: --gain-envelope-target music lowers the bed 6 dB from 2 s on while the (silent) main track stays as it
+        is; target main leaves the bed alone; a target with no such bed is refused."""
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            main = self._gain_src(tmp, "main.wav", "0", 6)
+            bed = self._gain_src(tmp, "bed.wav", "0.141421356*sin(2*PI*440*t)", 6)
+            self.assertAlmostEqual(self._window_db(self._pcm(bed), 3, 1), -20, delta=0.02, msg="the fixture")
+            points = ("--gain-point", "1.9=0", "--gain-point", "2=-6", "--music", bed, "--music-volume", "0")
+            out, doc = self._gain_run(tmp, main, "music.wav", *points, "--gain-envelope-target", "music")
+            got = self._pcm(out)
+            self.assertAlmostEqual(self._window_db(got, 0.5, 1), -20, delta=0.1)
+            self.assertAlmostEqual(self._window_db(got, 3, 2), -26, delta=0.1)
+            self.assertEqual((doc["gain_envelope"]["target"], doc["gain_envelope"]["measured"]), ("music", False))
+            self.assertNotIn("gain_envelope", [s["step"] for s in doc["verification"]], "a mixed bed is not measured against the source")
+            out, _ = self._gain_run(tmp, main, "main_target.wav", *points)
+            self.assertAlmostEqual(self._window_db(self._pcm(out), 3, 2), -20, delta=0.1, msg="the main track's envelope leaves the bed alone")
+            proc = script("audio.py", main, "--gain-point", "1=0", "--gain-envelope-target", "effects", "-o", Path(tmp) / "x.wav",
+                          "--dry-run", "--json", expect_fail=True)
+            self.assertEqual(json.loads(proc.stdout)["error"]["reason"], "gain_envelope_conflict")
+
+    def test_a_started_bed_gain_envelope_keeps_the_beds_own_clock(self):
+        """#816 with #808: a bed starts at output t=2, but its step envelope stays at -40 dB for
+        the bed's first second. If the envelope ran after adelay, output t=2 would make it loud at once."""
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            main = self._gain_src(tmp, "main.wav", "0", 5)
+            bed = self._gain_src(tmp, "bed.wav", "0.141421356*sin(2*PI*500*t)", 3)
+            out, doc = self._gain_run(tmp, main, "started.wav", "--music", bed, "--music-volume", "0",
+                                      "--music-start", "2", "--gain-point", "0=-40", "--gain-point", "1=0",
+                                      "--gain-interpolation", "step", "--gain-envelope-target", "music")
+            got = self._pcm(out)
+            self.assertAlmostEqual(self._window_db(got, 2.2, 0.5), -60, delta=0.2,
+                                   msg="the first second after the bed starts uses its t<1 gain")
+            self.assertAlmostEqual(self._window_db(got, 3.2, 0.5), -20, delta=0.1,
+                                   msg="the bed reaches 0 dB one second after its own start")
+            command = doc["commands"][0]
+            self.assertLess(command.index("aeval="), command.index("adelay="))
+            self.assertEqual((doc["gain_envelope"]["target"], doc["gain_envelope"]["measured"]), ("music", False))
+            self.assertNotIn("gain_envelope", [s["step"] for s in doc["verification"]])
+
+            proc = script("audio.py", main, "--music", bed, "--music-start", "2", "--gain-point", "3.1=0",
+                          "--gain-envelope-target", "music", "-o", Path(tmp) / "past.wav", "--json", expect_fail=True)
+            error = json.loads(proc.stdout)["error"]
+            self.assertEqual(error["reason"], "gain_envelope_past_end")
+            self.assertEqual(error["details"]["duration"], 3.0, "the start does not extend the bed's own clock")
+
+    def test_bed_gain_envelope_bounds_are_the_heard_reach(self):
+        """#823 review: an unplaced bed keeps #808's output bound; a placed bed is bounded by
+        its heard reach, except that looping removes the one-pass bound."""
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            main = self._gain_src(tmp, "main.wav", "0", 10)
+            short = self._gain_src(tmp, "short.wav", "0", 3)
+            long = self._gain_src(tmp, "long.wav", "0", 20)
+
+            _, looped = self._gain_run(tmp, main, "looped.wav", "--music", short, "--music-loop",
+                                       "--music-start", "2", "--gain-point", "7=0",
+                                       "--gain-envelope-target", "music")
+            self.assertEqual(looped["status"], "completed", "a loop reaches past one pass of its file")
+
+            cut = script("audio.py", main, "--music", long, "--music-start", "2", "--gain-point", "8.1=0",
+                         "--gain-envelope-target", "music", "-o", Path(tmp) / "cut.wav", "--json", expect_fail=True)
+            cut_error = json.loads(cut.stdout)["error"]
+            self.assertEqual(cut_error["reason"], "gain_envelope_past_end")
+            self.assertEqual(cut_error["details"]["duration"], 8.0)
+
+            _, unplaced = self._gain_run(tmp, main, "unplaced.wav", "--music", short, "--gain-point", "5=0",
+                                         "--gain-envelope-target", "music")
+            self.assertEqual(unplaced["status"], "completed", "#808 bounds an unplaced bed by the output")
+            past = script("audio.py", main, "--music", short, "--gain-point", "10.1=0",
+                          "--gain-envelope-target", "music", "-o", Path(tmp) / "past.wav", "--json", expect_fail=True)
+            past_error = json.loads(past.stdout)["error"]
+            self.assertEqual(past_error["reason"], "gain_envelope_past_end")
+            self.assertEqual(past_error["details"]["duration"], 10.0)
+
+    def test_a_started_bed_gain_envelope_uses_a_late_mains_output_bound(self):
+        """#823 review: beside a copied picture, the main sound's lead does not extend
+        the bed-time reach from its output-timeline start to the output-timeline cut."""
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            main, bed = Path(tmp) / "late.mp4", Path(tmp) / "bed.wav"
+            sh("ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=black:s=64x64:r=25:d=5",
+               "-itsoffset", "2", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono:d=3",
+               "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", main)
+            self._gain_src(tmp, "bed.wav", "0", 10)
+
+            _, accepted = self._gain_run(tmp, main, "accepted.mp4", "--music", bed, "--music-start", "2.5",
+                                         "--gain-point", "2.49=0", "--gain-envelope-target", "music")
+            self.assertEqual(accepted["status"], "completed")
+            refused = script("audio.py", main, "--music", bed, "--music-start", "2.5",
+                             "--gain-point", "2.52=0", "--gain-envelope-target", "music",
+                             "-o", Path(tmp) / "refused.mp4", "--json", expect_fail=True)
+            error = json.loads(refused.stdout)["error"]
+            self.assertEqual(error["reason"], "gain_envelope_past_end")
+            self.assertAlmostEqual(error["details"]["duration"], 2.5, delta=0.002)
+
+    def test_a_started_late_bed_rebases_before_its_gain_envelope(self):
+        """#823 review: beside a copied picture, a late bed's file PTS is removed before aeval,
+        so a step at bed t=1 stays quiet for the first second after the requested start."""
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            main, bed, out = Path(tmp) / "main.mp4", Path(tmp) / "late.mkv", Path(tmp) / "out.mp4"
+            sh("ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=black:s=64x64:r=25:d=5",
+               "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono:d=5", "-map", "0:v", "-map", "1:a",
+               "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", main)
+            sh("ffmpeg", "-y", "-v", "error", "-itsoffset", "2", "-f", "lavfi", "-i",
+               "sine=f=500:r=48000:d=3,volume=4", "-c:a", "pcm_s16le", bed)
+            self.assertGreater(float(probe(str(bed))["audio"]["start_time"]), 1.9, "the fixture starts late")
+            doc = json.loads(script("audio.py", main, "--music", bed, "--music-volume", "0", "--music-start", "1",
+                                    "--gain-point", "0=-40", "--gain-point", "1=0", "--gain-interpolation", "step",
+                                    "--gain-envelope-target", "music", "-o", out, "--json").stdout)
+            got = self._timeline_pcm(out)
+            self.assertAlmostEqual(self._window_db(got, 1.2, 0.5), -49, delta=1.0)
+            self.assertAlmostEqual(self._window_db(got, 2.2, 0.5), -9, delta=1.0)
+            command = doc["commands"][0]
+            self.assertLess(command.index("asetpts=PTS-STARTPTS"), command.index("aeval="))
+
+    def test_an_envelope_beside_an_eq_or_a_pan_is_not_held_to_the_written_level(self):
+        """#808 with #804 and #809: the envelope's check compares the written level with the envelope's gain, which an EQ or a
+        pan changes too (a pan of 0 is -3 dB on a mono source), so beside either the level is not held to the envelope."""
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            src = self._gain_src(tmp, "tone.wav", "0.141421356*sin(2*PI*1000*t)", 4)
+            self.assertAlmostEqual(self._window_db(self._pcm(src), 0.5, 1), -20, delta=0.02, msg="the fixture")
+            _, alone = self._gain_run(tmp, src, "alone.wav", "--gain-point", "0=0", "--gain-point", "2=-6")
+            self.assertTrue(alone["gain_envelope"]["measured"], "the envelope alone is measured")
+            self.assertIn("gain_envelope", [v.get("step") for v in alone["verification"]])
+            for extra in (("--pan", "0"), ("--eq", "peak:1000:+3")):
+                with self.subTest(extra=extra):
+                    _, doc = self._gain_run(tmp, src, "beside.wav", "--gain-point", "0=0", "--gain-point", "2=-6", *extra)
+                    self.assertFalse(doc["gain_envelope"]["measured"])
+                    self.assertNotIn("gain_envelope", [v.get("step") for v in doc.get("verification", [])])
+
+    def test_gain_envelope_refusals_come_before_ffmpeg_runs(self):
+        """#808 (6): a time that does not increase, a gain out of range, a point after the end of the media, both ways of
+        giving the envelope, --tempo, a broken file and --track are refused (kind input, a reason), with no output and no command."""
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            src = self._gain_src(tmp, "tone.wav", "0.1*sin(2*PI*1000*t)", 3)
+            doc_file = Path(tmp) / "env.json"
+
+            def refused(reason, *flags, doc=None, ext="wav"):
+                out = Path(tmp) / f"{reason}.{ext}"
+                if doc is not None:
+                    doc_file.write_text(doc if isinstance(doc, str) else json.dumps(doc))
+                proc = script("audio.py", src, *flags, "-o", out, "--json", expect_fail=True)
+                err = json.loads(proc.stdout)["error"]
+                self.assertEqual((err["kind"], err["reason"]), ("input", reason), proc.stdout)
+                self.assertFalse(out.exists())
+                self.assertFalse(json.loads(proc.stdout).get("commands"), "refused before any command was planned")
+
+            refused("gain_envelope_order", "--gain-point", "2=0", "--gain-point", "1=-3")
+            refused("gain_envelope_order", "--gain-point", "1=0", "--gain-point", "1=-3")  # equal times are a jump of step only
+            refused("gain_envelope_order", "--gain-point=-1=0")
+            refused("gain_envelope_range", "--gain-point", "1=-97")
+            refused("gain_envelope_range", "--gain-point", "1=24.5")
+            refused("gain_envelope_past_end", "--gain-point", "1=0", "--gain-point", "3.5=-3")
+            refused("gain_envelope_conflict", "--gain-envelope", doc_file, "--gain-point", "1=0", doc={"points": []})
+            refused("gain_envelope_conflict", "--gain-envelope", doc_file, "--gain-interpolation", "step", doc={"points": [{"t": 1, "gain_db": 0}]})
+            refused("gain_envelope_conflict", "--gain-point", "1=0", "--tempo", "1.1")
+            refused("gain_envelope_invalid", "--gain-point", "one=0")
+            refused("gain_envelope_invalid", "--gain-envelope", doc_file, doc="{not json")
+            refused("gain_envelope_invalid", "--gain-envelope", doc_file, doc={"points": []})
+            refused("gain_envelope_invalid", "--gain-envelope", doc_file, doc={"points": [{"t": "1", "gain_db": 0}]})
+            refused("gain_envelope_invalid", "--gain-envelope", doc_file, doc={"interpolation": "cubic", "points": [{"t": 1, "gain_db": 0}]})
+            refused("gain_envelope_invalid", "--gain-envelope", Path(tmp) / "missing.json")
+            refused("track_rebuilds_sound", "--gain-point", "1=0", "--track", src, ext="mkv")
+            # a jump is what step is for: equal times are accepted there
+            out = Path(tmp) / "jump.wav"
+            script("audio.py", src, "--gain-point", "1=0", "--gain-point", "1=-6", "--gain-interpolation", "step", "-o", out, "--json")
+            self.assertAlmostEqual(self._window_db(self._pcm(out), 2, 0.5), self._window_db(self._pcm(src), 2, 0.5) - 6, delta=0.05)
+
+    def test_gain_envelope_dry_run_plans_and_measures_nothing(self):
+        """#808: --dry-run shows the graph and the envelope's facts, runs no ffmpeg and has no gain_envelope step."""
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            doc = json.loads(script("audio.py", self.mic, "--gain-point", "0.1=0", "--gain-point", "0.2=-6", "-o", Path(tmp) / "plan.wav",
+                                    "--dry-run", "--json").stdout)
+            self.assertEqual(doc["gain_envelope"]["measured"], False)
+            self.assertEqual(len(doc["commands"]), 1)
+            self.assertIn("aeval=", doc["commands"][0])
+            self.assertNotIn("gain_envelope", [s["step"] for s in doc.get("verification", [])])
+
+    def test_a_long_envelope_is_one_balanced_expression_and_still_lands(self):
+        """#808: 6000 points (an automatic mixer's output: -6 dB and 0 dB alternating every 100 ms for 30 s) are a graph far
+        past one command-line argument, handed to ffmpeg in a file; the level in windows from the first to the last
+        stretch still follows the envelope."""
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            src = self._gain_src(tmp, "tone.wav", "0.141421356*sin(2*PI*1000*t)", 30)
+            points = [{"t": round(i * 0.005, 3), "gain_db": 0 if (i // 20) % 2 == 0 else -6} for i in range(6000)]
+            env = Path(tmp) / "long.json"
+            env.write_text(json.dumps({"interpolation": "step", "points": points}))
+            out, doc = self._gain_run(tmp, src, "long.wav", "--gain-envelope", env)
+            self.assertGreater(len(doc["commands"][0]), 100_000, "the fixture is a graph that needs a file")
+            got = self._pcm(out)
+            for start, want in ((0.02, -20), (0.12, -26), (14.52, -26), (29.72, -26), (29.82, -20)):
+                self.assertAlmostEqual(self._window_db(got, start, 0.05), want, delta=0.1, msg=f"at {start} s")
+            self.assertTrue(doc["verified"])
 
     def test_audio_pad_and_trim_are_exact_to_the_sample(self):
         """#478: the sound was conformed with `atrim=0:{dur:.3f}`, to the millisecond, so a length
@@ -2872,6 +3210,282 @@ class AudioTracksTests(unittest.TestCase):
         for needle in ("-map 0:v:0", "-map 0:a:0", "-map 1:a:0", "-map 2:a:0", "-c:a pcm_s24le", "-metadata:s:a:2 language=fra"):
             self.assertIn(needle, command)
         self.assertNotIn("-filter_complex", command)
+
+
+
+class EqualizerTests(unittest.TestCase):
+    """#804: audio.py --eq / --eq-file / --eq-max-gain, each acceptance criterion measured on a signal made
+    here with ffmpeg and read back by tools other than the one under test (astats RMS, loudness.py --bands,
+    the samples). Every test states its fixture's own property before it asserts the outcome."""
+
+    @classmethod
+    def setUpClass(cls):
+        if not shutil.which("ffmpeg"):
+            raise unittest.SkipTest("ffmpeg not on PATH")
+        listing = subprocess.run(["ffmpeg", "-hide_banner", "-filters"], capture_output=True, text=True).stdout
+        needed = ("equalizer", "lowshelf", "highshelf", "highpass", "lowpass", "aformat", "astats", "biquad", "ametadata")
+        if not all(re.search(rf"\s{name}\s", listing) for name in needed):
+            raise unittest.SkipTest("this ffmpeg lacks one of " + ", ".join(needed))
+
+    def setUp(self):
+        self.dir = OUT / "eq" / self._testMethodName  # each test its own directory
+        shutil.rmtree(self.dir, ignore_errors=True)
+        self.dir.mkdir(parents=True)
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+
+    def make(self, name, lavfi, rate=48000):
+        path = self.dir / name
+        sh("ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", lavfi, "-ar", str(rate), "-ac", "1", "-c:a", "pcm_s16le", path)
+        return path
+
+    def tone(self, hz, db=-20, seconds=2, rate=48000):
+        """A steady sine at `db` dBFS peak, so its RMS is `db` - 3.01: asserted, not assumed."""
+        path = self.dir / f"tone{hz}_{db}_{seconds}_{rate}.wav"
+        if not path.exists():
+            self.make(path.name, f"aevalsrc={10 ** (db / 20):.6f}*sin(2*PI*{hz}*t):d={seconds}:s={rate}", rate)
+            self.assertAlmostEqual(self.rms(path), db - 3.01, delta=0.1, msg=f"the {hz} Hz fixture's own level")
+        return path
+
+    def rms(self, path):
+        # riff_wave_args: FFmpeg 9.0.2 on macOS probes a pure -20 dBFS 500 Hz or 1 kHz tone as MPEG-TS (0x47 every 192 bytes), so a WAV is read as one
+        proc = sh("ffmpeg", "-hide_banner", "-nostdin", *riff_wave_args(str(path)), "-i", path, "-af", "astats=measure_perchannel=none:measure_overall=RMS_level", "-f", "null", "-")
+        return float(re.findall(r"RMS level dB: (-?[\d.]+)", proc.stderr)[-1])
+
+    def pcm(self, path):
+        import array
+        raw = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", *riff_wave_args(str(path)), "-i", str(path), "-map", "0:a:0", "-f", "s16le", "-acodec", "pcm_s16le", "-"],
+                             stdout=subprocess.PIPE, check=True).stdout
+        samples = array.array("h")
+        samples.frombytes(raw[:len(raw) // 2 * 2])
+        return samples
+
+    def eq(self, src, *flags, name="out.wav"):
+        out = self.dir / name
+        doc = json.loads(script("audio.py", src, *flags, "-o", out, "--json").stdout)
+        return out, doc
+
+    def change_db(self, hz, *flags, **kw):
+        src = self.tone(hz, **kw)
+        out, _ = self.eq(src, *flags, name=f"out{hz}.wav")
+        return self.rms(out) - self.rms(src)
+
+    def refused(self, *flags, reason, src=None, extra=(), dry_run=True):
+        out = self.dir / "refused.wav"
+        out.unlink(missing_ok=True)
+        for dry in ((), ("--dry-run",))[:1 + dry_run]:  # the dry run refuses what the real run does, before any ffmpeg
+            proc = script("audio.py", src or self.tone(440), *flags, "-o", out, "--json", *dry, *extra, expect_fail=True)
+            error = json.loads(proc.stdout)["error"]
+            self.assertEqual((error["kind"], error["reason"]), ("input", reason), (flags, error["message"]))
+            self.assertFalse(out.exists(), "nothing was written")
+        return error
+
+    def test_a_peak_band_lifts_its_own_frequency_and_leaves_far_tones_alone(self):
+        """#804 (1): peak:1000:+6:q=1 on separate steady sines."""
+        flags = ("--eq", "peak:1000:+6:q=1")
+        self.assertAlmostEqual(self.change_db(1000, *flags), 6.0, delta=0.5)
+        self.assertAlmostEqual(self.change_db(100, *flags), 0.0, delta=0.5)
+        self.assertAlmostEqual(self.change_db(10000, *flags), 0.0, delta=0.5)
+        out, doc = self.eq(self.tone(1000), *flags)
+        self.assertEqual(doc["eq"], [{"type": "peak", "freq_hz": 1000.0, "gain_db": 6.0, "q": 1.0}])
+        self.assertIn("equalizer=f=1000:t=q:w=1:g=6", doc["commands"][0])
+        self.assertTrue(doc["verified"], doc["verification"])
+
+    def test_shelves_and_pass_bands_do_what_their_names_say(self):
+        """#804 (2): a low shelf cuts below its corner and not above; a high shelf lifts above; a pass band is -3 dB at its corner."""
+        self.assertAlmostEqual(self.change_db(50, "--eq", "lowshelf:200:-6"), -6.0, delta=0.5)
+        self.assertAlmostEqual(self.change_db(2000, "--eq", "lowshelf:200:-6"), 0.0, delta=0.5)
+        self.assertAlmostEqual(self.change_db(12000, "--eq", "highshelf:4000:+6"), 6.0, delta=0.5)
+        self.assertAlmostEqual(self.change_db(400, "--eq", "highshelf:4000:+6"), 0.0, delta=0.5)
+        self.assertAlmostEqual(self.change_db(100, "--eq", "highpass:100"), -3.01, delta=0.5)
+        self.assertLess(self.change_db(25, "--eq", "highpass:100"), -20)
+        self.assertAlmostEqual(self.change_db(1000, "--eq", "highpass:100"), 0.0, delta=0.5)
+        self.assertAlmostEqual(self.change_db(8000, "--eq", "lowpass:8000"), -3.01, delta=0.5)
+        self.assertAlmostEqual(self.change_db(500, "--eq", "lowpass:8000"), 0.0, delta=0.5)
+        one, two = (self.change_db(25, "--eq", f"highpass:100:order={n}") for n in (1, 2))
+        self.assertGreater(one - two, 6, f"one pole falls 6 dB an octave, two fall 12: {one} against {two}")
+
+    def test_bands_apply_in_the_order_given_and_the_chain_order_is_stated(self):
+        """#804: the filters follow the --eq order; the stage sits after --voice and before --gain, the gate, the compressor and the limiter."""
+        src = self.tone(440)
+        _, doc = self.eq(src, "--eq", "highpass:40", "--eq", "peak:1000:+3", "--eq", "lowshelf:120:-2", "--voice", "light", "--gain", "-3", "--gate", "--compress", "--limit", "--dry-run")
+        graph = doc["commands"][0]
+        marks = ["highpass=f=80", "highpass=f=40", "equalizer=f=1000", "lowshelf=f=120", "volume=-3dB", "agate", "acompressor,alimiter"]
+        self.assertEqual([graph.index(m) for m in marks], sorted(graph.index(m) for m in marks), graph)
+        self.assertEqual([b["type"] for b in doc["eq"]], ["highpass", "peak", "lowshelf"])
+
+    def test_a_curve_on_pink_noise_lands_within_a_decibel_in_every_band(self):
+        """#804 (3): third-octave and octave curves; each band of the output (loudness.py --bands) is within 1 dB of
+        the input's plus the gain asked, for a curve whose neighbours differ by 3 dB or less."""
+        for grid in ("third_octave", "octave"):
+            with self.subTest(grid=grid):
+                noise = self.make(f"pink_{grid}.wav", "anoisesrc=color=pink:amplitude=0.1:seed=3:d=20:r=48000")
+                before = self.bands(noise, grid)
+                flat = [v for c, v in before.items() if c >= 80]
+                self.assertLess(max(flat) - min(flat), 1.5, "the fixture: pink noise has the same level in every band from 80 Hz")
+                centres = GRIDS[grid][0]
+                asked = {c: round(5 * math.sin(i / 12 * 2 * math.pi), 2) for i, c in enumerate(centres)}
+                values = list(asked.values())
+                self.assertLessEqual(max(abs(a - b) for a, b in zip(values, values[1:])), 3.0, "the fixture: neighbouring bands differ by 3 dB or less")
+                self.assertGreaterEqual(max(map(abs, values)), 4.9, "...and the curve is not a flat one")
+                curve = self.dir / "curve.json"
+                curve.write_text(json.dumps({"grid": grid, "gains_db": {f"{c:g}": g for c, g in asked.items()}}), encoding="utf-8")
+                out, doc = self.eq(noise, "--eq-file", curve, "--eq-max-gain", "9", name=f"pink_out_{grid}.wav")
+                after = self.bands(out, grid)
+                self.assertEqual(sorted(after), sorted(before))
+                for c in centres:
+                    self.assertAlmostEqual(after[c] - before[c], asked[c], delta=1.0, msg=f"{c:g} Hz band, {grid}")
+                self.assertLess(doc["eq_curve"]["max_fit_error_db"], 0.1)
+                self.assertEqual(doc["eq_curve"]["grid"], grid)
+                self.assertTrue(len([g for g in values if abs(g) >= 0.005]) <= len(doc["eq"]) <= len(centres), "a band per centre that is asked for or must cancel a neighbour")
+                self.assertTrue(all(b["type"] == "peak" and "target_db" in b for b in doc["eq"]))
+
+    def bands(self, path, grid):
+        doc = json.loads(script("loudness.py", path, "--measure-only", "--json", "--bands", grid).stdout)
+        return {b["centre_hz"]: b["level_db"] for b in doc["bands"]["levels"]}
+
+    def test_zero_gain_is_a_null_test(self):
+        """#804 (4): output minus input at or below -90 dBFS RMS, for zero-gain bands and for a curve of zeros."""
+        noise = self.make("noise.wav", "anoisesrc=color=pink:amplitude=0.1:seed=5:d=3:r=48000")
+        ref = self.pcm(noise)
+        residual = lambda a, b: 20 * math.log10(max(math.sqrt(sum((x - y) ** 2 for x, y in zip(a, b)) / len(a)), 1e-9) / 32768)  # noqa: E731
+        self.assertGreater(residual(ref, [0] * len(ref)), -40, "the fixture is not silent")
+        control, _ = self.eq(noise, "--eq", "peak:1000:+3", name="control.wav")
+        self.assertGreater(residual(ref, self.pcm(control)), -70, "a 3 dB band is twenty dB or more from a null: the test can fail")
+        zeros = self.dir / "zeros.json"
+        zeros.write_text(json.dumps({"grid": "third_octave", "gains_db": {"1000": 0, "63": 0.0}}), encoding="utf-8")
+        for flags in (("--eq", "peak:1000:0", "--eq", "lowshelf:200:0", "--eq", "highshelf:4000:0"), ("--eq-file", zeros)):
+            with self.subTest(flags=flags):
+                out, doc = self.eq(noise, *flags, name="zero.wav")
+                self.assertEqual(len(self.pcm(out)), len(ref))
+                self.assertLessEqual(residual(ref, self.pcm(out)), -90)
+        self.assertEqual(doc["eq"], [], "a curve of zeros applies no band")
+        self.assertNotIn("equalizer", doc["commands"][0])
+
+    def test_nothing_moves_in_time(self):
+        """#804 (5): a click at sample 4800 comes out at 4800 (+-1) and the length in samples is unchanged."""
+        src = self.make("click.wav", "aevalsrc='if(eq(n,4800),0.3,0)':s=48000:d=1")
+        ref = self.pcm(src)
+        self.assertEqual((len(ref), max(range(len(ref)), key=lambda i: abs(ref[i]))), (48000, 4800), "the fixture's click")
+        for band in ("peak:1000:+6", "peak:60:-9:q=4", "lowshelf:200:-6", "highshelf:6000:+6", "highpass:40", "lowpass:12000", "highpass:200:order=1"):
+            with self.subTest(band=band):
+                out, _ = self.eq(src, "--eq", band, name="click_out.wav")
+                got = self.pcm(out)
+                self.assertEqual(len(got), 48000)
+                self.assertLessEqual(abs(max(range(len(got)), key=lambda i: abs(got[i])) - 4800), 1)
+
+    def test_a_boost_that_reaches_full_scale_is_reported_not_clipped_in_silence(self):
+        """An EQ boost raises the level; a written peak at the rail is a clip, and the eq_peak step says so."""
+        loud = self.tone(1000, db=-1)
+        out, doc = self.eq(loud, "--eq", "peak:1000:+6:q=1", name="hot.wav")
+        step = next(s for s in doc["verification"] if s["step"] == "eq_peak")
+        self.assertFalse(step["ok"], step)
+        self.assertEqual(step["reason"], "clipped")
+        self.assertGreater(step["measured"], -0.01)
+        self.assertFalse(doc["verified"])
+        out, doc = self.eq(self.tone(1000, db=-12), "--eq", "peak:1000:+6:q=1", name="headroom.wav")
+        step = next(s for s in doc["verification"] if s["step"] == "eq_peak")
+        self.assertTrue(step["ok"], step)
+        self.assertAlmostEqual(step["measured"], -6.0, delta=0.3)
+        out, doc = self.eq(self.tone(1000, db=-1), "--eq", "peak:1000:-6", name="cut.wav")
+        self.assertNotIn("eq_peak", [s["step"] for s in doc.get("verification", [])], "a cut cannot clip: no peak step")
+
+    def test_every_refusal_comes_before_ffmpeg_with_its_reason(self):
+        """#804 (6): gain, frequency or Q out of range, a frequency over 0.45 x the sample rate, a band over --eq-max-gain,
+        an unknown grid centre, --eq with --eq-file, and the bands that are not bands at all."""
+        cases = [(("--eq", "peak:1000:+25"), "eq_out_of_range", "gain_db"), (("--eq", "peak:1000:-24.5"), "eq_out_of_range", "gain_db"),
+                 (("--eq", "peak:19:+3"), "eq_out_of_range", "freq_hz"), (("--eq", "peak:20001:+3"), "eq_out_of_range", "freq_hz"),
+                 (("--eq", "peak:1000:+3:q=0.05"), "eq_out_of_range", "q"), (("--eq", "peak:1000:+3:q=21"), "eq_out_of_range", "q"),
+                 (("--eq", "peak:9000:+3", "--sample-rate", "16000"), "eq_out_of_range", "freq_hz"),  # 0.45 x the 16 kHz it is written at is 7200
+                 ]
+        for flags, reason, field in cases:
+            with self.subTest(flags=flags):
+                self.assertEqual(self.refused(*flags, reason=reason)["details"]["field"], field)
+        for bad in ("25", "-1"):  # the range --help states is checked by the step every typed number goes through
+            proc = script("audio.py", self.tone(440), "--eq", "peak:1000:+3", "--eq-max-gain", bad, "-o", self.dir / "x.wav", "--json", expect_fail=True)
+            self.assertIn(f"--eq-max-gain {bad} is outside", json.loads(proc.stdout)["error"]["message"])
+        cases = [(("--eq", "peak:1000:+3", "--eq-max-gain", "2.5"), "eq_over_max_gain"), (("--eq", "lowshelf:100:-4", "--eq-max-gain", "3"), "eq_over_max_gain"),
+                 (("--eq", "knee:1000:+3"), "eq_band_invalid"), (("--eq", "peak:1000"), "eq_band_invalid"), (("--eq", "highpass:100:+3"), "eq_band_invalid"),
+                 (("--eq", "peak:1000:+3:order=2"), "eq_band_invalid"), (("--eq", "highpass:100:order=3"), "eq_band_invalid"), (("--eq", "highpass:100:order=1:q=1"), "eq_band_invalid"),
+                 (("--eq", "peak:1000:nan"), "eq_band_invalid"), (("--eq", "peak:1000:+3:width=2"), "eq_band_invalid"), (("--eq", ""), "eq_band_invalid"),
+                 (("--eq", "peak:1000:+3", "--eq-file", self.dir / "any.json"), "eq_flags"), (("--eq-max-gain", "3"), "eq_flags"),
+                 ]
+        for flags, reason in cases:
+            with self.subTest(flags=flags):
+                self.refused(*flags, reason=reason)
+        # a file an earlier dry-run stage will write is not there yet: only the real run refuses its absence
+        self.refused("--eq-file", self.dir / "missing.json", reason="eq_file_invalid", dry_run=False)
+        self.refused("--eq-file", self.dir, reason="eq_file_invalid")
+        for text, reason in (("not json", "eq_file_invalid"), ('{"bands": []}', "eq_file_invalid"), ('{"grid": "third_octave", "bands": [{"type": "peak"}]}', "eq_file_invalid"),
+                             ('{"grid": "fourth_octave", "gains_db": {"63": 1}}', "eq_file_invalid"), ('{"grid": "octave", "gains_db": {"1000": 1, "1250": 1}}', "eq_grid_centre"),
+                             ('{"grid": "third_octave", "gains_db": {"1001": 1}}', "eq_grid_centre"), ('{"grid": "third_octave", "gains_db": {"1000": 30}}', "eq_out_of_range"),
+                             ('{"bands": [{"type": "peak", "freq_hz": 1000, "gain_db": 30}]}', "eq_out_of_range"), ('{"bands": [{"type": "peak", "freq_hz": 1000}]}', "eq_band_invalid"),
+                             ('{"bands": [{"type": "peak", "freq_hz": "1000", "gain_db": 3}]}', "eq_band_invalid"), ('{"bands": [{"type": ["peak"], "freq_hz": 1000, "gain_db": 3}]}', "eq_band_invalid")):
+            with self.subTest(file=text):
+                path = self.dir / "bad.json"
+                path.write_text(text, encoding="utf-8")
+                self.refused("--eq-file", path, reason=reason)
+        bands = ",".join(['{"type": "peak", "freq_hz": %d, "gain_db": 1}' % (100 + 50 * i) for i in range(32)])
+        many = self.dir / "many.json"
+        many.write_text('{"bands": [%s]}' % bands, encoding="utf-8")
+        self.assertEqual(self.refused("--eq-file", many, reason="eq_out_of_range")["details"]["field"], "bands")
+        self.refused(*[x for i in range(32) for x in ("--eq", f"peak:{100 + 50 * i}:+1")], reason="eq_out_of_range")
+        self.assertEqual(json.loads(script("audio.py", self.tone(440), *[x for i in range(31) for x in ("--eq", f"peak:{100 + 50 * i}:+1")],
+                                           "-o", self.dir / "thirty_one.wav", "--json").stdout)["status"], "completed")
+
+    def test_a_band_over_the_maximum_is_refused_never_clamped_and_a_curve_counts_what_it_needs(self):
+        """#804 (6): --eq-max-gain refuses a band above it, either sign, and equal to it passes; a curve's gains are
+        checked as asked and as applied (a lone +6 dB centre needs a much larger gain to hold its level between neighbours)."""
+        out, doc = self.eq(self.tone(1000), "--eq", "peak:1000:+3", "--eq", "lowshelf:100:-3", "--eq-max-gain", "3")
+        self.assertEqual([b["gain_db"] for b in doc["eq"]], [3.0, -3.0])
+        spike = self.dir / "spike.json"
+        spike.write_text(json.dumps({"grid": "third_octave", "gains_db": {"1000": 6}}), encoding="utf-8")
+        _, doc = self.eq(self.tone(440), "--eq-file", spike, name="spike_out.wav")
+        applied = max(b["gain_db"] for b in doc["eq"])
+        self.assertGreater(applied, 8, "the fixture: holding +6 dB at one centre takes more than +6 dB there")
+        error = self.refused("--eq-file", spike, "--eq-max-gain", "6", reason="eq_over_max_gain")
+        self.assertIn("fitted", error["message"])
+        self.assertGreater(abs(error["details"]["gain_db"]), 6)
+        self.refused("--eq-file", spike, "--eq-max-gain", "5", reason="eq_over_max_gain")
+
+    def test_the_file_forms_are_one_validator_and_the_sample_rate_limit_is_the_files_rate(self):
+        """The parametric file form builds the filters the flags build; a 16 kHz input takes 7000 Hz and refuses 7500 (0.45 x 16000 = 7200)."""
+        src = self.tone(440)
+        bands = self.dir / "bands.json"
+        bands.write_text(json.dumps({"bands": [{"type": "peak", "freq_hz": 1000, "gain_db": 3, "q": 1.0}, {"type": "lowshelf", "freq_hz": 120, "gain_db": -2},
+                                               {"type": "highpass", "freq_hz": 40, "order": 1}]}), encoding="utf-8")
+        _, from_file = self.eq(src, "--eq-file", bands, "--dry-run", name="a.wav")
+        _, from_flags = self.eq(src, "--eq", "peak:1000:+3:q=1.0", "--eq", "lowshelf:120:-2", "--eq", "highpass:40:order=1", "--dry-run", name="b.wav")
+        self.assertEqual(from_file["eq"], from_flags["eq"])
+        self.assertEqual(re.findall(r"aformat=sample_fmts=dblp,[^\[]*", from_file["commands"][0]), re.findall(r"aformat=sample_fmts=dblp,[^\[]*", from_flags["commands"][0]))
+        self.assertEqual(from_flags["eq"][2], {"type": "highpass", "freq_hz": 40.0, "gain_db": None, "q": None, "order": 1})
+        low = self.tone(440, rate=16000)
+        self.eq(low, "--eq", "peak:7000:+3", name="ok16.wav")
+        self.refused("--eq", "peak:7500:+3", reason="eq_out_of_range", src=low)
+        self.eq(self.tone(440, rate=96000), "--eq", "peak:20000:+3", name="ok96.wav")
+
+    def test_a_dry_run_shows_the_filter_and_the_eq_list_and_writes_nothing(self):
+        """#804 (7)."""
+        out = self.dir / "planned.wav"
+        doc = json.loads(script("audio.py", self.tone(440), "--eq", "peak:1000:+3:q=1.0", "--eq", "highpass:40", "-o", out, "--dry-run", "--json").stdout)
+        self.assertFalse(out.exists())
+        self.assertTrue(doc["dry_run"])
+        self.assertIn("equalizer=f=1000:t=q:w=1:g=3,highpass=f=40:t=q:w=0.7071:p=2", doc["commands"][0])
+        self.assertEqual(doc["eq"], [{"type": "peak", "freq_hz": 1000.0, "gain_db": 3.0, "q": 1.0},
+                                     {"type": "highpass", "freq_hz": 40.0, "gain_db": None, "q": 0.7071, "order": 2}])
+        self.assertNotIn("eq_peak", [s["step"] for s in doc.get("verification", [])], "a dry run measures nothing")
+
+    def test_eq_is_refused_beside_track_and_the_file_is_not_the_output(self):
+        """--track writes every track as it is; the --eq-file may not be replaced by the audio."""
+        src = self.tone(440)
+        out = self.dir / "stems.mov"
+        proc = script("audio.py", src, "--track", src, "--eq", "peak:1000:+3", "-o", out, "--dry-run", "--json", expect_fail=True)
+        error = json.loads(proc.stdout)["error"]
+        self.assertEqual(error["reason"], "track_rebuilds_sound")
+        self.assertIn("--eq", error["details"]["flags"])
+        curve = self.dir / "curve.wav"
+        shutil.copyfile(src, curve)  # not JSON, but the guard compares the files
+        proc = script("audio.py", src, "--eq-file", curve, "-o", curve, "--dry-run", "--json", expect_fail=True)
+        self.assertEqual(json.loads(proc.stdout)["error"]["reason"], "output_is_input")
 
 
 class PanTests(unittest.TestCase):

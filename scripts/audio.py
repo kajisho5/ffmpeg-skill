@@ -18,6 +18,8 @@ Examples:
   python3 audio.py interview.mp4 -o interview.wav               # extract the audio (no video in the output)
   python3 audio.py multi.mkv --audio-stream 1 --voice -o lav.m4a # pick the second audio track, clean it, write M4A
   python3 audio.py talk.wav --compress --comp-threshold -20 --comp-ratio 4 --limit --limit-ceiling -1 -o talk_dyn.wav
+  python3 audio.py mix.wav --eq peak:1000:+3:q=1.0 --eq lowshelf:120:-2 --eq highpass:40 -o eq.wav   # a typed parametric EQ, no delay
+  python3 audio.py mix.wav --eq-file curve.json --eq-max-gain 6 -o eq.wav   # a third-octave curve, refused if a band needs more than 6 dB
   python3 audio.py line.wav --tempo 1.25 --length-samples 96000 -o line_fit.wav   # faster, same pitch, exactly 2 s at 48 kHz
   python3 audio.py room.wav --channel 2 --sample-rate 48000 -o mic3.wav   # the third microphone alone, resampled to 48 kHz
   python3 audio.py pic.mov --track music.wav --track fx.wav --track-name Dialogue --track-name Music --track-name FX --track-lang eng --track-lang eng --track-lang eng -o stems.mov   # one stream per stem, named and tagged
@@ -28,13 +30,15 @@ import math
 import os
 import re
 import sys
+from bisect import bisect_right
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
 from _common.probe import SILENT_PEAK_DBFS, sound_clock
-from _common.runner import path_denied
+from _common.runner import JsonTooDeep, absent_word, path_denied, read_json, refuse_output_is_input
 from _common import STATE, add_common, dry_run_input_pending, require_tool, apply_common, audio_codec_for, db_to_linear, default_output, die, emit, ffmpeg_base, info, is_audio_output, measured_level_dbfs, probe, run, run_keeping_subtitles, fmt_secs
 from _common.emit import file_origin, own_length, refuse, stream_end, warn
+from _common import eq as parametric_eq
 from _common.decision import LOSSLESS_AUDIO_EXT, PAD_SOUND_FROM_ZERO, atempo_chain_with_lead, conform_filter, conform_to_length, late_sound_lead, stream_starts
 
 # --downmix: ITU-R BS.775 fold-down, renormalised by pan's '<' (see main()).
@@ -357,6 +361,138 @@ def true_peak_step(path: str, ceiling: float) -> Dict[str, Any]:
     return dict(step, measured=float(found[-1]), ok=float(found[-1]) <= ceiling + TRUE_PEAK_TOLERANCE_DB)
 
 
+# --gain-envelope / --gain-point (#808): a time-varying gain on the main track or a bed, applied per sample.
+GAIN_RANGE_DB = (-96.0, 24.0)
+GAIN_MAX_POINTS = 10000  # a point is ~60 characters of expression; runner.long_filters_in_files hands a long graph to ffmpeg in a file
+GAIN_INTERPOLATIONS = ("linear_db", "linear_amplitude", "step")
+GAIN_PAST_END_SLACK = 0.01  # seconds a point may lie past the media's end: a container's length is rounded
+GAIN_TOLERANCE_DB = 0.5  # what the gain_envelope step lets a measured window differ from the envelope
+GAIN_STEP_WINDOWS = 6  # windows the step measures, spread over the envelope's segments
+GAIN_MIN_STRETCH = 0.004  # seconds: a stretch of the envelope shorter than this is not measured (the window is a quarter of it)
+# what also changes the level of the main track, so the written level no longer says what the envelope did
+GAIN_LEVEL_FLAGS = ("denoise", "voice", "gate", "compress", "limit", "music", "effects", "replace", "stereo_widen", "downmix",
+                    "mono", "stereo", "channel", "fade_in", "fade_out", "eq", "eq_file")
+
+
+def load_gain_envelope(args: argparse.Namespace, dur: float) -> Dict[str, Any]:
+    """The envelope of --gain-envelope FILE ({"interpolation", "points": [{"t", "gain_db"}]}) or of the
+    --gain-point T=DB flags, checked before ffmpeg runs: {points: [(t, db)], interpolation}. `dur` 0 (a
+    dry run's pending input) leaves the end of the media unchecked."""
+    path, given = args.gain_envelope, args.gain_point or []
+
+    def bad(msg: str) -> None:
+        refuse("input", "gain_envelope_invalid", msg, hint="--gain-envelope FILE is {\"interpolation\": \"linear_db\", \"points\": [{\"t\": 12.0, \"gain_db\": 0}, ...]}; "
+               "--gain-point is T=DB, as 12.2=-6", path=path)
+    if path and given:
+        refuse("input", "gain_envelope_conflict", "--gain-envelope and --gain-point both give the envelope", hint="use one of them", flags=["--gain-envelope", "--gain-point"])
+    interp, rows = args.gain_interpolation or "linear_db", []
+    if path:
+        try:
+            if not os.path.isfile(path):
+                bad(f"--gain-envelope {path}: " + ("not a regular file" if os.path.exists(path) else absent_word(path)))
+            doc = read_json(path)
+        except JsonTooDeep as exc:
+            bad(f"--gain-envelope {path}: {exc}")
+        except OSError as exc:
+            bad(f"--gain-envelope {path} cannot be read: {exc.strerror or exc}")
+        except ValueError as exc:
+            bad(f"--gain-envelope {path} is not valid JSON: {exc}")
+        if not isinstance(doc, dict) or not isinstance(doc.get("points"), list):
+            bad(f"--gain-envelope {path} must be a JSON object holding a `points` list")
+        if args.gain_interpolation:
+            refuse("input", "gain_envelope_conflict", "--gain-interpolation is given beside --gain-envelope, whose file holds its own `interpolation`",
+                   hint="put the interpolation in the file, or use --gain-point", flags=["--gain-envelope", "--gain-interpolation"])
+        interp = doc.get("interpolation", "linear_db")
+        if interp not in GAIN_INTERPOLATIONS:
+            bad(f"--gain-envelope {path}: interpolation {interp!r} is not one of {', '.join(GAIN_INTERPOLATIONS)}")
+        rows = [(f"point {i}", p.get("t"), p.get("gain_db")) if isinstance(p, dict) else (f"point {i}", None, None) for i, p in enumerate(doc["points"])]
+    else:
+        for text in given:
+            t, _, db = text.partition("=")
+            try:
+                rows.append((f"--gain-point {text}", float(t), float(db)))
+            except ValueError:
+                bad(f"--gain-point {text!r} is not T=DB (seconds, then dB, as 12.2=-6)")
+    if not rows or len(rows) > GAIN_MAX_POINTS:
+        bad(f"an envelope needs 1..{GAIN_MAX_POINTS} points, got {len(rows)}")
+    points: List[Any] = []
+    for name, t, db in rows:
+        if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) for v in (t, db)):
+            bad(f"{name}: t and gain_db must be finite numbers")
+        if t < 0 or (points and (t < points[-1][0] or (t == points[-1][0] and interp != "step"))):
+            refuse("input", "gain_envelope_order", f"{name}: t {t:g} is not after the point before it" if points else f"{name}: t {t:g} is before 0",
+                   hint="t is seconds, strictly increasing (equal times are allowed with interpolation step, where they are a jump)", point=name, t=t)
+        if not GAIN_RANGE_DB[0] <= db <= GAIN_RANGE_DB[1]:
+            refuse("input", "gain_envelope_range", f"{name}: {db:g} dB is outside {GAIN_RANGE_DB[0]:g}..{GAIN_RANGE_DB[1]:g}", point=name, gain_db=db)
+        if dur and t > dur + GAIN_PAST_END_SLACK:
+            refuse("input", "gain_envelope_past_end", f"{name}: t {t:g} is after the end of the media ({dur:.3f} s)",
+                   hint="drop the point, or move it inside the media", point=name, t=t, duration=round(dur, 3))
+        points.append((float(t), float(db)))
+    return {"points": points, "interpolation": interp}
+
+
+def gain_segments(env: Dict[str, Any]) -> List[Any]:
+    """One (a, slope, t0) per stretch of the envelope, in its own unit (dB, or linear amplitude for
+    linear_amplitude): stretch k is [t_(k-1), t_k), the first holds point 0 and the last the last point."""
+    points, amp, n = env["points"], env["interpolation"] == "linear_amplitude", len(env["points"])
+    val = (lambda db: 10 ** (db / 20.0)) if amp else (lambda db: db)
+    segs = []
+    for k in range(n + 1):
+        a = val(points[max(k - 1, 0)][1])
+        flat = env["interpolation"] == "step" or k in (0, n) or points[k][0] == points[k - 1][0]
+        segs.append((a, 0.0 if flat else (val(points[k][1]) - a) / (points[k][0] - points[k - 1][0]), points[max(k - 1, 0)][0]))
+    return segs
+
+
+def gain_envelope_filter(env: Dict[str, Any]) -> str:
+    """`aeval` with the envelope as an expression of the sample's own time `t`, so a point lands on its
+    sample, where `volume=eval=frame` steps once per frame (1024 samples). The stretches are a balanced
+    tree of if(lt(t,T),..,..), so a sample costs log2(points) comparisons, not one per point."""
+    segs, points = gain_segments(env), env["points"]
+    leaf = lambda k: f"({segs[k][0]:.12g}+({segs[k][1]:.12g})*(t-{segs[k][2]:.12g}))" if segs[k][1] else f"{segs[k][0]:.12g}"
+
+    def node(lo: int, hi: int) -> str:
+        mid = (lo + hi) // 2
+        return leaf(lo) if lo == hi else f"if(lt(t,{points[mid][0]:.12g}),{node(lo, mid)},{node(mid + 1, hi)})"
+    tree = node(0, len(points))
+    gain = tree if env["interpolation"] == "linear_amplitude" else f"pow(10,({tree})/20)"
+    return f"aeval=exprs='val(ch)*{gain}':channel_layout=same"
+
+
+def gain_at(env: Dict[str, Any], t: float) -> float:
+    """The envelope's gain in dB at `t`, from the same stretches the filter is built from."""
+    a, slope, t0 = gain_segments(env)[bisect_right([p[0] for p in env["points"]], t)]
+    value = a + slope * (t - t0)
+    return 20 * math.log10(value) if env["interpolation"] == "linear_amplitude" else value
+
+
+def window_rms(path: str, start: float, length: float, stream: int) -> "float | None":
+    """RMS level in dBFS of `length` seconds of audio stream `stream` of `path` from `start`; None when it could not be measured."""
+    proc = run([require_tool("ffmpeg"), "-hide_banner", "-nostats", "-ss", f"{start:.6f}", "-t", f"{length:.6f}", "-i", path, "-map", f"0:a:{stream}",
+                "-af", "astats=measure_perchannel=none:measure_overall=RMS_level", "-f", "null", "-"], quiet=True, check=False)
+    found = re.findall(r"RMS level dB:\s*(-?[\d.]+)", proc.stderr or "")
+    return float(found[-1]) if proc.returncode == 0 and found else None
+
+
+def gain_envelope_step(source: str, stream: int, output: str, env: Dict[str, Any], dur: float, offset_db: float) -> Dict[str, Any]:
+    """The `gain_envelope` verification step (#808): the written audio's level against the source's in up to
+    GAIN_STEP_WINDOWS windows, one at the middle of each stretch of the envelope that is long enough, and the
+    difference against the envelope's gain there (+ --gain). `reason: not_measured` when no window could be."""
+    times = [0.0] + [p[0] for p in env["points"]] + [dur or env["points"][-1][0]]
+    stretches = [(a, b) for a, b in zip(times, times[1:]) if b - a >= GAIN_MIN_STRETCH]
+    picks = sorted({round(i * (len(stretches) - 1) / (GAIN_STEP_WINDOWS - 1)) for i in range(GAIN_STEP_WINDOWS)}) if len(stretches) > GAIN_STEP_WINDOWS else range(len(stretches))
+    rows = []
+    for i in picks:
+        a, b = stretches[i]
+        mid, width = (a + b) / 2, min(0.2, (b - a) / 4)
+        before, after = (window_rms(path, mid - width / 2, width, s) for path, s in ((source, stream), (output, 0)))
+        if before is not None and after is not None:
+            want = round(gain_at(env, mid) + offset_db, 3)
+            rows.append({"start": round(mid - width / 2, 4), "end": round(mid + width / 2, 4), "expected_db": want,
+                         "measured_db": round(after - before, 3), "ok": abs(after - before - want) <= GAIN_TOLERANCE_DB})
+    step: Dict[str, Any] = {"step": "gain_envelope", "tolerance": GAIN_TOLERANCE_DB, "windows": rows}
+    return dict(step, ok=all(r["ok"] for r in rows)) if rows else dict(step, ok=False, reason="not_measured")
+
 PAN_LAWS = (-3.0, -4.5, -6.0, 0.0)  # dB each side loses at the centre; the default -3 is --stereo's own placement of a mono track
 
 
@@ -407,9 +543,9 @@ def property_step(name: str, expected: int, measured: Any) -> Dict[str, Any]:
 # --track (#420): the input's sound and each FILE's, one audio stream apiece, written as they are.
 TRACK_CONTAINERS = (".mov", ".mkv", ".mp4")
 # what rebuilds or re-times the sound: refused beside --track, which keeps every track as it is
-TRACK_REFUSED = ("denoise", "voice", "mute", "gain", "music", "effects", "replace", "fade_in", "fade_out", "stereo", "mono",
+TRACK_REFUSED = ("denoise", "voice", "mute", "gain", "gain_envelope", "gain_point", "music", "effects", "replace", "fade_in", "fade_out", "stereo", "mono",
                  "music_start", "effects_start", "stereo_widen", "pan", "music_pan", "effects_pan", "pan_law", "channel", "downmix", "tempo", "length_samples", "sample_rate", "compress", "limit", "gate",
-                 "on_silent", "silence_threshold")
+                 "on_silent", "silence_threshold", "eq", "eq_file", "eq_max_gain")
 ISO639_2 = re.compile(r"^[a-z]{3}$")
 
 
@@ -521,7 +657,15 @@ def main() -> int:
                             "compressor and a soft limiter at -1 dBFS. MCP/JSON callers may still send the 1.12 boolean true, "
                             "which is the bare flag and so means medium")
     clean.add_argument("--mute", action="store_true", help="write the picture with no sound track at all (the picture is copied, not re-encoded); nothing else is done")
-    clean.add_argument("--gain", type=float, help="gain in dB applied to the main track, -96..96")
+    clean.add_argument("--gain", type=float, help="gain in dB applied to the main track, -96..96 (added to --gain-envelope's, which runs after it)")
+    clean.add_argument("--gain-envelope", metavar="FILE", help='a gain that changes over time (#808), applied per sample: JSON {"interpolation": "linear_db", '
+                       '"points": [{"t": 12.0, "gain_db": 0}, {"t": 12.2, "gain_db": -6}]}; t in seconds on the input\'s clock, strictly increasing, '
+                       'gain_db -96..24; before the first point and after the last the end values hold. Fades come after it')
+    clean.add_argument("--gain-point", action="append", metavar="T=DB", help="one point of the envelope, as 12.2=-6 (repeatable; the same as --gain-envelope's file, refused beside it)")
+    clean.add_argument("--gain-interpolation", choices=GAIN_INTERPOLATIONS, default=None,
+                       help="between --gain-point points: linear_db (default; a straight line in dB), linear_amplitude (a straight line in amplitude) or step (a jump at each point)")
+    clean.add_argument("--gain-envelope-target", choices=("main", "music", "effects"), default=None,
+                       help="what the envelope rides: main (default), the --music bed or the --effects bed, before it is mixed (and, for music, ducked)")
     music = ap.add_argument_group("music")
     music.add_argument("--music", help="music file to mix underneath")
     music.add_argument("--music-start", type=float, default=0.0, metavar="SECONDS",
@@ -593,6 +737,14 @@ def main() -> int:
     dyn.add_argument("--gate-release", type=float, help="ms 0.01..9000 (default 250)")
     dyn.add_argument("--gate-range", type=float, help="attenuation when closed, dB -90..0 (default -24.26, ffmpeg's linear 0.06125)")
     dyn.add_argument("--gate-knee", type=float, help="knee width dB 0..18.06 (ffmpeg's linear 1..8; default 9.03, its 2.82843)")
+    eq = ap.add_argument_group("equaliser (typed; main track, after --voice and before --gain and the dynamics, no delay)")
+    eq.add_argument("--eq", action="append", metavar="BAND",
+                    help="TYPE:FREQ[:GAIN][:q=Q][:order=1|2], repeatable, in order: peak:1000:+3:q=1.0 (Q 1), lowshelf:120:-2, highshelf:8000:+1.5 "
+                         "(Q 0.7071), highpass:40, lowpass:12000 (2 poles, or order=1). FREQ 20..min(20000, 0.45 x rate) Hz, GAIN -24..+24 dB, Q 0.1..20, at most 31 bands")
+    eq.add_argument("--eq-file", metavar="FILE",
+                    help="the bands as JSON: {\"bands\": [{type, freq_hz, gain_db, q}]}, or a curve {\"grid\": \"third_octave\" or \"octave\", \"gains_db\": {\"63\": 1.5, ...}} "
+                         "(a centre left out is 0 dB; the gains applied are solved so each centre gets the dB asked)")
+    eq.add_argument("--eq-max-gain", type=float, metavar="DB", help="refuse, never clamp, a band beyond +-DB, 0..24 (a curve: asked and applied)")
     ap.add_argument("--audio-stream", type=int, default=0, help="which audio stream of the input to process, 0-based in file order (probe lists them under audio_streams)")
     tracks = ap.add_argument_group("tracks (one audio stream per source in one file; each is written as it is)")
     tracks.add_argument("--track", action="append", metavar="FILE",
@@ -616,6 +768,10 @@ def main() -> int:
         if not getattr(args, switch) and (any(getattr(args, f) is not None for f in DYNAMICS[flag_group])
                                           or (switch == "limit" and args.limit_mode)):
             die(f"--{switch} is off but one of its parameters was given; add --{switch}")
+
+    if (args.eq and args.eq_file) or (args.eq_max_gain is not None and not (args.eq or args.eq_file)):
+        refuse("input", "eq_flags", "--eq and --eq-file are two ways to give one EQ, use one" if args.eq and args.eq_file
+               else "--eq-max-gain limits the bands of --eq or --eq-file, and neither was given", hint="--eq BAND (repeatable) or --eq-file FILE; --eq-max-gain DB with either")
 
     # Same rule as the typed dynamics above, for the ducking knobs: a parameter for a switch that
     # is off does nothing, and a caller who says --duck-release 250 and gets the default 400 ms has
@@ -653,6 +809,13 @@ def main() -> int:
         if not (lo <= value <= hi):
             die(f"{flag} {value:g} is outside {lo:g}..{hi:g}")
 
+    if not (args.gain_envelope or args.gain_point) and (args.gain_interpolation or args.gain_envelope_target):
+        die("--gain-envelope is off but --gain-interpolation / --gain-envelope-target was given; add --gain-envelope FILE or --gain-point T=DB")
+    target = args.gain_envelope_target or "main"
+    if (args.gain_envelope or args.gain_point) and (args.tempo is not None or (target != "main" and not getattr(args, target))):
+        refuse("input", "gain_envelope_conflict", "--tempo moves the clock the envelope's t is on" if args.tempo is not None
+               else f"--gain-envelope-target {target} rides the --{target} bed, and no --{target} was given",
+               hint="drop --tempo (run audio.py twice: --tempo first, then the envelope), or add the bed", target=target, tempo=args.tempo)
     pan_flags = [(f, v) for f, v in (("--pan", args.pan), ("--music-pan", args.music_pan), ("--effects-pan", args.effects_pan)) if v is not None]
     if args.pan_law is not None and not pan_flags:
         refuse("input", "pan_conflict", "--pan-law was given but nothing is panned; add --pan P, --music-pan P or --effects-pan P", flags=["--pan-law"])
@@ -714,6 +877,8 @@ def main() -> int:
     # the channels of the track the graph processes (main_src below): the --audio-stream track,
     # or --replace's first track. meta["audio"] is the input's first track, so a mono a:0 left a
     # stereo --audio-stream 1 unfolded by --mono, and a stereo a:0 halved a mono one (A128)
+    if args.eq_file:
+        refuse_output_is_input(output, args.eq_file, why="the EQ file would be replaced by the audio")
     if args.track:
         return write_tracks(args, meta, output)
     in_channels = main_track_channels(args, meta)
@@ -755,6 +920,9 @@ def main() -> int:
             die(f"--stereo-widen needs a stereo track; this input has {in_channels} channels. Add --downmix to fold it "
                 "to stereo first (the widening then happens after the downmix), or leave the channels alone.")
 
+    envelope = (load_gain_envelope(args, dur)
+                if (args.gain_envelope or args.gain_point) and target == "main" else None)
+    ride = [gain_envelope_filter(envelope)] if envelope else []
     inputs: List[str] = ["-i", args.input]
     main_src = f"0:a:{args.audio_stream}"
     idx = 1
@@ -804,8 +972,17 @@ def main() -> int:
         fx.append(chain)
     elif args.denoise:
         fx.append(f"afftdn=nf=-{args.denoise_strength:g}:tn=1")
+    eq_bands, eq_curve = [], None
+    if (args.eq or args.eq_file) and not (args.eq_file and dry_run_input_pending(args.eq_file)):
+        # the bands run at the track's rate, before --sample-rate resamples (a pending input is planned at 48 kHz)
+        track_rate = main_track_rate(args, meta)
+        eq_bands, eq_curve = parametric_eq.build(args.eq, args.eq_file, args.eq_max_gain,
+                                                 min(track_rate, args.sample_rate or track_rate) if track_rate else args.sample_rate or 48000)
+        fx.extend([parametric_eq.chain(eq_bands)] if eq_bands else [])
     if args.gain:
         fx.append(f"volume={args.gain:g}dB")
+    if target == "main":
+        fx += ride
     if args.gate:
         fx.append(dynamics_filter("agate", args))
     if args.compress:
@@ -861,6 +1038,22 @@ def main() -> int:
                                                    or (not mix_rate and start >= start_bound)):
             die(f"{flag} {start:g} must be before the bed is cut at {start_bound:.6g} seconds",
                 kind="input", start=start, main_track_end=start_bound)
+    if (args.gain_envelope or args.gain_point) and target != "main":
+        start = getattr(args, f"{target}_start")
+        if not start:
+            envelope_dur = dur  # #808: an unplaced bed is bounded by the output, like main
+        elif dry_run_input_pending(getattr(args, target)):
+            envelope_dur = 0.0
+        else:
+            limits = ([max(0.0, start_bound - start)] if start_bound is not None else [])
+            if target != "music" or not args.music_loop:
+                target_meta = probe(getattr(args, target), role="inspect")
+                target_length = own_length(target_meta.get("audio"))
+                if target_length is not None:
+                    limits.append(target_length)
+            envelope_dur = min(limits) if limits else 0.0
+        envelope = load_gain_envelope(args, envelope_dur)
+        ride = [gain_envelope_filter(envelope)]
     if args.length_samples is not None and rate and rate != OPUS_DECODED_RATE and "libopus" in audio_codec_for(output, args.bitrate):
         # An Opus stream decodes at 48 kHz whatever rate went in (a 16 kHz track too), so the
         # decoded track has N * 48000 / rate samples and the count asked for is not the file's
@@ -874,8 +1067,8 @@ def main() -> int:
 
     def bed_delay(start: float) -> List[str]:
         delay = start - sound_lead
-        return (["asetpts=PTS-STARTPTS", f"aresample={mix_rate}", f"adelay={round(delay * mix_rate)}S:all=1"]
-                if mix_rate else ["asetpts=PTS-STARTPTS", f"adelay={round(delay * 1000)}:all=1"])
+        return ([f"aresample={mix_rate}", f"adelay={round(delay * mix_rate)}S:all=1"]
+                if mix_rate else [f"adelay={round(delay * 1000)}:all=1"])
 
     if args.music:
         if args.music_loop:
@@ -884,7 +1077,9 @@ def main() -> int:
             inputs += ["-i", args.music]
         m = f"{idx}:a:0"
         idx += 1
-        mfx = clock(args.music) + pan_source(pans, "--music-pan", args.music_pan, args.pan_law, bed_channels(args.music)) + [f"volume={args.music_volume:g}dB"]
+        mfx = clock(args.music) + (["asetpts=PTS-STARTPTS"] if args.music_start else [])
+        mfx += pan_source(pans, "--music-pan", args.music_pan, args.pan_law, bed_channels(args.music)) + [f"volume={args.music_volume:g}dB"]
+        mfx += ride * (target == "music")
         if args.music_start:
             mfx += bed_delay(args.music_start)
         mfx.append(f"atrim=0:{main_dur:.6f}" if main_dur else "anull")
@@ -921,7 +1116,9 @@ def main() -> int:
         inputs += ["-i", args.effects]
         e = f"{idx}:a:0"
         idx += 1
-        efx = clock(args.effects) + pan_source(pans, "--effects-pan", args.effects_pan, args.pan_law, bed_channels(args.effects)) + [f"volume={args.effects_volume:g}dB"]
+        efx = clock(args.effects) + (["asetpts=PTS-STARTPTS"] if args.effects_start else [])
+        efx += pan_source(pans, "--effects-pan", args.effects_pan, args.pan_law, bed_channels(args.effects)) + [f"volume={args.effects_volume:g}dB"]
+        efx += ride * (target == "effects")
         if args.effects_start:
             efx += bed_delay(args.effects_start)
         efx.append(f"atrim=0:{main_dur:.6f}" if main_dur else "anull")
@@ -1008,6 +1205,12 @@ def main() -> int:
     ceiling = args.limit_ceiling if args.limit_ceiling is not None else 0.0
     if true_peak and not STATE.dry_run:
         verification.append(true_peak_step(output, ceiling))
+    # only where the envelope is all that changes the main track's level can the written level be held to it
+    measured = bool(envelope) and target == "main" and args.pan is None and not any(getattr(args, n) for n in GAIN_LEVEL_FLAGS)  # a pan of 0 is still -3 dB on a mono source
+    if measured and not STATE.dry_run:
+        verification.append(gain_envelope_step(args.input, args.audio_stream, output, envelope, dur, args.gain or 0.0))
+    if eq_bands and parametric_eq.boosts(eq_bands) and not STATE.dry_run:
+        verification.append(parametric_eq.peak_step(output))
     audio_block["channel"] = args.channel
     audio_block["sample_rate"] = args.sample_rate
     timing_block = {"tempo": args.tempo, "atempo": tempo_steps, "length_samples": args.length_samples,
@@ -1015,6 +1218,10 @@ def main() -> int:
     emit(output, audio=audio_block, timing=timing_block, **({"verification": verification} if verification else {}), video=bool(has_video and not audio_out), audio_stream=args.audio_stream,
          **({"pan": pans} if pans else {}),
          **({"limiter": {"mode": "true-peak", "ceiling_dbtp": ceiling, "oversample": TRUE_PEAK_OVERSAMPLE}} if true_peak else {}),
+         **({"gain_envelope": {"points": len(envelope["points"]), "interpolation": envelope["interpolation"], "target": target,
+                               "first_t": envelope["points"][0][0], "last_t": envelope["points"][-1][0],
+                               "measured": measured and not STATE.dry_run}} if envelope else {}),
+         **({"eq": eq_bands} if args.eq or args.eq_file else {}), **({"eq_curve": eq_curve} if eq_curve else {}),
          dynamics=[f for f in (args.gate and "agate", args.compress and "acompressor", args.limit and "alimiter") if f],
          dropped_non_av_streams=dropped_streams,
          **({"silent": silent, "notes": notes} if silent else {}))
