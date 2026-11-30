@@ -15093,6 +15093,20 @@ class StumbleLedgerTests(unittest.TestCase):
         self.assertLessEqual(two, self.SAME_NAME_TWO_MEANINGS,
                              "an option name two tools share has one type and one list of choices; these are new: " + ", ".join(sorted(two - self.SAME_NAME_TWO_MEANINGS)))
 
+    def test_the_words_a_first_try_round_reached_for_are_in_the_line_and_the_option_that_answer_them(self):
+        """First-try round of 2026-11-30 on the options of 4.32.0 to 4.37.0: an agent that had read only each tool's one
+        line sent 'the level per octave band' and 'the stereo width' to probe.py (loudness.py's line said only
+        'normalisation'), and wrote --duration, --track and --level-automation where the options are --end, --crop-path
+        and --gain-point, whose help had none of those words. The line is what `first_try.py --brief` prints."""
+        brief = dict(line.split(": ", 1) for line in sh(sys.executable, ROOT / "tests" / "first_try.py", "--brief").stdout.splitlines() if ": " in line)
+        for tool, words in (("loudness", ("measurement", "octave band", "stereo width")), ("audio", ("eq", "pan", "level automation"))):
+            for word in words:
+                self.assertIn(word, brief[tool].lower(), f"{tool}.py's one line must say '{word}': an agent asked for it by that name")
+        tools = {t["name"]: t["input_schema"]["properties"] for t in json.loads(sh(sys.executable, SCRIPTS / "_contract.py", "--json", "--static").stdout)["tools"]}
+        for tool, option, word in (("loudness", "end", "duration"), ("fit", "crop_path", "track"),
+                                   ("audio", "gain_point", "level automation"), ("audio", "gain_envelope", "level automation")):
+            self.assertIn(word, tools[tool][option]["description"].lower(), f"--{option.replace('_', '-')} of {tool}.py must use the word '{word}'")
+
     def test_an_unknown_flag_is_named_even_when_a_required_one_is_missing(self):
         # argparse reports the missing required option first and never reaches the unknown one:
         # `straighten.py --rotate 5` said only that --degrees was required
