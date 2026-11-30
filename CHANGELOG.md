@@ -6,6 +6,17 @@
 
 (nothing yet)
 
+## 4.37.0
+
+_Automated release: version and notes generated from pull requests merged since 4.36.0._
+
+### Added
+
+- `audio.py --gain-envelope FILE` / `--gain-point T=DB` ride the level over time, per sample: a list of (time, dB) points with `linear_db`, `linear_amplitude` or `step` between them (`--gain-interpolation`), applied to the main track or, with `--gain-envelope-target music|effects`, to a bed before it is mixed. Refusals before ffmpeg runs (`gain_envelope_invalid`, `_order`, `_range`, `_past_end`, `_conflict`); the result's `gain_envelope` and, where the envelope alone changes the level, a `gain_envelope` step measured in windows (#808).
+- feat(audio): --gain-envelope and --gain-point apply a time-varying gain per sample (#825)
+
+Closes: #808
+
 ## 4.36.0
 
 _Automated release: version and notes generated from pull requests merged since 4.35.0._
