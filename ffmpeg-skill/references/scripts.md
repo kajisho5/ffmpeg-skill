@@ -2525,6 +2525,8 @@ audio.py INPUT [--voice [light|medium|strong]] [--denoise [--denoise-strength 25
          [--pan P] [--music-pan P] [--effects-pan P] [--pan-law -3|-4.5|-6|0]
          [--fade-in S] [--fade-out S] [--stereo | --mono | --downmix] [--replace FILE]
          [--tempo FACTOR] [--length-samples N] [--channel N] [--sample-rate HZ] [-o OUT]
+audio.py INPUT (--gain-envelope FILE.json | --gain-point T=DB ... [--gain-interpolation linear_db|linear_amplitude|step])
+         [--gain-envelope-target main|music|effects] [-o OUT]
 audio.py INPUT --track FILE [--track FILE ...] [--track-name NAME ...] [--track-lang CODE ...] [--audio-stream N] -o OUT.mov|.mkv|.mp4
 ```
 `--denoise` is `afftdn=nf=-N:tn=1`, where N is `--denoise-strength`, the noise
@@ -2620,6 +2622,27 @@ only, `--dry-run` shows the graph and measures nothing. Sound already under the 
 within the resampler's error (a null test of 2 s of four tones, 440 Hz to 15 kHz, measured -92 dBFS
 RMS), not bit for bit. A lossy output can still peak over the ceiling after the encoder; the
 step measures the written file, so it says so. An input whose rate a dry run cannot read is planned at 48 kHz.
+`--gain-envelope FILE` / `--gain-point T=DB` (#808) ride the level over time: a list of (time, dB) points on the
+input's clock, `{"interpolation": "linear_db", "points": [{"t": 12.0, "gain_db": 0}, {"t": 12.2, "gain_db": -6}]}` or one
+`--gain-point 12.2=-6` per point (repeatable; `--gain-interpolation` for these). Before the first point and after the last
+the end values hold. `linear_db` (default) is a straight line in dB between points, `linear_amplitude` a straight line in
+amplitude, `step` a jump at each point (equal times are a jump, `step` only). Gain is -96..24 dB per point, `t` is 0 or
+more and strictly increasing, at most 10000 points. It is applied per sample, `aeval=exprs='val(ch)*...'` with the gain an
+expression of the sample's own time (a balanced `if(lt(t,T),..,..)` tree, so a sample costs log2(points); a graph past
+one argument goes to ffmpeg in a file as every long graph does), not `volume=eval=frame`, which steps once per frame
+(1024 samples). `--gain` is added to it (it runs first), `--fade-in`/`--fade-out` come after it, `--duck` is independent
+(an envelope on `--gain-envelope-target music` is applied to the bed before it is ducked and mixed; `effects` likewise;
+`main` is the default). Refused before ffmpeg runs, kind `input`: `gain_envelope_invalid` (an unreadable or malformed file,
+no points or over 10000, a `--gain-point` that is not `T=DB`, an unknown interpolation), `gain_envelope_order`,
+`gain_envelope_range`, `gain_envelope_past_end` (a point later than the media, 10 ms of slack), `gain_envelope_conflict`
+(`--gain-envelope` with `--gain-point` or `--gain-interpolation`, `--tempo`, or a target bed that was not given) and, beside
+`--track`, `track_rebuilds_sound`. The result's `gain_envelope` is `{points, interpolation, target, first_t, last_t, measured}`;
+where the envelope is all that changes the main track's level (no `--voice`, `--denoise`, dynamics, bed, fade, channel
+change or `--replace`) a real run adds a `gain_envelope` step that measures the source's and the written file's RMS in up to
+six windows, one in the middle of each stretch of the envelope of at least 4 ms, and holds the difference to the envelope's
+gain there within 0.5 dB (`reason: not_measured` when no window could be read); otherwise `measured` is false and nothing
+is claimed. The sound's length in samples and a copied picture are as in any other `audio.py` run.
+
 `--eq BAND` (repeatable), `--eq-file FILE` and `--eq-max-gain DB` (#804) are a typed parametric EQ: `TYPE:FREQ[:GAIN][:q=Q][:order=1|2]`
 with TYPE `peak` (ffmpeg's `equalizer`, Q 1), `lowshelf` / `highshelf` (Q 0.7071) or `highpass` / `lowpass` (-3 dB at FREQ, 2 poles,
 `order=1` for one; no gain), e.g. `--eq peak:1000:+3:q=1.0 --eq lowshelf:120:-2 --eq highpass:40`. All are IIR biquads, so the
