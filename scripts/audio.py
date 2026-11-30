@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Audio post: denoise, voice clean-up, typed dynamics (compressor, limiter,
-gate), background music with auto-ducking, fades and stereo/mono handling.
+"""Audio post: denoise, voice clean-up, EQ, pan and level automation, typed dynamics (compressor, limiter, gate),
+background music with auto-ducking, fades and stereo/mono handling.
 Video is stream-copied; an audio output extension (.wav/.flac/.mp3/.m4a/...)
 drops the picture, so `audio.py talk.mp4 -o talk.wav` is an extraction.
 
@@ -646,10 +646,10 @@ def main() -> int:
                             "which is the bare flag and so means medium")
     clean.add_argument("--mute", action="store_true", help="write the picture with no sound track at all (the picture is copied, not re-encoded); nothing else is done")
     clean.add_argument("--gain", type=float, help="gain in dB applied to the main track, -96..96 (added to --gain-envelope's, which runs after it)")
-    clean.add_argument("--gain-envelope", metavar="FILE", help='a gain that changes over time (#808), applied per sample: JSON {"interpolation": "linear_db", '
+    clean.add_argument("--gain-envelope", metavar="FILE", help='level automation, a gain that changes over time (#808), applied per sample: JSON {"interpolation": "linear_db", '
                        '"points": [{"t": 12.0, "gain_db": 0}, {"t": 12.2, "gain_db": -6}]}; t in seconds on the input\'s clock, strictly increasing, '
                        'gain_db -96..24; before the first point and after the last the end values hold. Fades come after it')
-    clean.add_argument("--gain-point", action="append", metavar="T=DB", help="one point of the envelope, as 12.2=-6 (repeatable; the same as --gain-envelope's file, refused beside it)")
+    clean.add_argument("--gain-point", action="append", metavar="T=DB", help="one point of the level automation (the envelope), as 12.2=-6 (repeatable; the same as --gain-envelope's file, refused beside it)")
     clean.add_argument("--gain-interpolation", choices=GAIN_INTERPOLATIONS, default=None,
                        help="between --gain-point points: linear_db (default; a straight line in dB), linear_amplitude (a straight line in amplitude) or step (a jump at each point)")
     clean.add_argument("--gain-envelope-target", choices=("main", "music", "effects"), default=None,
