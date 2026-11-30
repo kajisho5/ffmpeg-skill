@@ -1,0 +1,8 @@
+{
+  "date": "2026-11-30",
+  "issue": null,
+  "class": "claim",
+  "what": "Selecting channel 0 and applying a 0 dB envelope compared one output channel with the level of the full input mix and reported a failed render check.",
+  "escaped": "Positive channel indices disabled the comparison, but the first channel has index zero. The envelope tests covered a zero pan position and EQ, but never selected channel zero.",
+  "mechanism": "The claim-class guard, test_guards.SweepGuards.test_a_result_never_says_less_than_the_output_lost, checks what tools report about their output. test_selected_channel_is_not_measured_against_the_whole_track covers the channel-selection case: both selected channels differ from the whole track by more than the gain tolerance, so neither can be checked against it."
+}

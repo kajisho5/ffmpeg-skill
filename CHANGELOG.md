@@ -6,6 +6,15 @@
 
 (nothing yet)
 
+## 4.37.3
+
+_Automated release: version and notes generated from pull requests merged since 4.37.2._
+
+### Fixed
+
+- Selecting channel 0 with a gain envelope no longer reports a false level mismatch against the full input mix.
+- fix(audio): skip the whole-track gain check when channel zero is selected (#832)
+
 ## 4.37.2
 
 _Automated release: version and notes generated from pull requests merged since 4.37.1._

@@ -371,7 +371,7 @@ GAIN_STEP_WINDOWS = 6  # windows the step measures, spread over the envelope's s
 GAIN_MIN_STRETCH = 0.004  # seconds: a stretch of the envelope shorter than this is not measured (the window is a quarter of it)
 # what also changes the level of the main track, so the written level no longer says what the envelope did
 GAIN_LEVEL_FLAGS = ("denoise", "voice", "gate", "compress", "limit", "music", "effects", "replace", "stereo_widen", "downmix",
-                    "mono", "stereo", "channel", "fade_in", "fade_out", "eq", "eq_file")
+                    "mono", "stereo", "fade_in", "fade_out", "eq", "eq_file")
 
 
 def load_gain_envelope(args: argparse.Namespace, dur: float) -> Dict[str, Any]:
@@ -1207,13 +1207,14 @@ def main() -> int:
     if true_peak and not STATE.dry_run:
         verification.append(true_peak_step(output, ceiling))
     # only where the envelope is all that changes the main track's level can the written level be held to it
-    measured = bool(envelope) and target == "main" and args.pan is None and not any(getattr(args, n) for n in GAIN_LEVEL_FLAGS)  # a pan of 0 is still -3 dB on a mono source
+    # Channel 0 selects one channel, and a pan of 0 still places a mono source in stereo.
+    measured = (bool(envelope) and target == "main" and args.channel is None and args.pan is None
+                and not any(getattr(args, n) for n in GAIN_LEVEL_FLAGS))
     if measured and not STATE.dry_run:
         verification.append(gain_envelope_step(args.input, args.audio_stream, output, envelope, dur, args.gain or 0.0))
     if eq_bands and parametric_eq.boosts(eq_bands) and not STATE.dry_run:
         verification.append(parametric_eq.peak_step(output))
-    audio_block["channel"] = args.channel
-    audio_block["sample_rate"] = args.sample_rate
+    audio_block.update(channel=args.channel, sample_rate=args.sample_rate)
     timing_block = {"tempo": args.tempo, "atempo": tempo_steps, "length_samples": args.length_samples,
                     "sample_rate": rate or None}
     emit(output, audio=audio_block, timing=timing_block, **({"verification": verification} if verification else {}), video=bool(has_video and not audio_out), audio_stream=args.audio_stream,
