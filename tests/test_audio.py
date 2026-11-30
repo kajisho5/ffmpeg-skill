@@ -1496,6 +1496,13 @@ class AudioTests(MediaFixtures):
                "-itsoffset", "2", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono:d=3",
                "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", main)
             self._gain_src(tmp, "bed.wav", "0", 10)
+            # where the fixture's late main sound ends: an AAC encoder may add a few hundred samples
+            # (the sound ended at 5.008 s on one Windows build), so the bound is asserted against it
+            fields = json.loads(sh("ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries",
+                                   "stream=start_time,duration:format=start_time,duration", "-of", "json", main).stdout)
+            sound_end = min(float(fields["streams"][0]["start_time"]) + float(fields["streams"][0]["duration"])
+                            - float(fields["format"]["start_time"]), float(fields["format"]["duration"]))
+            self.assertAlmostEqual(sound_end, 5.0, delta=0.05, msg="the fixture's main sound ends near 5 s")
 
             _, accepted = self._gain_run(tmp, main, "accepted.mp4", "--music", bed, "--music-start", "2.5",
                                          "--gain-point", "2.49=0", "--gain-envelope-target", "music")
@@ -1505,7 +1512,7 @@ class AudioTests(MediaFixtures):
                              "-o", Path(tmp) / "refused.mp4", "--json", expect_fail=True)
             error = json.loads(refused.stdout)["error"]
             self.assertEqual(error["reason"], "gain_envelope_past_end")
-            self.assertAlmostEqual(error["details"]["duration"], 2.5, delta=0.002)
+            self.assertAlmostEqual(error["details"]["duration"], sound_end - 2.5, delta=0.002)
 
     def test_a_started_late_bed_rebases_before_its_gain_envelope(self):
         """#823 review: beside a copied picture, a late bed's file PTS is removed before aeval,
