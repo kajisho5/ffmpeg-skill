@@ -41,7 +41,7 @@ NO_OUTPUT = {"check", "cropdetect", "probe", "scenes", "verify", "report"}  # to
 
 def brief():
     doc = json.loads(subprocess.run([sys.executable, str(ROOT / "scripts" / "_contract.py"), "--json", "--static"],
-                                    capture_output=True, text=True, check=True).stdout)
+                                    capture_output=True, text=True, encoding="utf-8", errors="replace", check=True).stdout)
     return "\n".join(f"{t['name']}: {t['description'].split('. ')[0][:170]}" for t in doc["tools"])
 
 
@@ -65,7 +65,7 @@ def run(guess, clip, tmp, index):
     argv = [clip if a == "{clip}" else stand_in(a, clip, tmp) for a in guess["argv"]]
     out = [] if guess["tool"] in NO_OUTPUT else ["-o", str(Path(tmp) / f"o{index}.mp4")]
     proc = subprocess.run([sys.executable, str(ROOT / "scripts" / f"{guess['tool']}.py"), *argv, *out, "--dry-run"],
-                          capture_output=True, text=True, timeout=180)
+                          capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180)
     text = proc.stdout + proc.stderr
     answer = text.rsplit("error:", 1)[-1].strip() if "error:" in text else ""
     unknown = re.findall(r"^(--[\w-]+) is not an option of this tool(.*)$", answer, re.M)
