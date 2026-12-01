@@ -226,6 +226,11 @@ def _span_total(spans: Any) -> float:
     return sum(max(0.0, e - s) for s, e in spans)
 
 
+def _spans_at(spans: Any, origin: float) -> str:
+    """': 0.00-1.50s, 4.20-6.00s ...' on the file's clock (the first five), or '' for none: where a row's fix sends the caller."""
+    return (": " + ", ".join(f"{s - origin:.2f}-{e - origin:.2f}s" for s, e in spans[:5]) + (" ..." if len(spans) > 5 else "")) if spans else ""
+
+
 def aspect_name(w: int, h: int) -> str:
     f = Fraction(w, h)
     for name, target in (("16:9", Fraction(16, 9)), ("9:16", Fraction(9, 16)), ("1:1", Fraction(1)), ("4:5", Fraction(4, 5)), ("4:3", Fraction(4, 3)), ("21:9", Fraction(21, 9))):
@@ -815,18 +820,19 @@ def main() -> int:
                     row(name, "WARN", "could not measure", "a share of the running time",
                         "remux the file (export.py --preset copy) so the container states its length, then check again",
                         reason="the file does not state its length, so this share of it could not be worked out")
+        origin = float(meta.get("start_time") or 0.0)  # detect_content's times are timestamps; look.py --at counts from the file's start
         if "black" in cd and span:
             share = _span_total(cd["black"]) / span
             row("black", "FAIL" if share >= BLACK_FAIL else ("WARN" if share > BLACK_WARN else "PASS"),
-                f"{share * 100:.0f}% black", f"<= {BLACK_WARN * 100:.0f}% black",
-                "look.py the black spans; trim them with cut.py or re-export from the master",
+                f"{share * 100:.0f}% black" + _spans_at(cd["black"], origin), f"<= {BLACK_WARN * 100:.0f}% black",
+                "look.py --at a time in the black spans listed; trim them with cut.py or re-export from the master",
                 reason="an all-black or mostly black picture is usually a failed render or a missing clip")
         if "frozen" in cd and span:
             longest = max((e - s for s, e in cd["frozen"]), default=0.0)
             limit = max(FROZEN_WARN_S, FROZEN_WARN_SHARE * span)
             row("frozen", "FAIL" if longest >= FROZEN_FAIL * span else ("WARN" if longest > limit else "PASS"),
-                f"longest {longest:.1f}s", f"<= {limit:.1f}s frozen",
-                "look.py the frozen span: a still title card is fine, a stuck decode is not",
+                f"longest {longest:.1f}s" + _spans_at(cd["frozen"], origin), f"<= {limit:.1f}s frozen",
+                "look.py --at a time in the frozen spans listed: a still title card is fine, a stuck decode is not",
                 reason="a picture that never changes is usually a stuck frame, not the edit")
         if v and not dry_run_input_pending(args.input):  # a plan's not-yet-written input: no rows, as above
             first = first_frame_stats(args.input)
@@ -859,7 +865,7 @@ def main() -> int:
         if "silence" in cd and span:
             share = _span_total(cd["silence"]) / span
             row("silence", "FAIL" if share >= SILENCE_FAIL else ("WARN" if share > SILENCE_WARN else "PASS"),
-                f"{share * 100:.0f}% silent", f"<= {SILENCE_WARN * 100:.0f}% below {SILENT_PEAK_DBFS:g} dBFS",
+                f"{share * 100:.0f}% silent" + _spans_at(cd["silence"], origin), f"<= {SILENCE_WARN * 100:.0f}% below {SILENT_PEAK_DBFS:g} dBFS",
                 "silence.py to cut the gaps, or audio.py --replace when the track is empty",
                 reason="most of the running time has no audible sound")
         if "dropouts" in cd:
