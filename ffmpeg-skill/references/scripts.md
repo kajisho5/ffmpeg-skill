@@ -2612,8 +2612,12 @@ picture) can then peak over the ceiling, since the encoder works after the limit
 main track, where they always ran.
 `--limit-mode true-peak` (#806; `sample`, the default, is the limiter above, byte for byte) holds
 `--limit-ceiling` in dBTP: the limiter runs between `aresample` to 4x the sample rate and back
-(`aresample=192000,alimiter=...,aresample=48000` on 48 kHz sound), so a peak between two samples
-is limited as the sample it becomes in a decoder's resampler. `alimiter`'s `latency=1` is
+(`aresample=192000:filter_size=128:cutoff=0.995,alimiter=...,aresample=48000:...` on 48 kHz sound; the
+longer filter keeps the 20 kHz third octave, which swresample's default took 0.6 dB off, #842), so a peak between
+two samples is limited as the sample it becomes in a decoder's resampler. The way back from 4x adds a little
+where the limiter worked hard (25 dB of drive over a -1.1 dBTP ceiling came back at -0.6): when the `true_peak`
+step is over, the run is repeated with the 4x limit lowered by the excess, up to three runs in all, and a
+file still over the ceiling then fails with `kind: verification` (the output is kept). `alimiter`'s `latency=1` is
 in time, so the sound is not delayed and the length is kept. The result gains `limiter:
 {mode, ceiling_dbtp, oversample}` (this mode only) and a verification step `true_peak`
 (`{expected: the ceiling, measured: ebur128's true peak of the written audio, tolerance: 0.1,
