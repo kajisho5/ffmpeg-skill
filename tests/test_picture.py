@@ -321,6 +321,16 @@ class PictureTests(MediaFixtures):
             err = json.loads(proc.stdout)
             self.assertEqual(err["error"]["kind"], "input")
 
+    def test_background_unrepresentable_rational_fps_refused_as_input(self):
+        """A rational's digits are unbounded: 1 followed by 400 zeros over 1 is finite as
+        a Fraction but overflows float() at the caller -- an OverflowError traceback, not
+        the input document -- and its reciprocal underflows to 0.0, a rate no frame grid
+        can be built on. Both are refused as input, as the number path refuses 1e400."""
+        for bad in ("1" + "0" * 400 + "/1", "1/" + "1" + "0" * 400):
+            proc = script("background.py", "-o", OUT / "bg_bad6.mp4", "--duration", "1", "--width", "640", "--height", "360", "--fps", bad, "--json", expect_fail=True)
+            err = json.loads(proc.stdout)
+            self.assertEqual(err["error"]["kind"], "input")
+
     # ---------------------------------------------------------------- stabilize
     def test_stabilize_reduces_frame_to_frame_motion(self):
         """Proves the actual effect, not just that the command runs: measured motion must drop.

@@ -35,6 +35,17 @@ def parse_fps(value: str) -> tuple[Fraction, str]:
             rate = Fraction(text)
         except (ValueError, ZeroDivisionError):
             die(f"--fps must be a number or a rational such as 30000/1001, got '{value}'", kind="input")
+        # Fraction takes a digit string of any length, so a rational can be finite as a
+        # Fraction and still be a rate no float holds: 1 followed by 400 zeros over 1
+        # overflows float() at the caller (a traceback, not the input document), and its
+        # reciprocal underflows to 0.0, a rate no frame grid can be built on. The number
+        # path below refuses what float() cannot hold; the rational path refuses it too.
+        try:
+            rate_float = float(rate)
+        except OverflowError:
+            rate_float = math.inf
+        if not math.isfinite(rate_float) or (rate != 0 and rate_float == 0.0):
+            die(f"--fps must be a number or a rational such as 30000/1001, got '{value}'", kind="input")
         return rate, f"{rate.numerator}/{rate.denominator}"
     try:
         number = float(text)
