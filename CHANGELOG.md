@@ -6,6 +6,34 @@
 
 (nothing yet)
 
+## 4.39.0
+
+_Automated release: version and notes generated from pull requests merged since 4.38.2._
+
+### Added
+
+- `export.py --preset png-sequence` (#841): every frame of an alpha source as numbered RGBA PNGs (16 bits a channel for a source deeper than 8) in a new folder, with `manifest.json` (frame count, rate, start timecode, sha256 per file). The frame count and each frame's alpha are checked against the source's; `--alpha-mode straight|premultiplied` as for the other alpha presets. A folder path with a `%` is refused (ffmpeg would read it as part of the frame-number pattern).
+- feat(export): --preset png-sequence writes an alpha source as numbered RGBA PNGs and a manifest (#847)
+
+## 4.38.2
+
+_Automated release: version and notes generated from pull requests merged since 4.38.1._
+
+### Fixed
+
+- The true-peak limiter (`audio.py --limit-mode true-peak`) and `loudness.py` keep the 20 kHz third octave (#842): their 4x round trips, `audio.py --sample-rate` and the drift correction of `sync.py` and `multicam.py` resample with a longer filter (`filter_size=128:cutoff=0.995`) instead of swresample's default, which took 0.4 to 0.6 dB off it.
+- A true-peak limiter driven hard holds its ceiling (#842): when the written true peak is over `--limit-ceiling`, the run is repeated with the 4x limit lowered by the excess (up to three runs), and a file still over then fails with `kind: verification` instead of reporting `completed`.
+- fix(audio): rate changes keep the 20 kHz band, and a hard-driven true-peak limiter holds its ceiling (#844)
+
+## 4.38.1
+
+_Automated release: version and notes generated from pull requests merged since 4.38.0._
+
+### Fixed
+
+- `check.py --content`'s `black`, `frozen` and `silence` rows say where: up to five spans on the file's clock (`38% black: 0.00-1.50s, 3.00-3.80s`), as the `dropouts` and `flashes` rows already did, so the fix's `look.py --at` has a time to go to.
+- fix(check): --content's black, frozen and silence rows say where (#845)
+
 ## 4.38.0
 
 _Automated release: version and notes generated from pull requests merged since 4.37.3._

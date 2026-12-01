@@ -5243,7 +5243,9 @@ sys.exit(fit.main())
         # at the ceiling) with the hard edges the AAC encoder overshoots on
         sq = self.out("square.wav")
         ffmpeg("-f", "lavfi", "-i", "sine=f=1000:r=48000:d=6,aeval='sgn(val(0))*0.9*lt(mod(t\\,1)\\,0.05)'", "-c:a", "pcm_s16le", sq)
-        doc = json.loads(tool("loudness", sq, "-I", "-14", "--tp", "-1", "--json", "-o", self.out("square_norm.m4a")).stdout)
+        # at 64k the first AAC encode overshoots by about 6 dB (FFmpeg 6.1.1); at the default 192k the
+        # margin was a few tenths on 8.0.1, and #842's longer resampler closed it, so the retry path went untested
+        doc = json.loads(tool("loudness", sq, "-I", "-14", "--tp", "-1", "--audio-bitrate", "64k", "--json", "-o", self.out("square_norm.m4a")).stdout)
         self.assertEqual(doc["status"], "completed")
         r = doc["result"]
         self.assertLessEqual(float(r["input_tp"]), -0.9, r)
