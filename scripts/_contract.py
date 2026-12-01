@@ -1365,12 +1365,21 @@ PYTHON_UNSUPPORTED = ("error: Python {v} is not supported since ffmpeg-skill 3.0
                       "CPython 3.9 is end of life): use Python 3.10+.")
 FFMPEG_UNSUPPORTED = ("error: FFmpeg {v} is not supported since ffmpeg-skill 3.0.0 (5.x was deprecated in 2.14.0): "
                       "use FFmpeg 6.1+.")
+# 4.38.0 deprecates Python 3.10 (#838): a stderr line from doctor and the npx installer, nothing else
+PYTHON_DEPRECATED = ("warning: Python {v} is deprecated since ffmpeg-skill 4.38.0 and 5.0.0 removes it "
+                     "(upstream CPython support for 3.10 ended in October 2026): use Python 3.11+.")
 
 
 def python_unsupported(version_info: Optional[tuple] = None) -> Optional[str]:
     """The unsupported-interpreter line for this Python, or None when it is 3.10 or later."""
     vi = tuple(version_info if version_info is not None else sys.version_info)[:2]
     return PYTHON_UNSUPPORTED.format(v=f"{vi[0]}.{vi[1]}") if vi < MIN_PYTHON else None
+
+
+def python_deprecated(version_info: Optional[tuple] = None) -> Optional[str]:
+    """The deprecation line for a Python 3.10 interpreter, else None."""
+    vi = tuple(version_info if version_info is not None else sys.version_info)[:2]
+    return PYTHON_DEPRECATED.format(v="3.10") if vi == (3, 10) else None
 
 
 def ffmpeg_unsupported(version: Optional[str]) -> Optional[str]:
@@ -2052,7 +2061,9 @@ def tool_spec(name: str, version: str) -> Dict[str, Any]:
 # removes it in the major. `where` says which surface a caller sees it on. Empty at 2.0.0 and at
 # 3.0.0: every deprecation announced in 1.x and 2.x was settled by its major (REMOVED below).
 # A beta tool's argument goes in the minor release after the one that lists it (4.x's beta rule).
-DEPRECATED: List[Dict[str, str]] = []  # overlay.py's three emoji options (#749) go in 4.22.3, the beta rule
+DEPRECATED: List[Dict[str, str]] = [  # overlay.py's three emoji options (#749) went in 4.22.3, the beta rule
+    {"what": "running on Python 3.10 (the requirements.python floor)", "since": "4.38.0", "removed_in": "5.0.0", "where": "behaviour",
+     "replacement": "Python 3.11 or later; until 5.0 a 3.10 interpreter works, and doctor and the npx installer print one warning line (#838)"}]
 
 # What each major removed or changed, with the version that deprecated each: the "Removed" half of
 # the policy's step 3, kept in the contract so a caller migrating can diff it instead of reading a
@@ -2495,7 +2506,7 @@ def main() -> int:
         # and the FFmpeg security advisories (`ffmpeg_security.warnings`, never part of `ok`).
         tested = d.get("ffmpeg_tested") or {"covered": True}
         untested = [] if tested["covered"] else [f"warning: FFmpeg on PATH: {tested['why']}; the tools run, but their results are not covered by the test suite on this build"]
-        for line in d["unsupported"] + d["ffmpeg_security"]["warnings"] + untested:
+        for line in d["unsupported"] + d["ffmpeg_security"]["warnings"] + untested + [python_deprecated()]:
             if line:
                 print(line, file=sys.stderr)
         if args.json:
