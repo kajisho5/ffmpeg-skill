@@ -28,7 +28,7 @@ from _common.decision import time_arg
 from _common.probe import PROBED_AUDIO, probed_maps, sound_clock, shorter_than_a_loudness_block
 from _common.emit import own_length, refuse
 from _common.runner import ffmpeg_failure_extra
-from _common.decision import LOSSLESS_AUDIO_EXT, PAD_SOUND_FROM_ZERO, late_sound_lead
+from _common.decision import KEEP_TOP_BAND, LOSSLESS_AUDIO_EXT, PAD_SOUND_FROM_ZERO, late_sound_lead
 from _common import STATE, add_common, apply_common, emit, AUDIO_CODECS, refuse_unwritten_output, audio_codec_for, default_output, die, ffmpeg_base, info, probe, require_tool, run, run_analysis, run_keeping_subtitles, dry_run_input_pending
 
 
@@ -75,7 +75,7 @@ def measure(path: str, I: float, tp: float, lra: float) -> dict:
     # FFmpeg measured the track with the default disposition or the most channels, and the gain
     # for that track was applied to a:0 (A110)
     cmd = [ffmpeg, "-hide_banner", "-nostdin", "-i", path, "-map", f"0:{PROBED_AUDIO}", "-vn",
-           "-af", f"aresample=async=1:min_hard_comp=0.01,loudnorm=I={I}:TP={tp}:LRA={lra}:print_format=json", "-f", "null", "-"]
+           "-af", f"aresample=192000:async=1:min_hard_comp=0.01:{KEEP_TOP_BAND},loudnorm=I={I}:TP={tp}:LRA={lra}:print_format=json", "-f", "null", "-"]
     # Pass 1 is a measurement: it runs under --dry-run too, so the planned pass-2 command and
     # the reported input_i are real (before 1.4.6 a dry run returned a made-up -20 LUFS).
     proc = run_analysis(cmd, check=False, record=True)
@@ -145,7 +145,7 @@ def _normalize(args, meta: dict, stats: dict, lufs: float, tp_max: float, output
     def encode(tp: float, bitrate: str) -> None:
         nonlocal dropped_streams
         af = (
-            f"aresample=async=1:min_hard_comp=0.01,loudnorm=I={lufs}:TP={tp}:LRA={args.lra}"
+            f"aresample=192000:async=1:min_hard_comp=0.01:{KEEP_TOP_BAND},loudnorm=I={lufs}:TP={tp}:LRA={args.lra}"
             f":measured_I={stats['input_i']}:measured_TP={stats['input_tp']}:measured_LRA={stats['input_lra']}"
             f":measured_thresh={stats['input_thresh']}:offset={stats['target_offset']}:linear=true:print_format=summary"
         )
@@ -163,6 +163,7 @@ def _normalize(args, meta: dict, stats: dict, lufs: float, tp_max: float, output
             af += f",atrim=duration={float(in_audio) + lead * clock:.6f}"
         if lead:
             af += "," + PAD_SOUND_FROM_ZERO  # after the trim, which counts from the first sample
+        af += f",aresample={sr}:{KEEP_TOP_BAND}"  # loudnorm writes 192 kHz; -ar's default way back lost 0.6 dB at 20 kHz (#842)
         cmd = ffmpeg_base() + ["-copyts"] * clock + ["-i", args.input, "-af", f"{sound_clock(meta)},{af}" if clock else af, "-ar", str(sr)]
         if ext in AUDIO_CODECS or not meta.get("video"):
             # the rate reaches an audio extension's codec when it was pinned or is AAC's (an

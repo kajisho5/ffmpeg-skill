@@ -1,0 +1,8 @@
+{
+ "date": "2026-12-01",
+ "issue": 842,
+ "class": "claim",
+ "what": "Every resample in a written output used swresample's default filter, which took 0.6 dB off the 20 kHz third octave on audio.py's true-peak round trip (48k -> 192k -> 48k) and on loudness.py's loudnorm at 192 kHz, and 0.4 dB on the drift correction of sync.py and multicam.py. Separately, the true-peak limiter driven 25 dB over a -1.1 dBTP ceiling wrote -0.8 dBTP: the way back from 4x restores what the limiter removed above the old Nyquist, and the run reported completed with a failed true_peak step.",
+ "escaped": "The #806 tests drove the limiter with sines and short bursts a few dB over the ceiling, where the way back adds under the 0.1 dB tolerance, and checked the band only up to 15 kHz (the null test of four tones). No test measured the top third octave of broadband noise after a rate change.",
+ "mechanism": "The run said completed over a failed true_peak step and over a band the tools never claimed to change: the claim-class guard (test_guards.SweepGuards.test_a_result_never_says_less_than_the_output_lost) covers what a result says about its output, and this fix adds the band-specific half: one setting, _common.decision.KEEP_TOP_BAND, on every rate change a tool writes, with test_every_rate_change_a_tool_writes_keeps_the_top_band reading every aresample in scripts/ and failing where one lacks it. The limiter's repeat-with-the-excess loop and its kind verification failure are pinned by test_a_true_peak_limiter_driven_hard_holds_its_ceiling."
+}

@@ -39,7 +39,7 @@ from _common.runner import JsonTooDeep, absent_word, path_denied, read_json, ref
 from _common import STATE, add_common, dry_run_input_pending, require_tool, apply_common, audio_codec_for, db_to_linear, default_output, die, emit, ffmpeg_base, info, is_audio_output, measured_level_dbfs, probe, run, run_keeping_subtitles, fmt_secs
 from _common.emit import file_origin, own_length, refuse, stream_end, warn
 from _common import eq as parametric_eq
-from _common.decision import LOSSLESS_AUDIO_EXT, PAD_SOUND_FROM_ZERO, atempo_chain_with_lead, conform_filter, conform_to_length, late_sound_lead
+from _common.decision import KEEP_TOP_BAND, LOSSLESS_AUDIO_EXT, PAD_SOUND_FROM_ZERO, atempo_chain_with_lead, conform_filter, conform_to_length, late_sound_lead
 
 # --downmix: ITU-R BS.775 fold-down, renormalised by pan's '<' (see main()).
 DOWNMIX_PAN = "pan=stereo|FL<FL+0.707*FC+0.707*BL+0.707*SL|FR<FR+0.707*FC+0.707*BR+0.707*SR"
@@ -327,12 +327,13 @@ def length_step(path: str, codec: str, expected: int) -> Dict[str, Any]:
 
 TRUE_PEAK_OVERSAMPLE = 4  # BS.1770-4's own factor for measuring a true peak: 48 kHz -> 192 kHz
 TRUE_PEAK_TOLERANCE_DB = 0.1  # the resampler back to the sample rate is not exact: what the step lets through
+TRUE_PEAK_PASSES = 3  # #842: the way back from 4x adds overshoot when the limiter works hard; each pass lowers its limit by what came back
 
 
 def true_peak_limiter(limiter: str, rate: int) -> str:
     """`limiter` run at TRUE_PEAK_OVERSAMPLE x `rate`, where a peak between two samples is a sample, and
     returned to `rate` (#806). alimiter's latency=1 is in time, so the oversampled stage adds no delay."""
-    return f"aresample={rate * TRUE_PEAK_OVERSAMPLE},{limiter},aresample={rate}"
+    return f"aresample={rate * TRUE_PEAK_OVERSAMPLE}:{KEEP_TOP_BAND},{limiter},aresample={rate}:{KEEP_TOP_BAND}"
 
 
 def true_peak_step(path: str, ceiling: float) -> Dict[str, Any]:
@@ -1069,7 +1070,7 @@ def main() -> int:
     # is the only correct answer for a tool whose contract says the video is never touched.
     if args.sample_rate:
         # #487: resampled after the mix and the fades, ahead of the sample count, which is in this rate
-        post.append(f"aresample={args.sample_rate}")
+        post.append(f"aresample={args.sample_rate}:{KEEP_TOP_BAND}")
     conform_samples = None
     if args.length_samples is not None:
         # #486: an exact length asked for, counted at the track's rate (unknown only for a dry
@@ -1101,11 +1102,12 @@ def main() -> int:
     if not keep_video:
         # audio-only outputs: a looped music bed is infinite, -shortest ends the run with the main track
         cmd.append("-shortest")
-    if keep_video:
-        dropped_streams = run_keeping_subtitles(cmd, output)
-    else:
-        dropped_streams = bool(has_video and (meta.get("subtitle_streams") or meta.get("data_streams")))
+    def write() -> bool:
+        if keep_video:
+            return run_keeping_subtitles(cmd, output)
         run(cmd + [output])
+        return bool(has_video and (meta.get("subtitle_streams") or meta.get("data_streams")))
+    dropped_streams = write()
     r = probe(output, role="output")
     a = r["audio"]
     if r.get("video") and audio_out and not STATE.dry_run:
@@ -1131,7 +1133,22 @@ def main() -> int:
     true_peak = args.limit and args.limit_mode == "true-peak"
     ceiling = args.limit_ceiling if args.limit_ceiling is not None else 0.0
     if true_peak and not STATE.dry_run:
-        verification.append(true_peak_step(output, ceiling))
+        step, at = true_peak_step(output, ceiling), next(i for i, c in enumerate(cmd) if limiter in c)
+        for passes in range(2, TRUE_PEAK_PASSES + 1):
+            if step["ok"] or step["measured"] is None:
+                break
+            # #842: what the resampler back from 4x added comes off the limit inside the oversampled stage
+            inner = float(re.search(r"alimiter=limit=([\d.]+)", limiter)[1]) / db_to_linear(step["measured"] - ceiling + 0.05)
+            lowered = re.sub(r"alimiter=limit=[\d.]+", f"alimiter=limit={max(inner, 0.0625):.6f}", limiter, 1)
+            cmd[at], limiter = cmd[at].replace(limiter, lowered), lowered
+            info(f"true peak {step['measured']:g} dBTP over the {ceiling:g} ceiling: pass {passes} with the 4x limit at {20 * math.log10(max(inner, 0.0625)):.2f} dB")
+            dropped_streams = write()
+            step = true_peak_step(output, ceiling)
+        verification.append(step)
+        if not step["ok"] and step["measured"] is not None:
+            die(f"true peak is still {step['measured']:g} dBTP after {TRUE_PEAK_PASSES} passes (--limit-ceiling {ceiling:g}); "
+                "the way back from the 4x limiter overshoots more than its limit can absorb", kind="verification",
+                output=output, verification=verification, hint="lower --limit-ceiling by the overshoot, or drive the limiter less")
     # only where the envelope is all that changes the main track's level can the written level be held to it
     # Channel 0 selects one channel, and a pan of 0 still places a mono source in stereo.
     measured = (bool(envelope) and target == "main" and args.channel is None and args.pan is None
