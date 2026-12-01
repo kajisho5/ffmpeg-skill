@@ -250,7 +250,6 @@ def _png_sequence(args, p: Dict, meta: Dict, output: str, cmd: List[str], vf: Li
     ffmpeg writes into a hidden sibling folder this run made, the only place runner lets a numbered pattern
     write (#562), and the folder is moved into place after the check: the frame count and every frame's alpha
     against the source's (alpha_compare, paired frame by frame)."""
-    import glob
     import hashlib
     import shutil
     if os.path.lexists(output) and not (os.path.isdir(output) and not os.path.islink(output) and not os.listdir(output)):
@@ -259,9 +258,12 @@ def _png_sequence(args, p: Dict, meta: Dict, output: str, cmd: List[str], vf: Li
     parent = os.path.dirname(os.path.abspath(output))
     if not os.path.isdir(parent):
         refuse("input", "output_dir_missing", f"output directory {parent!r} does not exist; create it first", output=output)
+    if "%" in os.path.abspath(output):  # ffmpeg would read it as part of the frame-number pattern
+        refuse("input", "output_extension_unsupported", f"output {output!r}: a PNG sequence's folder path cannot hold a %",
+               hint="name a folder whose path has no %", output=output)
     v = meta["video"]
     pix = "rgba64be" if re.search(r"(p(9|1[0-6])|64)(le|be)$", v.get("pix_fmt") or "") else "rgba"
-    stem = re.sub(r"[^\w.-]", "_", Path(args.input).stem)  # a glob reads the frames back: no [*?% in their names
+    stem = re.sub(r"[^\w.-]", "_", Path(args.input).stem)  # the %06d pattern reads the frames back: no % in their names
     conform = cfr_filter(meta)
     chain = ",".join(([conform] if conform else []) + vf + (["premultiply=inplace=1"] if args.alpha_mode == "premultiplied" else [])
                      + [f"format={pix}"])
@@ -276,12 +278,14 @@ def _png_sequence(args, p: Dict, meta: Dict, output: str, cmd: List[str], vf: Li
             info(f"[dry-run] $ {STATE.commands[-1]}")
             emit(None, outputs=[output], alpha_mode=args.alpha_mode or "straight", sequence={"pix_fmt": pix, "pattern": f"{stem}_%06d.png"})
             return 0
-        run(cmd + tail + [os.path.join(stage, f"{stem}_%06d.png")])
+        pattern = os.path.join(stage, f"{stem}_%06d.png")
+        run(cmd + tail + [pattern])
         frames = sorted(f for f in os.listdir(stage) if re.fullmatch(rf"{re.escape(stem)}_\d{{6}}\.png", f))
         fps = v.get("r_frame_rate") or str(v.get("fps") or "")
+        # read back as the numbered pattern ffmpeg wrote, not a glob: the Windows builds have no glob (#847)
         written_alpha = _frame_means([require_tool("ffmpeg"), "-hide_banner", "-loglevel", "error", "-nostdin", "-f", "image2",
-                                     "-pattern_type", "glob", "-framerate", fps or "25"],
-                                    os.path.join(glob.escape(stage), f"{stem}_*.png"), "format=rgba,alphaextract")
+                                     "-pattern_type", "sequence", "-start_number", "1", "-framerate", fps or "25"],
+                                    pattern, "format=rgba,alphaextract")
         cmp = _alpha_compare(written_alpha, source_alpha)
         steps = [{"step": "frames", "property": "frame_count", "ok": bool(source_alpha) and len(frames) == source_alpha["frames"],
                   "expected": source_alpha and source_alpha["frames"], "measured": len(frames), "provenance": "input_premeasurement"},

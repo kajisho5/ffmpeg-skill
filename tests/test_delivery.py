@@ -292,7 +292,8 @@ raise SystemExit(export.main())
         """#841: --preset png-sequence writes every frame of an alpha source as <stem>_000001.png ... in a new
         folder, with manifest.json (frames, rate, sha256 per file). The source states its own property first:
         25 frames, alpha 255 on the left half and 64 on the right. A 10-bit alpha source is written 16 bits a
-        channel; a folder that holds a file, and an opaque source, are refused before anything is written."""
+        channel; a folder that holds a file, a folder path with a %, and an opaque source, are refused before
+        anything is written."""
         import hashlib
         src = OUT / "seq_src.mov"
         sh("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
@@ -327,6 +328,10 @@ raise SystemExit(export.main())
             proc = script("export.py", self.src, "--preset", "png-sequence", "--json", "-o", Path(tmp) / "opaque", expect_fail=True)
             self.assertIn("has none", json.loads(proc.stdout)["error"]["message"])
             self.assertFalse((Path(tmp) / "opaque").exists())
+            # a % in the folder's path would be read as part of the frame-number pattern (#847)
+            proc = script("export.py", src, "--preset", "png-sequence", "--json", "-o", Path(tmp) / "100% frames", expect_fail=True)
+            self.assertEqual(json.loads(proc.stdout)["error"]["reason"], "output_extension_unsupported")
+            self.assertEqual(sorted(os.listdir(tmp)), ["deep", "deep.mov", "frames"])
 
     def _rgba_at(self, path, x, y):
         """One pixel's (r, g, b, a) of a file's first frame (libvpx-vp9 for a .webm)."""
