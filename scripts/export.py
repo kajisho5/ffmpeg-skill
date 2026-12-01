@@ -259,11 +259,10 @@ def _png_sequence(args, p: Dict, meta: Dict, output: str, cmd: List[str], vf: Li
     if not os.path.isdir(parent):
         refuse("input", "output_dir_missing", f"output directory {parent!r} does not exist; create it first", output=output)
     if "%" in os.path.abspath(output):  # ffmpeg would read it as part of the frame-number pattern
-        refuse("input", "output_extension_unsupported", f"output {output!r}: a PNG sequence's folder path cannot hold a %",
-               hint="name a folder whose path has no %", output=output)
+        refuse("input", "output_extension_unsupported", f"output {output!r}: a PNG sequence's folder path cannot hold a %", output=output)
     v = meta["video"]
     pix = "rgba64be" if re.search(r"(p(9|1[0-6])|64)(le|be)$", v.get("pix_fmt") or "") else "rgba"
-    stem = re.sub(r"[^\w.-]", "_", Path(args.input).stem)  # the %06d pattern reads the frames back: no % in their names
+    stem = re.sub(r"[^\w.-]", "_", Path(args.input).stem)  # read back by the %06d pattern (Windows has no glob): no %
     conform = cfr_filter(meta)
     chain = ",".join(([conform] if conform else []) + vf + (["premultiply=inplace=1"] if args.alpha_mode == "premultiplied" else [])
                      + [f"format={pix}"])
@@ -278,14 +277,11 @@ def _png_sequence(args, p: Dict, meta: Dict, output: str, cmd: List[str], vf: Li
             info(f"[dry-run] $ {STATE.commands[-1]}")
             emit(None, outputs=[output], alpha_mode=args.alpha_mode or "straight", sequence={"pix_fmt": pix, "pattern": f"{stem}_%06d.png"})
             return 0
-        pattern = os.path.join(stage, f"{stem}_%06d.png")
-        run(cmd + tail + [pattern])
+        run(cmd + tail + [pattern := os.path.join(stage, f"{stem}_%06d.png")])
         frames = sorted(f for f in os.listdir(stage) if re.fullmatch(rf"{re.escape(stem)}_\d{{6}}\.png", f))
         fps = v.get("r_frame_rate") or str(v.get("fps") or "")
-        # read back as the numbered pattern ffmpeg wrote, not a glob: the Windows builds have no glob (#847)
-        written_alpha = _frame_means([require_tool("ffmpeg"), "-hide_banner", "-loglevel", "error", "-nostdin", "-f", "image2",
-                                     "-pattern_type", "sequence", "-start_number", "1", "-framerate", fps or "25"],
-                                    pattern, "format=rgba,alphaextract")
+        written_alpha = _frame_means([require_tool("ffmpeg"), "-hide_banner", "-loglevel", "error", "-nostdin", "-f", "image2", "-pattern_type",
+                                      "sequence", "-start_number", "1", "-framerate", fps or "25"], pattern, "format=rgba,alphaextract")
         cmp = _alpha_compare(written_alpha, source_alpha)
         steps = [{"step": "frames", "property": "frame_count", "ok": bool(source_alpha) and len(frames) == source_alpha["frames"],
                   "expected": source_alpha and source_alpha["frames"], "measured": len(frames), "provenance": "input_premeasurement"},
