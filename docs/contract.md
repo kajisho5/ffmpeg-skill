@@ -112,7 +112,9 @@ FFmpeg 5.x** (`since: 2.14.0`), were settled by 3.0.0 and moved to `removed`
 (`removed_in: 3.0.0`). The 2.x warning lines are gone with them. From 4.20.2 to 4.22.0 it listed `overlay.py --emoji-assets`,
 `--emoji-scale` and `--emoji-max` (the beta rule): overlay draws text with drawtext and never read them, so
 each parsed, did nothing and said so with the warning `deprecated_option` (#749); 4.22.3 removes them, and
-overlay.py now refuses them as unknown options. 3.0.0 requires Python 3.10+ and
+overlay.py now refuses them as unknown options. Since 4.38.0 it lists **running on Python 3.10**
+(`removed_in: 5.0.0`, #838): a 3.10 interpreter keeps working through 4.x, and `doctor` and the `npx`
+installer print one warning line naming Python 3.11+. 3.0.0 requires Python 3.10+ and
 FFmpeg 6.1+: every tool refuses an `ffmpeg`/`ffprobe` whose version it can read as older than 6.1
 (`kind: missing_tool`, `error.reason: ffmpeg_unsupported`; a git or vendor build whose version is
 unreadable is not refused), `doctor` names an unsupported Python or FFmpeg in `unsupported` and
