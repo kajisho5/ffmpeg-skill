@@ -456,6 +456,10 @@ def stream_starts(meta: Optional[Dict[str, Any]]) -> Tuple[float, float]:
 # the FLAC encoder, which takes frames as they come, refused it ("invalid block size: 111305",
 # #554's CI on 9.0.2; 6.1.1 splits the frames itself, so this was not seen locally)
 PAD_SOUND_FROM_ZERO = "aresample=async=1:first_pts=0,asetnsamples=n=4096:p=0"
+# A sample-rate change that keeps the top of the audio band (#842): swresample's default filter
+# (16 taps a side, cutoff 0.97) took 0.6 dB off the 20 kHz third octave on a 48k -> 192k -> 48k
+# round trip; 128 taps and cutoff 0.995 keep it within 0.03 dB at 44.1 and 48 kHz.
+KEEP_TOP_BAND = "filter_size=128:cutoff=0.995"
 
 
 def late_sound_lead(meta: Optional[Dict[str, Any]]) -> float:
