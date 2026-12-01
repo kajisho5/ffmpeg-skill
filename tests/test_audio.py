@@ -1093,6 +1093,25 @@ class AudioTests(MediaFixtures):
                           "--dry-run", "--json", expect_fail=True)
             self.assertEqual(json.loads(proc.stdout)["error"]["reason"], "gain_envelope_conflict")
 
+    def test_selected_channel_is_not_measured_against_the_whole_track(self):
+        from audio import GAIN_TOLERANCE_DB, window_rms
+
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            src = Path(tmp) / "stereo.wav"
+            sh("ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+               "aevalsrc=0.4*sin(2*PI*440*t)|0.04*sin(2*PI*440*t):s=48000:d=1", src)
+            mix_db = window_rms(str(src), 0.4, 0.2, 0)
+            self.assertIsNotNone(mix_db)
+            for channel in (0, 1):
+                with self.subTest(channel=channel):
+                    _, result = self._gain_run(tmp, src, f"ch{channel}.wav", "--channel", str(channel), "--gain-point", "0=0")
+                    channel_db = window_rms(str(Path(tmp) / f"ch{channel}.wav"), 0.4, 0.2, 0)
+                    self.assertIsNotNone(channel_db)
+                    self.assertGreater(abs(channel_db - mix_db), GAIN_TOLERANCE_DB)
+                    self.assertFalse(result["gain_envelope"]["measured"])
+                    self.assertNotIn("gain_envelope", [step["step"] for step in result["verification"]])
+                    self.assertTrue(result["verified"], result["verification"])
+
     def test_an_envelope_beside_an_eq_or_a_pan_is_not_held_to_the_written_level(self):
         """#808 with #804 and #809: the envelope's check compares the written level with the envelope's gain, which an EQ or a
         pan changes too (a pan of 0 is -3 dB on a mono source), so beside either the level is not held to the envelope."""
