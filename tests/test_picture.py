@@ -287,6 +287,31 @@ class PictureTests(MediaFixtures):
     def test_background_zero_duration_refused(self):
         script("background.py", "-o", OUT / "bg_bad2.mp4", "--duration", "0", "--width", "640", "--height", "360", expect_fail=True)
 
+    def test_background_rational_fps_writes_the_exact_rate(self):
+        """#840: --fps took a float and wrote the lavfi rate with :g, so 30000/1001 came out
+        as 29.97 and read back as 2997/100 -- a 4 s canvas held 120 frames instead of 119 and
+        sat on a different time grid from the NTSC programme the transparent canvas is made
+        to lie over. A rational --fps is written exactly, the frame count follows it, and the
+        result names the written rate as r_frame_rate next to the float fps. (The frame
+        count of a -t cut is the same 120 either way; what moves onto the programme's grid
+        is every frame's timestamp.)"""
+        out = OUT / "bg_ntsc.mov"
+        data = json.loads(script("background.py", "-o", out, "--duration", "4", "--width", "320", "--height", "180",
+                                 "--fps", "30000/1001", "--transparent", "--json").stdout)
+        self.assertIn("rate=30000/1001", data["commands"][0])
+        self.assertEqual(data["r_frame_rate"], "30000/1001")
+        m = probe(str(out))
+        self.assertEqual(m["video"]["r_frame_rate"], "30000/1001")
+        self.assertClose(m["duration"], 4.0, 0.05)
+        grad = json.loads(script("background.py", "-o", OUT / "bg_ntsc_grad.mp4", "--duration", "1", "--width", "320", "--height", "180",
+                                 "--gradient", "0x000000:0xffffff", "--fps", "24000/1001", "--json").stdout)
+        self.assertIn("rate=24000/1001", grad["commands"][0])
+        self.assertEqual(grad["r_frame_rate"], "24000/1001")
+
+    def test_background_bad_fps_refused(self):
+        script("background.py", "-o", OUT / "bg_bad3.mp4", "--duration", "1", "--width", "640", "--height", "360", "--fps", "30000/0", expect_fail=True)
+        script("background.py", "-o", OUT / "bg_bad4.mp4", "--duration", "1", "--width", "640", "--height", "360", "--fps", "abc", expect_fail=True)
+
     # ---------------------------------------------------------------- stabilize
     def test_stabilize_reduces_frame_to_frame_motion(self):
         """Proves the actual effect, not just that the command runs: measured motion must drop.

@@ -585,6 +585,8 @@ clip directly. For a title-card background, a placeholder layer, or a base
 for `overlay.py` to composite onto. `--width`/`--height` must be even.
 `--angle DEG` (any value, 0 = left to right, 90 = top to bottom) runs the gradient from the corner
 the direction starts from (C1) to the opposite one (C2).
+`--fps` takes a number or a rational (`30000/1001`), written exactly, and the result
+names the written rate as `r_frame_rate`.
 `--transparent` writes a canvas with alpha 0 in every pixel in an alpha line:
 ProRes 4444 with 16-bit alpha (default; `.mov`/`.mkv`), `qtrle` (`.mov`), `png`
 (`.mov`/`.mkv`) or `vp9` (`.webm`/`.mkv`). It is the base layer
