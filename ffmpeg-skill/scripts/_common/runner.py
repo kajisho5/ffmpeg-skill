@@ -1400,7 +1400,9 @@ def _check_output_path(cmd: Sequence[str]) -> None:
                f"output {output!r} would be opened by ffmpeg as a URL, not as a local file; pass a plain path "
                "(a local name containing a colon works as ./name)", path=output, scheme=output.split(":", 1)[0].lower())
     refuse_outside_roots(output, "output")
-    if re.search(r"\.(m3u8?|mpd)$|%0?\d*d[^/\\]*\.(png|jpe?g|bmp|tiff?|webp|dpx|exr|tga|p[pg]m|jp2)$", output, re.I) and "-update" not in cmd:
+    # a numbered pattern may write only into a folder this run made itself (export.py --preset png-sequence's stage)
+    if re.search(r"\.(m3u8?|mpd)$|%0?\d*d[^/\\]*\.(png|jpe?g|bmp|tiff?|webp|dpx|exr|tga|p[pg]m|jp2)$", output, re.I) and "-update" not in cmd \
+            and os.path.realpath(os.path.dirname(os.path.abspath(output))) not in STATE.written:
         # a playlist or a numbered pattern makes ffmpeg write files it names itself (out0.ts,
         # frame001.png): no guard here has seen them, and -y replaced the ones that existed (#562)
         refuse("input", "output_extension_unsupported",
