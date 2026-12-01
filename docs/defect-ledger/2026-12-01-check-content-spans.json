@@ -1,0 +1,8 @@
+{
+ "date": "2026-12-01",
+ "issue": null,
+ "class": "surface",
+ "what": "check.py --content's black row said only '38% black' and the frozen row only 'longest 4.0s', while their fixes said to look.py the black or frozen spans: the spans were measured (detect_content returns them) and not shown, so a caller had no time to look at. The silence row had the same gap.",
+ "escaped": "The content rows were written as shares of the running time (thresholds on a percentage), and their tests assert only the status; the dropouts and flashes rows, added later, list their times, and nobody compared the older rows with them.",
+ "mechanism": "One helper, check._spans_at(), writes the spans every span-measuring content row shows, on the file's clock; test_check_content_rows reads the spans of a black lead, a held picture and a silent tail. The surface guard (test_guards.SweepGuards.test_what_a_caller_sees_first_is_right_on_every_tool) covers what a result says first."
+}
