@@ -569,6 +569,10 @@ class ContractTests(unittest.TestCase):
                 failure = json.loads(proc.stdout)
                 self.assertEqual(failure["error"]["kind"], "input", line)
                 self.assertIn("minutes and seconds are 0-59", failure["error"]["message"], line)
+            # five fields are no time at all: the auto-timing fallback, as before, not the range refusal
+            cues.write_text("00:00:60:00:00-00:00:61:00:00 Hello\n", encoding="utf-8")
+            import caption
+            self.assertEqual(caption.parse_text_cues(str(cues), 3.0, 0.0, 30.0), [(0.0, 3.0, "Hello")])
 
     def test_plugin_branch_tree_is_the_runtime_set(self):
         """docs/design-decisions.md: a plugin install copies what the marketplace entry points at,

@@ -257,7 +257,7 @@ def parse_time(value: str, fps: Optional[float] = None) -> float:
     # bounded a field ("1:90" was 150 s): each field is a plain number, minutes and seconds under 60
     if len(parts) > 1 and any(not re.fullmatch(r"\s*(\d+\.?\d*|\.\d+)\s*", p) for p in parts):
         raise ValueError(f"'{value}': not a time (each field is a plain number)")
-    if len(parts) > 1 and any(0 < i < 3 and float(p) >= 60 for i, p in enumerate(parts)):
+    if 1 < len(parts) < 5 and any(0 < i < 3 and float(p) >= 60 for i, p in enumerate(parts)):
         raise TimeFieldError(f"'{value}': not a time (minutes and seconds are 0-59)")
     if len(parts) == 4:
         if fps is None or fps <= 0:
