@@ -481,6 +481,13 @@ class AnalysisTests(MediaFixtures):
         self.assertEqual(self._rows(silent, "--content")["silence"]["status"], "FAIL")
         r = self._rows(mixed, "--content")
         self.assertEqual((r["black"]["status"], r["silence"]["status"]), ("WARN", "WARN"), r)
+        # the rows say where, so the fix's look.py --at has a time to go to: black from 0 to 1.5 s, silence from 2 s
+        self.assertRegex(r["black"]["value"], r"^25% black: 0\.00-1\.50s$")
+        self.assertRegex(r["silence"]["value"], r"^67% silent: 2\.0\d-6\.00s$")
+        held = re.fullmatch(r"longest (\d+\.\d)s: (\d+\.\d+)-(\d+\.\d+)s", self._rows(part, "--content")["frozen"]["value"])
+        self.assertIsNotNone(held)
+        self.assertAlmostEqual(float(held[2]), 2.0, delta=0.25)
+        self.assertAlmostEqual(float(held[3]), 6.0, delta=0.05)
 
     def test_check_content_flashes_and_first_frame_rows(self):
         """2.23: one frame unlike both neighbours (which match each other) is a flashes WARN with its

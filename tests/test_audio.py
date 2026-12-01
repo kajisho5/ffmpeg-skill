@@ -23,7 +23,7 @@ from _fixtures import (MULTI_PROBED, MediaFixtures, OUT, SCRIPTS, _is_faststart,
 from _common import probe  # noqa: E402
 from _common.runner import riff_wave_args  # noqa: E402
 from _common.bands import GRIDS  # noqa: E402
-from _common.decision import AUDIO_CODECS  # noqa: E402
+from _common.decision import AUDIO_CODECS, KEEP_TOP_BAND  # noqa: E402
 
 
 class AudioTests(MediaFixtures):
@@ -822,7 +822,7 @@ class AudioTests(MediaFixtures):
                 self.assertEqual(doc["audio"][start_flag[2:].replace("-", "_")], start)
                 command = doc["commands"][-1]
                 self.assertLess(command.index("asetpts=PTS-STARTPTS"), command.index("volume="))
-                self.assertIn(f"aresample={main_rate},adelay={expected}S:all=1,asetpts=N/SR/TB", command)
+                self.assertIn(f"aresample={main_rate}:{KEEP_TOP_BAND},adelay={expected}S:all=1,asetpts=N/SR/TB", command)
 
     def test_audio_music_start_precedes_loop_duck_and_a_clipped_fade(self):
         """#816: the loop begins at the offset, duck sees the delayed bed, and a fade longer
@@ -851,7 +851,7 @@ class AudioTests(MediaFixtures):
         doc = json.loads(script("audio.py", main, "--effects", clocked, "--effects-volume", "0",
                                 "--effects-start", "0.25", "-o", clocked_out, "--json").stdout)
         self.assertIn("-copyts", doc["commands"][-1])
-        self.assertRegex(doc["commands"][-1], r"asetpts=PTS-[0-9.]+/TB,asetpts=PTS-STARTPTS,volume=0dB,aresample=48000,adelay=12000S:all=1,asetpts=N/SR/TB")
+        self.assertRegex(doc["commands"][-1], r"asetpts=PTS-[0-9.]+/TB,asetpts=PTS-STARTPTS,volume=0dB,aresample=48000:" + re.escape(KEEP_TOP_BAND) + r",adelay=12000S:all=1,asetpts=N/SR/TB")
         self.assertAlmostEqual(self._onset(self._pcm(clocked_out), 100), 12000, delta=1200,
                                msg="the explicit start is applied after the MPEG-TS clock is reset")
 
@@ -1194,7 +1194,7 @@ class AudioTests(MediaFixtures):
         self.assertAlmostEqual(step["measured"], measured, delta=0.05)
         self.assertEqual(step["expected"], -1.0)
         self.assertTrue(doc["verified"])
-        self.assertIn("aresample=192000,alimiter=", doc["commands"][0])
+        self.assertIn("aresample=192000:filter_size=128:cutoff=0.995,alimiter=", doc["commands"][0])
 
     def test_true_peak_limiter_on_dynamic_material_keeps_its_loudness(self):
         """#806 (2): a quiet bed with sparse 12 kHz bursts (crest factor over 15 dB, the limiter acting on
@@ -3002,6 +3002,66 @@ class BandLevelTests(unittest.TestCase):
         first = doc["bands"]["levels"][0]
         self.assertEqual(set(first), {"centre_hz", "low_hz", "high_hz", "level_db"})
         self.assertAlmostEqual(first["high_hz"] / first["low_hz"], 2 ** (1 / 3), places=2, msg="the edges are the band's own, a third of an octave apart")
+
+    # ---------------------------------------------------------------- #842: the 4x round trips keep the top band
+    def true_peak(self, path):
+        """ebur128's true peak (dBTP) of `path`, read with -f wav: a different instrument from the tool's own step."""
+        proc = sh("ffmpeg", "-hide_banner", "-nostdin", *riff_wave_args(str(path)), "-i", path, "-af", "ebur128=peak=true", "-f", "null", "-")
+        return float(re.findall(r"True peak:\s*Peak:\s*(-?[\d.]+) dBFS", proc.stderr)[-1])
+
+    def test_a_true_peak_limiter_that_does_not_engage_keeps_the_top_third_octave(self):
+        """#842: the limiter's 48k -> 192k -> 48k round trip took 0.6 dB off the 20 kHz band of pink noise
+        the limiter never touched. The same noise through --gain 0 and through the true-peak limiter now
+        reads the same in every third octave, within 0.1 dB."""
+        noise = self.noise("pink842.wav", "pink", seconds=20)
+        self.assertLess(self.true_peak(noise), -6.0, "the fixture's true peak is far under the ceiling, so the limiter does nothing")
+        plain, limited = self.dir / "plain842.wav", self.dir / "limited842.wav"
+        script("audio.py", noise, "--gain", "0", "-o", plain, "--overwrite")
+        script("audio.py", noise, "--limit", "--limit-mode", "true-peak", "--limit-ceiling", "-0.1", "-o", limited, "--overwrite")
+        before, after = (self.levels(self.measure(p, "--bands", "third_octave")) for p in (plain, limited))
+        self.assertIn(20000, before)
+        for centre in before:
+            self.assertAlmostEqual(after[centre], before[centre], delta=0.1, msg=f"the {centre} Hz band")
+
+    def test_loudness_keeps_the_top_third_octave_against_the_rest(self):
+        """#842: loudness.py's loudnorm runs at 192 kHz, and both resamples around it used swresample's
+        default filter: the 20 kHz band came out 0.6 dB lower against 12.5 kHz than it went in. The
+        normalised file keeps that difference within 0.1 dB."""
+        noise = self.noise("pink842l.wav", "pink", seconds=20)
+        out = self.dir / "normalised842.wav"
+        script("loudness.py", noise, "-I", "-23", "--tp", "-1", "-o", out, "--overwrite")
+        before, after = (self.levels(self.measure(p, "--bands", "third_octave")) for p in (noise, out))
+        self.assertAlmostEqual(after[20000] - after[12500], before[20000] - before[12500], delta=0.1)
+
+    def test_a_true_peak_limiter_driven_hard_holds_its_ceiling(self):
+        """#842: 25 dB of gain in front of a -1.1 dBTP ceiling came back at -0.8 dBTP and the run still said
+        completed: the way back from 4x adds what the limiter removed above the old Nyquist. The limiter
+        now runs again with its 4x limit lowered by what came back, and the file holds the ceiling."""
+        noise = self.noise("pink842h.wav", "pink", seconds=20)
+        out = self.dir / "hard842.wav"
+        doc = json.loads(script("audio.py", noise, "--gain", "25", "--limit", "--limit-mode", "true-peak",
+                                "--limit-ceiling", "-1.1", "-o", out, "--overwrite", "--json").stdout)
+        self.assertGreater(self.true_peak(noise) + 25, 10.0, "the fixture is driven far over the ceiling")
+        step = next(s for s in doc["verification"] if s["step"] == "true_peak")
+        self.assertTrue(step["ok"], step)
+        self.assertTrue(doc["verified"])
+        self.assertLessEqual(self.true_peak(out), -1.0)
+
+    def test_every_rate_change_a_tool_writes_keeps_the_top_band(self):
+        """#842's class, over every tool: a resample in a graph that writes sound uses KEEP_TOP_BAND, since
+        swresample's default filter takes 0.4 to 0.6 dB off the 20 kHz third octave on the 4x round trips and on
+        the drift correction of sync.py and multicam.py (asetrate + aresample to the same rate). A rate set
+        with `-ar` for a measurement (speech recognition, envelopes) does not write a deliverable and is not
+        looked at; export.py's `-ar` presets encode AAC at 128k to 192k, whose own low-pass sits under 20 kHz."""
+        found = []
+        for path in sorted(SCRIPTS.rglob("*.py")):
+            for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                for m in re.finditer(r"aresample=\{[^}]+\}(:[^\"',]*)?", line):
+                    if "KEEP_TOP_BAND" not in (m.group(1) or "") and "async" not in (m.group(1) or ""):
+                        found.append(f"{path.relative_to(SCRIPTS)}:{n}: {m.group(0)}")
+        self.assertEqual(found, [], "a rate change without KEEP_TOP_BAND")
+        from _common.decision import KEEP_TOP_BAND
+        self.assertIn("filter_size", KEEP_TOP_BAND)
 
     def test_a_window_that_reaches_past_the_sound_reads_as_one_that_ends_with_it(self):
         """#805: --end beyond the sound's end is the sound's end, whatever its size. The blocks were sized from the
