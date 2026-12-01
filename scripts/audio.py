@@ -734,9 +734,9 @@ def main() -> int:
     tracks.add_argument("--track", action="append", metavar="FILE",
                         help="add FILE's sound as one more audio track after the input's own (repeatable); -o .mov, .mkv or .mp4")
     tracks.add_argument("--track-name", "--track-title", action="append", metavar="NAME",
-                        help="a track's name, in track order (the input's own sound first); empty keeps the source's; with no --track it labels the input's own sound on its own")
+                        help="a track's name, in track order (the input's own sound first); empty keeps the source's; no --track: the input's own sound")
     tracks.add_argument("--track-lang", "--track-language", action="append", metavar="CODE",
-                        help="a track's ISO 639-2 language code (eng, jpn ...), in track order; with no --track it labels the input's own sound on its own")
+                        help="a track's ISO 639-2 language code (eng, jpn ...), in track order; no --track: the input's own sound")
     ap.add_argument("--bitrate", default=None,
                     help="audio bitrate: AAC's beside a picture (default 192k), and the codec's of a lossy audio output "
                          "(.m4a/.aac default 256k, .mp3 -q:a 0, .ogg -q:a 6, .opus 128k); refused for .wav/.flac/.aif/.aiff/.caf/.mka")
