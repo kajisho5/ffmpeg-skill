@@ -2825,7 +2825,7 @@ sys.exit(fit.main())
     # are what that major's own PR is checked against.
     # None: not released yet. Set it to the tag date when that version ships; a major bump fails
     # while it is None, because the 90-day window cannot be counted from an unknown date.
-    DEPRECATION_RELEASE_DATES = {"1.10.0": "2026-09-13", "2.10.9": "2026-10-22", "2.14.0": "2026-10-24", "4.20.2": None}
+    DEPRECATION_RELEASE_DATES = {"1.10.0": "2026-09-13", "2.10.9": "2026-10-22", "2.14.0": "2026-10-24", "4.20.2": None, "4.38.0": None}
     # A major released before step 2's 90 days had passed, by the maintainer's decision. Each one
     # must be stated in docs/contract.md (the needle below), so it is a written waiver, not a slip.
     WINDOW_WAIVERS = {2: "**2.0.0 waived the 90-day half of step 2.**", 3: "**3.0.0 waived the 90-day half of step 2.**"}
@@ -3517,7 +3517,7 @@ sys.exit(fit.main())
         """3.0.0 settles the 2.10.9 (Python 3.9) and 2.14.0 (FFmpeg 5.x) deprecations: both move from
         `deprecated` to `removed`, the floors are 3.10 and 6.1, doctor and the npx installer print
         the same FFmpeg line, and CI no longer runs 3.9 or a 5.x build."""
-        self.assertEqual([e for e in self.contract["deprecated"] if "Python" in e["what"] or "FFmpeg" in e["what"]], [])
+        self.assertEqual([e for e in self.contract["deprecated"] if "Python 3.9" in e["what"] or "FFmpeg 5" in e["what"]], [])
         removed = {e["what"]: e for e in self.contract["removed"] if e["removed_in"] == "3.0.0"}
         py = next(e for w, e in removed.items() if "Python 3.9" in w)
         ff = next(e for w, e in removed.items() if "FFmpeg 5.x" in w)
@@ -3551,6 +3551,35 @@ sys.exit(fit.main())
         for doc in ("README.md", "SKILL.md", "CONTRIBUTING.md", "docs/contract.md"):
             text = (ROOT / doc).read_text(encoding="utf-8")
             self.assertNotRegex(text, r"3\.9[^\n]*(still works|deprecated)|FFmpeg 5\.x[^\n]*(still works|is deprecated)", doc)
+
+    def test_python_3_10_is_deprecated_on_every_surface_and_still_works(self):
+        """#838: 4.38.0 deprecates Python 3.10 for 5.0.0, the route 3.9 took for 3.0.0 (2.10.9): an entry
+        in `deprecated`, one stderr line from doctor and the npx installer, and nothing refused: the floor
+        stays 3.10 until 5.0, so `ok` and the installer's probe do not change."""
+        entry = next(e for e in self.contract["deprecated"] if "Python 3.10" in e["what"])
+        self.assertEqual((entry["since"], entry["removed_in"], entry["where"]), ("4.38.0", "5.0.0", "behaviour"))
+        self.assertIn("3.11", entry["replacement"])
+        for vi, line in (((3, 10, 0), True), ((3, 10, 14), True), ((3, 11, 0), False), ((3, 13, 1), False), ((3, 9, 18), False)):
+            self.assertEqual(_contract.python_deprecated(vi) is not None, line, vi)
+            self.assertIsNone(_contract.python_unsupported(vi) if vi >= (3, 10) else None, vi)
+        self.assertTrue(_contract.python_deprecated((3, 10, 2)).startswith("warning: Python 3.10 is deprecated"))
+        self.assertTrue(self.contract["requirements"]["python"].startswith(">=3.10 "))
+        js = (ROOT / "bin" / "install.js").read_text(encoding="utf-8")
+        self.assertIn(f"const PYTHON_DEPRECATED = '{_contract.PYTHON_DEPRECATED}';", js, "install.js must print the same line as doctor")
+        self.assertIn("sys.version_info >= (3, 10)", js)
+        probe = self.out("python_deprecated_probe.js")
+        probe.write_text(
+            "const inst = require(process.argv[2]);\n"
+            "const run = (v) => { const said = []; const fake = () => ({ status: 0, stdout: v });\n"
+            "  const got = inst.warnMissingPython('linux', fake, (l) => said.push(l), (c) => '/usr/bin/' + c);\n"
+            "  return [got, said.join('')]; };\n"
+            "const [g10, s10] = run('3.10'); const [g12, s12] = run('3.12');\n"
+            "if (g10 !== null || !s10.includes(inst.PYTHON_DEPRECATED.replace('{v}', '3.10'))) process.exit(2);\n"
+            "if (g12 !== null || s12 !== '') process.exit(3);\n",
+            encoding="utf-8")
+        proc = subprocess.run(["node", str(probe), str(ROOT / "bin" / "install.js")],
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
 
     def test_doctor_reports_an_unsupported_python_or_ffmpeg_and_fails(self):
         """3.0.0: below the floor is a broken install. doctor's `unsupported` lists the line,

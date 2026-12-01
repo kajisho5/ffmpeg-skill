@@ -6,6 +6,15 @@
 
 (nothing yet)
 
+## 4.38.0
+
+_Automated release: version and notes generated from pull requests merged since 4.37.3._
+
+### Changed
+
+- Python 3.10 is deprecated (#838): it keeps working through 4.x, `contract --json`'s `deprecated` lists it with `removed_in: 5.0.0`, and `doctor` and the `npx` installer print one warning line naming Python 3.11+.
+- feat(doctor): Python 3.10 is deprecated for 5.0 (#839)
+
 ## 4.37.3
 
 _Automated release: version and notes generated from pull requests merged since 4.37.2._

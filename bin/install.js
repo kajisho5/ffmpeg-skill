@@ -94,6 +94,10 @@ const PYTHON_PROBE = ['-c', "import sys; sys.stdout.write('%d.%d' % sys.version_
 // FFMPEG_UNSUPPORTED (a test keeps them equal); every tool refuses such a build at run time.
 const FFMPEG_UNSUPPORTED = 'error: FFmpeg {v} is not supported since ffmpeg-skill 3.0.0 (5.x was deprecated in 2.14.0): use FFmpeg 6.1+.';
 
+// 4.38.0 deprecates Python 3.10; 5.0.0 removes it (#838). The same line as scripts/_contract.py's
+// PYTHON_DEPRECATED (a test keeps them equal), printed after an install that found a 3.10.
+const PYTHON_DEPRECATED = 'warning: Python {v} is deprecated since ffmpeg-skill 4.38.0 and 5.0.0 removes it (upstream CPython support for 3.10 ended in October 2026): use Python 3.11+.';
+
 // The line for `ffmpeg -version`'s first line, or null (6.1 or later, or not a release number).
 function ffmpegUnsupported(versionLine) {
   const m = /^ffmpeg version n?(\d+)\.(\d+)/.exec(versionLine || '');
@@ -169,7 +173,10 @@ function runWithPython(scriptArgs, platform, spawn, resolve) {
 // After an install: say so when no Python 3.10+ is on PATH, since every script needs one.
 function warnMissingPython(platform, spawn, warn, resolve) {
   const py = findPython(platform, spawn, resolve);
-  if (!py.missing) return null;
+  if (!py.missing) {
+    if (py.version === '3.10') (warn || console.warn)(`\n  ${PYTHON_DEPRECATED.replace('{v}', py.version)}`);
+    return null;
+  }
   const line = `warning: no Python 3.10+ interpreter was found (tried: ${py.candidates.join(', ')}); the skill's scripts need one (3.0.0 removed Python 3.9).`;
   (warn || console.warn)(`\n  ${line}`);
   return line;
@@ -448,4 +455,4 @@ if (require.main === module) {
   main();
 }
 
-module.exports = { which, detectAgents, ffmpegInstallPlan, setupFfmpeg, SETUP_FLAGS, argumentError, payloadPaths, PAYLOAD, FLAGS, pythonCandidates, runWithPython, findPython, warnMissingPython, ffmpegUnsupported, FFMPEG_UNSUPPORTED, PYTHON_PROBE };
+module.exports = { which, detectAgents, ffmpegInstallPlan, setupFfmpeg, SETUP_FLAGS, argumentError, payloadPaths, PAYLOAD, FLAGS, pythonCandidates, runWithPython, findPython, warnMissingPython, ffmpegUnsupported, FFMPEG_UNSUPPORTED, PYTHON_DEPRECATED, PYTHON_PROBE };
