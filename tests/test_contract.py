@@ -558,6 +558,17 @@ class ContractTests(unittest.TestCase):
         failure = json.loads(proc.stdout)
         self.assertEqual(failure["error"]["kind"], "input")
         self.assertIn("'1:-30': not a time", failure["error"]["message"])
+        # a cue file falls back to auto-timing a line whose times do not parse; an out-of-range field
+        # is refused there instead, as a four-part time with no fps is (MissingFpsError)
+        with tempfile.TemporaryDirectory() as tmp:
+            cues = Path(tmp) / "cues.txt"
+            for line in ("0:00-0:75 Hello", "00:00:60:00-00:00:61:00 Hello"):
+                cues.write_text(line + "\n", encoding="utf-8")
+                proc = subprocess.run([sys.executable, str(SCRIPTS / "caption.py"), "--text", str(cues),
+                                       "--write-srt", str(Path(tmp) / "out.srt"), "--json"], capture_output=True, text=True)
+                failure = json.loads(proc.stdout)
+                self.assertEqual(failure["error"]["kind"], "input", line)
+                self.assertIn("minutes and seconds are 0-59", failure["error"]["message"], line)
 
     def test_plugin_branch_tree_is_the_runtime_set(self):
         """docs/design-decisions.md: a plugin install copies what the marketplace entry points at,
