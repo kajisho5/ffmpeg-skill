@@ -35,7 +35,7 @@ from typing import Dict, List
 from _common.runner import fail_if_classified, refuse_output_is_input
 from _common import STATE, video_args, add_common, apply_common, emit, aac_args, audio_codec_for, default_output, die, ffmpeg_base, info, probe, run, decode_pcm_mono, rms_envelope
 from _common.emit import record_skip, warn
-from _common.decision import seek_margin, frame_rate, grid_at_or_after, length_output_t, silence_filter, stream_starts
+from _common.decision import KEEP_TOP_BAND, seek_margin, frame_rate, grid_at_or_after, length_output_t, silence_filter, stream_starts
 from _common.probe import sound_clock
 from _common.timeline import output_timecode_args
 from _common.runner import default_selection_maps
@@ -379,7 +379,7 @@ def main() -> int:
         drift_af: List[str] = []
         if abs(drift_ratio - 1.0) > 1e-7:
             # the second file runs long by drift_ratio -> play it faster by that ratio (pitch shift is ~ppm, inaudible)
-            drift_af = [f"asetrate={sec_sr * drift_ratio:.6f}", f"aresample={sec_sr}"]
+            drift_af = [f"asetrate={sec_sr * drift_ratio:.6f}", f"aresample={sec_sr}:{KEEP_TOP_BAND}"]
         # the offset is measured between the files' clocks (decode_pcm_mono pads a late sound), so
         # the second's sound is placed on its own clock first: one that starts 0.3 s after its
         # file's start keeps that 0.3 s instead of being delayed from its first sample (#409).

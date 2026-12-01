@@ -34,7 +34,7 @@ from typing import Dict, List, Optional, Tuple
 
 from _common import guard_sidecar, mix_color_chains, video_args, aac_args, add_common, apply_common, default_output, die, emit, ffmpeg_base, info, time_arg, probe, run, X264_PRESETS, fmt_secs, decode_pcm_mono, rms_envelope, STATE
 from _common.emit import note, record_fallback, record_skip, warn
-from _common.decision import av_trim, conform_output_t, conform_to_length, rebase_project_paths
+from _common.decision import KEEP_TOP_BAND, av_trim, conform_output_t, conform_to_length, rebase_project_paths
 from _common.probe import display_size, square_pixels, square_pixels_note
 from _common.emit import input_length
 from sync import measure_offset
@@ -359,7 +359,7 @@ def main() -> int:
     afx = [av_trim(a_start, None)[1]]
     if abs(ratios[a] - 1.0) > 1e-7:
         sr = metas[a]["audio"].get("sample_rate") or 48000
-        afx += [f"asetrate={sr * ratios[a]:.6f}", f"aresample={sr}"]
+        afx += [f"asetrate={sr * ratios[a]:.6f}", f"aresample={sr}:{KEEP_TOP_BAND}"]
     if offsets[a] > 0:
         afx.append(f"adelay={int(round(offsets[a] * 1000))}:all=1")
     # the sound ends with the reference, to the sample (#493), counted at the 48 kHz it is written
