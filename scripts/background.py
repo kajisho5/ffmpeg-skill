@@ -40,6 +40,10 @@ def parse_fps(value: str) -> tuple[Fraction, str]:
         number = float(text)
     except ValueError:
         die(f"--fps must be a number or a rational such as 30000/1001, got '{value}'", kind="input")
+    if not math.isfinite(number):
+        # float() also takes nan and inf (and 1e400, which overflows to inf); Fraction() raises
+        # on both, outside the try, so a --json caller got a traceback, not the input document
+        die(f"--fps must be a number or a rational such as 30000/1001, got '{value}'", kind="input")
     return Fraction(number).limit_denominator(10 ** 6), f"{number:g}"
 
 

@@ -312,6 +312,15 @@ class PictureTests(MediaFixtures):
         script("background.py", "-o", OUT / "bg_bad3.mp4", "--duration", "1", "--width", "640", "--height", "360", "--fps", "30000/0", expect_fail=True)
         script("background.py", "-o", OUT / "bg_bad4.mp4", "--duration", "1", "--width", "640", "--height", "360", "--fps", "abc", expect_fail=True)
 
+    def test_background_non_finite_fps_refused_as_input(self):
+        """nan and inf pass float(), so before the isfinite check they reached Fraction() and
+        raised there -- a --json caller got a traceback instead of the input-failure document
+        (CodeRabbit on #843). 1e400 takes the same path: float() overflows it to inf."""
+        for bad in ("nan", "inf", "1e400"):
+            proc = script("background.py", "-o", OUT / "bg_bad5.mp4", "--duration", "1", "--width", "640", "--height", "360", "--fps", bad, "--json", expect_fail=True)
+            err = json.loads(proc.stdout)
+            self.assertEqual(err["error"]["kind"], "input")
+
     # ---------------------------------------------------------------- stabilize
     def test_stabilize_reduces_frame_to_frame_motion(self):
         """Proves the actual effect, not just that the command runs: measured motion must drop.
