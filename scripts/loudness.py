@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Two-pass EBU R128 loudness normalisation (ffmpeg loudnorm).
+"""Two-pass EBU R128 loudness normalisation (ffmpeg loudnorm), or just a measurement (--measure-only): loudness, level per octave band, stereo width.
 
 Pass 1 measures integrated loudness, true peak, LRA and threshold; pass 2
 applies loudnorm in linear mode with those measurements so the result hits
@@ -309,7 +309,7 @@ def main() -> int:
     ap.add_argument("--stereo-width", action="store_true", help="with --measure-only: L/R correlation and side-to-mid dB over the same blocks (#805)")
     ap.add_argument("--per-channel", action="store_true", help="with --bands: each channel's levels too")
     ap.add_argument("--start", help="with --bands/--stereo-width: window start (seconds or mm:ss from the first sample)")
-    ap.add_argument("--end", help="with --bands/--stereo-width: window end")
+    ap.add_argument("--end", help="with --bands/--stereo-width: window end, in seconds from the first sample (--end 30 is the first 30 s: the duration to measure when --start is 0)")
     ap.add_argument("--audio-bitrate", default=None, help="audio bitrate: AAC's in a video container (default 192k), and the codec's of a lossy audio output (.m4a/.aac default 256k, .mp3/.ogg/.opus their own setting); "
                          "refused for .wav/.flac/.aif/.aiff/.caf/.mka. Raised to 256k/320k for AAC only when the encoder overshoots the true-peak ceiling and you did not pin it")
     ap.add_argument("--versions", metavar="LIST",

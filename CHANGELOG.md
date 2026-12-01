@@ -6,6 +6,66 @@
 
 (nothing yet)
 
+## 4.37.3
+
+_Automated release: version and notes generated from pull requests merged since 4.37.2._
+
+### Fixed
+
+- Selecting channel 0 with a gain envelope no longer reports a false level mismatch against the full input mix.
+- fix(audio): skip the whole-track gain check when channel zero is selected (#832)
+
+## 4.37.2
+
+_Automated release: version and notes generated from pull requests merged since 4.37.1._
+
+### Fixed
+
+- A first-try round on the options of 4.32.0 to 4.37.0 (12 requests an agent wrote blind from each tool's one line): `loudness.py`'s line now says it can only measure (loudness, the level per octave band, the stereo width) and `audio.py`'s says EQ, pan and level automation, so an agent asked for the level per band or the stereo width reaches for `loudness.py` and not `probe.py`. `loudness.py --duration 30` is answered with `--end` (a window end), `fit.py --track FILE` with `--crop-path` and `audio.py --level-automation` with `--gain-point`, where the answers named a tool that takes `--duration`, an audio track's `--audio-stream`, and nothing. Help strings only: no option was added, renamed or accepted under a new name.
+- fix(help): the words a first-try round showed an agent reaches for (4.32.0 to 4.37.0 options) (#833)
+
+## 4.37.1
+
+_Automated release: version and notes generated from pull requests merged since 4.37.0._
+
+### Fixed
+
+- `loudness.py --measure-only --bands` with an `--end` past the end of the sound measured nothing (`--end 100000`: every band null) or failed in ffmpeg (`--end 1000000000`), because the measuring blocks were sized from the requested end. The window now ends with the sound, as `--end 1000` already did, and a `--start` at or after the end says so in `notes` instead of "the window is shorter than one block" (#805).
+- fix(loudness): a --bands window that reaches past the sound ends with it (#831)
+
+## 4.37.0
+
+_Automated release: version and notes generated from pull requests merged since 4.36.0._
+
+### Added
+
+- `audio.py --gain-envelope FILE` / `--gain-point T=DB` ride the level over time, per sample: a list of (time, dB) points with `linear_db`, `linear_amplitude` or `step` between them (`--gain-interpolation`), applied to the main track or, with `--gain-envelope-target music|effects`, to a bed before it is mixed. Refusals before ffmpeg runs (`gain_envelope_invalid`, `_order`, `_range`, `_past_end`, `_conflict`); the result's `gain_envelope` and, where the envelope alone changes the level, a `gain_envelope` step measured in windows (#808).
+- feat(audio): --gain-envelope and --gain-point apply a time-varying gain per sample (#825)
+
+Closes: #808
+
+## 4.36.0
+
+_Automated release: version and notes generated from pull requests merged since 4.35.0._
+
+### Added
+
+- `audio.py --eq BAND`, `--eq-file FILE` and `--eq-max-gain DB`: a typed parametric EQ (peak, low and high shelf, high-pass and low-pass bands, each with a frequency, a gain of -24..+24 dB and a Q), or a curve on the octave or third-octave grid. Everything is range-checked before ffmpeg runs and a band over `--eq-max-gain` is refused, never clamped. The filters are IIR biquads, so the sound is not delayed and the length is kept. The result lists the bands applied (`eq`, `eq_curve`), and a boost that clips the written file fails the new `eq_peak` verification step (#804).
+- feat(audio): --eq, --eq-file and --eq-max-gain apply a typed parametric EQ (#827)
+
+Closes: #804
+
+## 4.35.0
+
+_Automated release: version and notes generated from pull requests merged since 4.34.0._
+
+### Added
+
+- `audio.py --pan P` places a mono track in the stereo field or balances a stereo one (-1 full left, 0 centre, +1 full right) under `--pan-law` (-3 constant power by default, -4.5, -6, 0), and `--music-pan` / `--effects-pan` do the same to a bed before it is mixed. A stereo source is balanced, not summed: no left-to-right bleed, and `--pan 0` is a null. The result gains `pan` (position, law, mode, gains_db per source); a position outside -1..1, a layout flag beside a pan, or more than two channels without `--downmix` is refused (`pan_range`, `pan_conflict`, `pan_channels`) (#809).
+- feat(audio): --pan, --pan-law, --music-pan and --effects-pan place a mono source and balance a stereo one (#824)
+
+Closes: #809
+
 ## 4.34.0
 
 _Automated release: version and notes generated from pull requests merged since 4.33.0._

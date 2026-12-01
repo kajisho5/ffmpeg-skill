@@ -62,6 +62,7 @@ its contract `examples` from the rows here.
 | "add background music under the talking" | `audio.py input.mp4 --music bed.mp3 --duck --fade-out 3` (`--effects sfx.wav` adds a third bed, never ducked; project levels: `audio.stems`) |
 | "make the music duck harder / come back faster" | add `--duck-amount 18 --duck-threshold -30 --duck-release 250` (`--duck-attack` too) |
 | "the mix sounds narrow", "wider stereo" | `audio.py band.wav --stereo-widen 0.5` (needs a real stereo source; 5.1 needs `--downmix`) |
+| "put the voice 30 % left", "move the bed to the right" | `audio.py voice.wav --pan -0.3 -o v.wav` (mono is placed, stereo balanced; `--pan-law`, `--music-pan`) |
 | "convert the 5.1 to stereo" | `audio.py input.mov --downmix` |
 | "swap in the narration track" | `audio.py input.mp4 --replace narration.wav` |
 | "dialogue, music and effects as separate tracks", "stems in one file", "an NLE package" | `audio.py input.mov --track music.wav --track fx.wav --track-name Dialogue --track-name Music --track-name FX --track-lang eng --track-lang eng --track-lang eng -o stems.mov` (the input's own sound is track 0; each track keeps its channels and length; `.mov`/`.mkv` PCM, `.mp4` AAC; refused beside `--voice`, `--gain`, `--music` and the other flags that change the sound: process each stem first; MXF and BWF are not written) |
@@ -69,6 +70,7 @@ its contract `examples` from the rows here.
 | "speed the line up, same pitch", "exactly 96000 samples long", "just the third mic", "resample to 48 kHz" | `audio.py line.wav --tempo 1.2 --length-samples 96000 -o fit.wav` (`--channel 2 --sample-rate 48000`) |
 | "fade in", "fade out to black" | `fit.py input.mp4 --fade-in 1 --fade-out 1` (picture and sound; sound alone: `audio.py --fade-in`) |
 | "remove the sound", "mute it" | `audio.py input.mp4 --mute` (the picture is copied; no sound track) |
+| "boost the bass", "cut the mud", "EQ it", "high-pass at 80" | `audio.py in.wav --eq lowshelf:120:+3` / `--eq peak:300:-3:q=1` / `--eq highpass:80` (`--eq-file curve.json --eq-max-gain 6` for a band curve) |
 | "compress the voice", "limit the peaks", "gate the room noise" | `audio.py input.mp4 --compress --comp-threshold -20 --comp-ratio 4` / `--limit --limit-ceiling -1` / `--gate --gate-threshold -45` |
 | "the audio drifts out of sync over the hour" | `sync.py camera.mp4 recorder.wav --fix-drift --replace-audio` |
 | "turn this podcast into a video", "audiogram" | `render.py --template audiogram ep.m4a --image cover.png` — waveform over a still or colour plate; nothing is fetched |

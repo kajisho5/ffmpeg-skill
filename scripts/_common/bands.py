@@ -85,7 +85,9 @@ def measure(path: str, grid: "str | None", stereo: bool, per_channel: bool, star
         die(f"{path}: the sample rate could not be read, so no band can be placed", kind="input")
     bands, left_out = grid_bands(grid, sr) if grid else ([], [])
     notes = [f"{c:g} Hz band left out: its upper edge is not below Nyquist ({sr / 2:g} Hz)" for c in left_out]
-    length = (end if end is not None else float(audio.get("duration") or meta.get("duration") or 0)) - start
+    duration = float(audio.get("duration") or meta.get("duration") or 0)
+    stop = min(end, duration) if end is not None and duration > 0 else end  # blocks are sized from the sound, not from a request that reaches past it
+    length = (stop if stop is not None else duration) - start
     block = max(MIN_BLOCK_SECONDS, length / MAX_BLOCKS)
     n = max(1, round(block * sr))
     whole = max(0, round(length * sr) // n)  # whole blocks only: a short last frame stalls the graph on FFmpeg 7.1
@@ -112,7 +114,8 @@ def measure(path: str, grid: "str | None", stereo: bool, per_channel: bool, star
     kept = [full[j] for j, p in enumerate(power) if _db(p) > threshold]
     gate = {"kind": "relative", "absolute_dbfs": ABSOLUTE_GATE_DBFS, "relative_db": RELATIVE_GATE_DB, "threshold_dbfs": round(threshold, 2),
             "block_seconds": round(n / sr, 4), "blocks_used": len(kept), "blocks_total": len(full)}
-    why = None if kept else ("the window is shorter than one block" if not full else "every block is below the gate (silent)")
+    why = None if kept else ("the window starts at or after the end of the sound" if length <= 0 else "the window is shorter than one block" if not full
+                              else "every block is below the gate (silent)")
     if why:
         notes.append(f"not measured: {why}")
     window_doc = {"start": start, "end": round(start + len(full) * n / sr, 4)}

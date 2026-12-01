@@ -2523,8 +2523,11 @@ audio.py INPUT [--voice [light|medium|strong]] [--denoise [--denoise-strength 25
          [--music FILE [--music-volume -14] [--duck [--duck-amount 12] [--duck-threshold -26.02]
           [--duck-attack 20] [--duck-release 400]] [--music-loop]]
          [--effects FILE [--effects-volume -14]] [--stereo-widen 0..1]
+         [--pan P] [--music-pan P] [--effects-pan P] [--pan-law -3|-4.5|-6|0]
          [--fade-in S] [--fade-out S] [--stereo | --mono | --downmix] [--replace FILE]
          [--tempo FACTOR] [--length-samples N] [--channel N] [--sample-rate HZ] [-o OUT]
+audio.py INPUT (--gain-envelope FILE.json | --gain-point T=DB ... [--gain-interpolation linear_db|linear_amplitude|step])
+         [--gain-envelope-target main|music|effects] [-o OUT]
 audio.py INPUT --track FILE [--track FILE ...] [--track-name NAME ...] [--track-lang CODE ...] [--audio-stream N] -o OUT.mov|.mkv|.mp4
 ```
 `--denoise` is `afftdn=nf=-N:tn=1`, where N is `--denoise-strength`, the noise
@@ -2573,6 +2576,20 @@ Each of those files, and under `--duck` the voice, is also measured (whole-file 
 not under `--dry-run`): at or below `--silence-threshold` (default -50 dBFS) it is silent.
 `--on-silent warn` (default) mixes it anyway and reports `silent: [{flag, path, peak_db}]`
 plus a note; `--on-silent fail` adds it to the same refusal with reason `silent (peak X dBFS)`.
+`--pan P` (#809; -1 full left, 0 centre, +1 full right) writes stereo with a stated law, `--pan-law` (-3 default,
+-4.5, -6, 0: the dB each side loses at the centre). A mono source is placed: left/right gains are
+cos/sin((P+1)pi/4) at -3 (constant power, what `--stereo` does at P=0: -3.01 dB a side), (1-P)/2 and (1+P)/2 at -6,
+their geometric mean at -4.5, min(1, 1-P) and min(1, 1+P) at 0. A stereo source is balanced, not summed: each side
+stays in its own channel (no left-to-right bleed), the near side is untouched and the far side falls by the law's gain
+over its gain at the centre, so P=0 is a null. `--music-pan` and `--effects-pan` do the same to a bed before it is
+ducked and mixed, with the same `--pan-law`. The order is `--channel` or `--downmix` first (one kept channel is
+placed, a fold-down balanced), `--stereo-widen` next, the pan last, so the position asked is the position written. The
+filter is `pan=stereo|c0=GL*c0|c1=GR*c0` (`c1` for a stereo source). The result's `pan` has one entry per panned
+source, keyed by its flag: `{position, law, mode: place|balance, gains_db: {left, right}}` (null where the pan
+silences a side). Refused (`kind: input`): a position outside -1..1 or a law that is not listed (`pan_range`),
+`--pan-law` with nothing to pan, a bed pan with no bed, `--pan` beside `--mono` or `--stereo`
+(`pan_conflict`), a track of more than two channels without `--downmix` (`pan_channels`), and any pan beside
+`--track` (`track_rebuilds_sound`). The length is unchanged.
 `--stereo-widen 0..1` widens the stereo image (`extrastereo=m=1+2*amount`) and
 needs a real stereo source: it scales the side signal (L−R), so a mono track
 duplicated to two channels has nothing to scale. A 1-channel input is refused
@@ -2606,6 +2623,47 @@ only, `--dry-run` shows the graph and measures nothing. Sound already under the 
 within the resampler's error (a null test of 2 s of four tones, 440 Hz to 15 kHz, measured -92 dBFS
 RMS), not bit for bit. A lossy output can still peak over the ceiling after the encoder; the
 step measures the written file, so it says so. An input whose rate a dry run cannot read is planned at 48 kHz.
+`--gain-envelope FILE` / `--gain-point T=DB` (#808) ride the level over time: a list of (time, dB) points on the
+input's clock, `{"interpolation": "linear_db", "points": [{"t": 12.0, "gain_db": 0}, {"t": 12.2, "gain_db": -6}]}` or one
+`--gain-point 12.2=-6` per point (repeatable; `--gain-interpolation` for these). Before the first point and after the last
+the end values hold. `linear_db` (default) is a straight line in dB between points, `linear_amplitude` a straight line in
+amplitude, `step` a jump at each point (equal times are a jump, `step` only). Gain is -96..24 dB per point, `t` is 0 or
+more and strictly increasing, at most 10000 points. It is applied per sample, `aeval=exprs='val(ch)*...'` with the gain an
+expression of the sample's own time (a balanced `if(lt(t,T),..,..)` tree, so a sample costs log2(points); a graph past
+one argument goes to ffmpeg in a file as every long graph does), not `volume=eval=frame`, which steps once per frame
+(1024 samples). `--gain` is added to it (it runs first), `--fade-in`/`--fade-out` come after it, `--duck` is independent
+(an envelope on `--gain-envelope-target music` is applied to the bed before it is ducked and mixed; `effects` likewise;
+`main` is the default). Refused before ffmpeg runs, kind `input`: `gain_envelope_invalid` (an unreadable or malformed file,
+no points or over 10000, a `--gain-point` that is not `T=DB`, an unknown interpolation), `gain_envelope_order`,
+`gain_envelope_range`, `gain_envelope_past_end` (a point later than the media, 10 ms of slack), `gain_envelope_conflict`
+(`--gain-envelope` with `--gain-point` or `--gain-interpolation`, `--tempo`, or a target bed that was not given) and, beside
+`--track`, `track_rebuilds_sound`. The result's `gain_envelope` is `{points, interpolation, target, first_t, last_t, measured}`;
+where the envelope is all that changes the main track's level (no `--voice`, `--denoise`, dynamics, bed, fade, channel
+change or `--replace`) a real run adds a `gain_envelope` step that measures the source's and the written file's RMS in up to
+six windows, one in the middle of each stretch of the envelope of at least 4 ms, and holds the difference to the envelope's
+gain there within 0.5 dB (`reason: not_measured` when no window could be read); otherwise `measured` is false and nothing
+is claimed. The sound's length in samples and a copied picture are as in any other `audio.py` run.
+
+`--eq BAND` (repeatable), `--eq-file FILE` and `--eq-max-gain DB` (#804) are a typed parametric EQ: `TYPE:FREQ[:GAIN][:q=Q][:order=1|2]`
+with TYPE `peak` (ffmpeg's `equalizer`, Q 1), `lowshelf` / `highshelf` (Q 0.7071) or `highpass` / `lowpass` (-3 dB at FREQ, 2 poles,
+`order=1` for one; no gain), e.g. `--eq peak:1000:+3:q=1.0 --eq lowshelf:120:-2 --eq highpass:40`. All are IIR biquads, so the
+sound is not delayed and the length is kept (a click at sample 4800 comes out at 4800; a 12 kHz low-pass moves it one sample).
+The bands run in the order given, on the main track (not the beds), after `--voice` and before `--gain`, the gate, the
+compressor and the limiter, in double precision; `--voice` keeps its own highpass and `--eq` adds to it. Frequency
+20 Hz..min(20 kHz, 0.45 x the rate the bands run at: the track's, or `--sample-rate` when lower), gain -24..+24 dB, Q 0.1..20, at
+most 31 bands: anything outside is refused before ffmpeg runs (`eq_out_of_range`), as are a band over `--eq-max-gain` (`eq_over_max_gain`,
+either sign), an unknown type or option (`eq_band_invalid`), `--eq` with `--eq-file` (`eq_flags`) and `--eq` beside `--track`.
+`--eq-file` is JSON: `{"bands": [{"type": "peak", "freq_hz": 1000, "gain_db": 3, "q": 1.0}, ...]}` (the same bands, the same
+checks), or a curve `{"grid": "third_octave", "gains_db": {"63": 1.5, "125": 1.0, ...}}` on the `octave` (31.5 Hz..16 kHz) or
+`third_octave` (ISO 266, 25 Hz..20 kHz) grid, a centre left out being 0 dB and one the grid lacks `eq_grid_centre`. A curve is
+one peaking band per centre (Q 0.8 octave, 2 third-octave) whose gains are solved so that the response averaged over each
+band is the gain asked: neighbouring bands overlap, so the gains applied differ from the asked ones (`target_db` beside `gain_db`
+in `eq`, `eq_curve.max_fit_error_db` the modelled error left), and a curve that is not smooth needs larger ones (a lone +6 dB
+centre takes +16 dB there and -8.7 dB beside it). On pink noise the third-octave and octave bands of the output measured within
+0.15 and 0.09 dB of the input's plus the gain asked (`loudness.py --measure-only --bands`). A gain of 0 applies no band: the sound is
+bit for bit the input's. `--eq-max-gain` holds a curve's asked and applied gains both. A boost raises the level, and a peak at
+full scale in a 16-bit file is a clip: the `eq_peak` step measures the written file and fails with `reason: clipped`; follow a boost
+with `loudness.py` for final levels. Result: `eq` (the bands applied), `eq_curve` (a curve only).
 The typed dynamics flags speak dB where the filter takes a linear value: a knee
 (`--comp-knee`, `--gate-knee`) is 0..18.06 dB, the filters' linear 1..8, default 9.03 dB
 (2.82843); the defaults `--help` gives are ffmpeg's own, in the flag's unit (A135).
