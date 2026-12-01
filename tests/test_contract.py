@@ -536,6 +536,29 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(failure["error"]["kind"], "input")
         self.assertIn("not a time (it is not finite)", failure["error"]["message"])
 
+    def test_each_field_of_a_composite_time_is_a_plain_number_and_minutes_and_seconds_stay_under_60(self):
+        """parse_time() read every field of mm:ss, hh:mm:ss and hh:mm:ss:ff with float()/int(), which
+        take a sign, an exponent and underscores, and nothing bounded minutes or seconds: --start 1:-30
+        (a mangled 1:30) cut from 30 s with status completed, 1:90 was 150 s, 0:1e1 10 s, 1_0:00 600 s
+        and 00:-1:00 -60 s. One parser reads every time flag of every tool and render.py's projects, so
+        the check is there. A single number, the first field's size and other digits (a cue file's
+        own grammar) are read as before."""
+        from _common.decision import parse_time
+        for text in ("1:-30", "1:+30", "1:90", "0:60", "0:1e1", "1_0:00", "00:-1:00", "00:61:00", "1:2:3e0",
+                     "00:00:-1:07@30", "00:+0:01:07@30", "00:00:60:00@30", "1:30-", "1::30"):
+            with self.assertRaises(ValueError, msg=text):
+                parse_time(text, 30.0)
+        for text, seconds in (("12.5", 12.5), ("1:30", 90.0), ("00:01:30.250", 90.25), ("00:01:30,250", 90.25),
+                              ("90:00", 5400.0), ("100:00:00", 360000.0), ("0:59.999", 59.999), (".5", 0.5),
+                              ("0:.5", 0.5), ("1 : 30", 90.0), ("１:３０", 90.0), ("00:00:01:15@30", 1.5),
+                              ("-5", -5.0), ("1e3", 1000.0)):
+            self.assertAlmostEqual(parse_time(text), seconds, msg=text)
+        proc = subprocess.run([sys.executable, str(SCRIPTS / "cut.py"), "in.mp4", "--start", "1:-30", "--end", "2:00",
+                               "--json", "--dry-run", "-o", "out.mp4"], capture_output=True, text=True)
+        failure = json.loads(proc.stdout)
+        self.assertEqual(failure["error"]["kind"], "input")
+        self.assertIn("'1:-30': not a time", failure["error"]["message"])
+
     def test_plugin_branch_tree_is_the_runtime_set(self):
         """docs/design-decisions.md: a plugin install copies what the marketplace entry points at,
         which at `./` was the whole 28 MB repository. release.yml publishes the npm tarball's

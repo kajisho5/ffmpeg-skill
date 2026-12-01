@@ -28,7 +28,9 @@ as in SRT). A four-part `hh:mm:ss:ff` is SMPTE non-drop-frame timecode at the
 source's frame rate; append `@fps` (`00:01:02:15@29.97`) to name the rate
 yourself, which is the only way for a tool with no input file (`caption.py
 --text` without a video, and `--fps` there). A four-part value with no fps
-anywhere is `kind: input` naming the flag. Nothing else about times differs
+anywhere is `kind: input` naming the flag, as is a field that is not a plain
+number (`1:-30`, `0:1e1`) or minutes or seconds of 60 or more (`1:90`; the first
+field is not bounded, so `90:00` is 90 minutes). Nothing else about times differs
 between tools.
 
 ## Verdict thresholds (what passes)

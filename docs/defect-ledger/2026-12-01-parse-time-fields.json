@@ -1,0 +1,8 @@
+{
+  "date": "2026-12-01",
+  "issue": null,
+  "class": "numeric",
+  "what": "parse_time() read each field of mm:ss, hh:mm:ss and hh:mm:ss:ff with float()/int(), which take a sign, an exponent and underscores, and bounded no minutes or seconds field: cut.py --start 1:-30 (a mangled 1:30) planned a cut from 30 s with status completed, 1:90 was 150 s, 0:1e1 10 s, 1_0:00 600 s and 00:-1:00 -60 s, in every tool's time flags, cue files and render.py projects",
+  "escaped": "the time tests feed well-formed times and whole-value edge cases (nan, inf, a negative --start); the callers' sign checks see only the summed value, so a negative or oversized field that sums to a valid time passed them, and edge_values.py probes numeric options, not the fields of a composite time",
+  "mechanism": "parse_time(), the one parser behind time_arg() and so behind every time flag, cue file and project field, now refuses a composite time whose fields are not plain decimals or whose minutes or seconds are 60 or more; a single number, the first field's size and other digits (a cue file's own grammar, decided in #765) read as before. test_each_field_of_a_composite_time_is_a_plain_number_and_minutes_and_seconds_stay_under_60 pins both checks and cut.py's refusal; the numeric class's guard (test_guards.NumericGuard) stands"
+}
