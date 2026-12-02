@@ -288,6 +288,51 @@ raise SystemExit(export.main())
                       "-o", OUT / "alpha_mode_wrong.mov", expect_fail=True)
         self.assertIn("only to the alpha presets", json.loads(proc.stdout)["error"]["message"])
 
+    def test_export_png_sequence_keeps_alpha_frame_by_frame_in_a_new_folder(self):
+        """#841: --preset png-sequence writes every frame of an alpha source as <stem>_000001.png ... in a new
+        folder, with manifest.json (frames, rate, sha256 per file). The source states its own property first:
+        25 frames, alpha 255 on the left half and 64 on the right. A 10-bit alpha source is written 16 bits a
+        channel; a folder that holds a file, a folder path with a %, and an opaque source, are refused before
+        anything is written."""
+        import hashlib
+        src = OUT / "seq_src.mov"
+        sh("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
+           "testsrc2=s=160x96:r=25:d=1,format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='if(lt(X,80),255,64)'",
+           "-c:v", "qtrle", src)
+        self.assertEqual(probe(str(src))["video"]["pix_fmt"], "argb")
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            out = Path(tmp) / "frames"
+            doc = json.loads(script("export.py", src, "--preset", "png-sequence", "--json", "-o", out).stdout)
+            self.assertTrue(doc["verified"], doc["verification"])
+            steps = {s["step"]: s for s in doc["verification"]}
+            self.assertEqual((steps["frames"]["expected"], steps["frames"]["measured"]), (25, 25))
+            self.assertTrue(steps["alpha"]["comparison"]["paired"])
+            self.assertAlmostEqual(steps["alpha"]["measured"], 159.5, delta=2.0)
+            names = sorted(os.listdir(out))
+            self.assertEqual(names[0], "manifest.json")
+            self.assertEqual(names[1:], [f"seq_src_{i:06d}.png" for i in range(1, 26)])
+            manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual((manifest["frames"], manifest["rate"], manifest["pix_fmt"]), (25, "25/1", "rgba"))
+            first = manifest["files"][0]
+            self.assertEqual(first["sha256"], hashlib.sha256((out / first["name"]).read_bytes()).hexdigest())
+            self.assertEqual(doc["outputs"], [str(out)])
+            self.assertEqual([n for n in os.listdir(tmp) if n != "frames"], [], "the stage folder is gone")
+            # a folder that already holds something is not written into, the same call or not
+            proc = script("export.py", src, "--preset", "png-sequence", "--json", "-o", out, expect_fail=True)
+            self.assertEqual(json.loads(proc.stdout)["error"]["reason"], "output_exists")
+            deep = Path(tmp) / "deep.mov"
+            sh("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", src, "-c:v", "prores_ks", "-profile:v", "4",
+               "-pix_fmt", "yuva444p10le", "-alpha_bits", "16", deep)
+            doc = json.loads(script("export.py", deep, "--preset", "png-sequence", "--json", "-o", Path(tmp) / "deep").stdout)
+            self.assertEqual(doc["sequence"]["pix_fmt"], "rgba64be")
+            proc = script("export.py", self.src, "--preset", "png-sequence", "--json", "-o", Path(tmp) / "opaque", expect_fail=True)
+            self.assertIn("has none", json.loads(proc.stdout)["error"]["message"])
+            self.assertFalse((Path(tmp) / "opaque").exists())
+            # a % in the folder's path would be read as part of the frame-number pattern (#847)
+            proc = script("export.py", src, "--preset", "png-sequence", "--json", "-o", Path(tmp) / "100% frames", expect_fail=True)
+            self.assertEqual(json.loads(proc.stdout)["error"]["reason"], "output_extension_unsupported")
+            self.assertEqual(sorted(os.listdir(tmp)), ["deep", "deep.mov", "frames"])
+
     def _rgba_at(self, path, x, y):
         """One pixel's (r, g, b, a) of a file's first frame (libvpx-vp9 for a .webm)."""
         dec = ["-c:v", "libvpx-vp9"] if str(path).endswith(".webm") else []

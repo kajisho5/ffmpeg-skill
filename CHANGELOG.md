@@ -6,6 +6,15 @@
 
 (nothing yet)
 
+## 4.39.0
+
+_Automated release: version and notes generated from pull requests merged since 4.38.2._
+
+### Added
+
+- `export.py --preset png-sequence` (#841): every frame of an alpha source as numbered RGBA PNGs (16 bits a channel for a source deeper than 8) in a new folder, with `manifest.json` (frame count, rate, start timecode, sha256 per file). The frame count and each frame's alpha are checked against the source's; `--alpha-mode straight|premultiplied` as for the other alpha presets. A folder path with a `%` is refused (ffmpeg would read it as part of the frame-number pattern).
+- feat(export): --preset png-sequence writes an alpha source as numbered RGBA PNGs and a manifest (#847)
+
 ## 4.38.2
 
 _Automated release: version and notes generated from pull requests merged since 4.38.1._
