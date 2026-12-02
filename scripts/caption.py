@@ -1374,17 +1374,17 @@ def main() -> int:
         die(f"{asked} is drawn by the ASS this tool generates from --srt, --text or --transcribe; --ass burns "
             "the file as it is, with the animation and karaoke its own tags give it",
             hint=f"drop {asked.split()[0]}, or pass the cues as --srt/--text and let this tool write the ASS")
-    # a brand's caption.animate is a burn-in default; over --mode mux (soft subtitles) it used
-    # to be applied anyway and then refused as "animation is burn only" -- ignore it there
-    args.animate = args.animate or (bcap.get("animate", "none") if args.brand and args.mode != "mux" else "none")
+    # Brand motion defaults only apply where the tool draws captions. Keep explicit flags
+    # intact so mux mode can still reject an effect the caller has requested.
+    motion_defaults = bcap if args.brand and args.mode != "mux" else {}
+    args.animate = args.animate or motion_defaults.get("animate", "none")
+    args.karaoke = args.karaoke or bool(motion_defaults.get("karaoke"))
     args.highlight_color = color_hex(args.highlight_color or bc.get("primary", "FFD200"))
     args.upcoming_color = color_hex(args.upcoming_color or bc.get("upcoming", "B4B4B4"))
     if args.karaoke_scale <= 0:
         die("--karaoke-scale must be positive")
     if args.brand and bcap.get("bold") and not args.bold:
         args.bold = True
-    if args.brand and bcap.get("karaoke") and not args.karaoke:
-        args.karaoke = True
     if args.brand and brand.get("font_file") and not args.fonts_dir:
         # the brand's face is found in its directory by libass, so a file there that is no font
         # left libass to another face without a word (#510); a soft track (--mode mux) draws nothing,
