@@ -7,7 +7,8 @@
 #   5. contract --json from the packed copy and the installed copy; every declared tool exists and answers --help
 #   6. MCP tools/list == contract tools; doctor finds every required capability
 #   7. test suites (tests/test_all.py, tests/test_contract.py) and the contract evals
-#   8. (optional, --corpus) tests/corpus.py --expect --quick on downloaded real files
+#   8. (optional, --reference) pinned phone clip from the checkout, or
+#      (optional, --corpus) tests/corpus.py --expect --quick on downloaded real files
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
@@ -109,7 +110,10 @@ python3 tests/test_contract.py >"$TMP/test_contract.log" 2>&1 || { tail -30 "$TM
 python3 evals/contract/check.py >/dev/null || { echo "FAIL: evals/contract/check.py"; exit 1; }
 echo "   ok"
 
-if [ "${1:-}" = "--corpus" ]; then
+if [ "${1:-}" = "--reference" ]; then
+  echo "== 8. pinned phone reference (offline)"
+  python3 tests/corpus.py --reference --expect --verify --quick
+elif [ "${1:-}" = "--corpus" ]; then
   echo "== 8. real-device corpus (quick)"
   python3 tests/corpus.py --expect --verify --quick
 fi

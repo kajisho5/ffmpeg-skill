@@ -136,6 +136,10 @@ class CorpusCoverageTests(unittest.TestCase):
                 self.assertEqual(corpus.main(), 0)
             self.assertIn("missing: two", output.getvalue())
             probe.assert_called_once_with(Path(tmp) / "one.mov")
+            probe.return_value = {"video": {"width": 32}}
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(corpus.main(), 1)
+            self.assertIn("video.width: expected 64, got 32", output.getvalue())
 
     def test_explicit_subset_requires_every_named_sample(self):
         import corpus
@@ -151,6 +155,21 @@ class CorpusCoverageTests(unittest.TestCase):
             (Path(tmp) / "two.mov").touch()
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(corpus.main(), 0)
+
+    def test_reference_refuses_missing_or_same_size_corrupt_file_before_verification(self):
+        import corpus
+        with tempfile.TemporaryDirectory() as tmp, unittest.mock.patch.object(corpus, "ROOT", Path(tmp)), \
+                unittest.mock.patch.object(sys, "argv", ["corpus.py", "--reference", "--expect", "--verify", "--quick"]), \
+                unittest.mock.patch.object(corpus.subprocess, "run") as run:
+            clip = Path(tmp) / "demos" / "footage" / corpus.REFERENCE["file"]
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(corpus.main(), 1)
+            clip.parent.mkdir(parents=True)
+            clip.write_bytes(bytes(corpus.REFERENCE["bytes"]))
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(corpus.main(), 1)
+            self.assertIn("SHA-256 mismatch", output.getvalue())
+            run.assert_not_called()
 
     def test_invalid_subset_is_refused_before_fetch(self):
         import corpus
