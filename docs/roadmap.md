@@ -780,5 +780,5 @@ Two facts apply to every item:
 ## Not planned
 
 - A feature that needs 2.0: features land in 1.x behind flags (1.4.0, 1.6.0, 1.7.0 did).
-- A new tool where an option on an existing one fits: the 42-tool table is the contract's
+- A new tool where an option on an existing one fits: the tool table is the contract's
   surface, and adding a tool is allowed but is the last resort (none is planned above).
