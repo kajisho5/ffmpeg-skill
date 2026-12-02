@@ -1468,6 +1468,32 @@ class PictureTests(MediaFixtures):
         script("caption.py", "--text", self.cues, "--write-srt", srt)
         script("caption.py", self.src, "--srt", srt, "--mode", "mux", "--karaoke", "-o", OUT / "x2.mp4", expect_fail=True)
 
+    def test_caption_mux_ignores_burn_defaults_but_refuses_explicit_karaoke(self):
+        srt = OUT / "mux_brand_cues.srt"
+        srt.write_text("1\n00:00:00,100 --> 00:00:01,500\nHello world\n\n", encoding="utf-8")
+        text = OUT / "mux_brand_cues.txt"
+        text.write_text("0:00.100-0:01.500 Hello world\n", encoding="utf-8")
+        for flag, cues, style in (
+            ("--srt", srt, {"caption": {"animate": "pop", "karaoke": True}}),
+            ("--text", text, {"styles": {"caption": {"karaoke": True}}}),
+        ):
+            with self.subTest(cues=flag):
+                brand = OUT / "mux_brand.json"
+                brand.write_text(json.dumps(style), encoding="utf-8")
+                out = OUT / f"mux_brand_{cues.suffix[1:]}.mp4"
+                args = (self.src, flag, cues, "--brand", brand, "--mode", "mux")
+                doc = json.loads(script("caption.py", *args, "-o", out, "--json").stdout)
+                self.assertEqual(doc["status"], "completed", doc)
+                self.assertEqual(doc["encoder"], "copy")
+                extracted = sh("ffmpeg", "-v", "error", "-i", out, "-map", "0:s:0",
+                               "-f", "srt", "-").stdout
+                self.assertIn("Hello world", extracted)
+                proc = script("caption.py", *args, "--karaoke", "-o", OUT / "mux_explicit_karaoke.mp4",
+                              "--json", expect_fail=True)
+                error = json.loads(proc.stdout)["error"]
+                self.assertEqual(error["kind"], "input")
+                self.assertIn("--mode burn", error["message"])
+
     def test_caption_mux_refuses_an_unrecognized_container(self):
         srt = OUT / "mux_avi_cues.srt"
         script("caption.py", "--text", self.cues, "--write-srt", srt)
