@@ -119,6 +119,36 @@ def require_ffmpeg_or_skip(*binaries):
     raise unittest.SkipTest(msg)
 
 
+class CorpusCoverageTests(unittest.TestCase):
+    def test_expect_needs_a_cached_sample_and_reports_partial_coverage(self):
+        import corpus
+        entries = [{"id": "one", "file": "one.mov", "expect": {"video.width": 64}},
+                   {"id": "two", "file": "two.mov", "expect": {}}]
+        with tempfile.TemporaryDirectory() as tmp, unittest.mock.patch.object(corpus, "DEST", Path(tmp)), \
+                unittest.mock.patch.object(corpus, "MANIFEST", entries), \
+                unittest.mock.patch.object(sys, "argv", ["corpus.py", "--expect", "--quick"]), \
+                unittest.mock.patch.object(corpus, "probe", return_value={"video": {"width": 64}}) as probe:
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertNotEqual(corpus.main(), 0)
+            probe.assert_not_called()
+            (Path(tmp) / "one.mov").touch()
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(corpus.main(), 0)
+            self.assertIn("missing: two", output.getvalue())
+            probe.assert_called_once_with(Path(tmp) / "one.mov")
+
+    def test_expect_refuses_unreadable_sample_with_no_expected_fields(self):
+        import corpus
+        with tempfile.TemporaryDirectory() as tmp, unittest.mock.patch.object(corpus, "DEST", Path(tmp)), \
+                unittest.mock.patch.object(sys, "argv", ["corpus.py", "--expect", "--only", "android_screen"]):
+            sample = next(e for e in corpus.MANIFEST if e["id"] == "android_screen")
+            (Path(tmp) / sample["file"]).write_bytes(b"not a video")
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertNotEqual(corpus.main(), 0)
+            self.assertIn("android_screen", output.getvalue())
+            self.assertIn("FAIL", output.getvalue())
+
+
 class ProbeInputPreservationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

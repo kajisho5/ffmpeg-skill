@@ -142,12 +142,21 @@ def main() -> int:
             except Exception as exc:  # noqa: BLE001
                 print(f"FAIL {e['id']:16s} {exc}")
                 rc = 1
+    if args.expect or args.verify:
+        present = [e for e in entries if (DEST / e["file"]).is_file()]
+        missing = [e["id"] for e in entries if e not in present]
+        print(f"cached {len(present)}/{len(entries)} selected samples; missing: {', '.join(missing) or 'none'}")
+        if not present:
+            print("no selected sample to measure; check --only and run --fetch first")
+            return 1
     if args.expect:
-        for e in entries:
+        for e in present:
             p = DEST / e["file"]
-            if not p.exists():
-                continue
             m = probe(p)
+            if "error" in m:
+                print(f"FAIL {e['id']}: probe failed: {m['error']}")
+                rc = 1
+                continue
             v = m.get("video") or {}
             a = m.get("audio") or {}
             line = f"{e['id']:16s} {v.get('codec')} {v.get('width')}x{v.get('height')} @{v.get('fps')} {v.get('pix_fmt')} {v.get('hdr_format') or 'SDR'}{' VFR?' if v.get('variable_frame_rate_suspected') else ''} rot={v.get('rotation')} | audio {a.get('codec')} {a.get('channels')}ch | {m.get('duration')}s"
@@ -160,10 +169,7 @@ def main() -> int:
             print(("ok   " if not bad else "DIFF ") + line + (("\n      " + "; ".join(bad)) if bad else ""))
             rc |= 1 if bad else 0
     if args.verify:
-        files = [str(DEST / e["file"]) for e in entries if (DEST / e["file"]).exists()]
-        if not files:
-            print("nothing downloaded; run --fetch first")
-            return 1
+        files = [str(DEST / e["file"]) for e in present]
         cmd = [sys.executable, str(ROOT / "scripts" / "verify.py")] + files + ["--report", str(DEST / "report.md"), "--out", str(DEST / "out"), "--keep"]
         if args.quick:
             cmd.append("--quick")
