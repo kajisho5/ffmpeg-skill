@@ -8,8 +8,9 @@ probe.py is expected to say about it, so a regression is a diff, not a vibe.
 Usage:
   python3 tests/corpus.py --list
   python3 tests/corpus.py --fetch                # download everything (size-capped)
-  python3 tests/corpus.py --fetch --only gopro,android_screen
+  python3 tests/corpus.py --fetch --only gopro_hero,android_screen
   python3 tests/corpus.py --verify               # verify.py on what is downloaded -> tests/corpus/report.md
+  python3 tests/corpus.py --expect --verify --quick --only gopro_hero,android_screen  # require both
   python3 tests/corpus.py --expect               # compare probe output with the expectations in the manifest
 """
 import argparse
@@ -122,12 +123,20 @@ def main() -> int:
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--fetch", action="store_true")
     ap.add_argument("--force", action="store_true")
-    ap.add_argument("--only", help="comma separated ids")
+    ap.add_argument("--only", help="comma-separated manifest IDs; validation requires every named sample")
     ap.add_argument("--verify", action="store_true")
     ap.add_argument("--expect", action="store_true")
     ap.add_argument("--quick", action="store_true", help="verify --quick")
     args = ap.parse_args()
-    entries = [e for e in MANIFEST if not args.only or e["id"] in args.only.split(",")]
+    entries = MANIFEST
+    if args.only is not None:
+        selected = {part.strip() for part in args.only.split(",")}
+        if "" in selected:
+            ap.error("--only requires nonempty sample IDs")
+        unknown = selected.difference(e["id"] for e in MANIFEST)
+        if unknown:
+            ap.error("unknown sample IDs: " + ", ".join(sorted(unknown)) + "; see --list")
+        entries = [e for e in MANIFEST if e["id"] in selected]
     if args.list or not (args.fetch or args.verify or args.expect):
         for e in entries:
             have = (DEST / e["file"]).exists()
@@ -146,6 +155,8 @@ def main() -> int:
         present = [e for e in entries if (DEST / e["file"]).is_file()]
         missing = [e["id"] for e in entries if e not in present]
         print(f"cached {len(present)}/{len(entries)} selected samples; missing: {', '.join(missing) or 'none'}")
+        if missing and args.only is not None:
+            rc = 1
         if not present:
             print("no selected sample to measure; check --only and run --fetch first")
             return 1

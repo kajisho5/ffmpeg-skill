@@ -137,6 +137,32 @@ class CorpusCoverageTests(unittest.TestCase):
             self.assertIn("missing: two", output.getvalue())
             probe.assert_called_once_with(Path(tmp) / "one.mov")
 
+    def test_explicit_subset_requires_every_named_sample(self):
+        import corpus
+        entries = [{"id": "one", "file": "one.mov"}, {"id": "two", "file": "two.mov"}]
+        with tempfile.TemporaryDirectory() as tmp, unittest.mock.patch.object(corpus, "DEST", Path(tmp)), \
+                unittest.mock.patch.object(corpus, "MANIFEST", entries), \
+                unittest.mock.patch.object(corpus, "probe", return_value={"video": {"width": 64}}), \
+                unittest.mock.patch.object(sys, "argv", ["corpus.py", "--expect", "--only", "one,two"]):
+            (Path(tmp) / "one.mov").touch()
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(corpus.main(), 1)
+            self.assertIn("missing: two", output.getvalue())
+            (Path(tmp) / "two.mov").touch()
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(corpus.main(), 0)
+
+    def test_invalid_subset_is_refused_before_fetch(self):
+        import corpus
+        for ids in ("gopro_hero,typo", "", "gopro_hero,"):
+            with self.subTest(ids=ids), unittest.mock.patch.object(corpus, "fetch") as fetch, \
+                    unittest.mock.patch.object(sys, "argv", ["corpus.py", "--fetch", "--only", ids]), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as error:
+                    corpus.main()
+                self.assertEqual(error.exception.code, 2)
+                fetch.assert_not_called()
+
     def test_expect_refuses_unreadable_sample_with_no_expected_fields(self):
         import corpus
         with tempfile.TemporaryDirectory() as tmp, unittest.mock.patch.object(corpus, "DEST", Path(tmp)), \
