@@ -862,11 +862,20 @@ Releases are frequent (often several a week). Use the update method that matches
 grep '"version"' ~/.claude/skills/ffmpeg-skill/package.json   # the version installed (Cursor: ~/.cursor/skills, Codex: ~/.agents/skills)
 npm view ffmpeg-skill version                                  # the latest release
 npx ffmpeg-skill@latest setup                                   # install or refresh for each detected agent home; if FFmpeg is missing, may run the system package manager
-npx ffmpeg-skill@latest setup --no-ffmpeg                       # same without a package manager; still runs doctor (nonzero if FFmpeg is missing)
+npx ffmpeg-skill@latest setup --preview                         # list skill destinations and the FFmpeg action; do not install or run doctor
+npx ffmpeg-skill@latest setup --no-ffmpeg                       # install the skill without a package manager; still runs doctor (nonzero if FFmpeg is missing)
 npx ffmpeg-skill@latest --cursor                                # one home agent without setup (also --claude, --codex); skips doctor
 npx ffmpeg-skill@latest --project                               # run from the same project directory
 npx ffmpeg-skill@latest --dir ./my-skills                        # use the same parent directory as before
 ```
+
+On managed machines, start with `setup --preview` to see the selected skill directories and
+the package-manager action, if any. It checks whether `ffmpeg -version` runs but does not
+write skill files, run a package manager, or run `doctor`. Add `--no-ffmpeg` to preview an
+installation that will not use a package manager. `npx` itself can fetch the npm package before
+the preview starts. To check an already installed or unpacked package offline, run
+`node /path/to/ffmpeg-skill/bin/install.js setup --preview`. Once approved, omit `--preview`
+to perform the installation.
 
 For plugin and extension installs:
 
