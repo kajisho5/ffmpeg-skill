@@ -1,0 +1,100 @@
+{
+  "facebook": {
+    "max_duration": {
+      "source": "https://about.fb.com/news/2025/06/making-it-easier-create-videos-facebook/",
+      "published": null,
+      "verified_on": null,
+      "scope": "Meta describes the move to Reels without a length limit, not a current 240-minute cap for every account or upload route."
+    },
+    "max_bytes": {
+      "source": null,
+      "published": null,
+      "verified_on": null,
+      "scope": "No current source verified for the table's general Facebook upload size; ad and API limits are not interchangeable."
+    }
+  },
+  "linkedin": {
+    "max_duration": {
+      "source": "https://www.linkedin.com/help/linkedin/answer/a1311816",
+      "published": "10 minutes",
+      "verified_on": "2026-12-03",
+      "scope": "LinkedIn Pages and Career Pages; personal posts can have client-specific limits."
+    },
+    "max_bytes": {
+      "source": "https://www.linkedin.com/help/linkedin/answer/a1311816",
+      "published": "5 GB",
+      "verified_on": "2026-12-03",
+      "scope": "LinkedIn Pages and Career Pages; provider unit quoted as published."
+    }
+  },
+  "reels": {
+    "max_duration": {
+      "source": "https://developers.facebook.com/documentation/instagram-platform/instagram-graph-api/reference/ig-user/media",
+      "published": null,
+      "verified_on": null,
+      "scope": "Professional-account publishing API; it does not verify a general 90-second limit for app uploads."
+    },
+    "max_bytes": {
+      "source": null,
+      "published": null,
+      "verified_on": null,
+      "scope": "No current source verified for the table's general Instagram Reels upload size."
+    }
+  },
+  "shorts": {
+    "max_duration": {
+      "source": "https://support.google.com/youtube/answer/15424877?hl=en",
+      "published": "3 minutes",
+      "verified_on": "2026-12-03",
+      "scope": "Square or vertical videos posted through the YouTube app or Studio; separate restrictions apply to Shorts with Content ID claims."
+    },
+    "max_bytes": {
+      "source": "https://support.google.com/youtube/answer/71673?hl=en",
+      "published": null,
+      "verified_on": null,
+      "scope": "The general YouTube upload page is not a verification of a Shorts-specific size limit."
+    }
+  },
+  "tiktok": {
+    "max_duration": {
+      "source": "https://developers.tiktok.com/docs/en/content-posting-api-media-transfer-guide",
+      "published": "10 minutes",
+      "verified_on": "2026-12-03",
+      "scope": "Content Posting API upload maximum; individual accounts may have lower publish durations."
+    },
+    "max_bytes": {
+      "source": "https://developers.tiktok.com/docs/en/content-posting-api-media-transfer-guide",
+      "published": "4 GB",
+      "verified_on": "2026-12-03",
+      "scope": "Content Posting API transfer, not all manual upload paths; provider unit quoted as published."
+    }
+  },
+  "x": {
+    "max_duration": {
+      "source": "https://help.x.com/en/using-x/x-videos",
+      "published": "140 seconds",
+      "verified_on": "2026-12-03",
+      "scope": "Standard uploads without a qualifying subscription; subscription limits vary by plan and client."
+    },
+    "max_bytes": {
+      "source": "https://help.x.com/en/using-x/x-videos",
+      "published": "512 MB",
+      "verified_on": "2026-12-03",
+      "scope": "Standard uploads without a qualifying subscription; provider unit quoted as published."
+    }
+  },
+  "youtube": {
+    "max_duration": {
+      "source": "https://support.google.com/youtube/answer/71673?hl=en",
+      "published": "12 hours",
+      "verified_on": "2026-12-03",
+      "scope": "Uploads longer than 15 minutes need a verified account; the duration and size caps both apply."
+    },
+    "max_bytes": {
+      "source": "https://support.google.com/youtube/answer/71673?hl=en",
+      "published": "256 GB",
+      "verified_on": "2026-12-03",
+      "scope": "General YouTube uploads; the duration and size caps both apply. Provider unit quoted as published."
+    }
+  }
+}
