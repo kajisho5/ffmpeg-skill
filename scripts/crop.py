@@ -26,7 +26,7 @@ import argparse
 import re
 import sys
 
-from _common import add_common, apply_common, die, X264_PRESETS
+from _common import add_common, apply_common, die, X264_PRESETS, fps_value
 from fit import crop_rect
 
 
@@ -42,7 +42,7 @@ def main() -> int:
     ap.add_argument("--center", action="store_true", help="centre the box (what leaving --x/--y out does)")
     ap.set_defaults(crf=18)  # --quality's default (the --crf alias was removed in 2.0)
     ap.add_argument("--preset", default="medium", choices=X264_PRESETS, help="x264 preset")
-    ap.add_argument("--fps", type=float, help="force a constant output frame rate (recommended for VFR sources)")
+    ap.add_argument("--fps", type=fps_value, help="force a constant output frame rate (recommended for VFR sources)")
     add_common(ap)
     args = ap.parse_args()
     apply_common(args)
