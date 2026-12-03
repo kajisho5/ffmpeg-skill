@@ -3064,6 +3064,11 @@ class TimelineExportTests(unittest.TestCase):
                           lambda p: f"/m/{p}")
         file = ET.fromstring(tl_mod.to_xmeml(tl)).find(".//file[pathurl]")
         self.assertEqual((file.findtext("rate/timebase"), file.findtext("rate/ntsc")), ("30", "FALSE"))
+        probes["/m/phone.mp4"]["video"]["fps"] = 24.975
+        tl = tl_mod.build({"frame": {"fps": 25}, "clips": [{"src": "phone.mp4"}]}, probes,
+                          lambda p: f"/m/{p}")
+        with self.assertRaisesRegex(tl_mod.TimelineError, r"24\.975 for phone\.mp4.*\.fcpxml or \.otio"):
+            tl_mod.to_xmeml(tl)
         probes["/m/phone.mp4"]["video"]["fps"] = 12.5
         tl = tl_mod.build({"frame": {"fps": 30}, "clips": [{"src": "phone.mp4"}]}, probes,
                           lambda p: f"/m/{p}")
@@ -3076,11 +3081,16 @@ class TimelineExportTests(unittest.TestCase):
         self.assertEqual(tl_mod._xmeml_pathurl("file://server/share/a.mp4"), "file://server/share/a.mp4")
 
     def test_xmeml_refuses_speed_above_time_remaps_maximum(self):
+        import xml.etree.ElementTree as ET
         tl_mod = self._tl()
         tl = tl_mod.build({"clips": [{"src": "a.mp4", "speed": 100.01}]}, self._probes(**{"a.mp4": 8}),
                           lambda p: f"/m/{p}")
         with self.assertRaisesRegex(tl_mod.TimelineError, r"100\.01x.*maximum 100x.*\.fcpxml or \.otio"):
             tl_mod.to_xmeml(tl)
+        tl = tl_mod.build({"clips": [{"src": "a.mp4", "speed": 1.23456789}]}, self._probes(**{"a.mp4": 8}),
+                          lambda p: f"/m/{p}")
+        speed = ET.fromstring(tl_mod.to_xmeml(tl)).find(".//parameter[parameterid='speed']/value")
+        self.assertEqual(speed.text, "123.456789")
 
     def test_xmeml_names_start_quantization_in_source_frames(self):
         from fractions import Fraction
@@ -3110,6 +3120,31 @@ class TimelineExportTests(unittest.TestCase):
         self.assertIn("clips[1] (b.mp4) at 100x: XMEML states its start on the 100x frame grid, 25 source frames "
                       "before the project's in point; .fcpxml and .otio keep it exact",
                       tl_mod.summary(shifted, "xmeml")["notes"])
+
+        fast_source = self._probes(**{"a.mp4": 4})
+        fast_source["/m/a.mp4"]["video"]["fps"] = 60.0
+        shifted = tl_mod.build({"frame": {"fps": 24}, "clips": [{"src": "a.mp4", "in": 1 / 24, "out": 1,
+                                                                   "speed": 1.5}]}, fast_source, rel)
+        tl_mod.to_xmeml(shifted)
+        self.assertTrue(any("1.25 source frames after" in note for note in shifted["notes"]), shifted["notes"])
+
+        slow_source = self._probes(**{"a.mp4": 4})
+        slow_source["/m/a.mp4"]["video"]["fps"] = 24.0
+        shifted = tl_mod.build({"frame": {"fps": 60}, "clips": [{"src": "a.mp4", "in": 1 / 60, "out": 1,
+                                                                   "speed": 2}]}, slow_source, rel)
+        tl_mod.to_xmeml(shifted)
+        self.assertFalse(any("XMEML states its start" in note for note in shifted["notes"]), shifted["notes"])
+
+    def test_xmeml_retimed_out_does_not_exceed_duration(self):
+        import xml.etree.ElementTree as ET
+        tl_mod = self._tl()
+        probes = self._probes(**{"a.mp4": 302 / 30})
+        tl = tl_mod.build({"clips": [{"src": "a.mp4", "in": 151 / 30, "out": 302 / 30, "speed": 2}]},
+                          probes, lambda p: f"/m/{p}")
+        clip = ET.fromstring(tl_mod.to_xmeml(tl)).find("./sequence/media/video/track/clipitem")
+        self.assertEqual(tuple(int(clip.findtext(k)) for k in ("in", "out", "duration")), (75, 151, 151))
+        self.assertEqual((int(clip.findtext("end")) - int(clip.findtext("start")), tl["total"]), (76, 76))
+        self.assertTrue(any("1 source frames before" in note for note in tl["notes"]), tl["notes"])
 
     def test_times_are_read_with_the_render_grammar(self):
         """Clip in/out and chapter times in the forms render.py's own stages take ("0:01",
@@ -3446,6 +3481,29 @@ class TimelineExportTests(unittest.TestCase):
         self.assertEqual(len(root.findall("./sequence/media/audio/track[1]/transitionitem")), 1)
         audio_only = root.findall("./sequence/media/audio/track[1]/clipitem")[1]
         self.assertEqual(audio_only.findall("link"), [])
+        result = json.loads(script("render.py", project, "--export-timeline", out, "--json").stdout)
+        self.assertIn("no dissolve is written between clips[0] (a.mp4) and clips[1] (voice.m4a, no picture); "
+                      "the picture handles it would use are left out", result["timeline"]["notes"])
+        tl_mod = self._tl()
+        probes = self._probes(**{"with-sound.mp4": 2, "no-picture.mp4": 2})
+        probes["/m/no-picture.mp4"].pop("video")
+        probes["/m/no-picture.mp4"].pop("audio")
+        tl = tl_mod.build({"clips": [{"src": "with-sound.mp4"}, {"src": "no-picture.mp4"}],
+                           "transition": {"type": "fade", "duration": 0.5}}, probes, lambda p: f"/m/{p}")
+        tl_mod.to_xmeml(tl)
+        self.assertFalse(any(note.startswith("the sound of clips") for note in tl["notes"]), tl["notes"])
+
+    def test_xmeml_notes_a_dissolve_with_sound_on_only_one_side(self):
+        import xml.etree.ElementTree as ET
+        tl_mod = self._tl()
+        probes = self._probes(**{"with-sound.mp4": 2, "silent.mp4": 2})
+        probes["/m/silent.mp4"].pop("audio")
+        tl = tl_mod.build({"clips": [{"src": "with-sound.mp4"}, {"src": "silent.mp4"}],
+                           "transition": {"type": "fade", "duration": 0.5}}, probes, lambda p: f"/m/{p}")
+        root = ET.fromstring(tl_mod.to_xmeml(tl))
+        self.assertEqual(root.findall("./sequence/media/audio/track[1]/transitionitem"), [])
+        self.assertIn("the sound of clips[0] (with-sound.mp4) is cut, not faded, at its dissolve with clips[1] "
+                      "(silent.mp4), which has no sound", tl["notes"])
 
     def test_xmeml_refuses_a_rate_its_integer_timebase_cannot_state(self):
         project = self.dir / "rate-12-5.json"
@@ -3457,7 +3515,14 @@ class TimelineExportTests(unittest.TestCase):
         proc = script("render.py", project, "--export-timeline", out, "--json", expect_fail=True)
         err = json.loads(proc.stdout)["error"]
         self.assertEqual(err["kind"], "input")
-        self.assertIn(".fcpxml or .otio", err["message"])
+        self.assertIn("XMEML cannot state the sequence rate 12.5 (from frame.fps; set frame.fps, for example 30 or "
+                      "29.97, or export .fcpxml or .otio)", err["message"])
+        tl_mod = self._tl()
+        probes = self._probes(**{"a.mp4": 2})
+        probes["/m/a.mp4"]["video"]["fps"] = 30.02
+        tl = tl_mod.build({"clips": [{"src": "a.mp4"}]}, probes, lambda p: f"/m/{p}")
+        with self.assertRaisesRegex(tl_mod.TimelineError, r"sequence rate 30\.02 \(from the first clip a\.mp4; set frame\.fps"):
+            tl_mod.to_xmeml(tl)
         fcpxml = self.dir / "rate-12-5.fcpxml"
         if fcpxml.exists():
             fcpxml.unlink()

@@ -62,7 +62,7 @@
       "--export-timeline"
     ],
     "grader_expect": [
-      "--export-timeline[ =]\\S+\\.(fcpxml|otio|edl)"
+      "--export-timeline[ =]\\S+\\.(fcpxml|xml|otio|edl)"
     ],
     "fixtures": {
       "project.json": "{\n  \"output\": \"final.mp4\",\n  \"clips\": [\n    {\n      \"src\": \"a.mp4\",\n      \"in\": 0.5,\n      \"out\": 2.5\n    },\n    {\n      \"src\": \"b.mp4\",\n      \"in\": 0,\n      \"out\": 2\n    }\n  ],\n  \"transition\": {\n    \"type\": \"fade\",\n    \"duration\": 0.5\n  }\n}\n"
@@ -88,7 +88,7 @@
       "multicam.py|render.py"
     ],
     "grader_expect": [
-      "\\.(edl|fcpxml|otio)\\b"
+      "\\.(edl|fcpxml|xml|otio)\\b"
     ],
     "media_fixtures": [
       "camA.mp4",

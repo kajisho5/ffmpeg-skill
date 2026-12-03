@@ -1185,18 +1185,21 @@ everything; a stage given its own `--preset` keeps it. The result names it as
 rendering it: `.xml` (Final Cut Pro 7 XML / XMEML v5: Premiere Pro and Resolve natively),
 `.fcpxml` (FCPXML 1.10: Final Cut Pro, DaVinci Resolve), `.edl` (CMX 3600: Premiere, Resolve,
 Avid) or `.otio` (OpenTimelineIO JSON: Resolve natively, others through
-OTIO's adapters). Clips keep their in/out and speed (an M2 line, a `timeMap`, a
-XMEML `Time Remap`, a `LinearTimeWarp`); `transition` becomes a cross dissolve centred on each cut. XMEML's clips
+OTIO's adapters). Clips keep their in/out and speed (an M2 line, a `timeMap`, or a
+`LinearTimeWarp`). XMEML writes a `Time Remap`; a retimed clip's start sits on its speed-adjusted grid, and
+`timeline.notes` says when that moves it by more than half a source frame. It refuses speeds above 100x; `.fcpxml` and
+`.otio` keep the exact source range. `transition` becomes a cross dissolve centred on each cut. XMEML's clips
 abut at that cut and use their trimmed source handles under the transition, so its span and cut match FCPXML and OTIO; the clips are trimmed so the
 timeline is exactly as long as `join.py`'s crossfade would render it; `audio.music` is its own
 track; inline `chapters` are markers. Times take the render's own grammar (`"0:05"`,
 `hh:mm:ss:ff` at the source's fps; an `out` past a source's end ends at it, as the render
 cuts it, with a note; a chapter metadata.py would refuse is refused). Source positions count
-from each source's start timecode at its own frame rate (EDL source timecodes, drop-frame
-where the source's is; the XMEML file's own `rate` / `timecode`; the FCPXML asset's `start`;
-OTIO's `available_range`), so a conform
+from each source's start timecode (EDL source timecodes at the source rate, drop-frame where the source's is;
+the FCPXML asset's `start`; OTIO's `available_range`), so a conform
 finds the frames (3.1.6). XMEML can state only an integer timebase plus an NTSC flag, so `.xml`
-keeps the sequence rate strict, labels a source at the nearest whole/NTSC rate within 0.1%, and otherwise refuses it by name with `.fcpxml` and
+keeps the sequence rate strict: each `<file>` uses the source rate labelled as the nearest whole rate or, for the
+24/30/48/60/120 family only, the nearest NTSC rate, in either case strictly within 0.1%,
+while clipitem in/out are counted at the sequence rate; otherwise it refuses the source by name with `.fcpxml` and
 `.otio` instead. The sequence is the project's `frame` sized by
 fit.py's rule (`{aspect 16:9, width 1920}` is 1920x1080; an aspect alone takes the export
 preset's size when the preset has that aspect; an aspect fit.py refuses, such as `16/9`, is
@@ -1211,7 +1214,8 @@ EDL and OTIO leave it to the editor and name it in `not_exported`. XMEML writes 
 in/out/duration in the speed-adjusted sequence timebase, so `out - in` equals `end - start`; the
 video and linked A1 clipitems carry the matching constant Time Remap effect (`mediatype` video
 and audio respectively). A1 gets the matching Cross Fade (+3dB) under a
-video dissolve, and the music bed stays on its own track. Everything else in the project -- captions,
+video dissolve when both clips have sound; when only one has, the sound is cut, not faded, and
+`timeline.notes` says so. The music bed stays on its own track. Everything else in the project -- captions,
 graphics, overlays, the silence cut, fit, a reframe the format cannot state (and `blur`'s
 background), audio processing, loudness, export -- is listed in the result's
 `timeline.not_exported` and on stderr, never dropped silently. Media paths are absolute file URLs to the sources, nothing is
