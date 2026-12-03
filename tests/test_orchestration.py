@@ -3075,6 +3075,17 @@ class TimelineExportTests(unittest.TestCase):
         with self.assertRaisesRegex(tl_mod.TimelineError, r"12\.5 for phone\.mp4.*\.fcpxml or \.otio"):
             tl_mod.to_xmeml(tl)
 
+    def test_xmeml_file_duration_rounds_once_at_the_source_rate(self):
+        import xml.etree.ElementTree as ET
+        tl_mod = self._tl()
+        probes = self._probes(**{"a.mp4": 61 / 60})
+        probes["/m/a.mp4"]["video"]["fps"] = 60.0
+        tl = tl_mod.build({"frame": {"fps": 24}, "clips": [{"src": "a.mp4"}]}, probes,
+                          lambda p: f"/m/{p}")
+        self.assertEqual(tl["clips"][0]["media_frames"], 24, "the other writers keep the sequence-grid count")
+        file = ET.fromstring(tl_mod.to_xmeml(tl)).find(".//file[pathurl]")
+        self.assertEqual(file.findtext("duration"), "61")
+
     def test_xmeml_pathurl_changes_only_a_local_file_url(self):
         tl_mod = self._tl()
         self.assertEqual(tl_mod._xmeml_pathurl("file:///C:/a.mp4"), "file://localhost/C:/a.mp4")

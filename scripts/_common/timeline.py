@@ -292,7 +292,7 @@ def build(proj: Dict[str, Any], probes: Dict[str, Dict[str, Any]], rel) -> Dict[
                       "tc_start": tc_start, "tc_seconds": Fraction(tc_start) / clip_rate,
                       "drop_frame": _drop_frame(tc.get("drop_frame"), clip_rate),
                       "length": math.floor(Fraction(src_out - src_in) / Fraction(speed) + Fraction(1, 2)),
-                      "media_frames": fr(dur), "has_video": bool(meta.get("video")),
+                      "media_frames": fr(dur), "media_seconds": Fraction(dur).limit_denominator(1000000), "has_video": bool(meta.get("video")),
                       "has_audio": bool(meta.get("audio")),
                       "picture": picture, "fps": clip_fps, "reframed": reframe, "trc": (meta.get("video") or {}).get("color_transfer")})
 
@@ -646,7 +646,7 @@ def to_xmeml(tl: Dict[str, Any]) -> str:
         written.add(path)
         own = file_rate(c)
         tc = c.get("tc_start", 0)
-        duration = math.floor(Fraction(c["media_frames"]) / rate * own + Fraction(1, 2))
+        duration = math.floor(c.get("media_seconds", Fraction(c["media_frames"]) / rate) * own + Fraction(1, 2))
         pathurl = _xmeml_pathurl(_url(path))
         out = [pad + f'<file id="{fid}">', pad + f"  <name>{q(c['name'])}</name>",
                pad + f"  <pathurl>{q(pathurl)}</pathurl>", pad + f"  <duration>{duration}</duration>",
