@@ -7,12 +7,15 @@ probe.py is expected to say about it, so a regression is a diff, not a vibe.
 
 Usage:
   python3 tests/corpus.py --list
+  python3 tests/corpus.py --reference --expect --verify --quick  # offline checkout pilot
   python3 tests/corpus.py --fetch                # download everything (size-capped)
-  python3 tests/corpus.py --fetch --only gopro,android_screen
+  python3 tests/corpus.py --fetch --only gopro_hero,android_screen
   python3 tests/corpus.py --verify               # verify.py on what is downloaded -> tests/corpus/report.md
+  python3 tests/corpus.py --expect --verify --quick --only gopro_hero,android_screen  # require both
   python3 tests/corpus.py --expect               # compare probe output with the expectations in the manifest
 """
 import argparse
+import hashlib
 import json
 import subprocess
 import sys
@@ -54,6 +57,14 @@ MANIFEST = [
     {"id": "rtings_24p", "url": "https://www.rtings.com/images/test-materials/2015/305_24p.mp4", "file": "rtings_305_24p.mp4",
      "source": "rtings.com test materials", "why": "24p judder test clip: fps handling", "max_mb": 100, "expect": {"video.fps": 24.0}},
 ]
+
+
+# Checked in with the demos: a re-encoded phone recording, not the original camera stream.
+# Provenance: demos/footage/README.md. No network or separate copy needed for this subset.
+REFERENCE = {"id": "phone_sea", "file": "real_sea.mp4", "bytes": 407759,
+             "sha256": "e36142a143db1a1770c72ce7ae1fdb345035e9232f05621ba93859d9509c73c6",
+             "expect": {"duration": 4.833333, "video.codec": "hevc", "video.fps": 24.0,
+                        "audio.codec": "aac", "audio.channels": 1, "audio.sample_rate": 44100}}
 
 
 def fetch(entry: dict, force: bool = False) -> Path:
@@ -122,12 +133,24 @@ def main() -> int:
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--fetch", action="store_true")
     ap.add_argument("--force", action="store_true")
-    ap.add_argument("--only", help="comma separated ids")
+    ap.add_argument("--only", help="comma-separated manifest IDs; validation requires every named sample")
     ap.add_argument("--verify", action="store_true")
     ap.add_argument("--expect", action="store_true")
     ap.add_argument("--quick", action="store_true", help="verify --quick")
+    ap.add_argument("--reference", action="store_true", help="check the pinned phone clip in the checkout, offline")
     args = ap.parse_args()
-    entries = [e for e in MANIFEST if not args.only or e["id"] in args.only.split(",")]
+    if args.reference and (args.fetch or args.force or args.only is not None or args.list or not (args.expect or args.verify)):
+        ap.error("--reference requires --expect or --verify and cannot fetch or select other samples")
+    source_dir = ROOT / "demos" / "footage" if args.reference else DEST
+    entries = [REFERENCE] if args.reference else MANIFEST
+    if args.only is not None:
+        selected = {part.strip() for part in args.only.split(",")}
+        if "" in selected:
+            ap.error("--only requires nonempty sample IDs")
+        unknown = selected.difference(e["id"] for e in MANIFEST)
+        if unknown:
+            ap.error("unknown sample IDs: " + ", ".join(sorted(unknown)) + "; see --list")
+        entries = [e for e in MANIFEST if e["id"] in selected]
     if args.list or not (args.fetch or args.verify or args.expect):
         for e in entries:
             have = (DEST / e["file"]).exists()
@@ -142,12 +165,29 @@ def main() -> int:
             except Exception as exc:  # noqa: BLE001
                 print(f"FAIL {e['id']:16s} {exc}")
                 rc = 1
+    if args.expect or args.verify:
+        present = [e for e in entries if (source_dir / e["file"]).is_file()]
+        missing = [e["id"] for e in entries if e not in present]
+        print(f"cached {len(present)}/{len(entries)} selected samples; missing: {', '.join(missing) or 'none'}")
+        if missing and args.only is not None:
+            rc = 1
+        if not present:
+            print("missing reference in checkout" if args.reference else "no selected sample to measure; check --only and run --fetch first")
+            return 1
+    if args.reference:
+        path = source_dir / REFERENCE["file"]
+        if path.stat().st_size != REFERENCE["bytes"] or hashlib.sha256(path.read_bytes()).hexdigest() != REFERENCE["sha256"]:
+            print(f"FAIL {REFERENCE['id']}: reference size or SHA-256 mismatch")
+            return 1
+        print(f"reference {REFERENCE['id']}: SHA-256 {REFERENCE['sha256']} verified")
     if args.expect:
-        for e in entries:
-            p = DEST / e["file"]
-            if not p.exists():
-                continue
+        for e in present:
+            p = source_dir / e["file"]
             m = probe(p)
+            if "error" in m:
+                print(f"FAIL {e['id']}: probe failed: {m['error']}")
+                rc = 1
+                continue
             v = m.get("video") or {}
             a = m.get("audio") or {}
             line = f"{e['id']:16s} {v.get('codec')} {v.get('width')}x{v.get('height')} @{v.get('fps')} {v.get('pix_fmt')} {v.get('hdr_format') or 'SDR'}{' VFR?' if v.get('variable_frame_rate_suspected') else ''} rot={v.get('rotation')} | audio {a.get('codec')} {a.get('channels')}ch | {m.get('duration')}s"
@@ -160,16 +200,18 @@ def main() -> int:
             print(("ok   " if not bad else "DIFF ") + line + (("\n      " + "; ".join(bad)) if bad else ""))
             rc |= 1 if bad else 0
     if args.verify:
-        files = [str(DEST / e["file"]) for e in entries if (DEST / e["file"]).exists()]
-        if not files:
-            print("nothing downloaded; run --fetch first")
-            return 1
-        cmd = [sys.executable, str(ROOT / "scripts" / "verify.py")] + files + ["--report", str(DEST / "report.md"), "--out", str(DEST / "out"), "--keep"]
+        files = [str(source_dir / e["file"]) for e in present]
+        cmd = [sys.executable, str(ROOT / "scripts" / "verify.py")] + files
+        if not args.reference:
+            cmd.extend(["--report", str(DEST / "report.md"), "--out", str(DEST / "out"), "--keep"])
         if args.quick:
             cmd.append("--quick")
         proc = subprocess.run(cmd)
         rc |= proc.returncode
-        print(f"report: {DEST / 'report.md'}")
+        if args.reference:
+            print(f"verify {REFERENCE['id']}: {'FAIL' if proc.returncode else 'PASS'}")
+        if not args.reference:
+            print(f"report: {DEST / 'report.md'}")
     return rc
 
 

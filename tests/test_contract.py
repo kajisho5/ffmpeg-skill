@@ -119,6 +119,81 @@ def require_ffmpeg_or_skip(*binaries):
     raise unittest.SkipTest(msg)
 
 
+class CorpusCoverageTests(unittest.TestCase):
+    def test_expect_needs_a_cached_sample_and_reports_partial_coverage(self):
+        import corpus
+        entries = [{"id": "one", "file": "one.mov", "expect": {"video.width": 64}},
+                   {"id": "two", "file": "two.mov", "expect": {}}]
+        with tempfile.TemporaryDirectory() as tmp, unittest.mock.patch.object(corpus, "DEST", Path(tmp)), \
+                unittest.mock.patch.object(corpus, "MANIFEST", entries), \
+                unittest.mock.patch.object(sys, "argv", ["corpus.py", "--expect", "--quick"]), \
+                unittest.mock.patch.object(corpus, "probe", return_value={"video": {"width": 64}}) as probe:
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertNotEqual(corpus.main(), 0)
+            probe.assert_not_called()
+            (Path(tmp) / "one.mov").touch()
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(corpus.main(), 0)
+            self.assertIn("missing: two", output.getvalue())
+            probe.assert_called_once_with(Path(tmp) / "one.mov")
+            probe.return_value = {"video": {"width": 32}}
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(corpus.main(), 1)
+            self.assertIn("video.width: expected 64, got 32", output.getvalue())
+
+    def test_explicit_subset_requires_every_named_sample(self):
+        import corpus
+        entries = [{"id": "one", "file": "one.mov"}, {"id": "two", "file": "two.mov"}]
+        with tempfile.TemporaryDirectory() as tmp, unittest.mock.patch.object(corpus, "DEST", Path(tmp)), \
+                unittest.mock.patch.object(corpus, "MANIFEST", entries), \
+                unittest.mock.patch.object(corpus, "probe", return_value={"video": {"width": 64}}), \
+                unittest.mock.patch.object(sys, "argv", ["corpus.py", "--expect", "--only", "one,two"]):
+            (Path(tmp) / "one.mov").touch()
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(corpus.main(), 1)
+            self.assertIn("missing: two", output.getvalue())
+            (Path(tmp) / "two.mov").touch()
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(corpus.main(), 0)
+
+    def test_reference_refuses_missing_or_same_size_corrupt_file_before_verification(self):
+        import corpus
+        with tempfile.TemporaryDirectory() as tmp, unittest.mock.patch.object(corpus, "ROOT", Path(tmp)), \
+                unittest.mock.patch.object(sys, "argv", ["corpus.py", "--reference", "--expect", "--verify", "--quick"]), \
+                unittest.mock.patch.object(corpus.subprocess, "run") as run:
+            clip = Path(tmp) / "demos" / "footage" / corpus.REFERENCE["file"]
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(corpus.main(), 1)
+            clip.parent.mkdir(parents=True)
+            clip.write_bytes(bytes(corpus.REFERENCE["bytes"]))
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(corpus.main(), 1)
+            self.assertIn("SHA-256 mismatch", output.getvalue())
+            run.assert_not_called()
+
+    def test_invalid_subset_is_refused_before_fetch(self):
+        import corpus
+        for ids in ("gopro_hero,typo", "", "gopro_hero,"):
+            with self.subTest(ids=ids), unittest.mock.patch.object(corpus, "fetch") as fetch, \
+                    unittest.mock.patch.object(sys, "argv", ["corpus.py", "--fetch", "--only", ids]), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as error:
+                    corpus.main()
+                self.assertEqual(error.exception.code, 2)
+                fetch.assert_not_called()
+
+    def test_expect_refuses_unreadable_sample_with_no_expected_fields(self):
+        import corpus
+        with tempfile.TemporaryDirectory() as tmp, unittest.mock.patch.object(corpus, "DEST", Path(tmp)), \
+                unittest.mock.patch.object(sys, "argv", ["corpus.py", "--expect", "--only", "android_screen"]):
+            sample = next(e for e in corpus.MANIFEST if e["id"] == "android_screen")
+            (Path(tmp) / sample["file"]).write_bytes(b"not a video")
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertNotEqual(corpus.main(), 0)
+            self.assertIn("android_screen", output.getvalue())
+            self.assertIn("FAIL", output.getvalue())
+
+
 class ProbeInputPreservationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

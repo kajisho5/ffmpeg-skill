@@ -81,6 +81,10 @@ jobs:
           # that is reported, not hidden, but the listings must still be uploaded
           python scripts/_contract.py doctor --json > listings/doctor.json || echo "doctor exit $?"
           cat listings/doctor.json
+      - name: Pinned phone reference (manual corpus pilot)
+        if: github.event_name == 'workflow_dispatch' && matrix.part == 1 && matrix.python == '3.10'
+        shell: bash
+        run: python3 -u tests/corpus.py --reference --expect --verify --quick 2>&1 | tee listings/corpus-reference.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

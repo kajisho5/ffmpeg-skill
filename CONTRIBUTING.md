@@ -62,6 +62,14 @@ runs. Every script must keep working with nothing beyond `ffmpeg`/`ffprobe` on `
 
 ## Tests
 
+For a quick offline check against real footage, run
+`python3 tests/corpus.py --reference --expect --verify --quick`. This checks the
+digest and stream properties of the maintainer's re-encoded phone clip
+(`demos/footage/real_sea.mp4`), then exercises the editing commands. To include
+the same check in a local release run, use `npm run release-check -- --reference`.
+A manual run of the **tests** workflow saves its output as `corpus-reference.log`
+in the `ffmpeg-listings-ubuntu-latest-py3.10-1` artifact.
+
 - `tests/test_contract.py` — contract ↔ implementation ↔ MCP ↔ installer ↔ docs
   consistency, JSON/error-shape correctness, dry-run guarantees, capability
   detection.
