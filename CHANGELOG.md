@@ -6,6 +6,15 @@
 
 (nothing yet)
 
+## 4.40.1
+
+_Automated release: version and notes generated from pull requests merged since 4.40.0._
+
+### Added
+
+- `setup --preview` lists detected skill destinations and the FFmpeg install action without installing anything or running doctor (#854).
+- feat(installer): preview setup without installing (#863)
+
 ## 4.40.0
 
 _Automated release: version and notes generated from pull requests merged since 4.39.3._
