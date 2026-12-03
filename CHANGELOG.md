@@ -6,6 +6,15 @@
 
 (nothing yet)
 
+## 4.39.3
+
+_Automated release: version and notes generated from pull requests merged since 4.39.2._
+
+### Fixed
+
+- Soft-subtitle muxing ignores the brand karaoke default, while explicit `--karaoke` still requires burn mode. (#848)
+- fix(caption): ignore brand karaoke defaults when muxing (#858)
+
 ## 4.39.2
 
 _Automated release: version and notes generated from pull requests merged since 4.39.1._
