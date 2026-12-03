@@ -42,6 +42,7 @@
     "templates/",
     "mcp/",
     "references/scripts.md",
+    "references/architecture.md",
     "references/devices.md",
     "references/ci-platform-pitfalls.md",
     "references/gotchas.md",

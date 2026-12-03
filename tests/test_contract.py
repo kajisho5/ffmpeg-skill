@@ -1119,6 +1119,56 @@ class ContractTests(unittest.TestCase):
         build = (ROOT / ".clusterfuzzlite" / "Dockerfile").read_text(encoding="utf-8")
         self.assertRegex(build, r"(?m)^FROM \S+@sha256:[0-9a-f]{64}$")
 
+    def test_docs_size_reports_moves_and_categories(self):
+        if shutil.which("git") is None:
+            self.skipTest("git required for documentation byte history")
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            script = repo / ".github" / "scripts" / "docs_size.py"
+            script.parent.mkdir(parents=True)
+            shutil.copy2(ROOT / ".github" / "scripts" / "docs_size.py", script)
+
+            def git(*args):
+                return subprocess.check_output(["git", *args], cwd=repo, text=True).strip()
+
+            def write(path, text):
+                output = repo / path
+                output.parent.mkdir(parents=True, exist_ok=True)
+                output.write_bytes(text.encode("utf-8"))
+
+            def measure(*args):
+                return subprocess.check_output([sys.executable, str(script), *args],
+                                               cwd=repo, text=True)
+
+            git("init", "-q")
+            write("README.md", "Introduction")
+            write("CHANGELOG.md", "History")
+            git("add", "README.md", "CHANGELOG.md")
+            git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+                "-c", "commit.gpgsign=false", "commit", "-qm", "before")
+            base = git("rev-parse", "HEAD")
+
+            write("README.md", "")
+            write("docs/guide/nested.md", "Introduction")
+            write("docs/guide/nested.ja.md", "概要")
+            write("docs/demos.md", "Generated")
+            write("docs/excluded.png", "Not Markdown")
+            write("docs/untracked.md", "Not tracked")
+            git("add", "README.md", "docs/guide", "docs/demos.md", "docs/excluded.png")
+
+            report = measure("--base", base)
+            self.assertIn("| maintained | 12 | 12 | +0 |", report)
+            self.assertIn("| translations | 0 | 6 | +6 |", report)
+            self.assertIn("| generated | 0 | 9 | +9 |", report)
+            self.assertIn("| history | 7 | 7 | +0 |", report)
+            self.assertIn("| README.md | maintained | 12 | 0 | -12 |", report)
+            self.assertIn("| docs/guide/nested.md | maintained | 0 | 12 | +12 |", report)
+            self.assertNotIn("excluded.png", report)
+            self.assertNotIn("untracked.md", report)
+            git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+                "-c", "commit.gpgsign=false", "commit", "-qm", "after")
+            self.assertEqual(report.splitlines()[1:], measure("--base", base, "--head", "HEAD").splitlines()[1:])
+
     def test_pages_site_builds_with_no_dead_links(self):
         """The GitHub Pages site (pages.yml) is assembled from the repo's own Markdown by
         .github/scripts/build_pages.py, which refuses a relative link whose target does not
