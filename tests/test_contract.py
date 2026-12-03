@@ -247,6 +247,28 @@ class ContractTests(unittest.TestCase):
                               f"{path.relative_to(ROOT)}: states tool count(s) {sorted(counts)}, "
                               f"but scripts/ actually has {real_count} public tools -- update the stale wording")
 
+    def test_current_host_descriptions_and_roadmap_tool_counts(self):
+        count = sum("alias_of" not in tool for tool in self.contract["tools"])
+        # Descriptions may omit the number. Check every claim they do make, including
+        # the Codex interface description shown after installation (#850).
+        claims = re.compile(r"\b(\d+)(?:-|\s+(?:(?:typed|public|FFmpeg)\s+)*)tools?\b", re.I)
+        for name in (".claude-plugin/plugin.json", ".cursor-plugin/plugin.json",
+                     ".codex-plugin/plugin.json", "gemini-extension.json",
+                     ".agents/plugins/marketplace.json", ".claude-plugin/marketplace.json"):
+            manifest = json.loads((ROOT / name).read_text(encoding="utf-8"))
+            descriptions = [manifest, manifest.get("interface", {}), *manifest.get("plugins", [])]
+            for obj in descriptions:
+                for key in ("description", "shortDescription", "longDescription"):
+                    for declared in claims.findall(obj.get(key, "")):
+                        self.assertEqual(int(declared), count, f"{name}: {key}")
+
+        roadmap = (ROOT / "docs/roadmap.md").read_text(encoding="utf-8")
+        # The earlier release-by-release history correctly describes older tool counts.
+        _, heading, guidance = roadmap.partition("\n## Not planned\n")
+        self.assertTrue(heading)
+        for declared in claims.findall(guidance):
+            self.assertEqual(int(declared), count, "docs/roadmap.md: Not planned")
+
     @staticmethod
     def _og():
         import importlib.util

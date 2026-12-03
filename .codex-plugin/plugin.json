@@ -31,7 +31,7 @@
   "interface": {
     "displayName": "FFmpeg Skill",
     "shortDescription": "Local FFmpeg video and audio editing for coding agents.",
-    "longDescription": "ffmpeg-skill gives coding agents a local video editor: 42 typed FFmpeg tools with a machine-readable contract, probe-first / verify-last workflow, capability detection, captions and karaoke, reframe, silence removal, loudness, HDR to SDR, and platform delivery checks. No cloud and no API keys \u2014 footage stays on the machine. The agent skill lives under skills/; the MCP server (mcp/server.py) is for clients without a shell and is not started by this plugin.",
+    "longDescription": "ffmpeg-skill gives coding agents a local video editor: typed FFmpeg tools with a machine-readable contract, probe-first / verify-last workflow, capability detection, captions and karaoke, reframe, silence removal, loudness, HDR to SDR, and platform delivery checks. No cloud and no API keys \u2014 footage stays on the machine. The agent skill lives under skills/; the MCP server (mcp/server.py) is for clients without a shell and is not started by this plugin.",
     "category": "Coding",
     "developerName": "kajisho5",
     "websiteUrl": "https://kajisho5.github.io/ffmpeg-skill/",
