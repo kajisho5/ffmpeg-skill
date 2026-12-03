@@ -185,6 +185,10 @@ class MissingFpsError(ValueError):
     silently swallowing a mistyped/missing --fps as an auto-timed line of digits."""
 
 
+class TimeFieldError(ValueError):
+    """A composite time whose minutes or seconds are 60 or more: a cue file refuses it, as MissingFpsError, instead of auto-timing the line."""
+
+
 def _on_windows() -> bool:
     """Whether a backslash in a path is a separator (Windows) or a character of the name."""
     return os.name == "nt"
@@ -227,9 +231,10 @@ def ntsc_rate(fps: float) -> float:
     return fps
 
 
-def parse_time(value: str, fps: Optional[float] = None) -> float:
+def parse_time(value: str, fps: Optional[float] = None, bounded: bool = True) -> float:
     """Accept seconds ('12.5'), mm:ss ('1:30'), hh:mm:ss(.ms) ('00:01:30.250'), SRT '00:01:30,250',
-    or -- when `fps` is given -- SMPTE non-drop-frame timecode 'hh:mm:ss:ff' ('00:01:30:15')."""
+    or -- when `fps` is given -- SMPTE non-drop-frame timecode 'hh:mm:ss:ff' ('00:01:30:15').
+    `bounded=False` (an SRT file's own times) reads minutes or seconds of 60 or more as FFmpeg does."""
     v = value.strip().replace(",", ".")
     if not v:
         raise ValueError("empty time")
@@ -249,6 +254,12 @@ def parse_time(value: str, fps: Optional[float] = None) -> float:
         if len(v.split(":")) != 4:
             raise ValueError(f"'{value}': the @fps suffix belongs to an hh:mm:ss:ff timecode, not to seconds or mm:ss")
     parts = v.split(":")
+    # float()/int() take a sign, an exponent and underscores ("1:-30" was 30 s, "0:1e1" 10 s) and nothing
+    # bounded a field ("1:90" was 150 s): each field is a plain number, minutes and seconds under 60
+    if len(parts) > 1 and any(not re.fullmatch(r"\s*(?:\d+(?:\.\d*)?|\.\d+)\s*", p) for p in parts):
+        raise ValueError(f"'{value}': not a time (each field is a plain number)")
+    if bounded and 1 < len(parts) < 5 and any(0 < i < 3 and float(p) >= 60 for i, p in enumerate(parts)):
+        raise TimeFieldError(f"'{value}': not a time (minutes and seconds are 0-59)")
     if len(parts) == 4:
         if fps is None or fps <= 0:
             raise MissingFpsError(f"'{value}' looks like an hh:mm:ss:ff SMPTE timecode, but no fps was given to convert its frame count to seconds (append @fps, e.g. {value}@29.97, or use seconds / mm:ss / hh:mm:ss.ms)")

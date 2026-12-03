@@ -633,6 +633,54 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(failure["error"]["kind"], "input")
         self.assertIn("not a time (it is not finite)", failure["error"]["message"])
 
+    def test_each_field_of_a_composite_time_is_a_plain_number_and_minutes_and_seconds_stay_under_60(self):
+        """parse_time() read every field of mm:ss, hh:mm:ss and hh:mm:ss:ff with float()/int(), which
+        take a sign, an exponent and underscores, and nothing bounded minutes or seconds: --start 1:-30
+        (a mangled 1:30) cut from 30 s with status completed, 1:90 was 150 s, 0:1e1 10 s, 1_0:00 600 s
+        and 00:-1:00 -60 s. One parser reads every time flag of every tool and render.py's projects, so
+        the check is there. A single number, the first field's size and other digits (a cue file's
+        own grammar) are read as before; an .srt file's own times are read as FFmpeg reads them (#846)."""
+        from _common.decision import parse_time
+        for text in ("1:-30", "1:+30", "1:90", "0:60", "0:1e1", "1_0:00", "00:-1:00", "00:61:00", "1:2:3e0",
+                     "00:00:-1:07@30", "00:+0:01:07@30", "00:00:60:00@30", "1:30-", "1::30"):
+            with self.assertRaises(ValueError, msg=text):
+                parse_time(text, 30.0)
+        for text, seconds in (("12.5", 12.5), ("1:30", 90.0), ("00:01:30.250", 90.25), ("00:01:30,250", 90.25),
+                              ("90:00", 5400.0), ("100:00:00", 360000.0), ("0:59.999", 59.999), (".5", 0.5),
+                              ("0:.5", 0.5), ("1 : 30", 90.0), ("\uff11:\uff13\uff10", 90.0), ("00:00:01:15@30", 1.5),
+                              ("-5", -5.0), ("1e3", 1000.0)):
+            self.assertAlmostEqual(parse_time(text), seconds, msg=text)
+        # a long malformed field is refused at once: the field pattern cannot backtrack
+        started = time.monotonic()
+        with self.assertRaises(ValueError):
+            parse_time("0:" + "0" * 20000 + "x")
+        self.assertLess(time.monotonic() - started, 0.5)
+        proc = subprocess.run([sys.executable, str(SCRIPTS / "cut.py"), "in.mp4", "--start", "1:-30", "--end", "2:00",
+                               "--json", "--dry-run", "-o", "out.mp4"], capture_output=True, text=True)
+        failure = json.loads(proc.stdout)
+        self.assertEqual(failure["error"]["kind"], "input")
+        self.assertIn("'1:-30': not a time", failure["error"]["message"])
+        with tempfile.TemporaryDirectory() as tmp:
+            # a cue file falls back to auto-timing a line whose times do not parse; an out-of-range field
+            # is refused there instead, as a four-part time with no fps is (MissingFpsError)
+            cues = Path(tmp) / "cues.txt"
+            for line in ("0:00-0:75 Hello", "00:00:60:00-00:00:61:00 Hello"):
+                cues.write_text(line + "\n", encoding="utf-8")
+                proc = subprocess.run([sys.executable, str(SCRIPTS / "caption.py"), "--text", str(cues),
+                                       "--write-srt", str(Path(tmp) / "out.srt"), "--json"], capture_output=True, text=True)
+                failure = json.loads(proc.stdout)
+                self.assertEqual(failure["error"]["kind"], "input", line)
+                self.assertIn("minutes and seconds are 0-59", failure["error"]["message"], line)
+            # five fields are no time at all: the auto-timing fallback, as before, not the range refusal
+            cues.write_text("00:00:60:00:00-00:00:61:00:00 Hello\n", encoding="utf-8")
+            import caption
+            self.assertEqual(caption.parse_text_cues(str(cues), 3.0, 0.0, 30.0), [(0.0, 3.0, "Hello")])
+            # an .srt file FFmpeg reads at 150 s is read at 150 s here too, so the counts agree with the burn
+            srt = Path(tmp) / "in.srt"
+            srt.write_text("1\n00:01:90,000 --> 00:01:95,500\nHello\n", encoding="utf-8")
+            from _common.asr import parse_srt
+            self.assertEqual(parse_srt(str(srt)), [(150.0, 155.5, "Hello")])
+
     def test_plugin_branch_tree_is_the_runtime_set(self):
         """docs/design-decisions.md: a plugin install copies what the marketplace entry points at,
         which at `./` was the whole 28 MB repository. release.yml publishes the npm tarball's
