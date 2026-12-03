@@ -6,6 +6,15 @@
 
 (nothing yet)
 
+## 4.40.0
+
+_Automated release: version and notes generated from pull requests merged since 4.39.3._
+
+### Added
+
+- `audio.py --music-start` and `--effects-start` take 0..100000 seconds and place a bed on the output timeline; a non-zero start is sample-aligned when the mix rate is known (#816).
+- feat: audio.py --music-start / --effects-start place a bed at a sample-accurate time (#816) (#823)
+
 ## 4.39.3
 
 _Automated release: version and notes generated from pull requests merged since 4.39.2._
