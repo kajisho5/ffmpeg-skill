@@ -105,7 +105,7 @@ Report the completed edit first. For standalone use, offer a review page when us
 
 ## Request → script
 
-Times: seconds, `mm:ss`, `hh:mm:ss` or SMPTE `hh:mm:ss:ff@fps` (`references/timestamps.md`).
+Times: seconds, `mm:ss`, `hh:mm:ss` or SMPTE `hh:mm:ss:ff@fps` (`references/timestamps.md`); `audio.py --music-start` / `--effects-start` take numeric seconds only.
 Only requests whose command is not the obvious one are here. Read `references/requests.md` (every request,
 variant and caveat) when a request is not below; it and `doctor --json`'s `tools` are the only tool list
 (no `doctor.py`, `trim.py`, `subtitle.py`). The other tools are named for what they do: `reverse`, `freeze`,
@@ -134,7 +134,7 @@ variant and caveat) when a request is not below; it and `doctor --json`'s `tools
 | "use our brand fonts/colours/logo" | `--brand brand.json` on caption/overlay/graphics |
 | "sync the lav mic", "line up two cameras", "the audio drifts out of sync" | `sync.py camera.mp4 mic.wav --replace-audio` (`--fix-drift` for drift) |
 | "clean up the audio", "remove the hiss" | `audio.py in.mp4 --voice` (or `--denoise`) |
-| "music under the talking", "duck harder" | `audio.py in.mp4 --music bed.mp3 --duck --fade-out 3` |
+| "music under the talking", "duck harder" | `audio.py in.mp4 --music bed.mp3 --duck --fade-out 3` (placed in seconds: `--music-start S`, `--effects FILE --effects-start S`) |
 | "give me the sound as WAV" | `audio.py in.mp4 -o in.wav` |
 | "fade in", "fade out to black" | `fit.py in.mp4 --fade-in 1 --fade-out 1` (picture and sound; sound alone: `audio.py --fade-in`) |
 | "remove the sound", "mute it" | `audio.py in.mp4 --mute` (the picture is copied; no sound track) |

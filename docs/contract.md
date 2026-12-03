@@ -954,6 +954,19 @@ index (0-based); the `audio` block reports `channel` and `sample_rate` (`null` w
 each is read back from the output by probe as a verification step, `sample_rate` and `channels`
 (`{expected, measured}`; 1 channel, or 2 with `--stereo`; `reason: not_measured` when probe cannot
 read it).
+Since #816 the `audio` block also reports `music_start` with music and `effects_start` with effects,
+in seconds (default 0). A bed is mixed sample by sample with the main sound, so bed sound mixed after a gap in the main
+sound's timestamps plays later on the file timeline by the gap, with or without a start. For a non-zero start and known mix rate, the bed is resampled to that rate
+before a sample-unit `adelay` of `round((start - lead) * rate)` samples, where `lead` is a late main
+sound's start offset beside a copied picture (0 otherwise), however small; a dry run with no known
+rate plans an integer-millisecond delay. The delayed bed's timestamps are then set from its sample count
+(`asetpts=N/SR/TB`), because on FFmpeg 7.1 and 8.0 `adelay` padding can have unset timestamps that the bed's trim drops. A zero start leaves the bed where it is without the option and adds
+neither filter. A non-zero start must not precede that offset, and must be strictly before the
+earliest known of the processed main sound's end, the written output end and the input length the
+bed is cut to (`--length-samples` may shorten that bound but does not extend it). An end that is not
+known is left out of the bound; with none known (a pending input under `--dry-run`) there is no such
+check. Beside a copied picture, a non-zero start is refused when an MPEG-TS/PS `--replace` file has
+its own picture and a positive sound offset; extract its sound to WAV or FLAC first.
 `loudness.py` reports `measured` (the input's loudnorm measurement,
 including `input_lra`) and `targets` (the requested lufs / tp / lra).
 `check.py --platform podcast` adds two informational rows to `checks`,
@@ -1005,7 +1018,10 @@ first_t, last_t, measured}` and, in a real run of the main track where the envel
 (`measured: true`), a verification step `gain_envelope`: `{tolerance: 0.5, windows: [{start, end, expected_db,
 measured_db, ok}], ok}` (`reason: not_measured`, `ok: false` when no window could be read). A dry run, a bed
 (`--gain-envelope-target music|effects`) and a run that changes the level some other way too have `measured: false`
-and no step. Refused before ffmpeg runs, kind `input`: `gain_envelope_invalid`, `gain_envelope_order`,
+and no step. A bed target without a start keeps #808's output-length bound; with a start, `t` is the bed's
+own time from where its sound begins and points are bounded by how far the bed is heard (one pass unless
+music loops, and never past the output's end). Refused before ffmpeg runs,
+kind `input`: `gain_envelope_invalid`, `gain_envelope_order`,
 `gain_envelope_range`, `gain_envelope_past_end`, `gain_envelope_conflict`.
 
 `audio.py --limit --limit-mode true-peak` (#806) adds `limiter`: `{mode: "true-peak", ceiling_dbtp,
