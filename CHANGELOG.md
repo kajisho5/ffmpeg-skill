@@ -6,6 +6,19 @@
 
 (nothing yet)
 
+## 4.39.1
+
+_Automated release: version and notes generated from pull requests merged since 4.39.0._
+
+### Fixed
+
+- Correct stale tool counts in the Codex plugin description and current roadmap guidance (#850).
+- The real-device corpus harness reports which selected samples are missing and fails when an expectation run measures no files or cannot probe a cached file (#851).
+- The placement check that `caption.py`, `overlay.py` and `graphics.py` run after a burn read each sampled render 256 times instead of once; a 4-cue 1080x1920 caption burn took ~41 s, ~37 s of it here (#861, reported by tj537). The measured box is unchanged.
+- fix(placement): read each render once for its background, not 256 times (#862)
+- test: fail empty or unreadable real-device corpus expectation runs (#857)
+- docs: keep host and roadmap tool counts aligned with the contract (#856)
+
 ## 4.39.0
 
 _Automated release: version and notes generated from pull requests merged since 4.38.2._
