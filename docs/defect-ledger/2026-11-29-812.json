@@ -1,0 +1,8 @@
+{
+  "date": "2026-11-29",
+  "issue": 812,
+  "class": "numeric",
+  "what": "An explicit zero-length transition was refused even though the caller asked for an end-to-end join.",
+  "escaped": "The default-transition test covered a nonzero duration but omitted the explicit zero previously accepted by callers.",
+  "mechanism": "The CLI distinguishes an omitted transition from explicit none. A regression test compares decoded video and audio with and without the explicit zero."
+}

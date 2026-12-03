@@ -699,7 +699,7 @@ def main() -> int:
                     help="peak level in dBFS at or below which an input counts as silent (default -50)")
     ap.add_argument("-o", "--output", help="output file (default: <first>_joined.mp4)")
     ap.add_argument("--transition", choices=TRANSITIONS, default="none", help="transition between clips (default none: end to end; a crossfade is fade)")
-    ap.add_argument("--duration", type=float, help="transition length in seconds (default 0.5; not with --transition none)")
+    ap.add_argument("--duration", type=float, help="transition length in seconds (default 0.5 with a transition; 0 also accepted with explicit --transition none)")
     ap.add_argument("--width", type=int, help="output width (default: first clip); a size or resolution WxH is --width W --height H")
     ap.add_argument("--height", type=int, help="output height (default: first clip)")
     ap.add_argument("--fps", type=float, help="output frame rate (default: first clip)")
@@ -721,7 +721,8 @@ def main() -> int:
     aud.add_argument("--sample-rate", type=int, help="output sample rate in Hz (default: first clip's)")
     aud.add_argument("--channels", type=int, choices=[1, 2, 6, 8], help="output channel count (default: the widest clip)")
     add_common(ap)
-    args = ap.parse_args()
+    # Keep the advertised default while distinguishing an explicit --transition none.
+    args = ap.parse_args(namespace=argparse.Namespace(transition=None))
     # given at all, not only different from the default: --quality 18 asks for an encode as much as 23 does
     args.quality_given = any(a == "--quality" or a.startswith("--quality=") for a in sys.argv[1:])
     apply_common(args)
@@ -730,9 +731,9 @@ def main() -> int:
     # nan and inf are refused by the parser (finite_float) and a negative length by apply_common: it
     # was taken as the one-frame minimum and the join succeeded with a transition nobody asked for
 
-    if args.duration is not None and args.transition == "none":
+    if args.duration is not None and (args.transition is None or (args.transition == "none" and args.duration != 0)):
         die(f"--duration {args.duration:g} is a transition's length, and this join has none (--transition none, the default)", hint="--transition fade --duration S crossfades; without --duration the clips play end to end")
-    args.duration = 0.5 if args.duration is None else args.duration
+    args.transition, args.duration = args.transition or "none", 0.5 if args.duration is None else args.duration
 
     cut_flag = "--audio-lead" if args.audio_lead is not None else "--audio-lag" if args.audio_lag is not None else None
     hint = "a J-cut or an L-cut is a plain cut: --transition none, no --copy, one of the two flags"
