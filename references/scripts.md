@@ -1034,7 +1034,8 @@ join.py --list parts.txt [--on-missing fail|skip] [--on-silent warn|fail|skip] [
 The default is `--transition none` (after 4.17.0, #681): the clips play end to end and the join is their
 summed length (`expected_duration`). A crossfade is asked for by name, `--transition fade` (or
 `dissolve`, `fadeblack`, ...), with `--duration` its length (default 0.5 s); `--duration` with no
-transition is refused (`kind: input`) rather than ignored. Up to 4.17.0 the default was a 0.5 s
+`--transition` is refused (`kind: input`) rather than ignored, and with `--transition none`
+named it is ignored, a non-zero value named in the result's `notes`. Up to 4.17.0 the default was a 0.5 s
 `fade`, so a call with no `--transition` now writes a longer file: pass `--transition fade` for
 the old output.
 A still picture among the clips is refused (`kind: input`), with any `--transition` and `--copy`:

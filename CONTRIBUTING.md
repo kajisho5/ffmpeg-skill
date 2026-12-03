@@ -62,6 +62,14 @@ runs. Every script must keep working with nothing beyond `ffmpeg`/`ffprobe` on `
 
 ## Tests
 
+For a quick offline check against real footage, run
+`python3 tests/corpus.py --reference --expect --verify --quick`. This checks the
+digest and stream properties of the maintainer's re-encoded phone clip
+(`demos/footage/real_sea.mp4`), then exercises the editing commands. To include
+the same check in a local release run, use `npm run release-check -- --reference`.
+A manual run of the **tests** workflow saves its output as `corpus-reference.log`
+in the `ffmpeg-listings-ubuntu-latest-py3.10-1` artifact.
+
 - `tests/test_contract.py` — contract ↔ implementation ↔ MCP ↔ installer ↔ docs
   consistency, JSON/error-shape correctness, dry-run guarantees, capability
   detection.
@@ -137,6 +145,11 @@ would have caught the original bug isn't done yet.
   keeps the hand-written prose, marked with the version it describes
   (`.github/scripts/bump_roadmap_md.py`); the next hand-written release PR replaces the sentence.
   The same bump moves both `version` fields in `server.json` (`.github/scripts/bump_server_json.py`).
+- When a release changes tool discovery or host descriptions, read the live GitHub About text with
+  `gh repo view kajisho5/ffmpeg-skill --json description --jq .description`. Keep it count-neutral.
+  After publication, check the Codex description in `ffmpeg-skill/.codex-plugin/plugin.json` on the
+  `plugin` branch. Any stated count must match the released contract's non-alias tools.
+
 - Every release also commits the installable plugin tree to the `plugin` branch
   (`.github/scripts/publish_plugin_branch.sh`): the npm tarball's contents plus the plugin
   manifest and `skills/`, under `ffmpeg-skill/` on that branch (a `git-subdir` marketplace source names

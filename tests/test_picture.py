@@ -9071,6 +9071,26 @@ class PlacementTests(unittest.TestCase):
         dry = json.loads(script("overlay.py", self.src, "--text", "x", "--dry-run", "--json").stdout)
         self.assertNotIn("placement", dry)
 
+    def test_each_render_is_scanned_once_for_its_background_861(self):
+        """#861: min(dark) and max(light) sat inside a per-byte-value lambda, so a burn scanned every
+        sampled frame 512 times (~37 s of a 41 s caption run). Each render is now read for its
+        background once, however many frames or levels."""
+        sys.path.insert(0, str(SCRIPTS))
+        from _common import placement
+        reads = []
+
+        class Frames(bytes):
+            def __iter__(self):
+                reads.append(1)
+                return super().__iter__()
+        frame = bytearray(64 * 36)
+        frame[36 * 64 // 2 + 10:36 * 64 // 2 + 20] = b"\xff" * 10  # a 10 px line the layer drew
+        renders = iter([Frames(bytes(frame) * 3), Frames(b"\xff" * len(frame) * 3)])
+        with unittest.mock.patch.object(placement, "_render", lambda *a: next(renders)):
+            p = placement.measure_placement(["ffmpeg", "-i", "x", "-vf", "null", "o.mp4"], {}, {"width": 64, "height": 36}, [0.5, 1.0, 1.5])
+        self.assertEqual((p["measured"], p["x"], p["y"], p["width"], p["height"], p["samples"]), (True, 10, 18, 10, 1, 3))
+        self.assertEqual(len(reads), 2)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

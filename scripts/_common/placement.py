@@ -71,8 +71,8 @@ def measure_placement(cmd: List[str], meta: Dict[str, Any], out_video: Dict[str,
         dark, light = (_render(rest, c, W, H, (meta.get("video") or {}).get("pix_fmt"), times) for c in ("black", "white"))
         reason = f"ffmpeg did not give {len(times)} frame(s) of {W}x{H} from the filter graph"
         if dark and light:
-            # the background is the lowest value over the black render and the highest over the white one
-            under, over = (bytes(int(ok(v)) for v in range(256)) for ok in (lambda v: v <= min(dark) + SLACK, lambda v: v >= max(light) - SLACK))
+            # the background is the lowest value over the black render and the highest over the white one, each found once (#861)
+            under, over = [bytes(int(lo <= v <= hi) for v in range(256)) for lo, hi in ((0, min(dark) + SLACK), (max(light) - SLACK, 255))]
             size, drawn = W * H, 0
             for k in range(len(times)):
                 still = int.from_bytes(dark[k * size:(k + 1) * size].translate(under), "big") & int.from_bytes(light[k * size:(k + 1) * size].translate(over), "big")

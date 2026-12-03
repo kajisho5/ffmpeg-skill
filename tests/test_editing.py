@@ -1131,6 +1131,12 @@ class EditingTests(MediaFixtures):
                               "-f", "framemd5", "-"], stdout=subprocess.PIPE, text=True, check=True).stdout
         return [line.split(",")[-1].strip() for line in raw.splitlines() if line and not line.startswith("#")]
 
+    @staticmethod
+    def _audio_md5s(path):
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-map", "0:a:0",
+                              "-f", "framemd5", "-"], stdout=subprocess.PIPE, text=True, check=True).stdout
+        return [line.split(",")[-1].strip() for line in raw.splitlines() if line and not line.startswith("#")]
+
     def _source_indices(self, src, out):
         """The output's frames as source frame indices (framemd5); fails on a frame that is no source frame."""
         index = {md5: i for i, md5 in enumerate(self._frame_md5s(src))}
@@ -2665,8 +2671,10 @@ class EditingTests(MediaFixtures):
     def test_join_default_is_end_to_end_and_a_crossfade_is_asked_for(self):
         """#681: "join these" is the clips' summed length. join.py's default was a 0.5 s crossfade,
         so a 2 s and a 3 s clip came out 4.5 s long, blended across the cut. The default is now
-        --transition none; --transition fade still overlaps, and a --duration with no transition
-        is refused rather than ignored (it was the length of the crossfade the default made)."""
+        --transition none; --transition fade still overlaps. A --duration with --transition none
+        named is ignored again since #812: 0 agrees with none, and a non-zero value is named in
+        the result's notes. With no --transition at all it stays refused (#681): that caller
+        meant a crossfade, and the join must not come back end to end with verified: true."""
         d = OUT / "join_default"
         d.mkdir(exist_ok=True)
         a = self._av_clip(d / "a.mp4", 2, 2, 700)
@@ -2680,10 +2688,29 @@ class EditingTests(MediaFixtures):
         fade = json.loads(script("join.py", a, b, "--transition", "fade", "--preset", "ultrafast", "--json", "-o", d / "fade.mp4").stdout)
         self.assertEqual((fade["transition"], fade["transition_frames"], fade["expected_duration"]), ("fade", 15, 4.5))
         self.assertClose(probe(str(d / "fade.mp4"))["video"]["duration"], 4.5, 0.05)
-        for extra in ([], ["--transition", "none"]):
-            proc = script("join.py", a, b, *extra, "--duration", "1", "--json", "-o", d / "refused.mp4", expect_fail=True)
-            self.assertIn("--transition fade", json.loads(proc.stdout)["error"]["hint"], extra)
-            self.assertFalse((d / "refused.mp4").exists())
+        # #812: a --duration with --transition none named completes as the plain join, as
+        # through 4.25.0; with no --transition at all it is refused, as #681 decided
+        for dur in ("0", "1"):
+            r = script("join.py", a, b, "--duration", dur, "--preset", "ultrafast",
+                       "--json", "-o", d / f"refused{dur}.mp4", expect_fail=True)
+            self.assertNotEqual(r.returncode, 0, "a --duration with no --transition is refused, not ignored")
+            self.assertEqual(json.loads(r.stdout)["error"]["kind"], "input")
+        for i, dur in enumerate(("0", "1")):
+            extra = ["--transition", "none"]
+            doc = json.loads(script("join.py", a, b, *extra, "--duration", dur, "--preset", "ultrafast",
+                                    "--json", "-o", d / f"ignored{i}.mp4").stdout)
+            self.assertEqual((doc["transition"], doc["expected_duration"]), ("none", 5.0), doc)
+            self.assertTrue(doc["verified"], doc["verification"])
+            self.assertEqual(self._frame_md5s(d / f"ignored{i}.mp4"), self._frame_md5s(d / "plain.mp4"),
+                             "an ignored --duration must not change the joined frames")
+            self.assertEqual(self._audio_md5s(d / f"ignored{i}.mp4"), self._audio_md5s(d / "plain.mp4"),
+                             "an ignored --duration must not change the joined sound")
+        noted = json.loads(script("join.py", a, b, "--transition", "none", "--duration", "1", "--preset", "ultrafast",
+                                  "--json", "-o", d / "ignored_noted.mp4").stdout)
+        self.assertTrue(any("--duration 1" in n for n in noted.get("notes", [])), noted.get("notes"))
+        silent = json.loads(script("join.py", a, b, "--transition", "none", "--duration", "0", "--preset", "ultrafast",
+                                   "--json", "-o", d / "ignored_zero.mp4").stdout)
+        self.assertFalse(any("--duration" in n for n in silent.get("notes", [])), silent.get("notes"))
 
     def test_join_transition_keeps_a_picture_shorter_than_its_sound(self):
         """Audio past the picture: the clip lasts as long as its sound (the last frame held), so
