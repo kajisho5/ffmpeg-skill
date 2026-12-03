@@ -6,6 +6,15 @@
 
 (nothing yet)
 
+## 4.39.2
+
+_Automated release: version and notes generated from pull requests merged since 4.39.1._
+
+### Fixed
+
+- `join.py` accepts `--duration` with `--transition none` again: `0` agrees with no transition, and a non-zero value is ignored with a note in the result naming it (negative and non-finite values are still refused), instead of the refusal 4.26.0 added. Callers that always pass both flags (an explicit "no transition" form) work again; a `--duration` with no `--transition` at all is still refused, as #681 decided (#812).
+- fix: join.py accepts --duration with --transition none again, ignored with a note (#812) (#826)
+
 ## 4.39.1
 
 _Automated release: version and notes generated from pull requests merged since 4.39.0._
