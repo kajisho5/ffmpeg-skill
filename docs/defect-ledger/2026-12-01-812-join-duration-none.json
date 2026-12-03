@@ -1,0 +1,8 @@
+{
+  "date": "2026-12-01",
+  "issue": 812,
+  "class": "ignored_flag",
+  "what": "join.py's refusal of --duration with --transition none (added in 4.26.0 for #681) read only the resolved transition, so a caller that named --transition none and always passes both flags was refused in a minor release, although up to 4.25.0 the same call completed with the duration ignored; the check never read the flag the caller had actually given",
+  "escaped": "#681's test pinned the refusal for both forms alike -- no --transition and an explicit --transition none, each with --duration 1, both expected to fail -- so the resolved value and the given flag were the same thing by design, the refusal was pinned as expected behaviour rather than left untested, and the explicit form's break stayed invisible until downstream callers (video-editing-skill, video-production-agent CI) went red",
+  "mechanism": "join.py records args.transition_given from argv, the same way it already records quality_given: the refusal applies only when no --transition was named, and an explicit none ignores the duration, naming a non-zero one in the result's notes. test_join_default_is_end_to_end_and_a_crossfade_is_asked_for pins all four combinations and compares the decoded streams of the accepted forms"
+}
