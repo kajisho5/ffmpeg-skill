@@ -201,3 +201,27 @@ Bug reports should include: the exact command run, the actual vs. expected
 output/behavior, and `python3 scripts/_contract.py doctor --json` if the issue
 might be capability-related. See existing issues for the level of detail that's
 useful here — a concrete reproduction beats a description of a hunch.
+
+## Reviewing upload guidance
+
+Platform duration and file-size numbers in `scripts/_platforms.py` are project
+delivery guidance, not guaranteed upload limits. The table's decision date is not
+a source verification date. Maintainers can check each field's provenance from
+a checkout without installing FFmpeg or making a network request:
+
+```sh
+python3 .github/scripts/upload_guidance_report.py --as-of 2026-12-03
+```
+
+Omit `--as-of` for today's UTC date. At release review, revisit any row marked
+`unknown` or `stale` (90 days since verification), and recheck the relevant row
+when a provider changes its guidance or a user reports a mismatch. In
+`.github/upload-guidance.json`, update only the field you independently checked:
+save the official source, the exact published unit or limit, the check date,
+and any account, region or upload-route qualifications. Leave the date and
+published value `null` when you cannot substantiate that limit; a related link
+may remain as context. Do not copy dates to other destinations or read any
+provider limits into codec, loudness, or media pass/fail decisions. YouTube's HDR
+and AV1 variants share the YouTube row; they are export presets, not providers.
+Address any changes to the stable delivery verdict or schema separately through
+the contract process.

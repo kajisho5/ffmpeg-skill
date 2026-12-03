@@ -12370,6 +12370,43 @@ class TextAndJsonReaderTests(unittest.TestCase):
 
 
 
+class UploadGuidanceReportTests(unittest.TestCase):
+    REPORT = ROOT / ".github" / "scripts" / "upload_guidance_report.py"
+
+    def test_review_dates_are_per_field_and_unknown_stays_unknown(self):
+        from datetime import date
+        from runpy import run_path
+
+        report = run_path(str(self.REPORT))["guidance_report"]
+        records = json.loads((ROOT / ".github" / "upload-guidance.json").read_text(encoding="utf-8"))
+        for fields in records.values():
+            for entry in fields.values():
+                entry.update(verified_on=None, published=None)
+        source = "https://example.invalid/guide"
+        records["x"]["max_bytes"].update(source=source, verified_on="2030-01-01", published="512 MB")
+        records["x"]["max_duration"].update(source=source, verified_on="2030-01-02", published="140 s")
+        as_of = date(2030, 4, 1)
+        old = list(report(records, as_of))
+        self.assertTrue(any(row.startswith("x/max_bytes: stale;") for row in old))
+        self.assertTrue(any(row.startswith("x/max_duration: fresh;") for row in old))
+        self.assertTrue(any(row.startswith("shorts/max_bytes: unknown;") for row in old))
+        records["x"]["max_bytes"]["verified_on"] = "2030-04-01"
+        new = list(report(records, as_of))
+        self.assertTrue(any(row.startswith("x/max_bytes: fresh;") for row in new))
+        self.assertEqual([r for r in old if not r.startswith("x/max_bytes:")],
+                         [r for r in new if not r.startswith("x/max_bytes:")])
+
+    def test_maintenance_report_reads_checkout_from_other_working_directory(self):
+        with tempfile.TemporaryDirectory() as cwd:
+            cmd = (sys.executable, self.REPORT, "--as-of", "2100-01-01")
+            first = sh(*cmd, cwd=cwd).stdout
+            self.assertEqual(first, sh(*cmd, cwd=cwd).stdout)
+        self.assertIn("not a media verdict", first)
+        self.assertIn("youtube/max_duration: stale;", first)
+        self.assertNotIn("youtube-hdr/", first)
+        self.assertNotIn("youtube-av1/", first)
+
+
 class NotMeasuredIsNotAValueTests(unittest.TestCase):
     """A measurement that did not happen is reported as not measured (null, a "could not measure"
     row, a skip reason), never as a value or a pass (#457-#465: A60, A67, A76, A97, A111, A113,
@@ -12441,6 +12478,10 @@ class NotMeasuredIsNotAValueTests(unittest.TestCase):
         ffmpeg("-f", "lavfi", "-i", "testsrc2=size=90x160:rate=2", "-f", "lavfi", "-i", "sine=duration=91", "-t", "91",
                "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "32k", long_ok)
         doc, proc = self.doc("check", long_ok, "--platform", "reels", "--no-loudness")  # exit 0
+        sh(sys.executable, UploadGuidanceReportTests.REPORT, "--as-of", "2100-01-01")
+        again, _ = self.doc("check", long_ok, "--platform", "reels", "--no-loudness")
+        self.assertEqual({key: doc[key] for key in ("status", "failed", "checks")},
+                         {key: again[key] for key in ("status", "failed", "checks")})
         row = self.rows(doc)["duration"]
         self.assertEqual((row["status"], row["basis"], row["kind"], row["expected"]), ("WARN", "guidance", "judgement", "<= 90s"), row)
         self.assertIn(_platforms.UPLOAD_LIMITS_AS_OF, row["reason"])
