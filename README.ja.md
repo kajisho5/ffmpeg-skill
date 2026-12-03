@@ -819,11 +819,21 @@ FFmpeg 本体:
 grep '"version"' ~/.claude/skills/ffmpeg-skill/package.json   # 入っているバージョン（Cursor: ~/.cursor/skills、Codex: ~/.agents/skills）
 npm view ffmpeg-skill version                                  # 最新のリリース
 npx ffmpeg-skill@latest setup                                   # 見つかったエージェントごとに入れるか新しくする。FFmpeg が無ければシステムのパッケージマネージャーを動かすことがある
+npx ffmpeg-skill@latest setup --preview                         # インストール先と FFmpeg の処理を表示。インストールも doctor も実行しない
 npx ffmpeg-skill@latest setup --no-ffmpeg                       # 同じことをパッケージマネージャーなしで。doctor は動く（FFmpeg が無ければ 0 以外）
 npx ffmpeg-skill@latest --cursor                                # setup なしでエージェント 1 つ（--claude、--codex も）。doctor は飛ばす
 npx ffmpeg-skill@latest --project                               # 同じプロジェクトのディレクトリから実行する
 npx ffmpeg-skill@latest --dir ./my-skills                        # 前と同じ親ディレクトリを使う
 ```
+
+管理対象のマシンでは、先に `setup --preview` でスキルのインストール先と
+パッケージマネージャーの処理を確認できます。`ffmpeg -version` が動くかを確認するだけで、
+スキルのファイルは書き込まず、パッケージマネージャーや `doctor` も実行しません。
+パッケージマネージャーを使わない場合の確認には `--no-ffmpeg` も指定します。
+`npx` 自体はプレビューが始まる前に npm パッケージを取得する場合があります。
+入手済みのパッケージをオフラインで確認するには
+`node /path/to/ffmpeg-skill/bin/install.js setup --preview` を実行します。
+確認と承認が済んだら、`--preview` を外してインストールします。
 
 プラグインと拡張機能で入れた場合:
 

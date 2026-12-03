@@ -3485,6 +3485,42 @@ sys.exit(fit.main())
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assertIn("contract.md#stability-guarantee-4x", readme)
         self.assertIn("contract.md#what-40-changed", readme)
+    def test_setup_preview_leaves_agent_homes_unchanged(self):
+        node = shutil.which("node")
+        self.assertIsNotNone(node)
+        guard = self.out("preview_no_spawn.js")
+        guard.write_text("require('node:child_process').spawnSync = () => { throw Error('unexpected subprocess'); };\n",
+                         encoding="utf-8")
+        for populated in (False, True):
+            with self.subTest(populated=populated):
+                home = self.out(f"preview-home-{populated}")
+                home.mkdir()
+                old = home / ".codex" / "skills" / "ffmpeg-skill" / "SKILL.md"
+                if populated:
+                    old.parent.mkdir(parents=True)
+                    old.write_bytes(b"original skill\n")
+                    (home / ".cursor").mkdir()
+                def snapshot():
+                    return {str(p.relative_to(home)): p.read_bytes() if p.is_file() else None for p in home.rglob("*")}
+                before = snapshot()
+                env = dict(os.environ, HOME=str(home), USERPROFILE=str(home), PATH="", NODE_OPTIONS="")
+                command = [node, "--require", str(guard), str(ROOT / "bin" / "install.js"), "setup", "--preview"]
+                result = subprocess.run(command, env=env, capture_output=True, text=True, encoding="utf-8", timeout=10)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(snapshot(), before)
+                if populated:
+                    self.assertIn(str(home / ".agents" / "skills" / "ffmpeg-skill"), result.stdout)
+                    self.assertIn(str(home / ".cursor" / "skills" / "ffmpeg-skill"), result.stdout)
+                    self.assertNotIn(str(old.parent), result.stdout)
+                else:
+                    self.assertIn(str(home / ".claude" / "skills" / "ffmpeg-skill"), result.stdout)
+                self.assertIn("FFmpeg: unavailable", result.stdout)
+                skipped = subprocess.run([*command, "--no-ffmpeg"], env=env, capture_output=True,
+                                         text=True, encoding="utf-8", timeout=10)
+                self.assertEqual(skipped.returncode, 0, skipped.stderr)
+                self.assertIn("FFmpeg: skipped", skipped.stdout)
+                self.assertEqual(snapshot(), before)
+
     def test_setup_installs_for_the_agents_found_and_only_runs_a_named_package_manager(self):
         """`npx ffmpeg-skill setup` is the one command: the skill for every agent whose home
         directory exists (Claude Code when none does), FFmpeg through brew / winget / apt-get when
@@ -3538,7 +3574,23 @@ sys.exit(fit.main())
             "let got = inst.setupFfmpeg('darwin', m, env, false, () => {}, true, m.find);\n"
             "eq(got.state, 'installed', 29); if (!/ffmpeg-full.bin/.test(env.PATH) || !/export PATH=/.test(got.line)) process.exit(30);\n"
             "m = machine(['winget'], 'no');\n"
-            "eq(inst.setupFfmpeg('win32', m, {}, false, () => {}, true, m.find).state, 'new_shell', 31); eq(ran(m), ['winget install --id Gyan.FFmpeg -e'], 32);\n",
+            "eq(inst.setupFfmpeg('win32', m, {}, false, () => {}, true, m.find).state, 'new_shell', 31); eq(ran(m), ['winget install --id Gyan.FFmpeg -e'], 32);\n"
+            "for (const [platform, tools, root, allowed, present, state, args] of [\n"
+            "  ['darwin', ['brew'], false, true, false, 'install', ['brew', 'install', 'ffmpeg-full']],\n"
+            "  ['win32', ['winget'], false, true, false, 'install', ['winget', 'install', '--id', 'Gyan.FFmpeg', '-e']],\n"
+            "  ['linux', ['apt-get', 'sudo'], false, true, false, 'install', ['sudo', 'apt-get', 'install', '-y', 'ffmpeg']],\n"
+            "  ['linux', ['apt-get'], true, true, false, 'install', ['apt-get', 'install', '-y', 'ffmpeg']],\n"
+            "  ['linux', ['apt-get'], false, true, false, 'unavailable', []],\n"
+            "  ['darwin', ['brew'], false, false, false, 'skipped', []],\n"
+            "  ['darwin', ['brew'], false, true, true, 'present', []],\n"
+            "]) {\n"
+            "  const preview = machine(tools, 'yes'); preview.ffmpeg = present ? 'yes' : 'no';\n"
+            "  const p = inst.planSetupFfmpeg(platform, preview, {}, root, allowed, preview.find);\n"
+            "  eq(p.state, state, 33); eq(p.cmd || [], args, 34); eq(preview.calls, ['ffmpeg -version'], 35);\n"
+            "  const actual = machine(tools, 'yes'); actual.ffmpeg = preview.ffmpeg;\n"
+            "  inst.setupFfmpeg(platform, actual, {}, root, () => {}, allowed, actual.find);\n"
+            "  eq(ran(actual), args.length ? [args.join(' ')] : [], 36);\n"
+            "}\n",
             encoding="utf-8")
         proc = subprocess.run(["node", str(probe), str(ROOT / "bin" / "install.js")],
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
