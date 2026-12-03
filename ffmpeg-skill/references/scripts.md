@@ -19,7 +19,7 @@ For the output, before ffmpeg runs: `output_extension_missing` and
 `output_extension_unknown` (an extension the installed FFmpeg has no muxer for, such as
 `out.xyz`; a command that names its format with `-f` is exempt).
 
-## Time grammar (every time-taking flag, 1.9)
+## Time grammar (time-taking flags except audio bed starts, 1.9)
 
 One parser, `time_arg()`, behind every `--start`, `--end`, `--at`, `--from`,
 `--duration`, `--segments`, cue file and project field: seconds (`12.5`),
@@ -29,7 +29,7 @@ source's frame rate; append `@fps` (`00:01:02:15@29.97`) to name the rate
 yourself, which is the only way for a tool with no input file (`caption.py
 --text` without a video, and `--fps` there). A four-part value with no fps
 anywhere is `kind: input` naming the flag. Nothing else about times differs
-between tools.
+between tools. `audio.py --music-start` and `--effects-start` instead take numeric seconds only.
 
 ## Verdict thresholds (what passes)
 
@@ -2520,9 +2520,9 @@ completing with the old tags.
 ### audio.py — clean-up, music, ducking, layout
 ```
 audio.py INPUT [--voice [light|medium|strong]] [--denoise [--denoise-strength 25]] [--gain dB]
-         [--music FILE [--music-volume -14] [--duck [--duck-amount 12] [--duck-threshold -26.02]
+         [--music FILE [--music-start S] [--music-volume -14] [--duck [--duck-amount 12] [--duck-threshold -26.02]
           [--duck-attack 20] [--duck-release 400]] [--music-loop]]
-         [--effects FILE [--effects-volume -14]] [--stereo-widen 0..1]
+         [--effects FILE [--effects-start S] [--effects-volume -14]] [--stereo-widen 0..1]
          [--pan P] [--music-pan P] [--effects-pan P] [--pan-law -3|-4.5|-6|0]
          [--fade-in S] [--fade-out S] [--stereo | --mono | --downmix] [--replace FILE]
          [--tempo FACTOR] [--length-samples N] [--channel N] [--sample-rate HZ] [-o OUT]
@@ -2556,7 +2556,8 @@ highpass, and `medium`/`strong` run their own denoise stage at that strength
 (25 by default, the chain they have without `--denoise`). A parameter of a switch
 that is off is refused, as the `--duck-*` flags are: `--denoise-strength` without
 `--denoise`, `--music-volume`, `--music-fade-out` or `--music-loop` without `--music`,
-`--effects-volume` without `--effects` (a value equal to the default is not seen as given).
+`--effects-volume`, `--music-start` or `--effects-start` without its bed (a value equal to the
+default is not seen as given).
 `--duck` lowers the music by `--duck-amount` dB (0..60, default 12) while the speech is above
 `--duck-threshold`, and leaves it at its level in the pauses: a sidechain gate keyed by the
 speech passes the bed under speech, and that part, scaled by `-(1 - 10^(-amount/20))`, is added
@@ -2567,6 +2568,20 @@ ratio was `amount/3` (at least 2), so the depth followed the speech's level, not
 `--duck-attack MS` (20) and `--duck-release MS` (400) move each one; a lower
 threshold ducks on quieter speech, a shorter release brings the bed back faster.
 `--json`'s `audio` block reports the settings the run actually used.
+`--music-start SECONDS` and `--effects-start SECONDS` (finite, 0..100000; default 0) place a bed on
+the output timeline. A bed is mixed sample by sample with the main sound, so bed sound mixed after a gap in the main
+sound's timestamps plays later on the file timeline by the gap, with or without a start. For a non-zero start and known mix rate, the bed is resampled to that rate before
+a sample-unit `adelay` of `round((start - lead) * rate)` samples, where `lead` is a late main sound's
+start offset beside a copied picture (0 otherwise), however small. A zero start leaves the bed where it is without the option and adds neither filter;
+a dry run with an unknown rate plans an integer-millisecond `adelay`. The delayed bed's timestamps are then set from its sample count
+(`asetpts=N/SR/TB`), because on FFmpeg 7.1 and 8.0 `adelay` padding can have unset timestamps that the bed's trim drops. The delayed music is what loops, fades and is ducked;
+effects remain outside ducking. A non-zero start before a copied picture's late main sound is
+refused with the sound's start time. A start whose rounded sample is at or after the earliest
+known of the processed main sound's end, the output end and the input length the bed is cut to is
+also refused: `--length-samples` can shorten that bound but does not extend it. An end that is not
+known is left out; with none known (a pending input under `--dry-run`) there is no such check. Beside
+a copied picture, a non-zero start is refused when an MPEG-TS/PS `--replace` has its own picture and
+a positive sound offset; extract its sound to WAV or FLAC first. A non-zero start option without its bed, and either start beside `--track`, is refused.
 `--effects FILE` mixes a third track (sound effects, atmos) at
 `--effects-volume` and is never ducked — effects are cut to the picture.
 Every `--music` / `--effects` / `--replace` file is checked before ffmpeg runs (under
@@ -2637,10 +2652,11 @@ expression of the sample's own time (a balanced `if(lt(t,T),..,..)` tree, so a s
 one argument goes to ffmpeg in a file as every long graph does), not `volume=eval=frame`, which steps once per frame
 (1024 samples). `--gain` is added to it (it runs first), `--fade-in`/`--fade-out` come after it, `--duck` is independent
 (an envelope on `--gain-envelope-target music` is applied to the bed before it is ducked and mixed; `effects` likewise;
-`main` is the default). Refused before ffmpeg runs, kind `input`: `gain_envelope_invalid` (an unreadable or malformed file,
-no points or over 10000, a `--gain-point` that is not `T=DB`, an unknown interpolation), `gain_envelope_order`,
-`gain_envelope_range`, `gain_envelope_past_end` (a point later than the media, 10 ms of slack), `gain_envelope_conflict`
-(`--gain-envelope` with `--gain-point` or `--gain-interpolation`, `--tempo`, or a target bed that was not given) and, beside
+`main` is the default). A bed target without a start keeps #808's output-length bound; with a start, `t` is the bed's own time from where its
+sound begins and points are bounded by how far the bed is heard (one pass unless music loops, and never past the output's end). Refused before ffmpeg runs, kind `input`: `gain_envelope_invalid`
+(an unreadable or malformed file, no points or over 10000, a `--gain-point` that is not `T=DB`, an unknown interpolation),
+`gain_envelope_order`, `gain_envelope_range`, `gain_envelope_past_end` (a point later than the target media, 10 ms of slack),
+`gain_envelope_conflict` (`--gain-envelope` with `--gain-point` or `--gain-interpolation`, `--tempo`, or a target bed that was not given) and, beside
 `--track`, `track_rebuilds_sound`. The result's `gain_envelope` is `{points, interpolation, target, first_t, last_t, measured}`;
 where the envelope is all that changes the main track's level (no `--voice`, `--denoise`, dynamics, bed, fade, channel
 change or `--replace`) a real run adds a `gain_envelope` step that measures the source's and the written file's RMS in up to
@@ -2895,4 +2911,3 @@ x264/x265 preset, keeps the source's own dynamic range (HDR stays HDR;
 run `color.py --to-sdr` first if SDR is wanted) and keeps a subtitle/data
 track when the container can hold it (`dropped_non_av_streams`). Only executes the spec
 given — does not decide which asset to proxy or what for.
-

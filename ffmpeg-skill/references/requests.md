@@ -59,7 +59,7 @@ its contract `examples` from the rows here.
 | "fix the audio levels", "normalise to -14 LUFS" | `loudness.py input.mp4` (`-I -16 --tp -1.5` podcast, `-I -23` broadcast; `--lra N` for the range) |
 | "streaming and broadcast versions" | `loudness.py input.mp4 --versions streaming,ebu-r128` |
 | "clean up the audio", "remove the hiss" | `audio.py input.mp4 --voice` (speech; `--voice light\|medium\|strong`) or `--denoise` |
-| "add background music under the talking" | `audio.py input.mp4 --music bed.mp3 --duck --fade-out 3` (`--effects sfx.wav` adds a third bed, never ducked; project levels: `audio.stems`) |
+| "add background music under the talking" | `audio.py input.mp4 --music bed.mp3 --duck --fade-out 3` (`--effects sfx.wav` adds a third bed, never ducked; `--music-start S` / `--effects-start S` place a bed, with S in numeric seconds; project levels: `audio.stems`) |
 | "make the music duck harder / come back faster" | add `--duck-amount 18 --duck-threshold -30 --duck-release 250` (`--duck-attack` too) |
 | "the mix sounds narrow", "wider stereo" | `audio.py band.wav --stereo-widen 0.5` (needs a real stereo source; 5.1 needs `--downmix`) |
 | "put the voice 30 % left", "move the bed to the right" | `audio.py voice.wav --pan -0.3 -o v.wav` (mono is placed, stereo balanced; `--pan-law`, `--music-pan`) |
