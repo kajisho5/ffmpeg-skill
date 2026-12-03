@@ -1,6 +1,6 @@
-"""render.py project -> an editor's timeline (EDL, FCPXML, OTIO).
+"""render.py project -> an editor's timeline (EDL, FCPXML, XMEML, OTIO).
 
-`render.py project.json --export-timeline edit.fcpxml|.edl|.otio` hands a rough cut to a person
+`render.py project.json --export-timeline edit.fcpxml|.xml|.edl|.otio` hands a rough cut to a person
 who finishes it in Premiere, DaVinci Resolve or Final Cut. It is a translation, not a render:
 nothing is encoded, and every decision in the file is one the project already made.
 
@@ -15,7 +15,7 @@ the rendered one.
 Only what an editor timeline can carry is exported: clips (with in/out and speed), the
 transition between them, a music bed on its own audio track, and chapters as markers, on a
 sequence of the project's frame (sized by the rule fit.py renders it with). FCPXML also states
-how a clip of another aspect fills that frame (`adjust-conform`); EDL and OTIO cannot.
+how a clip of another aspect fills that frame (`adjust-conform`); EDL, XMEML and OTIO cannot.
 Everything else in the project -- captions, graphics, overlays, the silence cut, fit/crop, a
 reframe the format cannot state, audio processing, loudness, the export preset -- is listed
 under `not_exported`, never silently dropped.
@@ -32,7 +32,7 @@ from _common.decision import MissingFpsError, aspect_ratio, frame_size, parse_ti
 from _common.emit import warn
 from _common.probe import display_size
 
-FORMATS = {".edl": "edl", ".fcpxml": "fcpxml", ".otio": "otio"}
+FORMATS = {".edl": "edl", ".fcpxml": "fcpxml", ".xml": "xmeml", ".otio": "otio"}
 # Common NTSC rates are stored as the exact ratio an editor expects, not as 29.97.
 _NTSC = {23.976: Fraction(24000, 1001), 29.97: Fraction(30000, 1001), 59.94: Fraction(60000, 1001),
          47.952: Fraction(48000, 1001), 119.88: Fraction(120000, 1001)}
@@ -362,7 +362,7 @@ def build(proj: Dict[str, Any], probes: Dict[str, Dict[str, Any]], rel) -> Dict[
 def _reframe_note(tl: Dict[str, Any], fmt: str) -> List[str]:
     """What `not_exported` says about the clips whose picture has another aspect than the
     sequence. FCPXML states each one's spatial conform (adjust-conform: fit for frame.fit pad,
-    fill for crop), so there only blur's blurred background is missing; EDL and OTIO have no
+    fill for crop), so there only blur's blurred background is missing; EDL, XMEML and OTIO have no
     field for a conform at all, so the editor's own default decides and the caller is told."""
     if not tl["reframed"]:
         return []
@@ -418,10 +418,10 @@ def to_edl(tl: Dict[str, Any]) -> str:
     if events > EDL_MAX_EVENTS:
         # A265: f"{n:03d}" wrote event 1000 as four digits, outside the field
         raise TimelineError(f"an EDL numbers its events in three digits (at most {EDL_MAX_EVENTS}); this timeline has "
-                            f"{events} -- export .fcpxml or .otio, or split the project")
+                            f"{events} -- export .fcpxml, .xml or .otio, or split the project")
     if hour + tl["total"] > fps_int * 86400:
         raise TimelineError(f"the timeline ({float(Fraction(tl['total']) / rate):.0f}s) runs past 24:00:00:00 when the "
-                            "EDL's record starts at 01:00:00:00 -- export .fcpxml or .otio, or split the project")
+                            "EDL's record starts at 01:00:00:00 -- export .fcpxml, .xml or .otio, or split the project")
     lines = [f"TITLE: {_edl_text(tl['name'])}", "FCM: NON-DROP FRAME", ""]
     n = 0
     prev_src_end = ""
@@ -486,6 +486,11 @@ def _url(path: str) -> str:
     # pathlib builds the percent-encoded file:// URL itself (and the drive-letter form on
     # Windows): no network-library import in scripts/, not even for quoting (see the no-fetch test)
     return Path(os.path.abspath(path)).as_uri()
+
+
+def _xmeml_pathurl(url: str) -> str:
+    """Premiere's local-file spelling, without changing an existing UNC host."""
+    return "file://localhost/" + url[len("file:///"):] if url.startswith("file:///") else url
 
 
 def _xml_text(value: Any) -> str:
@@ -593,6 +598,155 @@ def to_fcpxml(tl: Dict[str, Any]) -> str:
     return "\n".join(out) + "\n"
 
 
+# ---------------------------------------------------------------------------------------- XMEML
+def to_xmeml(tl: Dict[str, Any]) -> str:
+    """Final Cut Pro 7 XML (XMEML v5, imported by Premiere Pro and DaVinci Resolve): V1 and
+    linked A1 clips, a separate music track, centred cross dissolves, sequence markers and the
+    standard constant-speed Time Remap effect. For a retimed clip, in/out/duration use the
+    speed-adjusted sequence timebase, as FCP7 and Premiere expect; each file separately states
+    its nearest whole/NTSC rate and source start timecode. XMEML has no portable spatial-conform field,
+    so reframe is left to the editor and summary() names it in not_exported.
+    """
+    from xml.sax.saxutils import escape as _xml_escape
+    rate, clips, d = tl["rate"], tl["clips"], tl["transition_frames"]
+    q = lambda s: _xml_escape(_xml_text(s), {'"': "&quot;"})  # noqa: E731
+    audio_source = ["        <sourcetrack>", "          <mediatype>audio</mediatype>",
+                    "          <trackindex>1</trackindex>", "        </sourcetrack>"]
+
+    def rate_xml(value: Fraction, pad: str) -> List[str]:
+        if value.denominator != 1 and not (value.denominator == 1001 and value.numerator % 1000 == 0):
+            raise TimelineError(f"XMEML cannot state frame rate {float(value):g}; export .fcpxml or .otio instead")
+        timebase = math.floor(value + Fraction(1, 2))
+        return [pad + "<rate>", pad + f"  <timebase>{timebase}</timebase>",
+                pad + f"  <ntsc>{'TRUE' if value.denominator == 1001 else 'FALSE'}</ntsc>", pad + "</rate>"]
+
+    def file_rate(c: Dict[str, Any]) -> Fraction:
+        value = c.get("rate") or rate
+        nominal = round(float(value))
+        candidates = [Fraction(nominal), Fraction(nominal * 1000, 1001)] if nominal > 0 else []
+        own = min(candidates, key=lambda v: abs(v - value)) if candidates else value
+        if not candidates or abs(float(value - own)) / float(own) > 0.001:
+            raise TimelineError(f"XMEML cannot state frame rate {float(value):g} for {c['name']}; "
+                                "export .fcpxml or .otio instead")
+        return own
+
+    file_ids: Dict[str, str] = {}
+    written: set = set()
+
+    def file_xml(c: Dict[str, Any], pad: str) -> List[str]:
+        path = c["src"]
+        fid = file_ids.setdefault(path, f"file-{len(file_ids) + 1}")
+        if path in written:
+            return [pad + f'<file id="{fid}"/>']
+        written.add(path)
+        own = file_rate(c)
+        tc = c.get("tc_start", 0)
+        duration = math.floor(Fraction(c["media_frames"]) / rate * own + Fraction(1, 2))
+        pathurl = _xmeml_pathurl(_url(path))
+        out = [pad + f'<file id="{fid}">', pad + f"  <name>{q(c['name'])}</name>",
+               pad + f"  <pathurl>{q(pathurl)}</pathurl>", pad + f"  <duration>{duration}</duration>",
+               *rate_xml(own, pad + "  "),
+               pad + "  <timecode>", *rate_xml(own, pad + "    "),
+               pad + f"    <string>{_tc_label(tc, own, c.get('drop_frame', False))}</string>",
+               pad + f"    <frame>{tc}</frame>", pad + f"    <displayformat>{'DF' if c.get('drop_frame') else 'NDF'}</displayformat>",
+               pad + "  </timecode>", pad + "  <media>"]
+        if c.get("has_video"):
+            out.append(pad + "    <video/>")
+        if c.get("has_audio"):
+            out.append(pad + "    <audio/>")
+        return out + [pad + "  </media>", pad + "</file>"]
+
+    def speed_xml(c: Dict[str, Any], media: str, pad: str) -> List[str]:
+        if abs(c.get("speed", 1.0) - 1.0) <= 1e-6:
+            return []
+        if c["speed"] > 100:
+            raise TimelineError(f"XMEML cannot state {c['speed']:g}x speed for {c['name']} (maximum 100x); "
+                                "export .fcpxml or .otio instead")
+        return [pad + "<filter>", pad + "  <effect>", pad + "    <name>Time Remap</name>",
+                pad + "    <effectid>timeremap</effectid>", pad + "    <effectcategory>motion</effectcategory>",
+                pad + "    <effecttype>motion</effecttype>", pad + f"    <mediatype>{media}</mediatype>",
+                pad + "    <parameter>", pad + "      <parameterid>variablespeed</parameterid>",
+                pad + "      <name>variable speed</name>", pad + "      <value>0</value>", pad + "    </parameter>",
+                pad + "    <parameter>", pad + "      <parameterid>speed</parameterid>",
+                pad + "      <name>speed</name>", pad + "      <valuemin>0</valuemin>",
+                pad + "      <valuemax>10000</valuemax>", pad + f"      <value>{c['speed'] * 100:g}</value>",
+                pad + "    </parameter>", pad + "    <parameter>", pad + "      <parameterid>reverse</parameterid>",
+                pad + "      <name>reverse</name>", pad + "      <value>FALSE</value>", pad + "    </parameter>",
+                pad + "    <parameter>", pad + "      <parameterid>frameblending</parameterid>",
+                pad + "      <name>frame blending</name>", pad + "      <value>FALSE</value>", pad + "    </parameter>",
+                pad + "  </effect>", pad + "</filter>"]
+
+    def transition_xml(start: int, media: str, pad: str) -> List[str]:
+        name, effectid = (("Cross Dissolve", "Cross Dissolve") if media == "video" else
+                          ("Cross Fade (+3dB)", "KGAudioTransCrossFade3dB"))
+        return [pad + "<transitionitem>", pad + f"  <start>{start}</start>", pad + f"  <end>{start + d}</end>",
+                pad + "  <alignment>center</alignment>", pad + "  <effect>", pad + f"    <name>{name}</name>",
+                pad + f"    <effectid>{effectid}</effectid>", pad + "    <effectcategory>Dissolve</effectcategory>",
+                pad + "    <effecttype>transition</effecttype>", pad + f"    <mediatype>{media}</mediatype>",
+                pad + "  </effect>", pad + "</transitionitem>"]
+
+    video: List[str] = []
+    audio: List[str] = []
+    for i, c in enumerate(clips, 1):
+        start, end = c["record_in"], c["record_in"] + c["visible"]
+        raw_in = c["src_in"] + math.floor(c["trim_head"] * Fraction(c["speed"]) + Fraction(1, 2))
+        source_in = math.floor(Fraction(raw_in) / Fraction(c["speed"]) + Fraction(1, 2))
+        source_out = source_in + c["visible"]
+        moved = Fraction(source_in) * Fraction(c["speed"]) - raw_in
+        if abs(moved) > Fraction(1, 2):
+            direction = "after" if moved > 0 else "before"
+            tl["notes"].append(f"clips[{c['index']}] ({c['name']}) at {c['speed']:g}x: XMEML states its start on the "
+                               f"{c['speed']:g}x frame grid, {abs(float(moved)):g} source frames {direction} the project's "
+                               "in point; .fcpxml and .otio keep it exact")
+        media_duration = math.floor(Fraction(c["media_frames"]) / Fraction(c["speed"]) + Fraction(1, 2))
+        vid, aud = f"clipitem-v-{i}", f"clipitem-a-{i}"
+        video_index, audio_index = sum(x["has_video"] for x in clips[:i]), sum(x["has_audio"] for x in clips[:i])
+        links = (["        <link>", f"          <linkclipref>{vid}</linkclipref>", "          <mediatype>video</mediatype>",
+                  "          <trackindex>1</trackindex>", f"          <clipindex>{video_index}</clipindex>", "        </link>",
+                  "        <link>", f"          <linkclipref>{aud}</linkclipref>", "          <mediatype>audio</mediatype>",
+                  "          <trackindex>1</trackindex>", f"          <clipindex>{audio_index}</clipindex>", "        </link>"]
+                 if c["has_video"] and c["has_audio"] else [])
+        if c["has_video"]:
+            video += [f'      <clipitem id="{vid}">', f"        <name>{q(c['name'])}</name>",
+                      f"        <duration>{media_duration}</duration>", *rate_xml(rate, "        "),
+                      f"        <start>{start}</start>", f"        <end>{end}</end>",
+                      f"        <in>{source_in}</in>", f"        <out>{source_out}</out>",
+                      *file_xml(c, "        "), *speed_xml(c, "video", "        "), *links, "      </clipitem>"]
+        if i < len(clips) and d and c["has_video"] and clips[i]["has_video"]:
+            transition_start = clips[i]["record_in"] - clips[i]["trim_head"]
+            video += transition_xml(transition_start, "video", "      ")
+        if c["has_audio"]:
+            audio += [f'      <clipitem id="{aud}">', f"        <name>{q(c['name'])}</name>",
+                      f"        <duration>{media_duration}</duration>", *rate_xml(rate, "        "),
+                      *audio_source,
+                      f"        <start>{start}</start>", f"        <end>{end}</end>",
+                      f"        <in>{source_in}</in>", f"        <out>{source_out}</out>",
+                      *file_xml(c, "        "), *speed_xml(c, "audio", "        "), *links, "      </clipitem>"]
+        if i < len(clips) and d and c["has_audio"] and clips[i]["has_audio"]:
+            transition_start = clips[i]["record_in"] - clips[i]["trim_head"]
+            audio += transition_xml(transition_start, "audio", "      ")
+    audio_tracks = ["    <audio>", "    <track>", *audio, "    </track>"]
+    if tl["music"]:
+        m = dict(tl["music"], has_audio=True, has_video=False, rate=rate, tc_start=0, drop_frame=False)
+        audio_tracks += ["    <track>", '      <clipitem id="clipitem-music-1">', f"        <name>{q(m['name'])}</name>",
+                         f"        <duration>{m['media_frames']}</duration>", *rate_xml(rate, "        "),
+                         *audio_source,
+                         "        <start>0</start>", f"        <end>{m['length']}</end>", "        <in>0</in>",
+                         f"        <out>{m['length']}</out>", *file_xml(m, "        "), "      </clipitem>", "    </track>"]
+    audio_tracks.append("    </audio>")
+    markers = sum((["  <marker>", f"    <name>{q(m['title'])}</name>", f"    <in>{m['at']}</in>",
+                    "    <out>-1</out>", "  </marker>"] for m in tl["markers"]), [])
+    out = ['<?xml version="1.0" encoding="UTF-8"?>', "<!DOCTYPE xmeml>", '<xmeml version="5">',
+           '  <sequence id="sequence-1">', f"  <name>{q(tl['name'])}</name>", f"  <duration>{tl['total']}</duration>",
+           *rate_xml(rate, "  "), "  <timecode>", *rate_xml(rate, "    "), "    <string>00:00:00:00</string>",
+           "    <frame>0</frame>", "    <displayformat>NDF</displayformat>", "  </timecode>", "  <media>", "    <video>",
+           "      <format>", "        <samplecharacteristics>", *rate_xml(rate, "          "),
+           f"          <width>{tl['width']}</width>", f"          <height>{tl['height']}</height>",
+           "        </samplecharacteristics>", "      </format>", "    <track>", *video, "    </track>", "    </video>",
+           *audio_tracks, "  </media>", *markers, "  </sequence>", "</xmeml>"]
+    return "\n".join(out) + "\n"
+
+
 # ---------------------------------------------------------------------------------------- OTIO
 def _rt(frames: int, rate: Fraction) -> Dict[str, Any]:
     return {"OTIO_SCHEMA": "RationalTime.1", "rate": float(rate), "value": float(frames)}
@@ -654,7 +808,7 @@ def to_otio(tl: Dict[str, Any]) -> str:
     return json.dumps(doc, indent=2, ensure_ascii=False) + "\n"
 
 
-WRITERS = {"edl": to_edl, "fcpxml": to_fcpxml, "otio": to_otio}
+WRITERS = {"edl": to_edl, "fcpxml": to_fcpxml, "xmeml": to_xmeml, "otio": to_otio}
 
 
 def parses(path: str, fmt: str) -> bool:
@@ -701,9 +855,9 @@ def parse_error(path: str, fmt: str) -> Optional[str]:
     """Why `path` does not read back as `fmt`, or None when it does (parses() without the record)."""
     try:
         text = Path(path).read_text(encoding="utf-8")
-        if fmt == "fcpxml":
+        if fmt in ("fcpxml", "xmeml"):
             tag = _xml_root_tag(text.encode("utf-8"))
-            return None if tag == "fcpxml" else f"the root element is <{tag}>, not <fcpxml>"
+            return None if tag == fmt else f"the root element is <{tag}>, not <{fmt}>"
         if fmt == "otio":
             doc = json.loads(text)
             schema = doc.get("OTIO_SCHEMA") if isinstance(doc, dict) else None

@@ -59,6 +59,7 @@ Examples:
   python3 render.py project.json                 # render
   python3 render.py project.json --dry-run       # show every command without rendering
   python3 render.py project.json --fast          # preview quality
+  python3 render.py project.json --export-timeline edit.xml  # XMEML for Premiere / Resolve
 """
 import argparse
 import difflib
@@ -1432,7 +1433,7 @@ def export_timeline(proj: Dict[str, Any], rel, dest: str) -> int:
     fmt = tlmod.FORMATS.get(Path(dest).suffix.lower())
     if not fmt:
         die(f"--export-timeline {dest}: unknown timeline format", kind="input",
-            hint="name the file .fcpxml, .edl or .otio")
+            hint="name the file .fcpxml, .xml, .edl or .otio")
     paths = [rel(c["src"]) for c in proj.get("clips") or [] if c.get("src")]
     if (proj.get("audio") or {}).get("music"):
         paths.append(rel(proj["audio"]["music"]))
@@ -1980,7 +1981,7 @@ def main() -> int:
                     help="start at this stage, taking every earlier one from --cache; refuses if "
                          "one of them is not there")
     ap.add_argument("--export-timeline", metavar="FILE",
-                    help="export an editor timeline (.fcpxml, .edl or .otio) without rendering media. "
+                    help="export an editor timeline (.fcpxml, .xml, .edl or .otio) without rendering media. "
                          "The result lists the project elements omitted by the format.")
     ap.add_argument("--audit-log", metavar="FILE",
                     help="append the audit records of this run (a refused plan, a lock taken over, ...) to FILE as JSON lines; "
