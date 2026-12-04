@@ -200,6 +200,8 @@ def fps_value(value: str) -> Rate:
         rate = Rate(exact if exact is not None else float(value))
     except (ValueError, ZeroDivisionError, OverflowError):
         raise argparse.ArgumentTypeError(f"'{value}' is not a frame rate: give a number or a rational such as 30000/1001")
+    if not math.isfinite(rate):  # as finite_float() refuses for every type=float
+        raise argparse.ArgumentTypeError(f"{value!r} is not a finite number")
     rate.text = f"{exact.numerator}/{exact.denominator}" if exact is not None else f"{rate:g}"
     return rate
 

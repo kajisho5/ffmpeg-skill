@@ -57,7 +57,7 @@ def main() -> int:
     ap.add_argument("--duration", required=True, help="clip duration (seconds or mm:ss)")
     ap.add_argument("--width", type=int, required=True, help="output width in px (must be even); a size or resolution WxH is --width W --height H")
     ap.add_argument("--height", type=int, required=True, help="output height in px (must be even)")
-    ap.add_argument("--fps", type=fps_value, default=30.0, help="output frame rate: a number, or a rational such as 30000/1001 for an NTSC grid (default 30)")
+    ap.add_argument("--fps", type=fps_value, default=30.0, help="frame rate: 30 or 30000/1001 (default 30)")
     src = ap.add_mutually_exclusive_group()
     src.add_argument("--color", default="black", help="solid background colour, e.g. black, 0x101010 (default black)")
     src.add_argument("--gradient", help="two colours as C1:C2 for a linear gradient, e.g. 0xff6a00:0x0057ff")
