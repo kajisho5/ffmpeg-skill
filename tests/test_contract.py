@@ -9436,6 +9436,15 @@ class SilentFallbackTests(unittest.TestCase):
         other = self.tmp / "other.fcpxml"
         other.write_text("<xmeml/>", encoding="utf-8")
         self.assertEqual(tlmod.parse_error(str(other), "fcpxml"), "the root element is <xmeml>, not <fcpxml>")
+        wrong = self.tmp / "wrong.xml"
+        wrong.write_text("<fcpxml/>", encoding="utf-8")
+        self.assertEqual(tlmod.parse_error(str(wrong), "xmeml"), "the root element is <fcpxml>, not <xmeml>")
+        xbomb = self.tmp / "bomb.xml"
+        xbomb.write_text(bomb.read_text(encoding="utf-8").replace("fcpxml", "xmeml"), encoding="utf-8")
+        self.assertIn("entity", tlmod.parse_error(str(xbomb), "xmeml"))
+        xplain = self.tmp / "plain.xml"
+        xplain.write_text('<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE xmeml>\n<xmeml version="5"/>\n', encoding="utf-8")
+        self.assertIsNone(tlmod.parse_error(str(xplain), "xmeml"))
 
     def test_the_font_drawn_with_is_reported_and_a_substitute_recorded(self):
         """fonts.default_font_file() returned whatever fontconfig (or the Windows Fonts folder)

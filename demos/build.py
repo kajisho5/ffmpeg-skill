@@ -921,7 +921,10 @@ def demo_render_project(ctx):
     timeline = ctx.path("timeline.otio")
     ctx.script("render.py", FIX / "project.json", "--export-timeline", timeline)
     ctx.expect(timeline, "render.py --export-timeline")
-    ctx.note("the same project also opens in an editor: --export-timeline writes .otio / .fcpxml / .edl")
+    xmeml = ctx.path("timeline.xml")
+    ctx.script("render.py", FIX / "project.json", "--export-timeline", xmeml)
+    ctx.expect(xmeml, "render.py --export-timeline XMEML")
+    ctx.note("the same project also opens in an editor: .xml is Premiere/Resolve XMEML; .otio / .fcpxml / .edl remain available")
     return before, after
 
 

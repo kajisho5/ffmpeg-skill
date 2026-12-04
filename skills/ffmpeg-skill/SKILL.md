@@ -148,7 +148,7 @@ variant and caveat) when a request is not below; it and `doctor --json`'s `tools
 | "join them without re-encoding", "smash cut" (a plain cut, no transition) | `join.py a.mp4 b.mp4 --copy --transition none` |
 | "J-cut" (next sound starts early), "L-cut" (last sound runs late) | `join.py a.mp4 b.mp4 --transition none --audio-lead 0.5` (`--audio-lag 0.5`; each costs 0.5 s of a clip) |
 | "several changes to one edit", 3+ steps, "I changed one stage, don't redo the rest" | `render.py project.json` (`--init` writes one; `--cache DIR` reuses unchanged stages) |
-| "open it in Premiere / Resolve / Final Cut" | `render.py project.json --export-timeline edit.fcpxml` |
+| "open it in Premiere / Resolve / Final Cut" | `render.py project.json --export-timeline edit.xml` (Premiere/Resolve; `.fcpxml` for Final Cut) |
 | "every file in the folder", "use all the cores" | `batch.py FOLDER --recipe batch.json --jobs auto` |
 
 ## Things that look right but are wrong
