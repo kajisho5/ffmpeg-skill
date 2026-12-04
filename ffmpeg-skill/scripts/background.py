@@ -19,10 +19,10 @@ import sys
 
 from _common.alpha import add_alpha_args, check_alpha_args, finish_chain, report as alpha_report, video_line
 from _common.emit import note
-from _common import STATE,  add_common, apply_common, die, draws_chroma, emit, ffmpeg_base, info, probe, rgb_chain_to_bt709, run, validate_color, video_args, X264_PRESETS, time_arg, fmt_secs
+from _common import STATE,  add_common, apply_common, die, draws_chroma, emit, ffmpeg_base, info, probe, rgb_chain_to_bt709, run, validate_color, video_args, X264_PRESETS, time_arg, fmt_secs, fps_value, rate_text
 
 
-def gradient_source(w: int, h: int, fps: float, c0: str, c1: str, angle: float) -> str:
+def gradient_source(w: int, h: int, rate: str, c0: str, c1: str, angle: float) -> str:
     """The `gradients` source for a `w`x`h` gradient at `angle` degrees (0 = left to right, 90 =
     top to bottom) that runs from the frame's first corner along that direction to its last: c0
     on the corner the direction starts from, c1 on the one opposite.
@@ -47,7 +47,7 @@ def gradient_source(w: int, h: int, fps: float, c0: str, c1: str, angle: float) 
     # violating the bit_exact/deterministic contract _contract.py declares for this tool.
     # speed's own valid range bottoms out at 1e-05 (0 is refused), so that's the closest to
     # motionless the filter allows.
-    return (f"gradients=size={side}x{side}:rate={fps:g}:c0={c0}:c1={c1}:x0={x0}:y0={y0}:x1={x1}:y1={y1}"
+    return (f"gradients=size={side}x{side}:rate={rate}:c0={c0}:c1={c1}:x0={x0}:y0={y0}:x1={x1}:y1={y1}"
             f":seed=0:speed=1e-05,crop={w}:{h}:{(side - w) // 2}:{(side - h) // 2}")
 
 
@@ -57,7 +57,7 @@ def main() -> int:
     ap.add_argument("--duration", required=True, help="clip duration (seconds or mm:ss)")
     ap.add_argument("--width", type=int, required=True, help="output width in px (must be even); a size or resolution WxH is --width W --height H")
     ap.add_argument("--height", type=int, required=True, help="output height in px (must be even)")
-    ap.add_argument("--fps", type=float, default=30.0, help="output frame rate (default 30)")
+    ap.add_argument("--fps", type=fps_value, default=30.0, help="frame rate: 30 or 30000/1001 (default 30)")
     src = ap.add_mutually_exclusive_group()
     src.add_argument("--color", default="black", help="solid background colour, e.g. black, 0x101010 (default black)")
     src.add_argument("--gradient", help="two colours as C1:C2 for a linear gradient, e.g. 0xff6a00:0x0057ff")
@@ -74,6 +74,7 @@ def main() -> int:
         die("--duration must be > 0")
     if args.fps <= 0:
         die("--fps must be > 0")
+    rate = rate_text(args.fps)  # a rational --fps exactly: 30000/1001, not 29.97 (#840)
     if args.width <= 0 or args.height <= 0:
         die(f"--width/--height must be > 0, got width={args.width} height={args.height}")
     if args.width % 2 or args.height % 2:
@@ -85,7 +86,7 @@ def main() -> int:
         # premultiplied colour agree on), in the alpha line's own pixel format
         if args.gradient or args.color != ap.get_default("color"):
             die("--transparent writes a canvas with nothing on it: --color/--gradient do not apply", kind="input")
-        src_filter = (f"color=c=black@0:size={args.width}x{args.height}:rate={args.fps:g},format=rgba,"
+        src_filter = (f"color=c=black@0:size={args.width}x{args.height}:rate={rate},format=rgba,"
                       + finish_chain(alpha_codec, args.alpha_mode))
         colours = []
     elif args.gradient:
@@ -95,11 +96,11 @@ def main() -> int:
             die(f"--gradient needs two colours as C1:C2, got '{args.gradient}'")
         validate_color(c0, "--gradient")
         validate_color(c1, "--gradient")
-        src_filter = gradient_source(args.width, args.height, args.fps, c0, c1, args.angle)
+        src_filter = gradient_source(args.width, args.height, rate, c0, c1, args.angle)
         colours = [c0, c1]
     else:
         validate_color(args.color, "--color")
-        src_filter = f"color=c={args.color}:size={args.width}x{args.height}:rate={args.fps:g}"
+        src_filter = f"color=c={args.color}:size={args.width}x{args.height}:rate={rate}"
         colours = [args.color]
     if colours and draws_chroma(colours, None):
         # the colours are made in RGB and converted to the BT.709 the output is tagged with: left to

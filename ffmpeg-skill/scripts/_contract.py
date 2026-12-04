@@ -372,7 +372,7 @@ def _json_type(action: argparse.Action) -> Dict[str, Any]:
         return {"type": "array", "items": {"type": "string"}}
     if action.type is int:
         return {"type": "integer"}
-    if action.type is float:
+    if action.type is float or getattr(action.type, "json_type", None) == "number":
         return {"type": "number"}
     return {"type": "string"}
 

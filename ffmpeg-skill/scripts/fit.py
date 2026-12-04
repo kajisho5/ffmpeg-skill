@@ -69,7 +69,7 @@ from _common.runner import require_tool, run_analysis, with_mapped_chapters, rea
 from _common.decision import seek_margin, enlarge_args, warn_mostly_cropped, atempo_chain_with_lead, line_matrix_filter, delivered_rate, frame_durations, frame_rate, grid_at_or_after, length_output_t, ntsc_rate, stream_starts
 from _common.placement import bbox
 from _common.timeline import exact_rate, output_timecode_args
-from _common import escape_filter_path, video_args, STATE, add_common, apply_common, emit, aac_args, aspect_ratio, cfr_args, cfr_filter, default_output, die, ffmpeg_base, info, probe, run, run_keeping_subtitles, validate_color, pad_filters, add_pad_fill_args, X264_PRESETS, time_arg, fmt_secs, frame_size, display_size, square_pixels, square_pixels_note, note, with_cfr
+from _common import escape_filter_path, video_args, STATE, add_common, apply_common, emit, aac_args, aspect_ratio, cfr_args, cfr_filter, default_output, die, ffmpeg_base, info, probe, run, run_keeping_subtitles, validate_color, pad_filters, add_pad_fill_args, X264_PRESETS, time_arg, fmt_secs, frame_size, display_size, square_pixels, square_pixels_note, note, with_cfr, fps_value, rate_text
 from _common.emit import input_length, own_length, refuse, refuse_still, warn
 from _common.probe import fingerprint, presentation_times, probed_maps, seek_args
 BLUR_DARKEN = 0.15  # how much --fit blur dims the blurred background copy (eq brightness)
@@ -587,7 +587,7 @@ def main() -> int:
     e = ap.add_argument_group("encoding")
     e.set_defaults(crf=18)  # --quality's default (the --crf alias was removed in 2.0)
     e.add_argument("--preset", default="medium", choices=X264_PRESETS, help="x264 preset")
-    e.add_argument("--fps", type=float, help="force a constant output frame rate (recommended for VFR sources)")
+    e.add_argument("--fps", type=fps_value, help="force a constant output frame rate (recommended for VFR sources)")
     add_common(ap)
     # the anchors start unset so --crop-path can refuse them when given, 0.5 included (#803)
     args = ap.parse_args(namespace=argparse.Namespace(crop_x=None, crop_y=None))
@@ -789,7 +789,7 @@ def main() -> int:
     # last frame's start, so an fps filter after it lost the last frame (#512's placement).
     # A speed change without --fps has already been put on the delivered grid above
     if args.fps:
-        vf.append(f"fps={args.fps:g}")
+        vf.append(f"fps={rate_text(args.fps)}")
     elif meta["video"].get("variable_frame_rate_suspected"):
         # said whichever filter conforms it: a speed change's regrid above is that conform, and the
         # line was missing there (#527)

@@ -40,7 +40,7 @@ from pathlib import Path
 
 from _platforms import PLATFORMS, PLATFORM_CHOICES, resolve as resolve_platform
 from _common.probe import SILENT_PEAK_DBFS, refuse_not_a_still, sound_clock, square_pixels, square_pixels_note
-from _common import still_input_args  # noqa: E402
+from _common import still_input_args, fps_value  # noqa: E402
 from _common import (add_common, apply_common, aac_args, color_hex, default_output, die, draws_chroma, emit, ffmpeg_base,
                      info, load_brand, pad_filters, probe, rgb_chain_to_bt709, run, STATE, validate_color, video_args, X264_PRESETS,
                      fmt_secs, child_args, run_tool, measured_level_dbfs, sibling_temp)
@@ -138,7 +138,7 @@ def main() -> int:
     ap.add_argument("--style", choices=["waveform", "spectrum"], default="waveform", help="waveform (default) or spectrum visualization")
     ap.add_argument("--width", type=int, default=1920, help="output width in px, 2..16384, must be even (default 1920)")
     ap.add_argument("--height", type=int, default=1080, help="output height in px, 2..16384, must be even (default 1080)")
-    ap.add_argument("--fps", type=float, default=25.0, help="output frame rate (default 25)")
+    ap.add_argument("--fps", type=fps_value, default=25.0, help="output frame rate (default 25)")
     ap.add_argument("--color", default="lime", help="--style waveform only: channel colour(s), pipe-separated per channel, e.g. 'lime' or 'cyan|magenta' (default lime)")
     ap.add_argument("--background", default="black", help="background colour (default black)")
     ap.add_argument("--waveform-mode", choices=WAVEFORM_MODES, default="line", help="--style waveform only: how each sample is drawn (default line)")
