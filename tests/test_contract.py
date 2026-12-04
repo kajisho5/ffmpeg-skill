@@ -8,6 +8,7 @@ verification policy) holds when the tool actually runs.
 import contextlib
 import importlib.metadata
 import io
+import argparse
 import json
 import os
 import platform
@@ -632,6 +633,31 @@ class ContractTests(unittest.TestCase):
         failure = json.loads(proc.stdout)
         self.assertEqual(failure["error"]["kind"], "input")
         self.assertIn("not a time (it is not finite)", failure["error"]["message"])
+
+    def test_a_rational_fps_is_kept_exact_by_every_tool_that_takes_fps_843(self):
+        """#840/#843: every --fps was type=float and written with :g, so 30000/1001 could not be asked for and
+        29.97002997 was written as 29.97, which lavfi and the encoder read back as 2997/100: a canvas or a conformed
+        clip was off the NTSC programme's grid. --fps now takes a number or a rational (one type, fps_value, so the
+        option keeps one schema type across the 15 tools that have it), and a rational is written exactly."""
+        from _common.decision import fps_value, cfr_args
+        self.assertEqual((fps_value("30000/1001").text, round(fps_value("30000/1001"), 5)), ("30000/1001", 29.97003))
+        self.assertEqual(fps_value("29.97").text, "29.97")
+        for bad in ("30000/0", "abc", "25/", "1" + "0" * 400 + "/1"):  # a zero or negative rate stays each tool's own refusal
+            with self.assertRaises(argparse.ArgumentTypeError, msg=bad):
+                fps_value(bad)
+        self.assertEqual(cfr_args(None, fps_value("24000/1001"))[:4], ["-fps_mode", "cfr", "-r", "24000/1001"])
+        self.assertEqual(cfr_args(None, 25.0)[:4], ["-fps_mode", "cfr", "-r", "25"])
+        tools = {t["name"]: t["input_schema"]["properties"] for t in json.loads(sh(sys.executable, SCRIPTS / "_contract.py", "--json", "--static").stdout)["tools"]}
+        self.assertEqual({props["fps"]["type"] for props in tools.values() if "fps" in props}, {"number"})
+        with tempfile.TemporaryDirectory() as tmp:
+            for extra in ((), ("--gradient", "red:blue"), ("--transparent",)):
+                doc = json.loads(sh(sys.executable, SCRIPTS / "background.py", "--duration", "1", "--width", "64", "--height", "36", "--fps", "30000/1001",
+                                        *extra, "-o", Path(tmp) / ("bg.mov" if extra == ("--transparent",) else "bg.mp4"), "--dry-run", "--json").stdout)
+                self.assertIn("rate=30000/1001", doc["commands"][0], extra)
+            proc = subprocess.run([sys.executable, str(SCRIPTS / "background.py"), "--duration", "1", "--width", "64", "--height", "36",
+                                   "--fps", "30000/0", "-o", str(Path(tmp) / "x.mp4"), "--json"], capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 2)
+            self.assertIn("not a frame rate", proc.stderr + proc.stdout)
 
     def test_plugin_branch_tree_is_the_runtime_set(self):
         """docs/design-decisions.md: a plugin install copies what the marketplace entry points at,
@@ -2789,8 +2815,8 @@ sys.exit(fit.main())
         # 2026-11-22 (#420, the owner's request): +500 each for audio.py's three --track options (about 505 bytes
         # in the listing; the full profile had 50 bytes of room, the default 250)
         profiles = (
-            ({}, 12, 81_300),  # +300 for audio.py --music-start and --effects-start (#816, 81291 measured on 4.39.2); +300 for the words a first-try round put in audio.py's and loudness.py's one-line descriptions and in the help of --end, --crop-path, --gain-envelope and --gain-point (80927 measured), +1100 for audio.py --gain-envelope, --gain-point, --gain-interpolation and --gain-envelope-target (#808, 79207 measured), +100 for #804 and #809 together (79516 measured), +700 for audio.py --eq, --eq-file and --eq-max-gain (#804, 78856 measured), +600 for audio.py --pan, --pan-law, --music-pan and --effects-pan (#809, 78758 measured), +400 for fit.py --crop-path and --crop-path-interp (#803, 77153 measured), +100 for #805 and #806 together (77707 measured), +600 for loudness.py --bands, --stereo-width, --per-channel, --start and --end (#805, 77394 measured), +300 for audio.py --limit-mode (#806, 77075 measured), +200 for render.py --staged (#357, 76750 measured), +500 for render.py --preview, cut.py --audition and --audition-seconds (#581 part 2, 76569 measured), +150 for check.py --expect-audio-changed (#442), +650 for cut.py --words and its five options (#449), +200 for check.py --expect-removed (#442, 162 bytes), +500 for fit.py --zoom and its three options (#647, 74913 measured), +300 for silence.py --audition and --audition-seconds (#581, 75214 measured), +300 for render.py --compare-project (#442 phase 4), +200 for fit.py --rect (#683, 75745 measured), +200 for check.py --change-grid (#442, 75926 measured), +100 for caption.py's cue ended with the picture (#776, 76016 measured)
-            ({"FFMPEG_SKILL_MCP_FULL": "1"}, 41, 200_100),  # +200 for audio.py --music-start and --effects-start (#816, 200085 measured on 4.39.2); +300 for the same first-try words (199717 measured), +1200 for audio.py --gain-envelope and its three options (#808, 197997 measured), +800 for audio.py --eq, --eq-file and --eq-max-gain (#804, 197646 measured), +700 for audio.py --pan, --pan-law, --music-pan and --effects-pan (#809, 197548 measured), +400 for fit.py --crop-path and --crop-path-interp (#803, 195943 measured), +600 for loudness.py --bands and its four options (#805, 196184 measured), +300 for audio.py --limit-mode (#806, 195865 measured), +400 for speedramp.py --speed, --start and --end (#676, 195184 measured), +300 for scenes.py --find, --words and --nth (#692, 195092 measured), +100 for join.py --transition none by default (#681, 194826 measured), +100 for render.py --staged (#357, 194781 measured), +200 for render.py --preview and cut.py --audition (#581 part 2, 194600 measured), +500 more for color.py --source-alpha-mode (#453), +200 for check.py --expect-removed (#442), +400 for fit.py --zoom (#647, 196549 measured), +300 for silence.py --audition (#581, 196850 measured), +300 for render.py --compare-project (#442 phase 4); 41 tools, crop an alias not listed (#683, 194151 measured), +100 for main at 4.20.2 (194215 measured), +100 for check.py --change-grid (#442, 194412 measured)
+            ({}, 12, 81_400),  # +100 for audio.py --track-name/--track-lang without --track (#829, 81361 measured on 4.40.2); +300 for audio.py --music-start and --effects-start (#816, 81291 measured on 4.39.2); +300 for the words a first-try round put in audio.py's and loudness.py's one-line descriptions and in the help of --end, --crop-path, --gain-envelope and --gain-point (80927 measured), +1100 for audio.py --gain-envelope, --gain-point, --gain-interpolation and --gain-envelope-target (#808, 79207 measured), +100 for #804 and #809 together (79516 measured), +700 for audio.py --eq, --eq-file and --eq-max-gain (#804, 78856 measured), +600 for audio.py --pan, --pan-law, --music-pan and --effects-pan (#809, 78758 measured), +400 for fit.py --crop-path and --crop-path-interp (#803, 77153 measured), +100 for #805 and #806 together (77707 measured), +600 for loudness.py --bands, --stereo-width, --per-channel, --start and --end (#805, 77394 measured), +300 for audio.py --limit-mode (#806, 77075 measured), +200 for render.py --staged (#357, 76750 measured), +500 for render.py --preview, cut.py --audition and --audition-seconds (#581 part 2, 76569 measured), +150 for check.py --expect-audio-changed (#442), +650 for cut.py --words and its five options (#449), +200 for check.py --expect-removed (#442, 162 bytes), +500 for fit.py --zoom and its three options (#647, 74913 measured), +300 for silence.py --audition and --audition-seconds (#581, 75214 measured), +300 for render.py --compare-project (#442 phase 4), +200 for fit.py --rect (#683, 75745 measured), +200 for check.py --change-grid (#442, 75926 measured), +100 for caption.py's cue ended with the picture (#776, 76016 measured)
+            ({"FFMPEG_SKILL_MCP_FULL": "1"}, 41, 200_200),  # +100 for the same #829 (200155 measured on 4.40.2); +200 for audio.py --music-start and --effects-start (#816, 200085 measured on 4.39.2); +300 for the same first-try words (199717 measured), +1200 for audio.py --gain-envelope and its three options (#808, 197997 measured), +800 for audio.py --eq, --eq-file and --eq-max-gain (#804, 197646 measured), +700 for audio.py --pan, --pan-law, --music-pan and --effects-pan (#809, 197548 measured), +400 for fit.py --crop-path and --crop-path-interp (#803, 195943 measured), +600 for loudness.py --bands and its four options (#805, 196184 measured), +300 for audio.py --limit-mode (#806, 195865 measured), +400 for speedramp.py --speed, --start and --end (#676, 195184 measured), +300 for scenes.py --find, --words and --nth (#692, 195092 measured), +100 for join.py --transition none by default (#681, 194826 measured), +100 for render.py --staged (#357, 194781 measured), +200 for render.py --preview and cut.py --audition (#581 part 2, 194600 measured), +500 more for color.py --source-alpha-mode (#453), +200 for check.py --expect-removed (#442), +400 for fit.py --zoom (#647, 196549 measured), +300 for silence.py --audition (#581, 196850 measured), +300 for render.py --compare-project (#442 phase 4); 41 tools, crop an alias not listed (#683, 194151 measured), +100 for main at 4.20.2 (194215 measured), +100 for check.py --change-grid (#442, 194412 measured)
             ({"FFMPEG_SKILL_MCP_TOOLS": "probe,cut,fit,export,check"}, 5, 27_400),  # +400 for fit.py --crop-path and --crop-path-interp (#803, 27326 measured), +300 for cut.py --audition and --audition-seconds (#581 part 2, 26943 measured), +600 for the same and check.py --expect-audio-changed (#442, #449), +200 for --expect-removed (#442), +500 for fit.py --zoom (#647, 26194 measured), +200 for fit.py --rect (#683, 26404 measured), +100 for check.py --change-grid (#442, 26616 measured)
         )
         for env, count, limit in profiles:

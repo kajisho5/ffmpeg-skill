@@ -28,7 +28,7 @@ import sys
 from _common import add_common, apply_common, aac_args, cfr_args, default_output, die, emit, X264_PRESETS, fmt_secs, \
     as_limited, draws_chroma, drawn_chain, drawtext_text_opts, escape_drawtext, ffmpeg_base, info, mix_color_chains, probe, run, validate_color, video_args
 from _common.fonts import font_choice, record_font_choice
-from _common import drawtext_fontfile  # noqa: E402
+from _common import drawtext_fontfile, fps_value, rate_text  # noqa: E402
 from _common import ffmpeg_filters, filter_missing_hint  # noqa: E402
 from _common.emit import note, record_fallback  # noqa: E402
 from _common.fonts import script_font_for_text  # noqa: E402
@@ -64,7 +64,7 @@ def main() -> int:
     ap.add_argument("--rows", type=int, required=True, help="grid rows")
     ap.add_argument("--cell-width", type=int, default=480, help="each cell's width in px, must be even (default 480)")
     ap.add_argument("--cell-height", type=int, default=270, help="each cell's height in px, must be even (default 270)")
-    ap.add_argument("--fps", type=float, default=30.0, help="output frame rate every cell is conformed to (default 30)")
+    ap.add_argument("--fps", type=fps_value, default=30.0, help="output frame rate every cell is conformed to (default 30)")
     ap.add_argument("--label", choices=["auto", "none"], default="auto",
                      help="auto (default): burn each cell's filename (extension stripped) into its bottom-right corner; none: no label")
     ap.add_argument("--font", default="DejaVu Sans", help="label font (fontconfig family name, default DejaVu Sans)")
@@ -182,7 +182,7 @@ def main() -> int:
             drawn.append((f"pad=iw+{gap_r}:ih+{gap_b}:0:0:color={args.background}", f"pad=iw+{gap_r}:ih+{gap_b}:0:0:color=black"))
         # a non-square-pixel clip is squared at its display aspect before it is fitted (#411)
         sq = (square_pixels(metas[i]["video"]) + ",") if square_pixels(metas[i]["video"]) else ""
-        chain = f"fps={args.fps:g},{sq}scale={args.cell_width}:{args.cell_height}:force_original_aspect_ratio=decrease,"
+        chain = f"fps={rate_text(args.fps)},{sq}scale={args.cell_width}:{args.cell_height}:force_original_aspect_ratio=decrease,"
         chain += drawn_chain(",".join(c for c, _n in drawn), as_limited(metas[i]), colours, ",".join(n for _c, n in drawn),
                              line_meta=None, tag=f"c{i}", labelled=True)
         parts.append(f"[{i}:v]{convert[i]}{chain}[v{i}]")
