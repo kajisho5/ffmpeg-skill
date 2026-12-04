@@ -1467,6 +1467,8 @@ def export_timeline(proj: Dict[str, Any], rel, dest: str) -> int:
         frame.update({k: fit[k] for k in ("aspect", "fit", "width", "height", "fps") if fit.get(k) is not None})
     try:
         tl = tlmod.build(dict(proj, frame=frame), probes, rel)
+        if isinstance(fit, dict) and fit.get("fps") is not None:
+            tl["rate_source"] = "fit.fps"
         text = tlmod.WRITERS[fmt](tl)  # a writer refuses what its format cannot hold (EDL: 999 events, 24 h)
     except tlmod.TimelineError as exc:
         die(f"--export-timeline: {exc}", kind="input")

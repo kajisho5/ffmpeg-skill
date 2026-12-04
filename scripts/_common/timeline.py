@@ -290,7 +290,7 @@ def build(proj: Dict[str, Any], probes: Dict[str, Dict[str, Any]], rel) -> Dict[
                       "src_in": src_in, "src_out": src_out, "speed": speed,
                       "in_seconds": Fraction(start).limit_denominator(1000000), "rate": clip_rate,
                       "tc_start": tc_start, "tc_seconds": Fraction(tc_start) / clip_rate,
-                      "drop_frame": _drop_frame(tc.get("drop_frame"), clip_rate),
+                      "timecode": tc, "drop_frame": _drop_frame(tc.get("drop_frame"), clip_rate),
                       "length": math.floor(Fraction(src_out - src_in) / Fraction(speed) + Fraction(1, 2)),
                       "media_frames": fr(dur), "media_seconds": Fraction(dur).limit_denominator(1000000), "has_video": bool(meta.get("video")),
                       "has_audio": bool(meta.get("audio")),
@@ -618,7 +618,7 @@ def to_xmeml(tl: Dict[str, Any]) -> str:
         if value.denominator != 1 and not (value.denominator == 1001 and value.numerator % 1000 == 0):
             if sequence:
                 raise TimelineError(f"XMEML cannot state the sequence rate {float(value):g} (from {tl['rate_source']}; "
-                                    "set frame.fps, for example 30 or 29.97, or export .fcpxml or .otio)")
+                                    f"set {'fit.fps' if tl['rate_source'] == 'fit.fps' else 'frame.fps'}, for example 30 or 29.97, or export .fcpxml or .otio)")
             raise TimelineError(f"XMEML cannot state frame rate {float(value):g}; export .fcpxml or .otio instead")
         timebase = math.floor(value + Fraction(1, 2))
         return [pad + "<rate>", pad + f"  <timebase>{timebase}</timebase>",
@@ -635,6 +635,24 @@ def to_xmeml(tl: Dict[str, Any]) -> str:
                                 "export .fcpxml or .otio instead")
         return own
 
+    def source_window(c: Dict[str, Any]) -> Tuple[int, int, int]:
+        raw_in = c["src_in"] + math.floor(c["trim_head"] * Fraction(c["speed"]) + Fraction(1, 2))
+        source_in = math.floor(Fraction(raw_in) / Fraction(c["speed"]) + Fraction(1, 2))
+        source_out = source_in + c["visible"]
+        media_duration = (math.floor(Fraction(c["media_frames"]) / Fraction(c["speed"]) + Fraction(1, 2))
+                          if c["media_frames"] else source_out)
+        if c["media_frames"] and source_out > media_duration:
+            source_in -= source_out - media_duration
+            source_out = media_duration
+        return source_in, source_out, media_duration
+
+    unknown_durations: Dict[str, int] = {}
+    for c in clips:
+        if not c["media_frames"]:
+            source_out = source_window(c)[1]
+            end = math.ceil(Fraction(source_out) * Fraction(c["speed"]) * file_rate(c) / rate)
+            unknown_durations[c["src"]] = max(unknown_durations.get(c["src"], 0), end)
+
     file_ids: Dict[str, str] = {}
     written: set = set()
 
@@ -645,15 +663,18 @@ def to_xmeml(tl: Dict[str, Any]) -> str:
             return [pad + f'<file id="{fid}"/>']
         written.add(path)
         own = file_rate(c)
-        tc = c.get("tc_start", 0)
-        duration = math.floor(c.get("media_seconds", Fraction(c["media_frames"]) / rate) * own + Fraction(1, 2))
+        source_tc = c.get("timecode") or {}
+        tc = start_tc_frames(source_tc, own)
+        drop = _drop_frame(source_tc.get("drop_frame"), own)
+        duration = (math.floor(c.get("media_seconds", Fraction(c["media_frames"]) / rate) * own + Fraction(1, 2))
+                    if c["media_frames"] else unknown_durations[path])
         pathurl = _xmeml_pathurl(_url(path))
         out = [pad + f'<file id="{fid}">', pad + f"  <name>{q(c['name'])}</name>",
                pad + f"  <pathurl>{q(pathurl)}</pathurl>", pad + f"  <duration>{duration}</duration>",
                *rate_xml(own, pad + "  "),
                pad + "  <timecode>", *rate_xml(own, pad + "    "),
-               pad + f"    <string>{_tc_label(tc, own, c.get('drop_frame', False))}</string>",
-               pad + f"    <frame>{tc}</frame>", pad + f"    <displayformat>{'DF' if c.get('drop_frame') else 'NDF'}</displayformat>",
+               pad + f"    <string>{_tc_label(tc, own, drop)}</string>",
+               pad + f"    <frame>{tc}</frame>", pad + f"    <displayformat>{'DF' if drop else 'NDF'}</displayformat>",
                pad + "  </timecode>", pad + "  <media>"]
         if c.get("has_video"):
             out.append(pad + "    <video/>")
@@ -695,16 +716,11 @@ def to_xmeml(tl: Dict[str, Any]) -> str:
     audio: List[str] = []
     for i, c in enumerate(clips, 1):
         start, end = c["record_in"], c["record_in"] + c["visible"]
-        raw_in = c["src_in"] + math.floor(c["trim_head"] * Fraction(c["speed"]) + Fraction(1, 2))
-        source_in = math.floor(Fraction(raw_in) / Fraction(c["speed"]) + Fraction(1, 2))
-        source_out = source_in + c["visible"]
-        media_duration = math.floor(Fraction(c["media_frames"]) / Fraction(c["speed"]) + Fraction(1, 2))
-        if source_out > media_duration:
-            source_in -= source_out - media_duration
-            source_out = media_duration
-        moved = Fraction(source_in) * Fraction(c["speed"]) - raw_in
+        source_in, source_out, media_duration = source_window(c)
+        requested_in = c["in_seconds"] * rate + c["trim_head"] * Fraction(c["speed"])
+        moved = Fraction(source_in) * Fraction(c["speed"]) - requested_in
         shift_source = moved * file_rate(c) / rate
-        if abs(shift_source) > Fraction(1, 2):
+        if abs(c["speed"] - 1.0) > 1e-6 and abs(shift_source) > Fraction(1, 2):
             direction = "after" if moved > 0 else "before"
             tl["notes"].append(f"clips[{c['index']}] ({c['name']}) at {c['speed']:g}x: XMEML states its start on the "
                                f"{c['speed']:g}x frame grid, {abs(float(shift_source)):g} source frames {direction} the project's "

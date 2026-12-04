@@ -3139,12 +3139,41 @@ class TimelineExportTests(unittest.TestCase):
         tl_mod.to_xmeml(shifted)
         self.assertTrue(any("1.25 source frames after" in note for note in shifted["notes"]), shifted["notes"])
 
+    def test_xmeml_notes_a_subframe_requested_start_shift(self):
+        tl_mod = self._tl()
         slow_source = self._probes(**{"a.mp4": 4})
-        slow_source["/m/a.mp4"]["video"]["fps"] = 24.0
-        shifted = tl_mod.build({"frame": {"fps": 60}, "clips": [{"src": "a.mp4", "in": 1 / 60, "out": 1,
-                                                                   "speed": 2}]}, slow_source, rel)
+        slow_source["/m/a.mp4"]["video"]["fps"] = 60.0
+        shifted = tl_mod.build({"frame": {"fps": 24}, "clips": [{"src": "a.mp4", "in": 1 / 60, "out": 1,
+                                                                   "speed": 2}]}, slow_source, lambda p: f"/m/{p}")
         tl_mod.to_xmeml(shifted)
-        self.assertFalse(any("XMEML states its start" in note for note in shifted["notes"]), shifted["notes"])
+        self.assertTrue(any("1 source frames before" in note for note in shifted["notes"]), shifted["notes"])
+
+    def test_xmeml_keeps_an_unknown_duration_source_window_valid(self):
+        import xml.etree.ElementTree as ET
+        tl_mod = self._tl()
+        for speed, expected in ((1, (30, 90)), (2, (15, 45))):
+            with self.subTest(speed=speed):
+                probes = self._probes(**{"a.mp4": 2})
+                probes["/m/a.mp4"].pop("duration")
+                tl = tl_mod.build({"frame": {"fps": 30}, "clips": [{"src": "a.mp4", "in": 1, "out": 3,
+                                                                       "speed": speed}]}, probes, lambda p: f"/m/{p}")
+                root = ET.fromstring(tl_mod.to_xmeml(tl))
+                clip = root.find("./sequence/media/video/track/clipitem")
+                source_in, source_out, duration = (int(clip.findtext(k)) for k in ("in", "out", "duration"))
+                self.assertEqual((source_in, source_out), expected)
+                self.assertGreaterEqual(source_in, 0)
+                self.assertLessEqual(source_out, duration)
+                self.assertLessEqual(speed * source_out, int(clip.findtext("file/duration")))
+                self.assertEqual(int(clip.findtext("end")) - int(clip.findtext("start")), tl["total"])
+
+        probes = self._probes(**{"a.mp4": 2})
+        probes["/m/a.mp4"].pop("duration")
+        tl = tl_mod.build({"frame": {"fps": 30}, "transition": {"type": "none"},
+                           "clips": [{"src": "a.mp4", "in": 0, "out": 1},
+                                     {"src": "a.mp4", "in": 4, "out": 6}]}, probes, lambda p: f"/m/{p}")
+        clips = ET.fromstring(tl_mod.to_xmeml(tl)).findall("./sequence/media/video/track/clipitem")
+        self.assertEqual([int(c.findtext("out")) for c in clips], [30, 180])
+        self.assertEqual(int(clips[0].findtext("file/duration")), 180)
 
     def test_xmeml_retimed_out_does_not_exceed_duration(self):
         import xml.etree.ElementTree as ET
@@ -3484,7 +3513,7 @@ class TimelineExportTests(unittest.TestCase):
         out = self.dir / "audio-only.xml"
         if out.exists():
             out.unlink()
-        script("render.py", project, "--export-timeline", out, "--json")
+        result = json.loads(script("render.py", project, "--export-timeline", out, "--json").stdout)
         root = ET.parse(out).getroot()
         self.assertEqual(len(root.findall("./sequence/media/video/track/clipitem")), 1)
         self.assertEqual(len(root.findall("./sequence/media/audio/track[1]/clipitem")), 2)
@@ -3492,7 +3521,6 @@ class TimelineExportTests(unittest.TestCase):
         self.assertEqual(len(root.findall("./sequence/media/audio/track[1]/transitionitem")), 1)
         audio_only = root.findall("./sequence/media/audio/track[1]/clipitem")[1]
         self.assertEqual(audio_only.findall("link"), [])
-        result = json.loads(script("render.py", project, "--export-timeline", out, "--json").stdout)
         self.assertIn("no dissolve is written between clips[0] (a.mp4) and clips[1] (voice.m4a, no picture); "
                       "the picture handles it would use are left out", result["timeline"]["notes"])
         tl_mod = self._tl()
@@ -3515,6 +3543,18 @@ class TimelineExportTests(unittest.TestCase):
         self.assertEqual(root.findall("./sequence/media/audio/track[1]/transitionitem"), [])
         self.assertIn("the sound of clips[0] (with-sound.mp4) is cut, not faded, at its dissolve with clips[1] "
                       "(silent.mp4), which has no sound", tl["notes"])
+
+    def test_readme_names_the_one_sided_audio_dissolve_exception(self):
+        row = next(line for line in (ROOT / "README.md").read_text(encoding="utf-8").splitlines()
+                   if line.startswith("| `render.py` |"))
+        self.assertIn("when only one side of a picture dissolve has sound, that sound is cut rather than crossfaded", row)
+        self.assertIn("timeline `notes` says so", row)
+
+    def test_japanese_readme_names_the_one_sided_audio_dissolve_exception(self):
+        row = next(line for line in (ROOT / "README.ja.md").read_text(encoding="utf-8").splitlines()
+                   if line.startswith("| `render.py` |"))
+        self.assertIn("映像ディゾルブの片側だけに音声がある場合、その音声はクロスフェードされずカットされ", row)
+        self.assertIn("タイムラインの `notes` がそれを報告します", row)
 
     def test_xmeml_refuses_a_rate_its_integer_timebase_cannot_state(self):
         project = self.dir / "rate-12-5.json"
@@ -3540,6 +3580,18 @@ class TimelineExportTests(unittest.TestCase):
         self.assertEqual(json.loads(script("render.py", project, "--export-timeline", fcpxml, "--json").stdout)["status"],
                          "completed")
 
+    def test_xmeml_rate_refusal_names_the_fit_fps_override(self):
+        project = self.dir / "rate-fit-12-5.json"
+        project.write_text(json.dumps({"output": "rate-fit-12-5-out.mp4", "frame": {"fps": 30},
+                                       "fit": {"fps": 12.5}, "clips": [{"src": "a.mp4", "in": 0, "out": 2}]}),
+                           encoding="utf-8")
+        out = self.dir / "rate-fit-12-5.xml"
+        if out.exists():
+            out.unlink()
+        proc = script("render.py", project, "--export-timeline", out, "--json", expect_fail=True)
+        message = json.loads(proc.stdout)["error"]["message"]
+        self.assertIn("sequence rate 12.5 (from fit.fps; set fit.fps", message)
+
     def test_xmeml_source_rate_and_timecode_are_the_sources_own(self):
         import xml.etree.ElementTree as ET
         project = self.dir / "tc25.json"
@@ -3556,6 +3608,17 @@ class TimelineExportTests(unittest.TestCase):
         clip = root.find("./sequence/media/video/track/clipitem")
         self.assertEqual(tuple(int(clip.findtext(k)) for k in ("in", "out")), (30, 60))
         self.assertEqual((doc["timeline"]["rate"], doc["timeline"]["frames"]), ("30", 30))
+
+        tl_mod = self._tl()
+        probes = self._probes(**{"jitter.mov": 2})
+        probes["/m/jitter.mov"]["video"]["fps"] = 29.958
+        probes["/m/jitter.mov"]["timecode"] = {"value": "01:00:00;00", "drop_frame": True}
+        tl = tl_mod.build({"frame": {"fps": 30}, "clips": [{"src": "jitter.mov"}]}, probes,
+                          lambda p: f"/m/{p}")
+        file = ET.fromstring(tl_mod.to_xmeml(tl)).find(".//file[pathurl]")
+        self.assertEqual((file.findtext("rate/timebase"), file.findtext("rate/ntsc")), ("30", "TRUE"))
+        self.assertEqual((file.findtext("timecode/string"), file.findtext("timecode/frame"),
+                          file.findtext("timecode/displayformat")), ("01:00:00;00", "107892", "DF"))
 
     def test_existing_file_dry_run_and_unknown_format(self):
         out, _ = self._export("guard.edl")
