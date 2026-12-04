@@ -6,6 +6,15 @@
 
 (nothing yet)
 
+## 4.40.6
+
+_Automated release: version and notes generated from pull requests merged since 4.40.5._
+
+### Added
+
+- `render.py project.json --export-timeline edit.xml` writes Final Cut Pro 7 XML (XMEML) for Premiere Pro and DaVinci Resolve (#849).
+- feat(render): --export-timeline edit.xml writes Final Cut Pro 7 XML (XMEML) for Premiere Pro (#849) (#865)
+
 ## 4.40.5
 
 _Automated release: version and notes generated from pull requests merged since 4.40.4._
