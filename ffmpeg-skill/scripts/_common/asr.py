@@ -160,7 +160,7 @@ def parse_srt(path: str) -> List[Tuple[float, float, str]]:
         if vtt:
             text = _VTT_INLINE.sub("", text).strip()
         try:
-            cues.append((parse_time(a), parse_time(b), text))
+            cues.append((parse_time(a, bounded=False), parse_time(b, bounded=False), text))  # read as FFmpeg reads an .srt (#846)
         except ValueError as e:  # includes MissingFpsError: SRT timings are hh:mm:ss,ms, never frames
             die(f"{path}: cannot read the timing line {times.strip()!r}: {e}", kind="input")
     if not cues:
