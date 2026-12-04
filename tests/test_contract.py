@@ -8,6 +8,7 @@ verification policy) holds when the tool actually runs.
 import contextlib
 import importlib.metadata
 import io
+import argparse
 import json
 import os
 import platform
@@ -680,6 +681,30 @@ class ContractTests(unittest.TestCase):
             srt.write_text("1\n00:01:90,000 --> 00:01:95,500\nHello\n", encoding="utf-8")
             from _common.asr import parse_srt
             self.assertEqual(parse_srt(str(srt)), [(150.0, 155.5, "Hello")])
+    def test_a_rational_fps_is_kept_exact_by_every_tool_that_takes_fps_843(self):
+        """#840/#843: every --fps was type=float and written with :g, so 30000/1001 could not be asked for and
+        29.97002997 was written as 29.97, which lavfi and the encoder read back as 2997/100: a canvas or a conformed
+        clip was off the NTSC programme's grid. --fps now takes a number or a rational (one type, fps_value, so the
+        option keeps one schema type across the 15 tools that have it), and a rational is written exactly."""
+        from _common.decision import fps_value, cfr_args
+        self.assertEqual((fps_value("30000/1001").text, round(fps_value("30000/1001"), 5)), ("30000/1001", 29.97003))
+        self.assertEqual(fps_value("29.97").text, "29.97")
+        for bad in ("30000/0", "abc", "25/", "1" + "0" * 400 + "/1"):  # a zero or negative rate stays each tool's own refusal
+            with self.assertRaises(argparse.ArgumentTypeError, msg=bad):
+                fps_value(bad)
+        self.assertEqual(cfr_args(None, fps_value("24000/1001"))[:4], ["-fps_mode", "cfr", "-r", "24000/1001"])
+        self.assertEqual(cfr_args(None, 25.0)[:4], ["-fps_mode", "cfr", "-r", "25"])
+        tools = {t["name"]: t["input_schema"]["properties"] for t in json.loads(sh(sys.executable, SCRIPTS / "_contract.py", "--json", "--static").stdout)["tools"]}
+        self.assertEqual({props["fps"]["type"] for props in tools.values() if "fps" in props}, {"number"})
+        with tempfile.TemporaryDirectory() as tmp:
+            for extra in ((), ("--gradient", "red:blue"), ("--transparent",)):
+                doc = json.loads(sh(sys.executable, SCRIPTS / "background.py", "--duration", "1", "--width", "64", "--height", "36", "--fps", "30000/1001",
+                                        *extra, "-o", Path(tmp) / ("bg.mov" if extra == ("--transparent",) else "bg.mp4"), "--dry-run", "--json").stdout)
+                self.assertIn("rate=30000/1001", doc["commands"][0], extra)
+            proc = subprocess.run([sys.executable, str(SCRIPTS / "background.py"), "--duration", "1", "--width", "64", "--height", "36",
+                                   "--fps", "30000/0", "-o", str(Path(tmp) / "x.mp4"), "--json"], capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 2)
+            self.assertIn("not a frame rate", proc.stderr + proc.stdout)
 
     def test_plugin_branch_tree_is_the_runtime_set(self):
         """docs/design-decisions.md: a plugin install copies what the marketplace entry points at,

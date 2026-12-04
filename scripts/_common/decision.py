@@ -189,6 +189,35 @@ class TimeFieldError(ValueError):
     """A composite time whose minutes or seconds are 60 or more: a cue file refuses it, as MissingFpsError, instead of auto-timing the line."""
 
 
+class Rate(float):
+    """A frame rate --fps was given as: a float, plus `text`, the exact rate a lavfi source is written with."""
+    text: str
+
+
+def fps_value(value: str) -> Rate:
+    """--fps as a number (29.97) or a rational (30000/1001, as ffprobe's r_frame_rate states it), kept exact in
+    `.text`: `rate={fps:g}` rounded 30000/1001 to 29.97, which lavfi read back as 2997/100 (#840, #843)."""
+    import argparse
+    from fractions import Fraction
+    try:
+        exact = Fraction(str(value).strip()) if "/" in str(value) else None
+        rate = Rate(exact if exact is not None else float(value))
+    except (ValueError, ZeroDivisionError, OverflowError):
+        raise argparse.ArgumentTypeError(f"'{value}' is not a frame rate: give a number or a rational such as 30000/1001")
+    if not math.isfinite(rate):  # as finite_float() refuses for every type=float
+        raise argparse.ArgumentTypeError(f"{value!r} is not a finite number")
+    rate.text = f"{exact.numerator}/{exact.denominator}" if exact is not None else f"{rate:g}"
+    return rate
+
+
+def rate_text(fps: float) -> str:
+    """The text a filter or `-r` is written with: a rational --fps exactly (30000/1001), any other rate as before."""
+    return getattr(fps, "text", f"{fps:g}")
+
+
+fps_value.json_type = "number"  # type: ignore[attr-defined]  # the contract's schema type, as for type=float
+
+
 def _on_windows() -> bool:
     """Whether a backslash in a path is a separator (Windows) or a character of the name."""
     return os.name == "nt"
@@ -746,7 +775,7 @@ def cfr_args(meta: Optional[Dict[str, Any]], fps: Optional[float] = None) -> Lis
     # proxy/denoise/crop/redact/sphere/straighten --fps 50 kept 01:00:00:12, a 25 fps label)
     from _common.timeline import output_timecode_args
     relabel = output_timecode_args(meta, 0.0, rate) if fps and v.get("fps") and abs(float(fps) - float(v["fps"])) > 0.01 else []
-    return ["-fps_mode", "cfr", "-r", f"{rate:g}"] + relabel
+    return ["-fps_mode", "cfr", "-r", rate_text(fps) if isinstance(fps, Rate) else f"{rate:g}"] + relabel
 
 
 def cfr_filter(meta: Optional[Dict[str, Any]], fps: Optional[float] = None, seek: float = 0.0) -> str:
