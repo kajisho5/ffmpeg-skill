@@ -266,10 +266,11 @@ def build(proj: Dict[str, Any], probes: Dict[str, Dict[str, Any]], rel) -> Dict[
         # is the media's end -- the render clamps it there, so the timeline does too, and says so
         if dur > 0 and start >= dur:
             raise TimelineError(f"clips[{i}].in ({start:g}s) is at or past the end of {os.path.basename(src)} ({dur:.3f}s)")
-        if dur > 0 and end > dur + 1e-6:
-            notes.append(f"clips[{i}].out ({end:g}s) is past the end of {os.path.basename(src)} ({dur:.3f}s): "
-                         "the clip ends at the media's end, as the render cuts it")
-            end = dur
+        if dur > 0:
+            if end > dur + 1e-6:
+                notes.append(f"clips[{i}].out ({end:g}s) is past the end of {os.path.basename(src)} ({dur:.3f}s): "
+                             "the clip ends at the media's end, as the render cuts it")
+            end = min(end, dur)
         if end <= start:
             raise TimelineError(f"clip {i}: out ({end:g}) is not after in ({start:g})")
         speed = _number(c.get("speed") or 1.0, f"clips[{i}].speed")
@@ -310,12 +311,23 @@ def build(proj: Dict[str, Any], probes: Dict[str, Dict[str, Any]], rel) -> Dict[
         c["record_in"] = pos
         pos += c["visible"]
     total = pos
+    previous_transition_end = 0
+    for i in range(len(clips) - 1):
+        transition_start = clips[i + 1]["record_in"] - clips[i + 1]["trim_head"]
+        transition_end = transition_start + d_frames
+        if d_frames and (transition_start < 0 or transition_end > total or
+                         transition_start < previous_transition_end):
+            c = clips[0] if transition_start < 0 else clips[-1] if transition_end > total else clips[i]
+            raise TimelineError(f"clip {c['index']} ({c['name']}) is shorter than its transitions")
+        previous_transition_end = transition_end
 
     music = None
     audio = proj.get("audio") or {}
     if audio.get("music"):
         msrc = rel(audio["music"])
         mmeta = probes[msrc]
+        if not mmeta.get("audio"):
+            raise TimelineError(f"music {os.path.basename(msrc)} has no audio stream")
         mlen = min(fr(float(mmeta.get("duration") or 0.0)), total)
         if mlen > 0:
             music = {"src": os.path.abspath(msrc), "name": os.path.basename(msrc), "length": mlen,
@@ -620,7 +632,7 @@ def to_xmeml(tl: Dict[str, Any]) -> str:
                 raise TimelineError(f"XMEML cannot state the sequence rate {float(value):g} (from {tl['rate_source']}; "
                                     f"set {'fit.fps' if tl['rate_source'] == 'fit.fps' else 'frame.fps'}, for example 30 or 29.97, or export .fcpxml or .otio)")
             raise TimelineError(f"XMEML cannot state frame rate {float(value):g}; export .fcpxml or .otio instead")
-        timebase = math.floor(value + Fraction(1, 2))
+        timebase = value.numerator // 1000 if value.denominator == 1001 else value.numerator
         return [pad + "<rate>", pad + f"  <timebase>{timebase}</timebase>",
                 pad + f"  <ntsc>{'TRUE' if value.denominator == 1001 else 'FALSE'}</ntsc>", pad + "</rate>"]
 
@@ -724,7 +736,7 @@ def to_xmeml(tl: Dict[str, Any]) -> str:
             direction = "after" if moved > 0 else "before"
             tl["notes"].append(f"clips[{c['index']}] ({c['name']}) at {c['speed']:g}x: XMEML states its start on the "
                                f"{c['speed']:g}x frame grid, {abs(float(shift_source)):g} source frames {direction} the project's "
-                               "in point; .fcpxml and .otio keep it exact")
+                               "in point; .fcpxml and .otio avoid this additional speed-grid rounding")
         vid, aud = f"clipitem-v-{i}", f"clipitem-a-{i}"
         video_index, audio_index = sum(x["has_video"] for x in clips[:i]), sum(x["has_audio"] for x in clips[:i])
         links = (["        <link>", f"          <linkclipref>{vid}</linkclipref>", "          <mediatype>video</mediatype>",

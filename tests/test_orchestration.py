@@ -2887,6 +2887,27 @@ class TimelineExportTests(unittest.TestCase):
         # b's window: from its visible start minus trim_head, for 15 frames; a's media covers it
         self.assertEqual(a["visible"] + a["trim_tail"], a["length"])
 
+    def test_build_refuses_a_dissolve_outside_the_sequence(self):
+        tl_mod = self._tl()
+        probes = self._probes(**{"a.mp4": 0.3, "b.mp4": 0.3})
+        with self.assertRaisesRegex(tl_mod.TimelineError, r"clip 0 \(a\.mp4\) is shorter than its transitions"):
+            tl_mod.build({"clips": [{"src": "a.mp4"}, {"src": "b.mp4"}],
+                          "transition": {"type": "fade", "duration": 0.5}}, probes,
+                         lambda p: f"/m/{p}")
+        probes = self._probes(**{"a.mp4": 1, "b.mp4": 16 / 30, "c.mp4": 16 / 30, "d.mp4": 0.3})
+        with self.assertRaisesRegex(tl_mod.TimelineError, r"clip 3 \(d\.mp4\) is shorter than its transitions"):
+            tl_mod.build({"clips": [{"src": f"{name}.mp4"} for name in "abcd"],
+                          "transition": {"type": "fade", "duration": 0.5}}, probes,
+                         lambda p: f"/m/{p}")
+
+    def test_build_refuses_overlapping_adjacent_dissolves(self):
+        tl_mod = self._tl()
+        probes = self._probes(**{"a.mp4": 0.5, "b.mp4": 20 / 30, "c.mp4": 0.5})
+        with self.assertRaisesRegex(tl_mod.TimelineError, r"clip 1 \(b\.mp4\) is shorter than its transitions"):
+            tl_mod.build({"clips": [{"src": "a.mp4"}, {"src": "b.mp4"}, {"src": "c.mp4"}],
+                          "transition": {"type": "fade", "duration": 0.5}}, probes,
+                         lambda p: f"/m/{p}")
+
     def test_a_half_frame_position_rounds_up(self):
         """#638, velisa/timebase@1 TB-4: a position at an exact half frame rounds up, floor(x + 1/2), as
         decision.py and av_rescale do. round() took it to even: 0.5 s at 25 fps (12.5 frames) became 12,
@@ -3075,6 +3096,18 @@ class TimelineExportTests(unittest.TestCase):
         with self.assertRaisesRegex(tl_mod.TimelineError, r"12\.5 for phone\.mp4.*\.fcpxml or \.otio"):
             tl_mod.to_xmeml(tl)
 
+    def test_xmeml_uses_the_nominal_ntsc_timebase_above_500_fps(self):
+        import xml.etree.ElementTree as ET
+        tl_mod = self._tl()
+        for fps, timebase in ((1002000 / 1001, "1002"), (30000 / 1001, "30"), (60000 / 1001, "60")):
+            with self.subTest(fps=fps):
+                probes = self._probes(**{"a.mp4": 1})
+                probes["/m/a.mp4"]["video"]["fps"] = fps
+                tl = tl_mod.build({"frame": {"fps": fps}, "clips": [{"src": "a.mp4"}]},
+                                  probes, lambda p: f"/m/{p}")
+                rate = ET.fromstring(tl_mod.to_xmeml(tl)).find("./sequence/rate")
+                self.assertEqual((rate.findtext("timebase"), rate.findtext("ntsc")), (timebase, "TRUE"))
+
     def test_xmeml_file_duration_rounds_once_at_the_source_rate(self):
         import xml.etree.ElementTree as ET
         tl_mod = self._tl()
@@ -3129,7 +3162,7 @@ class TimelineExportTests(unittest.TestCase):
         self.assertEqual((shifted["clips"][1]["src_in"], shifted["clips"][1]["src_out"]), (25, 75))
         self.assertEqual(shifted_range, (Fraction(0), Fraction(100)))
         self.assertIn("clips[1] (b.mp4) at 100x: XMEML states its start on the 100x frame grid, 25 source frames "
-                      "before the project's in point; .fcpxml and .otio keep it exact",
+                      "before the project's in point; .fcpxml and .otio avoid this additional speed-grid rounding",
                       tl_mod.summary(shifted, "xmeml")["notes"])
 
         fast_source = self._probes(**{"a.mp4": 4})
@@ -3147,6 +3180,9 @@ class TimelineExportTests(unittest.TestCase):
                                                                    "speed": 2}]}, slow_source, lambda p: f"/m/{p}")
         tl_mod.to_xmeml(shifted)
         self.assertTrue(any("1 source frames before" in note for note in shifted["notes"]), shifted["notes"])
+        self.assertTrue(any(".fcpxml and .otio avoid this additional speed-grid rounding" in note
+                            for note in shifted["notes"]), shifted["notes"])
+        self.assertFalse(any("keep it exact" in note for note in shifted["notes"]), shifted["notes"])
 
     def test_xmeml_keeps_an_unknown_duration_source_window_valid(self):
         import xml.etree.ElementTree as ET
@@ -3185,6 +3221,28 @@ class TimelineExportTests(unittest.TestCase):
         self.assertEqual(tuple(int(clip.findtext(k)) for k in ("in", "out", "duration")), (75, 151, 151))
         self.assertEqual((int(clip.findtext("end")) - int(clip.findtext("start")), tl["total"]), (76, 76))
         self.assertTrue(any("1 source frames before" in note for note in tl["notes"]), tl["notes"])
+
+        probes = self._probes(**{"a.mp4": 1.062499})
+        tl = tl_mod.build({"frame": {"fps": 24},
+                           "clips": [{"src": "a.mp4", "in": 0, "out": 1.0625, "speed": 0.5}]},
+                          probes, lambda p: f"/m/{p}")
+        clip = ET.fromstring(tl_mod.to_xmeml(tl)).find("./sequence/media/video/track/clipitem")
+        self.assertEqual(tuple(int(clip.findtext(k)) for k in ("in", "out", "duration")), (0, 50, 50))
+        self.assertFalse(any("past the end of a.mp4" in note for note in tl["notes"]), tl["notes"])
+
+    def test_timeline_refuses_a_video_only_music_bed(self):
+        tl_mod = self._tl()
+        probes = self._probes(**{"a.mp4": 2, "bed.mp4": 1})
+        probes["/m/bed.mp4"].pop("audio")
+        with self.assertRaisesRegex(tl_mod.TimelineError, r"music bed\.mp4 has no audio stream"):
+            tl_mod.build({"clips": [{"src": "a.mp4"}], "audio": {"music": "bed.mp4"}}, probes,
+                         lambda p: f"/m/{p}")
+        probes["/m/bed.mp4"]["audio"] = {"channels": 2}
+        self.assertTrue(tl_mod.build({"clips": [{"src": "a.mp4"}], "audio": {"music": "bed.mp4"}},
+                                     probes, lambda p: f"/m/{p}")["music"])
+        probes["/m/bed.mp4"].pop("video")
+        self.assertTrue(tl_mod.build({"clips": [{"src": "a.mp4"}], "audio": {"music": "bed.mp4"}},
+                                     probes, lambda p: f"/m/{p}")["music"])
 
     def test_times_are_read_with_the_render_grammar(self):
         """Clip in/out and chapter times in the forms render.py's own stages take ("0:01",
@@ -3401,6 +3459,33 @@ class TimelineExportTests(unittest.TestCase):
         self.assertEqual(refused.returncode, 1, refused.stderr)
         self.assertEqual(json.loads(refused.stdout)["error"]["reason"], "output_is_input")
 
+    def test_timeline_export_refuses_chapter_file_links_in_dry_run_and_real_run(self):
+        chapters = self.dir / "timeline-chapters.txt"
+        chapters.write_bytes(b"00:00 Intro\n")
+        project = self.dir / "timeline-chapters-project.json"
+        project.write_text(json.dumps({"clips": [{"src": "a.mp4", "in": 0, "out": 1}],
+                                       "chapters": chapters.name}), encoding="utf-8")
+        for kind in ("hard", "symbolic"):
+            with self.subTest(kind=kind):
+                dest = self.dir / f"timeline-chapters-{kind}.xml"
+                if dest.exists() or dest.is_symlink():
+                    dest.unlink()
+                try:
+                    os.link(chapters, dest) if kind == "hard" else dest.symlink_to(chapters)
+                except (OSError, NotImplementedError):
+                    if kind == "symbolic":
+                        self.skipTest("symlinks are unavailable")
+                    raise
+                kept = chapters.read_bytes()
+                runs = [subprocess.run([sys.executable, str(SCRIPTS / "render.py"), str(project),
+                                        "--export-timeline", str(dest), "--overwrite", "--json", *extra],
+                                       capture_output=True, text=True)
+                        for extra in (("--dry-run",), ())]
+                self.assertEqual(chapters.read_bytes(), kept)
+                self.assertEqual([run.returncode for run in runs], [1, 1], [run.stderr for run in runs])
+                self.assertEqual([json.loads(run.stdout)["error"]["reason"] for run in runs],
+                                 ["output_is_input", "output_is_input"])
+
     def test_timeline_export_refuses_a_symlink_to_a_source_in_dry_run_and_real_run(self):
         source = self.dir / "timeline-symlink-source.mp4"
         shutil.copyfile(self.dir / "a.mp4", source)
@@ -3409,7 +3494,10 @@ class TimelineExportTests(unittest.TestCase):
         dest = self.dir / "timeline-symlink.otio"
         if dest.exists() or dest.is_symlink():
             dest.unlink()
-        dest.symlink_to(source)
+        try:
+            dest.symlink_to(source)
+        except (OSError, NotImplementedError) as exc:
+            self.skipTest(f"symlinks are unavailable: {exc}")
         kept = source.read_bytes()
         runs = [subprocess.run([sys.executable, str(SCRIPTS / "render.py"), str(project),
                                 "--export-timeline", str(dest), "--overwrite", "--json", *extra],
@@ -3419,6 +3507,11 @@ class TimelineExportTests(unittest.TestCase):
         self.assertEqual([run.returncode for run in runs], [1, 1], [run.stderr for run in runs])
         self.assertEqual([json.loads(run.stdout)["error"]["reason"] for run in runs],
                          ["output_is_input", "output_is_input"])
+
+    def test_symlink_guard_test_skips_when_link_creation_is_unavailable(self):
+        with unittest.mock.patch.object(Path, "symlink_to", side_effect=OSError("symlink privilege unavailable")):
+            with self.assertRaises(unittest.SkipTest):
+                self.test_timeline_export_refuses_a_symlink_to_a_source_in_dry_run_and_real_run()
 
     def test_timeline_export_overwrites_an_unrelated_existing_file_in_every_format(self):
         for suffix in ("edl", "fcpxml", "xml", "otio"):
@@ -3606,12 +3699,21 @@ class TimelineExportTests(unittest.TestCase):
                    if line.startswith("| `render.py` |"))
         self.assertIn("when only one side of a picture dissolve has sound, that sound is cut rather than crossfaded", row)
         self.assertIn("timeline `notes` says so", row)
+        self.assertIn("in `.xml`, when only one side", row)
 
     def test_japanese_readme_names_the_one_sided_audio_dissolve_exception(self):
         row = next(line for line in (ROOT / "README.ja.md").read_text(encoding="utf-8").splitlines()
                    if line.startswith("| `render.py` |"))
         self.assertIn("映像ディゾルブの片側だけに音声がある場合、その音声はクロスフェードされずカットされ", row)
         self.assertIn("タイムラインの `notes` がそれを報告します", row)
+        self.assertIn("`.xml` では、映像ディゾルブの片側だけ", row)
+
+    def test_long_docs_limit_the_one_sided_audio_dissolve_exception_to_xmeml(self):
+        contract = (ROOT / "docs" / "contract.md").read_text(encoding="utf-8")
+        scripts = (ROOT / "references" / "scripts.md").read_text(encoding="utf-8")
+        self.assertIn("XMEML carries", contract)
+        self.assertIn("its `notes` says when sound on only one side", contract)
+        self.assertIn("in XMEML, when only one has", scripts)
 
     def test_xmeml_refuses_a_rate_its_integer_timebase_cannot_state(self):
         project = self.dir / "rate-12-5.json"

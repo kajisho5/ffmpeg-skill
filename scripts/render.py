@@ -1473,7 +1473,8 @@ def export_timeline(proj: Dict[str, Any], rel, dest: str, project_path: str) -> 
     except tlmod.TimelineError as exc:
         die(f"--export-timeline: {exc}", kind="input")
     report = tlmod.summary(tl, fmt)
-    guard_sidecar(dest, project_path, *paths)
+    chapter_file = rel(proj["chapters"]) if isinstance(proj.get("chapters"), str) else ""
+    guard_sidecar(dest, project_path, chapter_file, *paths)
     verification: List[Dict[str, Any]] = []
     if not STATE.dry_run:
         try:

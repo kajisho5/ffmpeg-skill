@@ -1216,7 +1216,7 @@ EDL and OTIO leave it to the editor and name it in `not_exported`. XMEML writes 
 in/out/duration in the speed-adjusted sequence timebase, so `out - in` equals `end - start`; the
 video and linked A1 clipitems carry the matching constant Time Remap effect (`mediatype` video
 and audio respectively). A1 gets the matching Cross Fade (+3dB) under a
-video dissolve when both clips have sound; when only one has, the sound is cut, not faded, and
+video dissolve when both clips have sound; in XMEML, when only one has, the sound is cut, not faded, and
 `timeline.notes` says so. The music bed stays on its own track. Everything else in the project -- captions,
 graphics, overlays, the silence cut, fit, a reframe the format cannot state (and `blur`'s
 background), audio processing, loudness, export -- is listed in the result's
