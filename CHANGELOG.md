@@ -6,6 +6,12 @@
 
 (nothing yet)
 
+## 4.40.4
+
+_Automated release: version and notes generated from pull requests merged since 4.40.3._
+
+- ci: run CodeQL on a PR only when shipped code changes (#869)
+
 ## 4.40.3
 
 _Automated release: version and notes generated from pull requests merged since 4.40.2._
