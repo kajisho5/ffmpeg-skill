@@ -1,0 +1,8 @@
+{
+  "date": "2026-12-01",
+  "issue": 807,
+  "class": "surface",
+  "what": "audio.py refused --track-name / --track-lang unless a --track was given, although the help said the labels apply in track order with the input's own sound first, so a one-track delivery could not carry a name or a language; and the refusals that did fire beside the labels alone (track_container, track_rebuilds_sound) named --track, a flag the caller had not given, one of them sending the caller to add a --track they did not want",
+  "escaped": "the track tests always passed a --track beside the labels or asserted the refusal itself, and the refusal texts were written from the --track path's point of view, so neither the missing path nor the wrong name in the message was exercised by a test",
+  "mechanism": "with no --track, the labels take the same write_tracks() path with the input's sound (--audio-stream) as the only track, so the count check and the read-back are the existing ones; the two refusals name --track-name / --track-lang when no --track was given. test_labels_without_track_name_the_inputs_own_sound and test_track_refusals_name_their_reason_and_run_under_a_dry_run pin both halves"
+}

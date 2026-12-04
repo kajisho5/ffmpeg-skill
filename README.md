@@ -209,31 +209,7 @@ More requests and the commands behind them: [examples/README.md](examples/README
 
 ## How it works
 
-```mermaid
-flowchart TD
-    U[User request] --> A[AI agent<br/>Claude Code · Cursor · Codex]
-    A -->|reads| S[SKILL.md<br/>workflow, request → tool map, report format]
-    A -->|runs| T[Structured tool<br/>scripts/&lt;name&gt;.py, typed argparse flags]
-    T --> C[Contract<br/>input schema · role · capabilities · verification policy]
-    C --> D[Capability detection<br/>doctor: available / missing / unknown]
-    D --> F[FFmpeg execution<br/>no shell, stream copy when possible]
-    F --> V[Verification<br/>probe · check · look.py contact sheet]
-    V --> R[Structured result<br/>--json: status, output, commands, probe]
-    R --> A
-```
-
-Over MCP the same tools are reached through a transport that holds no tool table of its own:
-
-```mermaid
-flowchart LR
-    M[MCP client<br/>Claude Desktop · Cursor · any client] --> P[mcp/server.py<br/>stdio JSON-RPC]
-    P -->|tools/list| C[Contract-derived ToolSpecs<br/>names · order · inputSchema]
-    P -->|tools/call| T[scripts/&lt;name&gt;.py]
-    C -.derived from.-> K[scripts/_contract.py]
-    T -.described by.-> K
-```
-
-Names, order and `inputSchema` in `tools/list` are translated from each tool's argparse parser at start-up, so a new flag or a new script appears in MCP with no edit to `mcp/`. A test copies the skill, adds, removes and edits a script, and reads `tools/list` again to prove it.
+The agent reads `SKILL.md`, runs a typed FFmpeg tool and checks its structured result. The MCP adapter exposes the same tools from their contract, without its own tool table. See the [execution and MCP diagrams](references/architecture.md).
 
 ## Design principles
 
@@ -863,11 +839,20 @@ Releases are frequent (often several a week). Use the update method that matches
 grep '"version"' ~/.claude/skills/ffmpeg-skill/package.json   # the version installed (Cursor: ~/.cursor/skills, Codex: ~/.agents/skills)
 npm view ffmpeg-skill version                                  # the latest release
 npx ffmpeg-skill@latest setup                                   # install or refresh for each detected agent home; if FFmpeg is missing, may run the system package manager
-npx ffmpeg-skill@latest setup --no-ffmpeg                       # same without a package manager; still runs doctor (nonzero if FFmpeg is missing)
+npx ffmpeg-skill@latest setup --preview                         # list skill destinations and the FFmpeg action; do not install or run doctor
+npx ffmpeg-skill@latest setup --no-ffmpeg                       # install the skill without a package manager; still runs doctor (nonzero if FFmpeg is missing)
 npx ffmpeg-skill@latest --cursor                                # one home agent without setup (also --claude, --codex); skips doctor
 npx ffmpeg-skill@latest --project                               # run from the same project directory
 npx ffmpeg-skill@latest --dir ./my-skills                        # use the same parent directory as before
 ```
+
+On managed machines, start with `setup --preview` to see the selected skill directories and
+the package-manager action, if any. It checks whether `ffmpeg -version` runs but does not
+write skill files, run a package manager, or run `doctor`. Add `--no-ffmpeg` to preview an
+installation that will not use a package manager. `npx` itself can fetch the npm package before
+the preview starts. To check an already installed or unpacked package offline, run
+`node /path/to/ffmpeg-skill/bin/install.js setup --preview`. Once approved, omit `--preview`
+to perform the installation.
 
 For plugin and extension installs:
 

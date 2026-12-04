@@ -2736,8 +2736,10 @@ input's picture (stream-copied; an audio input writes no picture). Each track is
 (no filter runs): its own channel layout, sample rate and length (nothing is padded or trimmed), as
 PCM 24-bit in `.mov` and `.mkv` and AAC (`--bitrate`, default 192k) in `.mp4`. `--track-name NAME`
 (alias `--track-title`, as caption.py's) and `--track-lang CODE` (alias `--track-language`) are repeated in the same
-order, the input's own sound first; an empty value leaves that track as its source has it. A
-language is an ISO 639-2 code of three lowercase letters. `.mov` keeps only the languages QuickTime
+order, the input's own sound first; an empty value leaves that track as its source has it. Either
+label may also be given with no `--track` at all (#807): it then names the input's own sound alone,
+written by the same path, and the refusals beside the labels alone name the label flags, not `--track`.
+A language is an ISO 639-2 code of three lowercase letters. `.mov` keeps only the languages QuickTime
 has a code for (`eng`, `jpn`, `fra`, `ger`, `chi` ...; `deu` and `zho` read back as none), `.mp4` and `.mkv` keep
 any; a name is the title tag in `.mkv` and the handler name in `.mov` and `.mp4`. The result's `tracks`
 lists each stream of the written file: `index`, `file` (its source), `title`, `language`,

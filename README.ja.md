@@ -205,31 +205,7 @@ Windows の Git Bash では、Python を Microsoft Store から入れた場合�
 
 ## しくみ
 
-```mermaid
-flowchart TD
-    U[利用者の依頼] --> A[AI エージェント<br/>Claude Code · Cursor · Codex]
-    A -->|読む| S[SKILL.md<br/>手順、依頼 → ツールの対応、報告の形]
-    A -->|実行| T[構造化されたツール<br/>scripts/&lt;name&gt;.py、型のある argparse のフラグ]
-    T --> C[契約<br/>入力スキーマ · 役割 · 必要な機能 · 検証の方針]
-    C --> D[機能の検出<br/>doctor: available / missing / unknown]
-    D --> F[FFmpeg の実行<br/>シェルなし、できればストリームコピー]
-    F --> V[検証<br/>probe · check · look.py のコンタクトシート]
-    V --> R[構造化された結果<br/>--json: status, output, commands, probe]
-    R --> A
-```
-
-MCP では、同じツールに、自分ではツールの表を持たない通信路を通して届きます。
-
-```mermaid
-flowchart LR
-    M[MCP クライアント<br/>Claude Desktop · Cursor · どのクライアントでも] --> P[mcp/server.py<br/>stdio JSON-RPC]
-    P -->|tools/list| C[契約から作る ToolSpec<br/>名前 · 順番 · inputSchema]
-    P -->|tools/call| T[scripts/&lt;name&gt;.py]
-    C -.作られる元.-> K[scripts/_contract.py]
-    T -.記述される.-> K
-```
-
-`tools/list` の名前、順番、`inputSchema` は、起動時に各ツールの argparse のパーサーから変換されます。新しいフラグや新しいスクリプトは `mcp/` を編集しなくても MCP に現れます。テストがスキルをコピーし、スクリプトを足し、消し、書き換えてから `tools/list` を読み直して、それを確かめています。
+エージェントは `SKILL.md` を読み、型のある FFmpeg ツールを実行し、構造化された結果を確認します。MCP アダプターは独自のツール表を持たず、契約から同じツールを公開します。[実行と MCP の構成図](references/architecture.ja.md)を参照してください。
 
 <a id="design-principles"></a>
 
@@ -819,11 +795,21 @@ FFmpeg 本体:
 grep '"version"' ~/.claude/skills/ffmpeg-skill/package.json   # 入っているバージョン（Cursor: ~/.cursor/skills、Codex: ~/.agents/skills）
 npm view ffmpeg-skill version                                  # 最新のリリース
 npx ffmpeg-skill@latest setup                                   # 見つかったエージェントごとに入れるか新しくする。FFmpeg が無ければシステムのパッケージマネージャーを動かすことがある
+npx ffmpeg-skill@latest setup --preview                         # インストール先と FFmpeg の処理を表示。インストールも doctor も実行しない
 npx ffmpeg-skill@latest setup --no-ffmpeg                       # 同じことをパッケージマネージャーなしで。doctor は動く（FFmpeg が無ければ 0 以外）
 npx ffmpeg-skill@latest --cursor                                # setup なしでエージェント 1 つ（--claude、--codex も）。doctor は飛ばす
 npx ffmpeg-skill@latest --project                               # 同じプロジェクトのディレクトリから実行する
 npx ffmpeg-skill@latest --dir ./my-skills                        # 前と同じ親ディレクトリを使う
 ```
+
+管理対象のマシンでは、先に `setup --preview` でスキルのインストール先と
+パッケージマネージャーの処理を確認できます。`ffmpeg -version` が動くかを確認するだけで、
+スキルのファイルは書き込まず、パッケージマネージャーや `doctor` も実行しません。
+パッケージマネージャーを使わない場合の確認には `--no-ffmpeg` も指定します。
+`npx` 自体はプレビューが始まる前に npm パッケージを取得する場合があります。
+入手済みのパッケージをオフラインで確認するには
+`node /path/to/ffmpeg-skill/bin/install.js setup --preview` を実行します。
+確認と承認が済んだら、`--preview` を外してインストールします。
 
 プラグインと拡張機能で入れた場合:
 

@@ -8,6 +8,7 @@ verification policy) holds when the tool actually runs.
 import contextlib
 import importlib.metadata
 import io
+import argparse
 import json
 import os
 import platform
@@ -633,6 +634,31 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(failure["error"]["kind"], "input")
         self.assertIn("not a time (it is not finite)", failure["error"]["message"])
 
+    def test_a_rational_fps_is_kept_exact_by_every_tool_that_takes_fps_843(self):
+        """#840/#843: every --fps was type=float and written with :g, so 30000/1001 could not be asked for and
+        29.97002997 was written as 29.97, which lavfi and the encoder read back as 2997/100: a canvas or a conformed
+        clip was off the NTSC programme's grid. --fps now takes a number or a rational (one type, fps_value, so the
+        option keeps one schema type across the 15 tools that have it), and a rational is written exactly."""
+        from _common.decision import fps_value, cfr_args
+        self.assertEqual((fps_value("30000/1001").text, round(fps_value("30000/1001"), 5)), ("30000/1001", 29.97003))
+        self.assertEqual(fps_value("29.97").text, "29.97")
+        for bad in ("30000/0", "abc", "25/", "1" + "0" * 400 + "/1"):  # a zero or negative rate stays each tool's own refusal
+            with self.assertRaises(argparse.ArgumentTypeError, msg=bad):
+                fps_value(bad)
+        self.assertEqual(cfr_args(None, fps_value("24000/1001"))[:4], ["-fps_mode", "cfr", "-r", "24000/1001"])
+        self.assertEqual(cfr_args(None, 25.0)[:4], ["-fps_mode", "cfr", "-r", "25"])
+        tools = {t["name"]: t["input_schema"]["properties"] for t in json.loads(sh(sys.executable, SCRIPTS / "_contract.py", "--json", "--static").stdout)["tools"]}
+        self.assertEqual({props["fps"]["type"] for props in tools.values() if "fps" in props}, {"number"})
+        with tempfile.TemporaryDirectory() as tmp:
+            for extra in ((), ("--gradient", "red:blue"), ("--transparent",)):
+                doc = json.loads(sh(sys.executable, SCRIPTS / "background.py", "--duration", "1", "--width", "64", "--height", "36", "--fps", "30000/1001",
+                                        *extra, "-o", Path(tmp) / ("bg.mov" if extra == ("--transparent",) else "bg.mp4"), "--dry-run", "--json").stdout)
+                self.assertIn("rate=30000/1001", doc["commands"][0], extra)
+            proc = subprocess.run([sys.executable, str(SCRIPTS / "background.py"), "--duration", "1", "--width", "64", "--height", "36",
+                                   "--fps", "30000/0", "-o", str(Path(tmp) / "x.mp4"), "--json"], capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 2)
+            self.assertIn("not a frame rate", proc.stderr + proc.stdout)
+
     def test_plugin_branch_tree_is_the_runtime_set(self):
         """docs/design-decisions.md: a plugin install copies what the marketplace entry points at,
         which at `./` was the whole 28 MB repository. release.yml publishes the npm tarball's
@@ -1118,6 +1144,56 @@ class ContractTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, (target.name, proc.stderr[-2000:]))
         build = (ROOT / ".clusterfuzzlite" / "Dockerfile").read_text(encoding="utf-8")
         self.assertRegex(build, r"(?m)^FROM \S+@sha256:[0-9a-f]{64}$")
+
+    def test_docs_size_reports_moves_and_categories(self):
+        if shutil.which("git") is None:
+            self.skipTest("git required for documentation byte history")
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            script = repo / ".github" / "scripts" / "docs_size.py"
+            script.parent.mkdir(parents=True)
+            shutil.copy2(ROOT / ".github" / "scripts" / "docs_size.py", script)
+
+            def git(*args):
+                return subprocess.check_output(["git", *args], cwd=repo, text=True).strip()
+
+            def write(path, text):
+                output = repo / path
+                output.parent.mkdir(parents=True, exist_ok=True)
+                output.write_bytes(text.encode("utf-8"))
+
+            def measure(*args):
+                return subprocess.check_output([sys.executable, str(script), *args],
+                                               cwd=repo, text=True)
+
+            git("init", "-q")
+            write("README.md", "Introduction")
+            write("CHANGELOG.md", "History")
+            git("add", "README.md", "CHANGELOG.md")
+            git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+                "-c", "commit.gpgsign=false", "commit", "-qm", "before")
+            base = git("rev-parse", "HEAD")
+
+            write("README.md", "")
+            write("docs/guide/nested.md", "Introduction")
+            write("docs/guide/nested.ja.md", "概要")
+            write("docs/demos.md", "Generated")
+            write("docs/excluded.png", "Not Markdown")
+            write("docs/untracked.md", "Not tracked")
+            git("add", "README.md", "docs/guide", "docs/demos.md", "docs/excluded.png")
+
+            report = measure("--base", base)
+            self.assertIn("| maintained | 12 | 12 | +0 |", report)
+            self.assertIn("| translations | 0 | 6 | +6 |", report)
+            self.assertIn("| generated | 0 | 9 | +9 |", report)
+            self.assertIn("| history | 7 | 7 | +0 |", report)
+            self.assertIn("| README.md | maintained | 12 | 0 | -12 |", report)
+            self.assertIn("| docs/guide/nested.md | maintained | 0 | 12 | +12 |", report)
+            self.assertNotIn("excluded.png", report)
+            self.assertNotIn("untracked.md", report)
+            git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+                "-c", "commit.gpgsign=false", "commit", "-qm", "after")
+            self.assertEqual(report.splitlines()[1:], measure("--base", base, "--head", "HEAD").splitlines()[1:])
 
     def test_pages_site_builds_with_no_dead_links(self):
         """The GitHub Pages site (pages.yml) is assembled from the repo's own Markdown by
@@ -2739,8 +2815,8 @@ sys.exit(fit.main())
         # 2026-11-22 (#420, the owner's request): +500 each for audio.py's three --track options (about 505 bytes
         # in the listing; the full profile had 50 bytes of room, the default 250)
         profiles = (
-            ({}, 12, 81_300),  # +300 for audio.py --music-start and --effects-start (#816, 81291 measured on 4.39.2); +300 for the words a first-try round put in audio.py's and loudness.py's one-line descriptions and in the help of --end, --crop-path, --gain-envelope and --gain-point (80927 measured), +1100 for audio.py --gain-envelope, --gain-point, --gain-interpolation and --gain-envelope-target (#808, 79207 measured), +100 for #804 and #809 together (79516 measured), +700 for audio.py --eq, --eq-file and --eq-max-gain (#804, 78856 measured), +600 for audio.py --pan, --pan-law, --music-pan and --effects-pan (#809, 78758 measured), +400 for fit.py --crop-path and --crop-path-interp (#803, 77153 measured), +100 for #805 and #806 together (77707 measured), +600 for loudness.py --bands, --stereo-width, --per-channel, --start and --end (#805, 77394 measured), +300 for audio.py --limit-mode (#806, 77075 measured), +200 for render.py --staged (#357, 76750 measured), +500 for render.py --preview, cut.py --audition and --audition-seconds (#581 part 2, 76569 measured), +150 for check.py --expect-audio-changed (#442), +650 for cut.py --words and its five options (#449), +200 for check.py --expect-removed (#442, 162 bytes), +500 for fit.py --zoom and its three options (#647, 74913 measured), +300 for silence.py --audition and --audition-seconds (#581, 75214 measured), +300 for render.py --compare-project (#442 phase 4), +200 for fit.py --rect (#683, 75745 measured), +200 for check.py --change-grid (#442, 75926 measured), +100 for caption.py's cue ended with the picture (#776, 76016 measured)
-            ({"FFMPEG_SKILL_MCP_FULL": "1"}, 41, 200_100),  # +200 for audio.py --music-start and --effects-start (#816, 200085 measured on 4.39.2); +300 for the same first-try words (199717 measured), +1200 for audio.py --gain-envelope and its three options (#808, 197997 measured), +800 for audio.py --eq, --eq-file and --eq-max-gain (#804, 197646 measured), +700 for audio.py --pan, --pan-law, --music-pan and --effects-pan (#809, 197548 measured), +400 for fit.py --crop-path and --crop-path-interp (#803, 195943 measured), +600 for loudness.py --bands and its four options (#805, 196184 measured), +300 for audio.py --limit-mode (#806, 195865 measured), +400 for speedramp.py --speed, --start and --end (#676, 195184 measured), +300 for scenes.py --find, --words and --nth (#692, 195092 measured), +100 for join.py --transition none by default (#681, 194826 measured), +100 for render.py --staged (#357, 194781 measured), +200 for render.py --preview and cut.py --audition (#581 part 2, 194600 measured), +500 more for color.py --source-alpha-mode (#453), +200 for check.py --expect-removed (#442), +400 for fit.py --zoom (#647, 196549 measured), +300 for silence.py --audition (#581, 196850 measured), +300 for render.py --compare-project (#442 phase 4); 41 tools, crop an alias not listed (#683, 194151 measured), +100 for main at 4.20.2 (194215 measured), +100 for check.py --change-grid (#442, 194412 measured)
+            ({}, 12, 81_400),  # +100 for audio.py --track-name/--track-lang without --track (#829, 81361 measured on 4.40.2); +300 for audio.py --music-start and --effects-start (#816, 81291 measured on 4.39.2); +300 for the words a first-try round put in audio.py's and loudness.py's one-line descriptions and in the help of --end, --crop-path, --gain-envelope and --gain-point (80927 measured), +1100 for audio.py --gain-envelope, --gain-point, --gain-interpolation and --gain-envelope-target (#808, 79207 measured), +100 for #804 and #809 together (79516 measured), +700 for audio.py --eq, --eq-file and --eq-max-gain (#804, 78856 measured), +600 for audio.py --pan, --pan-law, --music-pan and --effects-pan (#809, 78758 measured), +400 for fit.py --crop-path and --crop-path-interp (#803, 77153 measured), +100 for #805 and #806 together (77707 measured), +600 for loudness.py --bands, --stereo-width, --per-channel, --start and --end (#805, 77394 measured), +300 for audio.py --limit-mode (#806, 77075 measured), +200 for render.py --staged (#357, 76750 measured), +500 for render.py --preview, cut.py --audition and --audition-seconds (#581 part 2, 76569 measured), +150 for check.py --expect-audio-changed (#442), +650 for cut.py --words and its five options (#449), +200 for check.py --expect-removed (#442, 162 bytes), +500 for fit.py --zoom and its three options (#647, 74913 measured), +300 for silence.py --audition and --audition-seconds (#581, 75214 measured), +300 for render.py --compare-project (#442 phase 4), +200 for fit.py --rect (#683, 75745 measured), +200 for check.py --change-grid (#442, 75926 measured), +100 for caption.py's cue ended with the picture (#776, 76016 measured)
+            ({"FFMPEG_SKILL_MCP_FULL": "1"}, 41, 200_200),  # +100 for the same #829 (200155 measured on 4.40.2); +200 for audio.py --music-start and --effects-start (#816, 200085 measured on 4.39.2); +300 for the same first-try words (199717 measured), +1200 for audio.py --gain-envelope and its three options (#808, 197997 measured), +800 for audio.py --eq, --eq-file and --eq-max-gain (#804, 197646 measured), +700 for audio.py --pan, --pan-law, --music-pan and --effects-pan (#809, 197548 measured), +400 for fit.py --crop-path and --crop-path-interp (#803, 195943 measured), +600 for loudness.py --bands and its four options (#805, 196184 measured), +300 for audio.py --limit-mode (#806, 195865 measured), +400 for speedramp.py --speed, --start and --end (#676, 195184 measured), +300 for scenes.py --find, --words and --nth (#692, 195092 measured), +100 for join.py --transition none by default (#681, 194826 measured), +100 for render.py --staged (#357, 194781 measured), +200 for render.py --preview and cut.py --audition (#581 part 2, 194600 measured), +500 more for color.py --source-alpha-mode (#453), +200 for check.py --expect-removed (#442), +400 for fit.py --zoom (#647, 196549 measured), +300 for silence.py --audition (#581, 196850 measured), +300 for render.py --compare-project (#442 phase 4); 41 tools, crop an alias not listed (#683, 194151 measured), +100 for main at 4.20.2 (194215 measured), +100 for check.py --change-grid (#442, 194412 measured)
             ({"FFMPEG_SKILL_MCP_TOOLS": "probe,cut,fit,export,check"}, 5, 27_400),  # +400 for fit.py --crop-path and --crop-path-interp (#803, 27326 measured), +300 for cut.py --audition and --audition-seconds (#581 part 2, 26943 measured), +600 for the same and check.py --expect-audio-changed (#442, #449), +200 for --expect-removed (#442), +500 for fit.py --zoom (#647, 26194 measured), +200 for fit.py --rect (#683, 26404 measured), +100 for check.py --change-grid (#442, 26616 measured)
         )
         for env, count, limit in profiles:
@@ -3485,6 +3561,42 @@ sys.exit(fit.main())
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assertIn("contract.md#stability-guarantee-4x", readme)
         self.assertIn("contract.md#what-40-changed", readme)
+    def test_setup_preview_leaves_agent_homes_unchanged(self):
+        node = shutil.which("node")
+        self.assertIsNotNone(node)
+        guard = self.out("preview_no_spawn.js")
+        guard.write_text("require('node:child_process').spawnSync = () => { throw Error('unexpected subprocess'); };\n",
+                         encoding="utf-8")
+        for populated in (False, True):
+            with self.subTest(populated=populated):
+                home = self.out(f"preview-home-{populated}")
+                home.mkdir()
+                old = home / ".codex" / "skills" / "ffmpeg-skill" / "SKILL.md"
+                if populated:
+                    old.parent.mkdir(parents=True)
+                    old.write_bytes(b"original skill\n")
+                    (home / ".cursor").mkdir()
+                def snapshot():
+                    return {str(p.relative_to(home)): p.read_bytes() if p.is_file() else None for p in home.rglob("*")}
+                before = snapshot()
+                env = dict(os.environ, HOME=str(home), USERPROFILE=str(home), PATH="", NODE_OPTIONS="")
+                command = [node, "--require", str(guard), str(ROOT / "bin" / "install.js"), "setup", "--preview"]
+                result = subprocess.run(command, env=env, capture_output=True, text=True, encoding="utf-8", timeout=10)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(snapshot(), before)
+                if populated:
+                    self.assertIn(str(home / ".agents" / "skills" / "ffmpeg-skill"), result.stdout)
+                    self.assertIn(str(home / ".cursor" / "skills" / "ffmpeg-skill"), result.stdout)
+                    self.assertNotIn(str(old.parent), result.stdout)
+                else:
+                    self.assertIn(str(home / ".claude" / "skills" / "ffmpeg-skill"), result.stdout)
+                self.assertIn("FFmpeg: unavailable", result.stdout)
+                skipped = subprocess.run([*command, "--no-ffmpeg"], env=env, capture_output=True,
+                                         text=True, encoding="utf-8", timeout=10)
+                self.assertEqual(skipped.returncode, 0, skipped.stderr)
+                self.assertIn("FFmpeg: skipped", skipped.stdout)
+                self.assertEqual(snapshot(), before)
+
     def test_setup_installs_for_the_agents_found_and_only_runs_a_named_package_manager(self):
         """`npx ffmpeg-skill setup` is the one command: the skill for every agent whose home
         directory exists (Claude Code when none does), FFmpeg through brew / winget / apt-get when
@@ -3538,7 +3650,23 @@ sys.exit(fit.main())
             "let got = inst.setupFfmpeg('darwin', m, env, false, () => {}, true, m.find);\n"
             "eq(got.state, 'installed', 29); if (!/ffmpeg-full.bin/.test(env.PATH) || !/export PATH=/.test(got.line)) process.exit(30);\n"
             "m = machine(['winget'], 'no');\n"
-            "eq(inst.setupFfmpeg('win32', m, {}, false, () => {}, true, m.find).state, 'new_shell', 31); eq(ran(m), ['winget install --id Gyan.FFmpeg -e'], 32);\n",
+            "eq(inst.setupFfmpeg('win32', m, {}, false, () => {}, true, m.find).state, 'new_shell', 31); eq(ran(m), ['winget install --id Gyan.FFmpeg -e'], 32);\n"
+            "for (const [platform, tools, root, allowed, present, state, args] of [\n"
+            "  ['darwin', ['brew'], false, true, false, 'install', ['brew', 'install', 'ffmpeg-full']],\n"
+            "  ['win32', ['winget'], false, true, false, 'install', ['winget', 'install', '--id', 'Gyan.FFmpeg', '-e']],\n"
+            "  ['linux', ['apt-get', 'sudo'], false, true, false, 'install', ['sudo', 'apt-get', 'install', '-y', 'ffmpeg']],\n"
+            "  ['linux', ['apt-get'], true, true, false, 'install', ['apt-get', 'install', '-y', 'ffmpeg']],\n"
+            "  ['linux', ['apt-get'], false, true, false, 'unavailable', []],\n"
+            "  ['darwin', ['brew'], false, false, false, 'skipped', []],\n"
+            "  ['darwin', ['brew'], false, true, true, 'present', []],\n"
+            "]) {\n"
+            "  const preview = machine(tools, 'yes'); preview.ffmpeg = present ? 'yes' : 'no';\n"
+            "  const p = inst.planSetupFfmpeg(platform, preview, {}, root, allowed, preview.find);\n"
+            "  eq(p.state, state, 33); eq(p.cmd || [], args, 34); eq(preview.calls, ['ffmpeg -version'], 35);\n"
+            "  const actual = machine(tools, 'yes'); actual.ffmpeg = preview.ffmpeg;\n"
+            "  inst.setupFfmpeg(platform, actual, {}, root, () => {}, allowed, actual.find);\n"
+            "  eq(ran(actual), args.length ? [args.join(' ')] : [], 36);\n"
+            "}\n",
             encoding="utf-8")
         proc = subprocess.run(["node", str(probe), str(ROOT / "bin" / "install.js")],
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -12379,6 +12507,43 @@ class TextAndJsonReaderTests(unittest.TestCase):
 
 
 
+class UploadGuidanceReportTests(unittest.TestCase):
+    REPORT = ROOT / ".github" / "scripts" / "upload_guidance_report.py"
+
+    def test_review_dates_are_per_field_and_unknown_stays_unknown(self):
+        from datetime import date
+        from runpy import run_path
+
+        report = run_path(str(self.REPORT))["guidance_report"]
+        records = json.loads((ROOT / ".github" / "upload-guidance.json").read_text(encoding="utf-8"))
+        for fields in records.values():
+            for entry in fields.values():
+                entry.update(verified_on=None, published=None)
+        source = "https://example.invalid/guide"
+        records["x"]["max_bytes"].update(source=source, verified_on="2030-01-01", published="512 MB")
+        records["x"]["max_duration"].update(source=source, verified_on="2030-01-02", published="140 s")
+        as_of = date(2030, 4, 1)
+        old = list(report(records, as_of))
+        self.assertTrue(any(row.startswith("x/max_bytes: stale;") for row in old))
+        self.assertTrue(any(row.startswith("x/max_duration: fresh;") for row in old))
+        self.assertTrue(any(row.startswith("shorts/max_bytes: unknown;") for row in old))
+        records["x"]["max_bytes"]["verified_on"] = "2030-04-01"
+        new = list(report(records, as_of))
+        self.assertTrue(any(row.startswith("x/max_bytes: fresh;") for row in new))
+        self.assertEqual([r for r in old if not r.startswith("x/max_bytes:")],
+                         [r for r in new if not r.startswith("x/max_bytes:")])
+
+    def test_maintenance_report_reads_checkout_from_other_working_directory(self):
+        with tempfile.TemporaryDirectory() as cwd:
+            cmd = (sys.executable, self.REPORT, "--as-of", "2100-01-01")
+            first = sh(*cmd, cwd=cwd).stdout
+            self.assertEqual(first, sh(*cmd, cwd=cwd).stdout)
+        self.assertIn("not a media verdict", first)
+        self.assertIn("youtube/max_duration: stale;", first)
+        self.assertNotIn("youtube-hdr/", first)
+        self.assertNotIn("youtube-av1/", first)
+
+
 class NotMeasuredIsNotAValueTests(unittest.TestCase):
     """A measurement that did not happen is reported as not measured (null, a "could not measure"
     row, a skip reason), never as a value or a pass (#457-#465: A60, A67, A76, A97, A111, A113,
@@ -12450,6 +12615,10 @@ class NotMeasuredIsNotAValueTests(unittest.TestCase):
         ffmpeg("-f", "lavfi", "-i", "testsrc2=size=90x160:rate=2", "-f", "lavfi", "-i", "sine=duration=91", "-t", "91",
                "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "32k", long_ok)
         doc, proc = self.doc("check", long_ok, "--platform", "reels", "--no-loudness")  # exit 0
+        sh(sys.executable, UploadGuidanceReportTests.REPORT, "--as-of", "2100-01-01")
+        again, _ = self.doc("check", long_ok, "--platform", "reels", "--no-loudness")
+        self.assertEqual({key: doc[key] for key in ("status", "failed", "checks")},
+                         {key: again[key] for key in ("status", "failed", "checks")})
         row = self.rows(doc)["duration"]
         self.assertEqual((row["status"], row["basis"], row["kind"], row["expected"]), ("WARN", "guidance", "judgement", "<= 90s"), row)
         self.assertIn(_platforms.UPLOAD_LIMITS_AS_OF, row["reason"])

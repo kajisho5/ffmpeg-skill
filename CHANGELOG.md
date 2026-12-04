@@ -6,6 +6,40 @@
 
 (nothing yet)
 
+## 4.40.3
+
+_Automated release: version and notes generated from pull requests merged since 4.40.2._
+
+### Fixed
+
+- `--fps` takes a rational such as `30000/1001` as well as a number, in every tool that has the option, and the rate is written exactly. Before, `--fps 29.97002997` was written as `29.97`, which reads back as `2997/100`: a `background.py` canvas, or a clip conformed by `fit`, `grid`, `insert` or any tool's constant-rate output, was off an NTSC programme's time grid (#840; first reported and fixed for `background.py` by dgtlchika in #843).
+- fix: --fps takes a rational and every tool writes the rate exactly (#867)
+
+## 4.40.2
+
+_Automated release: version and notes generated from pull requests merged since 4.40.1._
+
+### Fixed
+
+- `audio.py`: `--track-name` / `--track-lang` without `--track` now label the input's own sound (track 0) through the track write path, instead of being refused as a switch that is off; a one-track delivery can carry its name and language without a dummy `--track`. Refusals that remain beside the labels alone (a flag that rebuilds the sound, a container that holds one stream) name the label flags rather than `--track` (#807).
+
+### Changed
+
+- Track provider upload-guidance sources and review dates per destination and field in repository metadata. The maintainer report flags stale or unknown evidence without changing media checks or delivery presets.
+- Report documentation bytes separately for maintained guides, translations, generated copies, and history. The English and Japanese READMEs keep their quick starts and link to the full execution and MCP diagrams.
+- audio.py: --track-name / --track-lang without --track label the input's own sound (#829)
+- docs: pilot documentation size reporting (#859)
+- docs: track source and review date for upload guidance (#864)
+
+## 4.40.1
+
+_Automated release: version and notes generated from pull requests merged since 4.40.0._
+
+### Added
+
+- `setup --preview` lists detected skill destinations and the FFmpeg install action without installing anything or running doctor (#854).
+- feat(installer): preview setup without installing (#863)
+
 ## 4.40.0
 
 _Automated release: version and notes generated from pull requests merged since 4.39.3._

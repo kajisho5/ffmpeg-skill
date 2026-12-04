@@ -26,7 +26,7 @@ Examples:
 import argparse
 import sys
 
-from _common import add_common, apply_common, cfr_args, with_cfr, default_output, die, emit, ffmpeg_base, info, probe, run_keeping_subtitles, video_args, fmt_secs
+from _common import add_common, apply_common, cfr_args, with_cfr, default_output, die, emit, ffmpeg_base, info, probe, run_keeping_subtitles, video_args, fmt_secs, fps_value
 from _common.emit import note
 from _common.probe import display_size, square_pixels, square_pixels_note
 
@@ -44,7 +44,7 @@ def main() -> int:
     ap.add_argument("--height", type=int, help="output height in px, 2..16384, instead of --width: the width follows the source aspect")
     ap.add_argument("--scale", type=float, help="scale factor applied to the source dimensions instead of --width (0 < scale <= 1)")
     ap.set_defaults(crf=30)  # --quality's default (the --crf alias was removed in 2.0)
-    ap.add_argument("--fps", type=float, help="force a constant output frame rate")
+    ap.add_argument("--fps", type=fps_value, help="force a constant output frame rate")
     ap.add_argument("--no-audio", action="store_true", help="drop audio entirely (default: keep it)")
     add_common(ap)
     args = ap.parse_args()

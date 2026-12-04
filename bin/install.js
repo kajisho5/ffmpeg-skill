@@ -215,6 +215,13 @@ function ffmpegRuns(spawn, env, find) {
   return !r.error && r.status === 0;
 }
 
+function planSetupFfmpeg(platform, spawn, env, isRoot, allowInstall, find) {
+  if (ffmpegRuns(spawn, env, find)) return { state: 'present' };
+  if (!allowInstall) return { state: 'skipped' };
+  const plan = ffmpegInstallPlan(platform, (cmd) => Boolean(find(cmd, env)), isRoot);
+  return { state: plan.cmd ? 'install' : 'unavailable', ...plan };
+}
+
 // `setup`: install FFmpeg when `ffmpeg` does not run. Returns { state, line }: state is
 // "present", "installed", "new_shell" (installed, but this process cannot see it), "skipped"
 // (nothing was run) or "failed". Homebrew's ffmpeg-full is keg-only, so its bin directory is put
@@ -222,11 +229,10 @@ function ffmpegRuns(spawn, env, find) {
 // resolve(name, env) gives a program's absolute path or null (default: which); a test passes its own.
 function setupFfmpeg(platform, spawn, env, isRoot, log, allowInstall, resolve) {
   const find = resolve || ((c, e) => which(c, e, platform));
-  if (ffmpegRuns(spawn, env, find)) return { state: 'present', line: null };
-  if (!allowInstall) return { state: 'skipped', line: 'ffmpeg is not on PATH and --no-ffmpeg was given: nothing was installed.' };
-  const onPath = (cmd) => Boolean(find(cmd, env));
-  const plan = ffmpegInstallPlan(platform, onPath, isRoot);
-  if (!plan.cmd) return { state: 'skipped', line: `ffmpeg is not on PATH and was not installed: ${plan.why}.` };
+  const plan = planSetupFfmpeg(platform, spawn, env, isRoot, allowInstall, find);
+  if (plan.state === 'present') return { state: 'present', line: null };
+  if (plan.state === 'skipped') return { state: 'skipped', line: 'ffmpeg is not on PATH and --no-ffmpeg was given: nothing was installed.' };
+  if (plan.state === 'unavailable') return { state: 'skipped', line: `ffmpeg is not on PATH and was not installed: ${plan.why}.` };
   log(`  ffmpeg is not on PATH; running: ${plan.cmd.join(' ')}`);
   // every program by its absolute path, apt-get after sudo included
   const argv = plan.cmd.map((a, i) => (i === 0 || (plan.cmd[0] === 'sudo' && i === 1) ? find(a, env) : a));
@@ -245,7 +251,7 @@ function setupFfmpeg(platform, spawn, env, isRoot, log, allowInstall, resolve) {
   return { state: 'new_shell', line: 'FFmpeg was installed, but this terminal does not see it yet: open a new terminal and run `npx ffmpeg-skill doctor`.' };
 }
 
-const SETUP_FLAGS = ['--no-ffmpeg'];
+const SETUP_FLAGS = ['--no-ffmpeg', '--preview'];
 
 function main() {
 // `contract` / `doctor` are answered by scripts/_contract.py. `mcp` is the stdio server
@@ -304,6 +310,21 @@ if (want.cursor) targets.push({ label: 'Cursor', dir: path.join(home, '.cursor',
 if (want.codex) targets.push({ label: 'Codex', dir: path.join(home, '.agents', 'skills', SKILL_NAME), legacy: path.join(home, '.codex', 'skills', SKILL_NAME) });
 if (project) targets.push({ label: 'project (.claude/skills)', dir: path.join(process.cwd(), '.claude', 'skills', SKILL_NAME) });
 if (customDir) targets.push({ label: 'custom', dir: path.join(path.resolve(customDir), SKILL_NAME) });
+
+const isRoot = setup && typeof process.getuid === 'function' && process.getuid() === 0;
+if (setup && has('--preview')) {
+  console.log('Setup preview (no installs or doctor):');
+  for (const target of targets) console.log(`  ${target.label}: ${target.dir}`);
+  const plan = planSetupFfmpeg(process.platform, spawnSync, process.env, isRoot, !has('--no-ffmpeg'), which);
+  if (plan.state === 'install') {
+    console.log(`  FFmpeg: would run ${plan.cmd.join(' ')}${plan.cmd[0] === 'sudo' ? ' (requires elevation)' : ''}`);
+  } else if (plan.state === 'unavailable') {
+    console.log(`  FFmpeg: unavailable (${plan.why})`);
+  } else {
+    console.log(`  FFmpeg: ${plan.state === 'present' ? 'already runs' : 'skipped (--no-ffmpeg)'}`);
+  }
+  return;
+}
 
 function copyRecursive(src, dst) {
   const stat = fs.statSync(src);
@@ -428,7 +449,7 @@ for (const t of targets) {
 }
 
 if (setup) {
-  const got = setupFfmpeg(process.platform, spawnSync, process.env, typeof process.getuid === 'function' && process.getuid() === 0, console.log, !has('--no-ffmpeg'));
+  const got = setupFfmpeg(process.platform, spawnSync, process.env, isRoot, console.log, !has('--no-ffmpeg'));
   if (got.state === 'present' || got.state === 'installed') checkFfmpeg();
   if (got.line) console.warn(`\n  ${got.line}`);
   console.log('');
@@ -455,4 +476,4 @@ if (require.main === module) {
   main();
 }
 
-module.exports = { which, detectAgents, ffmpegInstallPlan, setupFfmpeg, SETUP_FLAGS, argumentError, payloadPaths, PAYLOAD, FLAGS, pythonCandidates, runWithPython, findPython, warnMissingPython, ffmpegUnsupported, FFMPEG_UNSUPPORTED, PYTHON_DEPRECATED, PYTHON_PROBE };
+module.exports = { which, detectAgents, ffmpegInstallPlan, planSetupFfmpeg, setupFfmpeg, SETUP_FLAGS, argumentError, payloadPaths, PAYLOAD, FLAGS, pythonCandidates, runWithPython, findPython, warnMissingPython, ffmpegUnsupported, FFMPEG_UNSUPPORTED, PYTHON_DEPRECATED, PYTHON_PROBE };

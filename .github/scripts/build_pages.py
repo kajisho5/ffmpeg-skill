@@ -33,6 +33,8 @@ REPO_URL = "https://github.com/kajisho5/ffmpeg-skill"
 PAGES = {
     "README.md": ("readme.md", "README"),
     "README.ja.md": ("readme.ja.md", "README（日本語）"),
+    "references/architecture.md": ("references/architecture.md", "How it works"),
+    "references/architecture.ja.md": ("references/architecture.ja.md", "しくみ"),
     "docs/use-cases/README.md": ("docs/use-cases/index.md", "Use cases"),
     "docs/use-cases/vertical-short.md": ("docs/use-cases/vertical-short.md", "A vertical short with captions"),
     "docs/use-cases/audiogram.md": ("docs/use-cases/audiogram.md", "A podcast episode as an audiogram"),
@@ -51,7 +53,7 @@ PAGES = {
 }
 
 # a page written in another language than English says so to the layout (<html lang>)
-LANG = {"README.ja.md": "ja"}
+LANG = {"README.ja.md": "ja", "references/architecture.ja.md": "ja"}
 
 # ](target) in Markdown, and src= / href= / srcset= in the inline HTML the README uses.
 MD_LINK = re.compile(r"""(\]\()([^)\s]+)((?:\s+(?:"[^"]*"|'[^']*'))?\))""")  # also [t](url "title")

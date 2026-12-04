@@ -24,7 +24,7 @@ import tempfile
 from fractions import Fraction
 from pathlib import Path
 
-from _common import STATE, add_common, apply_common, default_output, die, emit, ffmpeg_base, fingerprint, info, probe, refuse_output_is_input, require_tool, run, video_args, X264_PRESETS, concat_list_line, fmt_secs
+from _common import STATE, add_common, apply_common, default_output, die, emit, ffmpeg_base, fingerprint, info, probe, refuse_output_is_input, require_tool, run, video_args, X264_PRESETS, concat_list_line, fmt_secs, fps_value
 from _common.emit import note, refuse, warn
 from _common.probe import display_size, square_pixels_note
 from _common.runner import register_plan_input
@@ -115,7 +115,7 @@ def argument_parser() -> argparse.ArgumentParser:
     ap.add_argument("--dir", required=True, help="directory containing the frames")
     ap.add_argument("--pattern", required=True, help="printf pattern (frame_%%04d.png) or glob (*.png)")
     ap.add_argument("-o", "--output", help="output file (default: <dir>_sequence.mp4)")
-    ap.add_argument("--fps", type=float, default=30.0, help="output frame rate, the framerate (default 30)")
+    ap.add_argument("--fps", type=fps_value, default=30.0, help="output frame rate, the framerate (default 30)")
     ap.add_argument("--start-number", type=int, default=0, help="first frame index, for a printf pattern (default 0)")
     ap.add_argument("--width", type=int, help="output width in px; with --height also given, both are used directly")
     ap.add_argument("--height", type=int, help="output height in px; with --width also given, both are used directly")
