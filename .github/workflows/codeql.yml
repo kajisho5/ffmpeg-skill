@@ -9,7 +9,11 @@ name: codeql
 on:
   push:
     branches: [main]
+  # On a PR only when shipped code changes: a docs, test or ledger PR has nothing new to analyse, and every run
+  # spends the repository's shared API allowance (a burst of PRs on 2026-12-03 exhausted it and failed releases).
+  # The run on main after each merge and the weekly one still cover every change.
   pull_request:
+    paths: ["scripts/**", "mcp/**", "bin/**", ".github/workflows/codeql.yml"]
   schedule:
     - cron: "0 7 * * 1"   # Mondays
 
