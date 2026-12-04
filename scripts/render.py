@@ -78,7 +78,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from export import PRESETS, PLATFORM_OF
 from _platforms import PLATFORMS, TP_TOLERANCE_DB, caption_defaults, resolve as resolve_platform
 from loudness import LUFS_TOLERANCE
-from _common import AUDIO_CODECS, guard_sidecar, STATE, add_common, aspect_ratio, display_size, frame_size, brand_caption_style, load_brand, apply_common, child_args, die, emit as _emit, info, option_args, probe, require_tool, run, run_tool, place_output, refuse_output_is_input, refuse_unwritten_output, _check_existing_output, _check_output_path, fingerprint, PLAN_VERSION, ffmpeg_version, X264_PRESETS
+from _common import AUDIO_CODECS, guard_sidecar, STATE, add_common, aspect_ratio, display_size, frame_size, brand_caption_style, load_brand, apply_common, child_args, die, emit as _emit, info, option_args, probe, require_tool, run, run_tool, place_output, refuse_output_is_input, refuse_unwritten_output, _check_existing_output, fingerprint, PLAN_VERSION, ffmpeg_version, X264_PRESETS
 from _common.runner import refuse_outside_roots, absent_word, path_denied, ENCODE_ENV, HW_ENV, HW_FORCED_ENV, add_hw_orchestrator_args, child_exit_code, found_exe, kept_clause, kept_deliverables, mark_delivered, owned_identity, read_json, refuse_missing_components_first, remember_written, with_flags, kept_output, unwatch_destination, watch_destination, STAGE_ENV
 from _common.emit import absorb_stage, audit, is_output_shape_flag, record_fallback, record_skip, refuse, stderr_records, warn
 from _common.decision import brand_asset_files, rebase_project_paths
@@ -1427,7 +1427,7 @@ def frame_from_preset(frame: Dict[str, Any], export: Dict[str, Any]) -> None:
          "frame_from_export_preset", preset=export["preset"], width=preset["w"], height=preset["h"])
 
 
-def export_timeline(proj: Dict[str, Any], rel, dest: str) -> int:
+def export_timeline(proj: Dict[str, Any], rel, dest: str, project_path: str) -> int:
     """--export-timeline: the project's cut as an editor timeline, nothing rendered (_common.timeline)."""
     from _common import timeline as tlmod
     fmt = tlmod.FORMATS.get(Path(dest).suffix.lower())
@@ -1473,8 +1473,7 @@ def export_timeline(proj: Dict[str, Any], rel, dest: str) -> int:
     except tlmod.TimelineError as exc:
         die(f"--export-timeline: {exc}", kind="input")
     report = tlmod.summary(tl, fmt)
-    _check_output_path(["ffmpeg", dest])
-    _check_existing_output(["ffmpeg", dest])
+    guard_sidecar(dest, project_path, *paths)
     verification: List[Dict[str, Any]] = []
     if not STATE.dry_run:
         try:
@@ -2128,7 +2127,7 @@ def main() -> int:
         die(f"chapters file {absent_word(rel(proj['chapters']))}: {rel(proj['chapters'])}")
 
     if args.export_timeline:
-        return export_timeline(proj, rel, args.export_timeline)
+        return export_timeline(proj, rel, args.export_timeline, args.project)
 
     clips = proj.get("clips") or []
     if not clips:

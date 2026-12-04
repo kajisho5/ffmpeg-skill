@@ -3373,6 +3373,63 @@ class TimelineExportTests(unittest.TestCase):
         doc = json.loads(script("render.py", self.project, "--export-timeline", out, "--json", *extra).stdout)
         return out, doc
 
+    def test_timeline_export_refuses_the_project_file_even_with_overwrite(self):
+        project = self.dir / "timeline-project.xml"
+        project.write_text(json.dumps({"clips": [{"src": "a.mp4", "in": 0, "out": 1}]}), encoding="utf-8")
+        kept = project.read_bytes()
+        refused = subprocess.run([sys.executable, str(SCRIPTS / "render.py"), str(project),
+                                  "--export-timeline", str(project), "--overwrite", "--json"],
+                                 capture_output=True, text=True)
+        self.assertEqual(project.read_bytes(), kept)
+        self.assertEqual(refused.returncode, 1, refused.stderr)
+        self.assertEqual(json.loads(refused.stdout)["error"]["reason"], "output_is_input")
+
+    def test_timeline_export_refuses_a_hard_link_to_a_source_even_with_overwrite(self):
+        source = self.dir / "timeline-hard-source.mp4"
+        shutil.copyfile(self.dir / "a.mp4", source)
+        project = self.dir / "timeline-hard-project.json"
+        project.write_text(json.dumps({"clips": [{"src": source.name, "in": 0, "out": 1}]}), encoding="utf-8")
+        dest = self.dir / "timeline-hard.edl"
+        if dest.exists():
+            dest.unlink()
+        os.link(source, dest)
+        kept = source.read_bytes()
+        refused = subprocess.run([sys.executable, str(SCRIPTS / "render.py"), str(project),
+                                  "--export-timeline", str(dest), "--overwrite", "--json"],
+                                 capture_output=True, text=True)
+        self.assertEqual(source.read_bytes(), kept)
+        self.assertEqual(refused.returncode, 1, refused.stderr)
+        self.assertEqual(json.loads(refused.stdout)["error"]["reason"], "output_is_input")
+
+    def test_timeline_export_refuses_a_symlink_to_a_source_in_dry_run_and_real_run(self):
+        source = self.dir / "timeline-symlink-source.mp4"
+        shutil.copyfile(self.dir / "a.mp4", source)
+        project = self.dir / "timeline-symlink-project.json"
+        project.write_text(json.dumps({"clips": [{"src": source.name, "in": 0, "out": 1}]}), encoding="utf-8")
+        dest = self.dir / "timeline-symlink.otio"
+        if dest.exists() or dest.is_symlink():
+            dest.unlink()
+        dest.symlink_to(source)
+        kept = source.read_bytes()
+        runs = [subprocess.run([sys.executable, str(SCRIPTS / "render.py"), str(project),
+                                "--export-timeline", str(dest), "--overwrite", "--json", *extra],
+                               capture_output=True, text=True)
+                for extra in (("--dry-run",), ())]
+        self.assertEqual(source.read_bytes(), kept)
+        self.assertEqual([run.returncode for run in runs], [1, 1], [run.stderr for run in runs])
+        self.assertEqual([json.loads(run.stdout)["error"]["reason"] for run in runs],
+                         ["output_is_input", "output_is_input"])
+
+    def test_timeline_export_overwrites_an_unrelated_existing_file_in_every_format(self):
+        for suffix in ("edl", "fcpxml", "xml", "otio"):
+            with self.subTest(suffix=suffix):
+                dest = self.dir / f"timeline-unrelated.{suffix}"
+                dest.write_text("unrelated old export", encoding="utf-8")
+                doc = json.loads(script("render.py", self.project, "--export-timeline", dest,
+                                        "--overwrite", "--json").stdout)
+                self.assertEqual(doc["status"], "completed")
+                self.assertNotEqual(dest.read_text(encoding="utf-8"), "unrelated old export")
+
     def test_every_format_reports_the_same_cut_and_what_it_left_out(self):
         for name in ("e.edl", "e.fcpxml", "e.xml", "e.otio"):
             with self.subTest(fmt=name):
