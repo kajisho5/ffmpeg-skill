@@ -7520,7 +7520,7 @@ class CompositingAuditPictureTests(unittest.TestCase):
             with self.subTest(mode=mode):
                 out = OUT / f"a460_odd_{mode}.mkv"
                 script("redact.py", src, "--x", str(x), "--y", str(y), "--width", str(rw), "--height", str(rh),
-                       "--mode", mode, "--block-size", "40", "--quality", "0", "--fast", "-o", out)
+                       "--mode", mode, *(["--block-size", "40"] if mode == "pixelate" else []), "--quality", "0", "--fast", "-o", out)
                 after, _w, _h = self._gray(out)
                 inside = lambda i: x <= i % w < x + rw and y <= i // w < y + rh  # noqa: E731
                 outside = [i for i in range(len(before)) if not inside(i) and before[i] != after[i]]

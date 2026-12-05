@@ -36,7 +36,7 @@ from typing import List, Optional, Tuple
 from _platforms import PLATFORMS, PLATFORM_CHOICES, safe_margins_px, resolve as resolve_platform
 from _common.emoji import emoji_missing_asset_note, emoji_mono_on_colour_note
 from _common.drawtext import shaping_refusal
-from _common import (guard_sidecar, refuse_output_is_input, require_filter, aac_args, add_common, brand_caption_style, script_font_for_text, apply_common, cfr_args, cfr_at_input, with_cfr,
+from _common import (guard_sidecar, refuse_output_is_input, refuse_unread, require_filter, aac_args, add_common, brand_caption_style, script_font_for_text, apply_common, cfr_args, cfr_at_input, with_cfr,
                      color_hex, default_output, die, draws_chroma, drawn_chain, emit, escape_drawtext, escape_filter_path,
                      ffmpeg_base, info, layer_base_chain, load_brand, overlay_format, probe, rgb_chain_to_bt709, run_keeping_subtitles, video_args,
                      drawtext_boxborderw, drawtext_center_align, X264_PRESETS, time_arg, fmt_secs, STATE, drawtext_text_opts,
@@ -144,6 +144,11 @@ def main(force_route: Optional[str] = None) -> int:
     add_common(ap)
     args = ap.parse_args()
     apply_common(args)
+    on = lambda *names: (args.template in names, "with --template " + " or ".join(names))
+    refuse_unread(ap, args, [(d, *on(*names)) for d, names in (
+        ("name", ("lower-third",)), ("title", ("lower-third", "title", "chapter", "bug", "hook")), ("subtitle", ("title",)),
+        ("text", ("sticker",)), ("top", ("meme",)), ("bottom", ("meme",)), ("duration", ("hook",)), ("count_from", ("countdown",)),
+        ("position", ("chapter", "bug", "sticker")))])
     # A176: --from -1 divided by zero (a traceback, no JSON); --from -3 built an empty filter
     # graph and --scale 0 or below a 0-px or negative box, both refused by ffmpeg (kind ffmpeg)
     if args.scale <= 0:

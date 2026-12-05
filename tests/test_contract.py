@@ -5039,8 +5039,9 @@ sys.exit(fit.main())
             ("fit", [self.src, "--width", "320", "--height", "320", "--pad-color", "red"], 1, (1, 0), 0),
             ("fit", [self.src, "--width", "320", "--height", "320"], 0, (0, 0), 0),
             ("export", [self.src, "--preset", "reels", "--pad-color", "0x2878C8"], 1, (1, 0), 0),
-            # a GIF has no pad (480 px wide, no height); its untagged source is labelled BT.709 for palettegen (#410)
-            ("export", [self.src, "--preset", "gif", "--pad-color", "red"], 1, (0, 1), 0),
+            # a GIF has no pad (480 px wide, no height), so --pad-color is refused there (#873); its untagged
+            # source is labelled BT.709 for palettegen (#410)
+            ("export", [self.src, "--preset", "gif"], 1, (0, 1), 0),
             ("pad", [self.src, "--start", "1", "--color", "red"], 1, (1, 0), 0),
             ("pad", [self.src, "--start", "1", "--color", "0x101010"], 0, (0, 0), 0),
             ("straighten", [self.src, "--degrees", "2", "--fit", "pad", "--fill-color", "0x00FF00"], 1, (1, 0), 0),
@@ -6174,12 +6175,14 @@ sys.exit(fit.main())
         proc = tool("scenes", victim, "--highlights", "1", "--edl", victim, "--overwrite", "--json", check=False)
         self.assertEqual(json.loads(proc.stdout)["error"]["reason"], "output_is_input")
         self.assertEqual(victim.read_bytes(), before)
-        # a run that does not write the side file is not refused for it
+        # a run that does not write the side file is refused for the missing switch, not as
+        # output_exists, and leaves the file alone (--chapters-out without --auto-chapters, #873)
         old.write_text("keep me\n", encoding="utf-8")
-        for name, args in (("metadata", [self.src, "--title", "t", "--chapters-out", old, "-o", work / "t.mp4"]),):
-            proc = tool(name, *args, "--json", check=False)
-            self.assertEqual(proc.returncode, 0, (name, proc.stdout[-400:], proc.stderr[-400:]))
-            self.assertEqual(old.read_text(encoding="utf-8"), "keep me\n", name)
+        proc = tool("metadata", self.src, "--title", "t", "--chapters-out", old, "-o", work / "t.mp4", "--json", check=False)
+        err = json.loads(proc.stdout)["error"]
+        self.assertEqual((err["kind"], err.get("reason")), ("input", None), err)
+        self.assertIn("--auto-chapters", err["message"])
+        self.assertEqual(old.read_text(encoding="utf-8"), "keep me\n")
         # scenes.py --edl without --highlights writes no EDL, and since the audit's A145 says so
         # instead of completing: refused for the missing --highlights, not as output_exists
         proc = tool("scenes", self.src, "--edl", old, "--json", check=False)

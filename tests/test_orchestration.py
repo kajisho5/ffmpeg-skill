@@ -1072,7 +1072,7 @@ class OrchestrationTests(MediaFixtures):
             "fit": {"duration": 3.5, "method": "trim"},
             "captions": {"srt": srt.name, "font": "DejaVu Sans", "position": "top", "bold": True, "box": True},
             "graphics": [{"template": "lower-third", "name": "Ada", "title": "Analyst", "start": 0, "end": 2},
-                         {"template": "title", "title": "T", "subtitle": "S", "start": 0, "end": 1, "position": "top-left"}],
+                         {"template": "title", "title": "T", "subtitle": "S", "start": 0, "end": 1}],
             "overlays": [{"image": logo.name, "position": "bottom-right", "opacity": 0.5, "scale": 80},
                          {"logo": True, "start": 0, "end": 1},
                          {"text": "txt", "font_size": 24, "margin": 12, "box": True}],

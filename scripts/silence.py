@@ -33,7 +33,7 @@ from _common.words import _words_from_words_file
 from _common.runner import parse_json, replace_checked, same_file
 from _common import guard_sidecar, write_sidecar, refuse_existing_outputs, refuse_unwritten_output, refuse_output_is_input, _check_output_path
 from _common.emit import refuse
-from _common import detect_silences as detect, STATE, add_common, apply_common, default_output, die, emit, info, is_audio_output, print_json, probe, X264_PRESETS, fmt_secs, run_analysis, require_tool
+from _common import detect_silences as detect, STATE, add_common, refuse_unread, apply_common, default_output, die, emit, info, is_audio_output, print_json, probe, X264_PRESETS, fmt_secs, run_analysis, require_tool
 from _common.decision import frame_rate, grid_at_or_after, stream_starts
 from _common.probe import PROBED_AUDIO, display_size, sound_clock
 from _common.emit import input_length
@@ -752,8 +752,12 @@ def main() -> int:
             kind="input")
     if args.max_cuts < 1:
         die("--max-cuts must be at least 1", kind="input")
-    if args.filler_list and not args.filler:
-        die("--filler-list reports what --filler would remove: pass --filler as well", kind="input")
+    asr = bool(args.transcribe) and (args.filler or by_sentence) and not args.words
+    refuse_unread(ap, args, [("words", args.filler or by_sentence, "with --filler or a --sentence-* flag"),
+                             ("transcribe", (args.filler or by_sentence) and not args.words,
+                              "with --filler or a --sentence-* flag, and without --words (which it would replace)"),
+                             ("engine", asr, "with --transcribe"), ("model", asr, "with --transcribe")]
+                  + [(d, args.filler, "with --filler") for d in ("filler_lang", "filler_words", "filler_extra", "filler_keep", "filler_pad", "filler_list")])
     meta = probe(args.input)
     if not meta.get("audio"):
         die("input has no audio stream to analyse")

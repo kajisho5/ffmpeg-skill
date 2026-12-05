@@ -32,7 +32,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from _common import (guard_sidecar, write_sidecar, add_common, apply_common, default_output, description_block, detect_scenes, detect_silences,
+from _common import (guard_sidecar, write_sidecar, refuse_unread, add_common, apply_common, default_output, description_block, detect_scenes, detect_silences,
                      die, emit, ffmpeg_base, fmt_chapter_time, info, propose_chapters, time_arg, probe, run,
                      STATE, read_text_or_die)
 from _common.emit import input_length, refuse_still
@@ -283,6 +283,10 @@ def main() -> int:
         guard_sidecar(args.chapters_out, args.input, siblings=(args.description_out, video_out))
         guard_sidecar(args.description_out, args.input, siblings=(video_out,))
 
+    auto, src = args.auto_chapters, args.detect_from
+    refuse_unread(ap, args, [(d, auto, "with --auto-chapters") for d in ("chapters_out", "description_out", "detect_from", "min_chapter", "max_chapters")]
+                  + [(d, auto and src != "scenes", "with --auto-chapters --from silence or both") for d in ("silence_threshold", "silence_min")]
+                  + [("scene_threshold", auto and src != "silence", "with --auto-chapters --from scenes or both")])
     if args.chapters and args.clear_chapters:
         die("--chapters and --clear-chapters exclude each other")
     if args.auto_chapters and (args.chapters or args.clear_chapters):

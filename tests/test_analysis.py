@@ -2132,12 +2132,14 @@ class AnalysisTests(MediaFixtures):
                    "--json", expect_fail=True)
         self.assertEqual(json.loads(r.stdout)["error"]["kind"], "input")
 
-    def test_scenes_beat_range_is_ignored_without_beats(self):
-        """--beat-range is a --beats flag: a run that never asked for beats must not be able to
-        die on one."""
-        data = json.loads(script("scenes.py", self._beats(), "--beat-range", "notarange",
-                                 "--json").stdout)
-        self.assertNotIn("beat_grid", data)
+    def test_scenes_beat_range_without_beats_is_refused(self):
+        """--beat-range is a --beats flag: without --beats it is refused as unread (3.8.5's rule,
+        runner.refuse_unread, #873), before its value is parsed, so a run that never asked for
+        beats is never refused over the range's form."""
+        proc = script("scenes.py", self._beats(), "--beat-range", "notarange", "--json", expect_fail=True)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(json.loads(proc.stdout)["error"]["kind"], "input")
+        self.assertIn("it is only read with --beats", proc.stderr)
 
     # ------------------------------------------- After 3.2.0: --beats on an audio-only file, to 20 ms
     @staticmethod
