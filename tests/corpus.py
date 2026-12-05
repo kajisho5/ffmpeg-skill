@@ -38,8 +38,11 @@ MANIFEST = [
      "source": "archive.org jupiter-canyon (user upload)", "why": "iPhone .MOV from another device/generation than the local sample", "max_mb": 80,
      "expect": {"video.codec": ["hevc", "h264"]}},
     {"id": "android_screen", "url": "https://archive.org/download/screen-recording-20231223-021623/Screen_Recording_20231223_021623.mp4", "file": "android_screen_1.mp4",
-     "source": "archive.org screen-recording-20231223-021623", "why": "Android screen recording: VFR, odd resolution, possibly mono/no audio", "max_mb": 20,
-     "expect": {}},
+     "source": "archive.org screen-recording-20231223-021623 (local cache only, no declared license)",
+     "why": "Android screen recording: variable frame intervals", "max_mb": 20,
+     "bytes": 4813176, "sha256": "e1d99ac98aaf859b8db7b4348c0e1a71624b090ed4b6b0eea0022921467f27eb",
+     "expect": {"video.codec": "h264", "video.width": 720, "video.height": 1600, "duration": 27.431344},
+     "min_frame_gap_spread": 4500},
     {"id": "android_screen2", "url": "https://archive.org/download/screen-recording-20260303-174357-2/Screen_Recording_20260303_174357(2).mp4", "file": "android_screen_2.mp4",
      "source": "archive.org screen-recording-20260303-174357-2", "why": "second Android screen recording", "max_mb": 20, "expect": {}},
     {"id": "hdr10_pattern", "url": "https://archive.org/download/mehanik-hdr10-test-patterns/02.%20White%20%26%20Color%20clipping/02.%20White%20240-1000nits-MaxCLL-1000-MDL-1000.mp4", "file": "hdr10_white_clipping.mp4",
@@ -67,6 +70,13 @@ REFERENCE = {"id": "phone_sea", "file": "real_sea.mp4", "bytes": 407759,
                         "audio.codec": "aac", "audio.channels": 1, "audio.sample_rate": 44100}}
 
 
+def matches_pin(path: Path, entry: dict) -> bool:
+    return "sha256" not in entry or (
+        path.stat().st_size == entry["bytes"]
+        and hashlib.sha256(path.read_bytes()).hexdigest() == entry["sha256"]
+    )
+
+
 def fetch(entry: dict, force: bool = False) -> Path:
     """Download with a size cap, resume (HTTP Range) and a final length check, so a dropped
     connection never leaves a truncated file that looks complete."""
@@ -78,6 +88,8 @@ def fetch(entry: dict, force: bool = False) -> Path:
     if total and total > cap:
         raise RuntimeError(f"{entry['id']}: {total / 1e6:.0f} MB exceeds cap {entry['max_mb']} MB")
     if out.exists() and not force and (not total or out.stat().st_size == total):
+        if not matches_pin(out, entry):
+            raise RuntimeError(f"{entry['id']}: cached file does not match SHA-256; use --force to fetch again")
         return out
     tmp = out.with_suffix(out.suffix + ".part")
     if force and tmp.exists():
@@ -112,6 +124,8 @@ def fetch(entry: dict, force: bool = False) -> Path:
     size = tmp.stat().st_size if tmp.exists() else 0
     if total and size != total:
         raise RuntimeError(f"{entry['id']}: got {size} of {total} bytes")
+    if not matches_pin(tmp, entry):
+        raise RuntimeError(f"{entry['id']}: downloaded file does not match the pinned size or SHA-256")
     tmp.rename(out)
     return out
 
@@ -119,6 +133,22 @@ def fetch(entry: dict, force: bool = False) -> Path:
 def probe(path: Path) -> dict:
     proc = subprocess.run([sys.executable, str(ROOT / "scripts" / "probe.py"), str(path)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     return json.loads(proc.stdout) if proc.returncode == 0 else {"error": proc.stderr.strip()[-200:]}
+
+
+def frame_gap_spread(path: Path) -> int:
+    # Use decoded frame PTS in stream time-base ticks, not the two nominal rate fields.
+    proc = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_frames",
+         "-show_entries", "frame=best_effort_timestamp", "-of", "json", str(path)],
+        capture_output=True, text=True, check=True, timeout=60,
+    )
+    if proc.stderr:
+        raise ValueError(proc.stderr.strip())
+    timestamps = [int(frame["best_effort_timestamp"]) for frame in json.loads(proc.stdout)["frames"]]
+    gaps = [end - start for start, end in zip(timestamps, timestamps[1:])]
+    if not gaps or min(gaps) <= 0:
+        raise ValueError("not enough strictly increasing video timestamps")
+    return max(gaps) - min(gaps)
 
 
 def dig(d: dict, dotted: str):
@@ -137,12 +167,20 @@ def main() -> int:
     ap.add_argument("--verify", action="store_true")
     ap.add_argument("--expect", action="store_true")
     ap.add_argument("--quick", action="store_true", help="verify --quick")
-    ap.add_argument("--reference", action="store_true", help="check the pinned phone clip in the checkout, offline")
+    reference = ap.add_mutually_exclusive_group()
+    reference.add_argument("--reference", action="store_true", help="check the pinned phone clip in the checkout, offline")
+    reference.add_argument("--reference-vfr", action="store_true", help="check the cached Android clip offline")
     args = ap.parse_args()
-    if args.reference and (args.fetch or args.force or args.only is not None or args.list or not (args.expect or args.verify)):
-        ap.error("--reference requires --expect or --verify and cannot fetch or select other samples")
+    reference_mode = args.reference or args.reference_vfr
+    if reference_mode and (args.fetch or args.force or args.only is not None or args.list or not (args.expect or args.verify)):
+        ap.error("reference checks require --expect or --verify and cannot fetch or select other samples")
     source_dir = ROOT / "demos" / "footage" if args.reference else DEST
-    entries = [REFERENCE] if args.reference else MANIFEST
+    if args.reference:
+        entries = [REFERENCE]
+    elif args.reference_vfr:
+        entries = [e for e in MANIFEST if e["id"] == "android_screen"]
+    else:
+        entries = MANIFEST
     if args.only is not None:
         selected = {part.strip() for part in args.only.split(",")}
         if "" in selected:
@@ -172,14 +210,26 @@ def main() -> int:
         if missing and args.only is not None:
             rc = 1
         if not present:
-            print("missing reference in checkout" if args.reference else "no selected sample to measure; check --only and run --fetch first")
+            if args.reference:
+                print("missing reference in checkout")
+            elif args.reference_vfr:
+                print("missing cached Android reference; run --fetch --only android_screen first")
+            else:
+                print("no selected sample to measure; check --only and run --fetch first")
             return 1
-    if args.reference:
-        path = source_dir / REFERENCE["file"]
-        if path.stat().st_size != REFERENCE["bytes"] or hashlib.sha256(path.read_bytes()).hexdigest() != REFERENCE["sha256"]:
-            print(f"FAIL {REFERENCE['id']}: reference size or SHA-256 mismatch")
+        usable = []
+        for entry in present:
+            if "sha256" in entry:
+                path = source_dir / entry["file"]
+                if not matches_pin(path, entry):
+                    print(f"FAIL {entry['id']}: reference size or SHA-256 mismatch")
+                    rc = 1
+                    continue
+                print(f"reference {entry['id']}: SHA-256 {entry['sha256']} verified")
+            usable.append(entry)
+        present = usable
+        if not present:
             return 1
-        print(f"reference {REFERENCE['id']}: SHA-256 {REFERENCE['sha256']} verified")
     if args.expect:
         for e in present:
             p = source_dir / e["file"]
@@ -197,20 +247,29 @@ def main() -> int:
                 ok = got in want if isinstance(want, list) else (abs(got - want) < 0.05 if isinstance(want, float) and isinstance(got, (int, float)) else got == want)
                 if not ok:
                     bad.append(f"{key}: expected {want}, got {got}")
+            minimum_spread = e.get("min_frame_gap_spread")
+            if minimum_spread is not None:
+                try:
+                    spread = frame_gap_spread(p)
+                    line += f" | frame interval spread {spread} ticks"
+                    if spread < minimum_spread:
+                        bad.append(f"frame interval spread: expected at least {minimum_spread} ticks, got {spread}")
+                except (OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError) as exc:
+                    bad.append(f"could not measure frame intervals: {exc}")
             print(("ok   " if not bad else "DIFF ") + line + (("\n      " + "; ".join(bad)) if bad else ""))
             rc |= 1 if bad else 0
     if args.verify:
         files = [str(source_dir / e["file"]) for e in present]
         cmd = [sys.executable, str(ROOT / "scripts" / "verify.py")] + files
-        if not args.reference:
+        if not reference_mode:
             cmd.extend(["--report", str(DEST / "report.md"), "--out", str(DEST / "out"), "--keep"])
         if args.quick:
             cmd.append("--quick")
         proc = subprocess.run(cmd)
         rc |= proc.returncode
-        if args.reference:
-            print(f"verify {REFERENCE['id']}: {'FAIL' if proc.returncode else 'PASS'}")
-        if not args.reference:
+        if reference_mode:
+            print(f"verify {entries[0]['id']}: {'FAIL' if proc.returncode else 'PASS'}")
+        if not reference_mode:
             print(f"report: {DEST / 'report.md'}")
     return rc
 

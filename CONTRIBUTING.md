@@ -70,6 +70,13 @@ the same check in a local release run, use `npm run release-check -- --reference
 A manual run of the **tests** workflow saves its output as `corpus-reference.log`
 in the `ffmpeg-listings-ubuntu-latest-py3.10-1` artifact.
 
+For variable frame rate coverage, cache the existing Android sample once with
+`python3 tests/corpus.py --fetch --only android_screen`. Then run
+`python3 tests/corpus.py --reference-vfr --expect --verify --quick` offline,
+or include that command in a local release check with `--reference-vfr`. The
+sample stays in the local cache. The check verifies its digest and measures
+decoded frame intervals before exercising the edit commands.
+
 - `tests/test_contract.py` — contract ↔ implementation ↔ MCP ↔ installer ↔ docs
   consistency, JSON/error-shape correctness, dry-run guarantees, capability
   detection.
