@@ -1378,12 +1378,9 @@ def write_plan(path: str, output: Optional[str], extra: Dict[str, Any], ctx: "Op
         doc["cut_plan"] = extra["cut_plan"]
     if tool == "fit" and "timing" in extra:
         doc["timing"] = extra["timing"]
-    try:
-        tmp = f"{path}.tmp{os.getpid()}"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(doc, f, indent=2, ensure_ascii=False)
-            f.write("\n")
-        os.replace(tmp, path)
+    from _common.runner import write_sidecar  # here: runner imports this module
+    try:  # the caller's path, rechecked and written as every side file is (#743's sweep)
+        write_sidecar(path, json.dumps(doc, indent=2, ensure_ascii=False) + "\n")
     except OSError as exc:
         die(f"cannot write plan {path}: {exc}", kind="output")
     ctx.plan_written = True

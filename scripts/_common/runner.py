@@ -2474,6 +2474,40 @@ def _remove_quietly(path: Optional[str]) -> None:
             pass
 
 
+def write_sidecar(path: str, text: str, encoding: str = "utf-8") -> None:
+    """Write `text` to a side file a tool writes itself (an EDL, SRT, chapter list, project, report)
+    as an output is replaced (#696): under the path's output lock, after refuse_changed_output(), so
+    a file another process created or edited there during the run is refused (`kind: input`,
+    `reason: output_exists`) unless --overwrite. An existing target is written in place, keeping
+    its inode, mode, links and any symlink it is; a failed write can leave it cut short. A new one is
+    written to a hidden sibling and installed with os.link(), which refuses a file that appeared
+    meanwhile, so a failed write leaves nothing. The identity this run left -- read after the
+    text is on disk -- is recorded, so the same run may write the file again (#743 review)."""
+    with _OutputLock(path):
+        refuse_changed_output(path)
+        if os.path.exists(path):
+            with open(path, "w", encoding=encoding) as fh:
+                fh.write(text)
+        else:
+            tmp = sibling_temp(path, "side")
+            try:
+                with open(tmp, "x", encoding=encoding) as fh:
+                    fh.write(text)
+                try:
+                    os.link(tmp, path)
+                except FileExistsError:
+                    refuse_changed_output(path)  # recorded absent: refused as output_exists
+                    os.replace(tmp, path)  # only under --overwrite, or a path with no recorded check
+                except OSError:  # a file system without hard links
+                    if os.path.lexists(path):
+                        refuse_changed_output(path)
+                    os.replace(tmp, path)
+            finally:
+                _remove_quietly(tmp)
+    _remember_identity(path)
+    report_committed(path)
+
+
 def replace_checked(tmp: str, final: str) -> None:
     """os.replace(tmp, final) for a file a tool writes itself (a time map, a normalised export):
     under `final`'s output lock, after refuse_changed_output(), which removes `tmp` when it
