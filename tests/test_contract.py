@@ -183,15 +183,100 @@ class CorpusCoverageTests(unittest.TestCase):
                 self.assertEqual(error.exception.code, 2)
                 fetch.assert_not_called()
 
+    def test_cached_android_reference_rejects_wrong_digest_without_running_tools(self):
+        import corpus
+        with tempfile.TemporaryDirectory() as tmp, unittest.mock.patch.object(corpus, "DEST", Path(tmp)), \
+                unittest.mock.patch.object(sys, "argv", ["corpus.py", "--expect", "--verify", "--only", "android_screen"]), \
+                unittest.mock.patch.object(corpus.subprocess, "run") as run:
+            sample = next(e for e in corpus.MANIFEST if e["id"] == "android_screen")
+            (Path(tmp) / sample["file"]).write_bytes(bytes(4813176))
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(corpus.main(), 1)
+            self.assertIn("android_screen: reference size or SHA-256 mismatch", output.getvalue())
+            run.assert_not_called()
+
+    def test_bad_pin_does_not_skip_other_cached_samples(self):
+        import corpus
+        entries = [
+            {"id": "bad", "file": "bad.mp4", "bytes": 3, "sha256": "0" * 64},
+            {"id": "good", "file": "good.mp4"},
+        ]
+        for flags in ([], ["--only", "bad,good"]):
+            with self.subTest(flags=flags), tempfile.TemporaryDirectory() as tmp, \
+                    unittest.mock.patch.object(corpus, "DEST", Path(tmp)), \
+                    unittest.mock.patch.object(corpus, "MANIFEST", entries), \
+                    unittest.mock.patch.object(sys, "argv", ["corpus.py", "--expect", *flags]), \
+                    unittest.mock.patch.object(corpus, "probe", return_value={}) as probe, \
+                    contextlib.redirect_stdout(io.StringIO()) as output:
+                (Path(tmp) / "bad.mp4").write_bytes(b"bad")
+                good = Path(tmp) / "good.mp4"
+                good.touch()
+                self.assertEqual(corpus.main(), 1)
+                self.assertIn("bad: reference size or SHA-256 mismatch", output.getvalue())
+                probe.assert_called_once_with(good)
+
+    def test_fetch_rejects_a_same_size_cache_file_that_breaks_the_pin(self):
+        import corpus
+        sample = next(e for e in corpus.MANIFEST if e["id"] == "android_screen")
+        with tempfile.TemporaryDirectory() as tmp, unittest.mock.patch.object(corpus, "DEST", Path(tmp)), \
+                unittest.mock.patch.object(corpus.urllib.request, "urlopen") as urlopen:
+            (Path(tmp) / sample["file"]).write_bytes(bytes(4813176))
+            urlopen.return_value.headers = {"Content-Length": "4813176"}
+            with self.assertRaisesRegex(RuntimeError, "cached file does not match SHA-256"):
+                corpus.fetch(sample)
+            urlopen.assert_called_once()
+
+    def test_frame_probe_reports_decoder_errors_even_with_a_success_status(self):
+        import corpus
+        proc = subprocess.CompletedProcess(["ffprobe"], 0, stdout='{"frames":[]}', stderr="decoder error")
+        with unittest.mock.patch.object(corpus.subprocess, "run", return_value=proc):
+            with self.assertRaisesRegex(ValueError, "decoder error"):
+                corpus.frame_gap_spread(Path("test.mp4"))
+
+    def test_vfr_reference_uses_private_verify_outputs(self):
+        import corpus
+        sample = {"id": "android_screen", "file": "sample.mp4"}
+        with tempfile.TemporaryDirectory() as tmp, unittest.mock.patch.object(corpus, "DEST", Path(tmp)), \
+                unittest.mock.patch.object(corpus, "MANIFEST", [sample]), \
+                unittest.mock.patch.object(sys, "argv", ["corpus.py", "--reference-vfr", "--verify", "--quick"]), \
+                unittest.mock.patch.object(corpus.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
+            (Path(tmp) / sample["file"]).touch()
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(corpus.main(), 0)
+                self.assertEqual(corpus.main(), 0)
+            self.assertEqual(run.call_count, 2)
+            for call in run.call_args_list:
+                self.assertNotIn("--keep", call.args[0])
+                self.assertNotIn("--out", call.args[0])
+
+    def test_expect_checks_decoded_frame_intervals_for_vfr_sample(self):
+        import corpus
+        sample = {"id": "sample", "file": "sample.mp4", "min_frame_gap_spread": 10}
+        for timestamps, expected_result in [(("0", "20", "40"), 1), (("0", "20", "80"), 0)]:
+            frames = {"frames": [{"best_effort_timestamp": pts} for pts in timestamps]}
+            with self.subTest(timestamps=timestamps), tempfile.TemporaryDirectory() as tmp, \
+                    unittest.mock.patch.object(corpus, "DEST", Path(tmp)), \
+                    unittest.mock.patch.object(corpus, "MANIFEST", [sample]), \
+                    unittest.mock.patch.object(corpus, "probe", return_value={}), \
+                    unittest.mock.patch.object(corpus.subprocess, "run", return_value=subprocess.CompletedProcess(
+                        ["ffprobe"], 0, stdout=json.dumps(frames)
+                    )) as run, \
+                    unittest.mock.patch.object(sys, "argv", ["corpus.py", "--expect", "--only", "sample"]):
+                (Path(tmp) / sample["file"]).touch()
+                with contextlib.redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(corpus.main(), expected_result)
+                self.assertIn("frame interval spread", output.getvalue())
+                self.assertIn("frame=best_effort_timestamp", run.call_args.args[0])
+
     def test_expect_refuses_unreadable_sample_with_no_expected_fields(self):
         import corpus
         with tempfile.TemporaryDirectory() as tmp, unittest.mock.patch.object(corpus, "DEST", Path(tmp)), \
-                unittest.mock.patch.object(sys, "argv", ["corpus.py", "--expect", "--only", "android_screen"]):
-            sample = next(e for e in corpus.MANIFEST if e["id"] == "android_screen")
+                unittest.mock.patch.object(sys, "argv", ["corpus.py", "--expect", "--only", "android_screen2"]):
+            sample = next(e for e in corpus.MANIFEST if e["id"] == "android_screen2")
             (Path(tmp) / sample["file"]).write_bytes(b"not a video")
             with contextlib.redirect_stdout(io.StringIO()) as output:
                 self.assertNotEqual(corpus.main(), 0)
-            self.assertIn("android_screen", output.getvalue())
+            self.assertIn("android_screen2", output.getvalue())
             self.assertIn("FAIL", output.getvalue())
 
 
