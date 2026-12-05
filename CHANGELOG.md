@@ -6,6 +6,15 @@
 
 (nothing yet)
 
+## 4.40.9
+
+_Automated release: version and notes generated from pull requests merged since 4.40.8._
+
+### Added
+
+- Pin the cached Android screen recording and check its decoded frame intervals in an optional offline release check. (#851)
+- test: check a cached Android recording with variable frame intervals (#874)
+
 ## 4.40.8
 
 _Automated release: version and notes generated from pull requests merged since 4.40.7._
