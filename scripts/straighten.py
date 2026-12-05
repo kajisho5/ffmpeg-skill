@@ -22,7 +22,7 @@ import argparse
 import math
 import sys
 
-from _common import add_common, apply_common, aac_args, cfr_args, with_cfr, default_output, die, drawn_chain, emit, ffmpeg_base, info, probe, run_keeping_subtitles, validate_color, video_args, X264_PRESETS, fmt_secs, fps_value
+from _common import add_common, apply_common, refuse_unread, aac_args, cfr_args, with_cfr, default_output, die, drawn_chain, emit, ffmpeg_base, info, probe, run_keeping_subtitles, validate_color, video_args, X264_PRESETS, fmt_secs, fps_value
 from _common.emit import note
 from _common.probe import display_size, square_pixels, square_pixels_note
 
@@ -49,6 +49,7 @@ def main() -> int:
     if args.degrees == 0:
         die("--degrees must be nonzero (nothing to straighten)")
     validate_color(args.fill_color, "--fill-color")
+    refuse_unread(ap, args, [("fill_color", args.fit == "pad", "with --fit pad")])
 
     meta = probe(args.input)
     if not meta.get("video"):

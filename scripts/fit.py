@@ -69,7 +69,7 @@ from _common.runner import require_tool, run_analysis, with_mapped_chapters, rea
 from _common.decision import seek_margin, enlarge_args, warn_mostly_cropped, atempo_chain_with_lead, line_matrix_filter, delivered_rate, frame_durations, frame_rate, grid_at_or_after, length_output_t, ntsc_rate, stream_starts
 from _common.placement import bbox
 from _common.timeline import exact_rate, output_timecode_args
-from _common import escape_filter_path, video_args, STATE, add_common, apply_common, emit, aac_args, aspect_ratio, cfr_args, cfr_filter, default_output, die, ffmpeg_base, info, probe, run, run_keeping_subtitles, validate_color, pad_filters, add_pad_fill_args, X264_PRESETS, time_arg, fmt_secs, frame_size, display_size, square_pixels, square_pixels_note, note, with_cfr, fps_value, rate_text
+from _common import escape_filter_path, video_args, STATE, add_common, apply_common, refuse_unread, emit, aac_args, aspect_ratio, cfr_args, cfr_filter, default_output, die, ffmpeg_base, info, probe, run, run_keeping_subtitles, validate_color, pad_filters, add_pad_fill_args, X264_PRESETS, time_arg, fmt_secs, frame_size, display_size, square_pixels, square_pixels_note, note, with_cfr, fps_value, rate_text
 from _common.emit import input_length, own_length, refuse, refuse_still, warn
 from _common.probe import fingerprint, presentation_times, probed_maps, seek_args
 BLUR_DARKEN = 0.15  # how much --fit blur dims the blurred background copy (eq brightness)
@@ -605,6 +605,17 @@ def main() -> int:
             die(f"give the box as --rect W:H:X:Y or W:H (centred), whole pixels, got {args.rect!r}")
         w, h, *xy = (int(n) for n in args.rect.split(":"))
         return crop_rect(args, w, h, *(xy or (None, None)), "fit")
+    sized, speed = bool(args.aspect or args.width or args.height), args.duration and args.method != "trim"
+    refuse_unread(ap, args, [("method", args.duration, "with --duration"), ("max_speed", speed, "with --duration (--method speed)"),
+                             ("smooth", speed, "with --duration (--method speed)"),
+                             ("from_center", args.duration and args.method == "trim", "with --duration --method trim"),
+                             ("fit", sized, "with --aspect or --width/--height"),
+                             ("pad_color", sized and args.fit != "crop", "with --fit pad or blur and a new size"),
+                             ("pad_fill", sized and args.fit == "pad", "with --fit pad and a new size"),
+                             ("pad_blur", sized and (args.fit == "blur" or (args.fit == "pad" and args.pad_fill == "blur")),
+                              "with --fit blur, or --fit pad --pad-fill blur, and a new size")]
+                  + [(f"crop_{k}", (sized and args.fit == "crop") or args.zoom or args.crop_path, "with --fit crop and a new size, or --zoom")
+                     for k in "xy"])
     method_given = args.method is not None
     args.method = args.method or "speed"
 
