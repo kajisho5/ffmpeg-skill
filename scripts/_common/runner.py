@@ -4171,8 +4171,8 @@ def refuse_unread(ap: argparse.ArgumentParser, args: argparse.Namespace, reads: 
     for dest, read, need in reads:
         if not read and getattr(args, dest, None) != ap.get_default(dest):
             flag = next((o for a in ap._actions if a.dest == dest for o in a.option_strings if o.startswith("--")), dest)
-            die(f"{flag} is only read {need}; this call does not read it", kind="input",
-                hint=f"leave {flag} out" + (f", or add {need[5:]}" if need.startswith("with ") else ""))
+            fix = f"add {need[5:]}, or leave {flag} out" if need.startswith("with ") else f"leave {flag} out"
+            die(f"{flag} was given, and it is only read {need}: {fix}", kind="input", hint=fix)
 
 
 BUILD_COMPONENT_REASONS = ("filter_missing", "encoder_missing")

@@ -64,7 +64,7 @@ def main() -> int:
         if given:  # the two forms of one rectangle: one of them would be dropped
             die(f"--rect and {given[0]} both give the rectangle; pass one form")
         if not re.fullmatch(r"\d+([:,x]\d+){3}", args.rect):
-            die(f"give --rect as X:Y:W:H, four whole numbers, got {args.rect!r}")
+            die(f"give the rectangle as --rect X:Y:W:H (four whole numbers), got {args.rect!r}")
         args.x, args.y, args.width, args.height = (int(n) for n in re.split("[:,x]", args.rect))
     if None in (args.x, args.y, args.width, args.height):
         die("give the rectangle as --rect X:Y:W:H (four whole numbers) or as --x --y --width --height")
