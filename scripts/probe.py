@@ -19,7 +19,7 @@ import json
 import math
 import sys
 
-from _common import STATE, add_common, analyze_levels, apply_common, die, keyframe_times, print_json, probe, time_arg
+from _common import STATE, add_common, refuse_unread, analyze_levels, apply_common, die, keyframe_times, print_json, probe, time_arg
 
 
 def keyframe_candidates(result: dict, times: list, window: float) -> list:
@@ -57,6 +57,7 @@ def main() -> int:
     add_common(ap)  # --json / --dry-run / --fast / --progress accepted for uniformity; output is JSON already
     args = ap.parse_args()
     apply_common(args)
+    refuse_unread(ap, args, [("keyframe_window", args.keyframes_near, "with --keyframes-near")])
 
     if not math.isfinite(args.keyframe_window) or args.keyframe_window <= 0:
         die(f"--keyframe-window must be a positive, finite number of seconds, got {args.keyframe_window:g}")

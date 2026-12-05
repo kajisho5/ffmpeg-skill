@@ -6428,7 +6428,7 @@ class FitZoomTests(unittest.TestCase):
                 (["--zoom", "in", "--zoom-start", "3", "--zoom-duration", "2"], "past the output's end"),
                 (["--zoom", "in", "--zoom-duration", "0"], "--zoom-duration"),
                 (["--zoom", "in", "--zoom-start", "-1"], "--zoom-start"),
-                (["--zoom-start", "1", "--aspect", "1:1"], "needs --zoom"),
+                (["--zoom-start", "1", "--aspect", "1:1"], "with --zoom"),
                 (["--zoom", "in"], "still picture")):
             src = still if what == "still picture" else self.src
             proc = script("fit.py", src, *args, "-o", self.dir / "r.mp4", "--json", expect_fail=True)

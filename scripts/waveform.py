@@ -41,7 +41,7 @@ from pathlib import Path
 from _platforms import PLATFORMS, PLATFORM_CHOICES, resolve as resolve_platform
 from _common.probe import SILENT_PEAK_DBFS, refuse_not_a_still, sound_clock, square_pixels, square_pixels_note
 from _common import still_input_args, fps_value  # noqa: E402
-from _common import (add_common, apply_common, aac_args, color_hex, default_output, die, draws_chroma, emit, ffmpeg_base,
+from _common import (add_common, apply_common, refuse_unread, aac_args, color_hex, default_output, die, draws_chroma, emit, ffmpeg_base,
                      info, load_brand, pad_filters, probe, rgb_chain_to_bt709, run, STATE, validate_color, video_args, X264_PRESETS,
                      fmt_secs, child_args, run_tool, measured_level_dbfs, sibling_temp)
 from _common import (default_font_file, drawtext_fontfile, input_length, refuse_existing_outputs,
@@ -219,6 +219,7 @@ def main() -> int:
         die(f"--opacity must be between 0 and 1, got {args.opacity:g}")
     if not 0.0 < args.vis_height <= 1.0:
         die(f"--vis-height must be between 0 and 1, got {args.vis_height:g}")
+    refuse_unread(ap, args, [(d, bool(args.image or args.at), "with --image") for d in ("image_fit", "position", "vis_height", "opacity")])  # --at refuses them by name
     if args.srt and args.text:
         die("--srt and --text exclude each other (both name the cues to burn)")
     # caption.py would refuse a missing cue file too, but only after the visualisation had been

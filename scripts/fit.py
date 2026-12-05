@@ -605,25 +605,19 @@ def main() -> int:
             die(f"give the box as --rect W:H:X:Y or W:H (centred), whole pixels, got {args.rect!r}")
         w, h, *xy = (int(n) for n in args.rect.split(":"))
         return crop_rect(args, w, h, *(xy or (None, None)), "fit")
-    sized, speed = bool(args.aspect or args.width or args.height), args.duration and args.method != "trim"
-    refuse_unread(ap, args, [("method", args.duration, "with --duration"), ("max_speed", speed, "with --duration (--method speed)"),
-                             ("smooth", speed, "with --duration (--method speed)"),
-                             ("from_center", args.duration and args.method == "trim", "with --duration --method trim"),
-                             ("fit", sized, "with --aspect or --width/--height"),
-                             ("pad_color", sized and args.fit != "crop", "with --fit pad or blur and a new size"),
-                             ("pad_fill", sized and args.fit == "pad", "with --fit pad and a new size"),
-                             ("pad_blur", sized and (args.fit == "blur" or (args.fit == "pad" and args.pad_fill == "blur")),
-                              "with --fit blur, or --fit pad --pad-fill blur, and a new size")]
-                  + [(f"crop_{k}", (sized and args.fit == "crop") or args.zoom or args.crop_path, "with --fit crop and a new size, or --zoom")
-                     for k in "xy"])
+    sized, speed, trim = bool(args.aspect or args.width or args.height), args.duration and args.method != "trim", args.method == "trim"
+    pad, crop = sized and args.fit != "crop", (sized and args.fit == "crop") or args.zoom or args.crop_path
+    refuse_unread(ap, args, [("method", args.duration, "with --duration"), ("from_center", args.duration and trim, "with --duration --method trim"),
+                             ("fit", sized, "with --aspect or --width/--height"), ("pad_color", pad, "with --fit pad or blur and a new size"),
+                             ("pad_fill", pad and args.fit == "pad", "with --fit pad and a new size"), ("crop_path_interp", args.crop_path, "with --crop-path"),
+                             ("pad_blur", pad and "blur" in (args.fit, args.pad_fill), "with --fit blur, or --pad-fill blur, and a new size")]
+                  + [(d, speed, "with --duration (--method speed)") for d in ("max_speed", "smooth")] + [(f"crop_{k}", crop, "with --fit crop and a new size, or --zoom") for k in "xy"]
+                  + [(f"zoom_{k}", args.zoom, "with --zoom in|out") for k in ("amount", "start", "duration")])
     method_given = args.method is not None
     args.method = args.method or "speed"
 
     if args.fps is not None and args.fps <= 0:
         die(f"--fps must be positive, got {args.fps:g}")
-    zoom_given = [f for f in ("amount", "start", "duration") if getattr(args, f"zoom_{f}") is not None]
-    if zoom_given and not args.zoom:
-        die(f"--zoom-{zoom_given[0]} needs --zoom in|out")
     if not args.duration and not args.aspect and not args.width and not args.height and not args.fps and not args.rotate and not args.flip and not (args.fade_in or args.fade_out) and not args.zoom:
         die("nothing to do: give --duration, --aspect, --width/--height, --rotate/--flip, --zoom and/or --fps")
     if args.zoom_amount is not None and args.zoom_amount <= 1.0:  # a negative --zoom-start is refused in apply_common
@@ -635,8 +629,6 @@ def main() -> int:
     if not 0.0 <= args.crop_y <= 1.0:
         die(f"--crop-y must be 0..1, got {args.crop_y}")
     validate_color(args.pad_color, "--pad-color")
-    if args.crop_path_interp and not args.crop_path:
-        die("--crop-path-interp needs --crop-path")
     if args.crop_path:
         if args.fit != "crop" or not args.aspect:
             die("--crop-path moves the window of --fit crop for an --aspect: give --fit crop and --aspect (the window's shape)")

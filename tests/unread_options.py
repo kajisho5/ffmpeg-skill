@@ -29,7 +29,38 @@ SKIP = {"output", "json", "json_brief", "plan", "dry_run"}  # what the probe its
 VOLATILE = {"output", "diagnostics", "placed"}
 
 # (tool, flag): why this call reads the option although its dry-run document does not change.
-READ_AT_RUN = {}
+READ_AT_RUN = {
+    ("caption", "--auto-seconds"): "times a cue written without its own times; the probe's cue has them",
+    ("caption", "--gap"): "spaces cues written without their own times; the probe's cue has them",
+    ("caption", "--fps"): "reads a frame timecode in the cue text; the probe's cue is in seconds",
+    ("caption", "--min-duration"): "lengthens a cue shorter than it; the probe's cue is longer",
+    ("caption", "--max-lines"): "breaks a cue too wide for one line; the probe's cue fits",
+    ("caption", "--language"): "picks the font and the line breaks by script; the probe's cue is ASCII",
+    ("caption", "--write-ass"): "names the ASS the libass route writes, which the cue text can choose; a dry run writes none",
+    ("caption", "--emoji"): "draws the emoji in the cue text; the probe's cue has none",
+    ("caption", "--emoji-assets"): "as --emoji", ("caption", "--emoji-max"): "as --emoji", ("caption", "--emoji-scale"): "as --emoji",
+    ("overlay", "--drop-alpha"): "drops the input's alpha plane; the probe's clip has none",
+    ("color", "--drop-alpha"): "as overlay --drop-alpha",
+    ("color", "--force"): "corrects an HDR or BT.2020 input anyway; the probe's clip is SDR BT.709",
+    ("cropdetect", "--limit"): "measured: the probe's full-frame clip gives the same rectangle",
+    ("cropdetect", "--round"): "measured: a picture that reaches every edge is reported whole, unrounded",
+    ("cropdetect", "--duration"): "measured: a shorter sample gives the same rectangle",
+    ("scenes", "--threshold"): "measured by scdet: the probe's clip gives the same cuts",
+    ("scenes", "--ratio"): "as --threshold", ("scenes", "--min-scene"): "as --threshold",
+    ("cut", "--edit-list"): "the 3.0.0 default, kept so a 2.x command line runs (docs/design-decisions.md)",
+    ("cut", "--keep-hevc"): "as --edit-list",
+    ("cut", "--no-keep-hevc"): "read where the cut re-encodes, which a copy that fails or lands past --tolerance does at run time",
+    ("cut", "--preset"): "as --no-keep-hevc",
+    ("export", "--normalize"): "restates the platform presets' default (4.0.0); refused on a preset without a loudness spec",
+    ("fit", "--max-speed"): "a limit on the factor the clip's length gives; the probe's factor is inside both values",
+    ("fit", "--smooth"): "read where the retime slows the clip down; the probe's speeds it up",
+    ("look", "--ink"): "measures the written PNG, which a dry run does not write",
+    ("silence", "--edl"): "written after the measurement; a dry run writes nothing and the probe's clip has no silence to cut",
+    ("silence", "--max-cuts"): "a limit on the measured cuts; the probe's clip has none",
+    ("silence", "--min-keep"): "drops a measured piece shorter than it; the probe's clip has none",
+    ("waveform", "--on-silent"): "compares the measured peak with --silence-threshold in a real run",
+    ("waveform", "--silence-threshold"): "as --on-silent",
+}
 
 
 def value(spec):
@@ -47,11 +78,13 @@ def value(spec):
     return "X" if kind == "string" and d is None else None
 
 
-def _run(cmd):
-    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+def _run(cmd, cwd):
+    proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
     try:
         doc = json.loads(proc.stdout)
     except ValueError:
+        doc = None
+    if not isinstance(doc, dict):
         return proc.returncode, None
     return proc.returncode, json.dumps({k: v for k, v in doc.items() if k not in VOLATILE}, sort_keys=True)
 
@@ -76,8 +109,8 @@ def unchanged(clip, only=None):
                     flag = spec["cli"][0]
                     jobs.append((tool, flag, v, head + ([flag] if v is True else [f"{flag}={v}"]) + tail, tuple(head + tail)))
         with concurrent.futures.ThreadPoolExecutor(8) as pool:
-            plain = {b: pool.submit(_run, list(b)) for b in {j[4] for j in jobs}}
-            runs = [(j, pool.submit(_run, j[3])) for j in jobs]
+            plain = {b: pool.submit(_run, list(b), work) for b in {j[4] for j in jobs}}
+            runs = [(j, pool.submit(_run, j[3], work)) for j in jobs]  # in the temp folder: verify.py has no dry run
             return [(tool, flag, v) for (tool, flag, v, _, b), f in runs
                     if f.result()[0] == 0 and f.result()[1] is not None and f.result()[1] == plain[b].result()[1]]
 

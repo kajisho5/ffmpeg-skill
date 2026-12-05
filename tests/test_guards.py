@@ -644,6 +644,18 @@ class IgnoredFlagGuard(unittest.TestCase):
                     unread.append(f"{tool.stem}: {'/'.join(action.option_strings) or action.dest}")
         self.assertEqual(unread, [], "options declared and never read")
 
+    def test_no_tool_takes_an_option_this_call_does_not_read(self):
+        """The rest of the class: an option one mode reads and another drops (fit.py --crop-x without
+        --fit crop, graphics.py --subtitle on a template with no subtitle). Every option of every tool
+        in the sweep's table is given one value away from its default in a dry run; one that is
+        taken and leaves the plan as it was fails, unless tests/unread_options.py READ_AT_RUN says
+        where it is read instead (on measured data, or on what the input holds). The fix is
+        runner.refuse_unread with the condition the tool reads it under."""
+        import unread_options
+        unread = [f"{t} {f}={v}" for t, f, v in unread_options.unchanged(str(ROOT / "demos" / "footage" / "veo_sea.mp4"))
+                  if (t, f) not in unread_options.READ_AT_RUN]
+        self.assertEqual(unread, [], "options taken and not read: refuse them with runner.refuse_unread")
+
 
 class NumericGuard(unittest.TestCase):
     """numeric (#749, #645, #630): a number an option cannot take was taken and read as another

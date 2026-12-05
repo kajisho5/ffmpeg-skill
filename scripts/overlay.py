@@ -46,7 +46,7 @@ from _common.alpha import (add_alpha_args, audio_line, check_alpha_args, decoder
 from _common.probe import display_size, refuse_not_a_still, square_pixels, square_pixels_note
 from _common.drawtext import shaping_refusal
 from _common.wrap import wrap_text
-from _common import text_width_em, refuse_output_is_input
+from _common import text_width_em, refuse_output_is_input, refuse_unread
 from _common.fonts import font_choice, record_font_choice, require_font_file
 from _common import drawtext_fontfile  # noqa: E402
 
@@ -344,6 +344,9 @@ def main() -> int:
     add_common(ap)
     args = ap.parse_args()
     apply_common(args)
+    refuse_unread(ap, args, [(d, args.text, "with --text") for d in ("font", "font_file", "font_size", "font_color", "border", "border_color",
+                                                                    "box", "box_color", "emoji")]
+                  + [(d, args.chromakey, "with --chromakey") for d in ("chromakey_similarity", "chromakey_blend")])
 
     brand = load_brand(args.brand)
     if args.logo:
