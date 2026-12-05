@@ -6,6 +6,15 @@
 
 (nothing yet)
 
+## 4.40.8
+
+_Automated release: version and notes generated from pull requests merged since 4.40.7._
+
+### Fixed
+
+- An option the call does not read is refused instead of dropped (#873): `fit.py --crop-x` without `--fit crop` or `--zoom`, `graphics.py --subtitle` on a template with no subtitle, `caption.py --karaoke-style` without `--karaoke`, `cut.py --snap-tolerance` without `--snap beats`, `metadata.py --scene-threshold` without `--auto-chapters`, and the other options of 16 tools that only one mode reads, each named with what makes a call read it. `silence.py --transcribe` beside `--words` and `redact.py --rect` beside `--x/--y/--width/--height` (or not four numbers) are refused for the same reason: one of the two was dropped.
+- Refuse an option the call does not read, in one shared step (16 tools) (#873)
+
 ## 4.40.7
 
 _Automated release: version and notes generated from pull requests merged since 4.40.6._
