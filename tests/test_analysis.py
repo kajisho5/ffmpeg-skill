@@ -3299,5 +3299,39 @@ class PacingTests(unittest.TestCase):
         self.assertEqual(source.read_bytes(), before)
 
 
+class SyncRefineTests(unittest.TestCase):
+    """Pure-Python regression tests for sync.refine() overlap bounds."""
+
+    def test_refine_uses_full_overlap_for_unequal_length_signals(self):
+        import sync
+
+        sr = sync.SR
+        fine_step = max(1, int(sr * 0.001))  # 1 ms
+
+        # 5 s reference overlapping a 10 s track at offset -2.004 s (and symmetric +2.004 s):
+        # a 10 ms burst at 3.500 s in the shorter clip sits at 5.504 s in the longer clip,
+        # past the truncated `min(len(ref), len(oth)) + lag` boundary.
+        short = [0.0] * (sr * 5)
+        long = [0.0] * (sr * 10)
+        for k in range(160):
+            v = 1.0 if (k % 2 == 0) else -1.0
+            short[int(3.5 * sr) + k] = v
+            long[int(5.504 * sr) + k] = v
+
+        self.assertAlmostEqual(sync.refine(short, long, -2.0, fine_step, 0.02), -2.004, places=3)
+        self.assertAlmostEqual(sync.refine(long, short, 2.0, fine_step, 0.02), 2.004, places=3)
+
+        # Far lag: |offset| >= len(short) (3 s clip inside 10 s track at offset -5.003 s).
+        # Truncating to min(len(ref), len(oth)) made hi - lo <= 0 and skipped refinement entirely.
+        short3 = [0.0] * (sr * 3)
+        long10 = [0.0] * (sr * 10)
+        for k in range(160):
+            v = 1.0 if (k % 2 == 0) else -1.0
+            short3[int(1.0 * sr) + k] = v
+            long10[int(6.003 * sr) + k] = v
+
+        self.assertAlmostEqual(sync.refine(short3, long10, -5.0, fine_step, 0.02), -5.003, places=3)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
