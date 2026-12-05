@@ -1386,8 +1386,7 @@ def main() -> int:
                              ("karaoke_style", args.karaoke, "with --karaoke"), ("karaoke_timing", args.karaoke, "with --karaoke"),
                              ("highlight_color", args.karaoke, "with --karaoke"),
                              ("karaoke_scale", word, "with --karaoke --karaoke-style word"),
-                             ("upcoming_color", word, "with --karaoke --karaoke-style word"),
-                             ("srt", not (args.text or args.transcribe), "without --text or --transcribe, which replace it")])
+                             ("upcoming_color", word, "with --karaoke --karaoke-style word")])
     args.highlight_color = color_hex(args.highlight_color or bc.get("primary", "FFD200"))
     args.upcoming_color = color_hex(args.upcoming_color or bc.get("upcoming", "B4B4B4"))
     if args.karaoke_scale <= 0:

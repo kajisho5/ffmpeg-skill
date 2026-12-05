@@ -9,9 +9,10 @@
   on a slow-down, `--tonemap` on a PQ source rather than a BT.2020 SDR one) is accepted on every input
   of its mode: whether it applies is known after a probe or a measurement, and a refusal that depends
   on the file would make one command line work on one clip and fail on the next.
-- **Two inputs that give the same thing are refused together.** `caption.py --srt` with `--text` or
-  `--transcribe`, `silence.py --transcribe` with `--words`, and `redact.py --rect` with `--x/--y/--width/--height`
-  each dropped one of the two without a word.
+- **Two inputs that give the same thing are refused together.** `silence.py --transcribe` with
+  `--words`, and `redact.py --rect` with `--x/--y/--width/--height`, each dropped one of the two without
+  a word. `caption.py --srt` beside `--text` is kept: `--text` supplies the cues, as
+  `test_caption_karaoke_text_keeps_its_own_word_timing_source` pins.
 - `tests/unread_options.py` and `test_no_tool_takes_an_option_this_call_does_not_read` give every
   option of every tool in tests/sweep.py's table one value away from its default; an option whose
   dry-run plan does not change is listed in its `READ_AT_RUN` with where it is read instead.

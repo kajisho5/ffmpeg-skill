@@ -861,7 +861,7 @@ class EditingTests(MediaFixtures):
         for mode in ("blur", "pixelate"):
             with self.subTest(mode=mode):
                 red = OUT / f"odd_offset_redact_{mode}.mp4"
-                script("redact.py", line, "--mode", mode, "--block-size", "2", "--x", "1", "--y", "1", "--width", "4",
+                script("redact.py", line, "--mode", mode, *(["--block-size", "2"] if mode == "pixelate" else []), "--x", "1", "--y", "1", "--width", "4",
                        "--height", "30", "--quality", "0", "-o", red)
                 col4 = luma(red, "crop=1:30:4:1:exact=1")
                 if mode == "blur":

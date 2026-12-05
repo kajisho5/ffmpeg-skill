@@ -36,6 +36,7 @@ READ_AT_RUN = {
     ("caption", "--min-duration"): "lengthens a cue shorter than it; the probe's cue is longer",
     ("caption", "--max-lines"): "breaks a cue too wide for one line; the probe's cue fits",
     ("caption", "--language"): "picks the font and the line breaks by script; the probe's cue is ASCII",
+    ("caption", "--srt"): "--text supplies the cues beside it, as test_caption_karaoke_text_keeps_its_own_word_timing_source pins",
     ("caption", "--write-ass"): "names the ASS the libass route writes, which the cue text can choose; a dry run writes none",
     ("caption", "--emoji"): "draws the emoji in the cue text; the probe's cue has none",
     ("caption", "--emoji-assets"): "as --emoji", ("caption", "--emoji-max"): "as --emoji", ("caption", "--emoji-scale"): "as --emoji",
@@ -93,12 +94,13 @@ def unchanged(clip, only=None):
     """The (tool, flag, value) calls that ran and planned what the minimal invocation plans."""
     doc = json.loads(subprocess.run([sys.executable, str(ROOT / "scripts" / "_contract.py"), "--json", "--static"],
                                     capture_output=True, text=True, encoding="utf-8", check=True).stdout)
-    props = {t["name"]: t["input_schema"]["properties"] for t in doc["tools"]}
+    # a tool without a dry run (verify.py) runs for real: what it reads shows in its output, not a plan
+    props = {t["name"]: t["input_schema"]["properties"] for t in doc["tools"] if t.get("supports_dry_run", True)}
     with tempfile.TemporaryDirectory() as work:
         facts, jobs = sweep.facts_for(clip, work), []
         for entry, (base, ext) in sweep.TABLE.items():
             tool = entry.split()[0]
-            if " " in entry or (only and tool not in only):
+            if " " in entry or (only and tool not in only) or tool not in props:
                 continue
             base = [a.format(**facts) for a in base]
             head = [sys.executable, str(ROOT / "scripts" / f"{tool}.py"), clip, *base]
@@ -110,7 +112,7 @@ def unchanged(clip, only=None):
                     jobs.append((tool, flag, v, head + ([flag] if v is True else [f"{flag}={v}"]) + tail, tuple(head + tail)))
         with concurrent.futures.ThreadPoolExecutor(8) as pool:
             plain = {b: pool.submit(_run, list(b), work) for b in {j[4] for j in jobs}}
-            runs = [(j, pool.submit(_run, j[3], work)) for j in jobs]  # in the temp folder: verify.py has no dry run
+            runs = [(j, pool.submit(_run, j[3], work)) for j in jobs]  # in the temp folder: nothing a call writes lands in the checkout
             return [(tool, flag, v) for (tool, flag, v, _, b), f in runs
                     if f.result()[0] == 0 and f.result()[1] is not None and f.result()[1] == plain[b].result()[1]]
 
