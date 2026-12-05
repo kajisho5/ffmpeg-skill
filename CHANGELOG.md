@@ -6,6 +6,17 @@
 
 (nothing yet)
 
+## 4.40.7
+
+_Automated release: version and notes generated from pull requests merged since 4.40.6._
+
+### Fixed
+
+- A side file a tool writes itself (`scenes.py`/`multicam.py`/`silence.py --edl`, `multicam.py`/`render.py --write-project`, `metadata.py --chapters-out`/`--description-out`, `caption.py --write-srt`/`--write-ass` and its shifted ASS, `render.py --export-timeline`/`--pack`/`--init`, `verify.py --report`, `report.py`'s output) is checked again under its output lock before it is written, as an output is: a file another process created or edited at that path during the run is refused (`kind: input`, `reason: output_exists`) unless `--overwrite`, and left as it was. An existing side file is written in place, keeping its inode, permissions and links (a write that fails part way can leave it cut short); a new one is written beside it and put in place whole (#696; first done by pinewhite in #743).
+- fix: a side file a tool writes itself is rechecked and written like an output (#872)
+- chore(deps): bump sigstore/cosign-installer from 4.1.3 to 4.1.4 (#871)
+- chore(deps): bump softprops/action-gh-release from 3.0.4 to 3.0.5 (#870)
+
 ## 4.40.6
 
 _Automated release: version and notes generated from pull requests merged since 4.40.5._
