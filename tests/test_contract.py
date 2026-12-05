@@ -11178,6 +11178,55 @@ class OutputChangedDuringRunTests(unittest.TestCase):
                 return doc["error"]["kind"], doc["error"].get("reason")
         return None, None
 
+    def test_a_side_file_is_rechecked_and_written_like_an_output_743(self):
+        """#696/#743: an EDL, SRT, chapter list, project or report a tool writes itself was replaced with a
+        plain open() after guard_sidecar() had checked it, so a file another process put there during the run
+        was overwritten without --overwrite. write_sidecar() rechecks it under the output lock: a file that
+        appeared is refused and left as it was, with no temp beside it; an existing file the check allowed is
+        written in place (same inode and mode), and the identity recorded after the text is on disk lets the
+        same run write it again (#743 review: it was read before the buffer reached the file)."""
+        rn = self.runner
+        new = self.work / "cuts.edl"
+        rn.guard_sidecar(str(new))  # absent when checked
+        new.write_text("someone else's\n", encoding="utf-8")
+        self.assertEqual(self.call(rn.write_sidecar, str(new), "0.00-1.00\n"), ("input", "output_exists"))
+        self.assertEqual(new.read_text(encoding="utf-8"), "someone else's\n")
+        self.assertEqual(sorted(p.name for p in self.work.iterdir()), ["cuts.edl"])
+        fresh = self.work / "fresh.srt"
+        rn.guard_sidecar(str(fresh))
+        self.assertEqual(self.call(rn.write_sidecar, str(fresh), "1\n"), (None, None))
+        self.assertEqual(fresh.read_text(encoding="utf-8"), "1\n")
+        # the same run writes it again, now in place: the identity it recorded is the file with its text
+        self.assertEqual(self.call(rn.write_sidecar, str(fresh), "1\n2\n"), (None, None))
+        self.assertEqual(fresh.read_text(encoding="utf-8"), "1\n2\n")
+        mine = self.work / "mine.json"
+        mine.write_text("{}", encoding="utf-8")
+        os.chmod(mine, 0o600)
+        before = os.stat(mine)
+        _common.STATE.overwrite = True
+        rn.guard_sidecar(str(mine))
+        _common.STATE.overwrite = False
+        rn._remember_identity(str(mine))
+        self.assertEqual(self.call(rn.write_sidecar, str(mine), '{"a": 1}'), (None, None))
+        after = os.stat(mine)
+        self.assertEqual((after.st_ino, after.st_mode & 0o777, mine.read_text(encoding="utf-8")),
+                         (before.st_ino, 0o600, '{"a": 1}'))
+        self.assertEqual([p.name for p in self.work.iterdir() if p.name.startswith(".")], [])
+
+    def test_every_side_file_a_tool_names_goes_through_write_sidecar_743(self):
+        """The writers of the side files a caller names (#696's list): none writes it with a plain open()."""
+        for tool, plain in (("scenes.py", 'open(args.edl, "w"'), ("multicam.py", 'open(args.edl, "w"'),
+                            ("multicam.py", 'open(args.write_project, "w"'), ("silence.py", 'open(args.edl, "w"'),
+                            ("metadata.py", "Path(args.chapters_out).write_text"), ("metadata.py", "Path(args.description_out).write_text"),
+                            ("render.py", "Path(pack).write_text"), ("render.py", "Path(dest).write_text"),
+                            ("render.py", "Path(args.init).write_text"), ("render.py", "Path(args.write_project).write_text"),
+                            ("verify.py", "Path(args.report).write_text"), ("report.py", "Path(output).write_text"),
+                            ("caption.py", "Path(dst).write_text"), ("caption.py", 'open(path, "w", encoding="utf-8-sig")'),
+                            ("_common/asr.py", 'open(path, "w"')):
+            text = (SCRIPTS / tool).read_text(encoding="utf-8")
+            self.assertNotIn(plain, text, tool)
+            self.assertIn("write_sidecar(", text, tool)
+
     def encode(self, during=None):
         """A stand-in for _execute(): ffmpeg writes `new` to its last argument, then `during` runs."""
         def fake(exec_cmd, ctx=None):
