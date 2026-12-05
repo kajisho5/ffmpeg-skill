@@ -420,9 +420,8 @@ def _cli(args, checking, stack):
                         staged = delivery
                     report["verification"] = [dict(step=k, ok=v) for k, v in gate["checks"].items()]
                 if STATE.overwrite:
-                    from _common.runner import refuse_changed_output
-                    refuse_changed_output(dest)
-                    os.replace(staged, dest)
+                    from _common.runner import replace_checked
+                    replace_checked(staged, dest)  # under dest's output lock, as every replace (#743's sweep)
                 else:
                     os.link(staged, dest)
         print_json(dict(status="completed", output=None if STATE.dry_run else dest, dry_run=STATE.dry_run,
