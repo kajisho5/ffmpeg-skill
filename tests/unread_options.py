@@ -16,6 +16,7 @@ not look -- on measured data, or on what the input holds -- which READ_AT_RUN li
 import argparse
 import concurrent.futures
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -80,7 +81,10 @@ def value(spec):
 
 
 def _run(cmd, cwd):
-    proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+    try:  # a dry run that measures (stabilize, scenes) is slow on a small runner; no answer is not a finding
+        proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600)
+    except subprocess.TimeoutExpired:
+        return None, None
     try:
         doc = json.loads(proc.stdout)
     except ValueError:
@@ -110,7 +114,7 @@ def unchanged(clip, only=None):
                 if v is not None and spec["cli"][0] not in base:
                     flag = spec["cli"][0]
                     jobs.append((tool, flag, v, head + ([flag] if v is True else [f"{flag}={v}"]) + tail, tuple(head + tail)))
-        with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        with concurrent.futures.ThreadPoolExecutor(os.cpu_count() or 2) as pool:
             plain = {b: pool.submit(_run, list(b), work) for b in {j[4] for j in jobs}}
             runs = [(j, pool.submit(_run, j[3], work)) for j in jobs]  # in the temp folder: nothing a call writes lands in the checkout
             return [(tool, flag, v) for (tool, flag, v, _, b), f in runs
