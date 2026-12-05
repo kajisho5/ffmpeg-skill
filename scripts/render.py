@@ -655,7 +655,7 @@ def validate_project(proj: Dict[str, Any], timeline: bool = False, stop_after: O
             # every clip stage starts from rel(c["src"]): without one it was a KeyError traceback
             if not item.get("src"):
                 die(f"clips[{i}]: no src")
-            if item.get("speed") and not timeline:
+            if item.get("speed") is not None and not timeline:
                 # the clips stage reads float(speed): "fast" or [2] was a traceback there (A13)
                 try:
                     spd = float(item["speed"])
@@ -2354,7 +2354,7 @@ def main() -> int:
                                              "run's result"})
         else:
             part = src
-        if c.get("speed"):
+        if c.get("speed") is not None:
             spd = float(c["speed"])
             if not (spd > 0) or spd != spd or spd == float("inf"):
                 die(f"clip {i}: speed must be a positive number, got {c['speed']!r}")

@@ -2851,6 +2851,45 @@ class CommonFacadeTests(unittest.TestCase):
             self.assertIn("-c:a aac -aac_coder fast -b:a 192k", runner.STATE.commands[-1])
 
 
+class TimelineValidationTests(unittest.TestCase):
+    """Pure-Python regression tests for timeline.build() and render.validate_project() numeric guards."""
+
+    def test_refuses_negative_transition_duration_and_zero_speed_or_frame_fields(self):
+        from _common import timeline as tl_mod
+        import render
+
+        probes = {
+            f"/m/{name}": {"duration": 8, "video": {"fps": 30.0, "width": 1280, "height": 720},
+                           "audio": {"sample_rate": 48000, "channels": 2}}
+            for name in ("a.mp4", "b.mp4")
+        }
+        rel = lambda p: f"/m/{p}"  # noqa: E731
+        for proj, word in (
+            ({"clips": [{"src": "a.mp4"}, {"src": "b.mp4"}],
+              "transition": {"type": "fade", "duration": -1.0}}, "transition.duration"),
+            ({"clips": [{"src": "a.mp4", "speed": 0}]}, "clips[0].speed"),
+            ({"clips": [{"src": "a.mp4", "speed": 0.0}]}, "clips[0].speed"),
+            ({"clips": [{"src": "a.mp4", "speed": ""}]}, "clips[0].speed"),
+            ({"clips": [{"src": "a.mp4"}], "frame": {"fps": 0}}, "frame.fps"),
+            ({"clips": [{"src": "a.mp4"}], "frame": {"width": 0}}, "frame"),
+            ({"clips": [{"src": "a.mp4"}], "frame": {"height": 0.5}}, "frame"),
+        ):
+            with self.subTest(proj=proj):
+                with self.assertRaises(tl_mod.TimelineError) as ctx:
+                    tl_mod.build(proj, probes, rel)
+                self.assertIn(word, str(ctx.exception))
+
+        # transition.duration == 0 remains valid (zero-length cut).
+        tl_zero = tl_mod.build({"clips": [{"src": "a.mp4"}, {"src": "b.mp4"}],
+                                "transition": {"type": "fade", "duration": 0}}, probes, rel)
+        self.assertEqual(tl_zero["transition_frames"], 0)
+
+        for bad_speed in (0, 0.0, ""):
+            with self.subTest(render_speed=bad_speed):
+                with self.assertRaises(SystemExit):
+                    render.validate_project({"clips": [{"src": "a.mp4", "speed": bad_speed}]})
+
+
 class TimelineExportTests(unittest.TestCase):
     """2.1: render.py --export-timeline writes the project's cut as an editor timeline (EDL,
     FCPXML, XMEML, OTIO) instead of rendering it. The arithmetic is the contract: every format must put
