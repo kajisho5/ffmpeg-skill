@@ -2139,7 +2139,7 @@ class AnalysisTests(MediaFixtures):
         proc = script("scenes.py", self._beats(), "--beat-range", "notarange", "--json", expect_fail=True)
         self.assertNotEqual(proc.returncode, 0)
         self.assertEqual(json.loads(proc.stdout)["error"]["kind"], "input")
-        self.assertIn("--beat-range is only read with --beats", proc.stderr)
+        self.assertIn("it is only read with --beats", proc.stderr)
 
     # ------------------------------------------- After 3.2.0: --beats on an audio-only file, to 20 ms
     @staticmethod
