@@ -11209,8 +11209,9 @@ class OutputChangedDuringRunTests(unittest.TestCase):
         rn._remember_identity(str(mine))
         self.assertEqual(self.call(rn.write_sidecar, str(mine), '{"a": 1}'), (None, None))
         after = os.stat(mine)
+        # the mode it had (0600 here; Windows has no such modes and reports what it reports both times)
         self.assertEqual((after.st_ino, after.st_mode & 0o777, mine.read_text(encoding="utf-8")),
-                         (before.st_ino, 0o600, '{"a": 1}'))
+                         (before.st_ino, before.st_mode & 0o777, '{"a": 1}'))
         self.assertEqual([p.name for p in self.work.iterdir() if p.name.startswith(".")], [])
 
     def test_every_side_file_a_tool_names_goes_through_write_sidecar_743(self):
