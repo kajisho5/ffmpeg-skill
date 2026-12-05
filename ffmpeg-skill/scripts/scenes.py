@@ -24,7 +24,7 @@ import sys
 from typing import Dict, List, Optional, Tuple
 
 # `detect_scenes` moved into _common/probe.py in 1.16.0 (see silence.py); the body is unchanged.
-from _common import (guard_sidecar, write_sidecar, detect_scenes, STATE, add_common, apply_common, beat_grid, default_font_file, die, emit,
+from _common import (guard_sidecar, write_sidecar, detect_scenes, STATE, add_common, refuse_unread, apply_common, beat_grid, default_font_file, die, emit,
                      ffmpeg_base, info, print_json, probe, run, decode_pcm_mono,
                      rms_envelope, BEAT_MIN_CONFIDENCE, decode_gray_frames, frame_flow, label_shot_flow)
 from _common import drawtext_fontfile  # noqa: E402
@@ -219,16 +219,11 @@ def main() -> int:
         result = find_run(args)
         emit(None, **result) if STATE.json else print_json(result)
         return 0
+    refuse_unread(ap, args, [(d, args.beats, "with --beats") for d in ("beat_step", "min_confidence", "beat_range")]
+                  + [("no_timecode", args.sheet, "with --sheet"), ("rank_by", args.highlights, "with --highlights N")]
+                  + [(d, args.highlights, "with --highlights N") for d in ("edl", "target", "max_scene")])  # A145
     if args.highlights < 0:
         die(f"--highlights must be 0 or more (the number of ranges to propose), got {args.highlights}")
-    if not args.highlights:
-        # A145: these shape or write the --highlights picks; without it they were accepted and
-        # nothing was written (--edl FILE completed with no file)
-        for flag, given in (("--edl", args.edl is not None), ("--target", args.target is not None),
-                            ("--max-scene", args.max_scene != ap.get_default("max_scene"))):
-            if given:
-                die(f"{flag} applies to the ranges --highlights proposes, and --highlights was not given; "
-                    "add --highlights N")
     if args.target is not None and args.target <= 0:
         die(f"--target must be more than 0 seconds, got {args.target:g}")
     if args.max_scene <= 0:

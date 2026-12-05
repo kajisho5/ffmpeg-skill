@@ -19,7 +19,7 @@ import sys
 
 from _common.alpha import add_alpha_args, check_alpha_args, finish_chain, report as alpha_report, video_line
 from _common.emit import note
-from _common import STATE,  add_common, apply_common, die, draws_chroma, emit, ffmpeg_base, info, probe, rgb_chain_to_bt709, run, validate_color, video_args, X264_PRESETS, time_arg, fmt_secs, fps_value, rate_text
+from _common import STATE,  add_common, apply_common, refuse_unread, die, draws_chroma, emit, ffmpeg_base, info, probe, rgb_chain_to_bt709, run, validate_color, video_args, X264_PRESETS, time_arg, fmt_secs, fps_value, rate_text
 
 
 def gradient_source(w: int, h: int, rate: str, c0: str, c1: str, angle: float) -> str:
@@ -80,6 +80,7 @@ def main() -> int:
     if args.width % 2 or args.height % 2:
         die(f"--width/--height must be even (4:2:0 chroma), got width={args.width} height={args.height}")
     alpha_codec = check_alpha_args(args, args.output)
+    refuse_unread(ap, args, [("angle", bool(args.gradient) and not alpha_codec, "with --gradient")])
 
     if alpha_codec:
         # a canvas with nothing on it: alpha 0 everywhere, black colour beneath (what straight and

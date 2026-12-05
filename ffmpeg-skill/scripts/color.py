@@ -34,7 +34,7 @@ import sys
 from typing import List, Optional
 
 from _common.runner import absent_word, carried_stream_maps, fail_if_classified, refuse_outside_roots
-from _common import STATE, add_common, analyze_levels, LEGAL_RANGE_CHOICES, legal_limits, measure_signal_range, apply_common, emit, aac_args, cfr_args, cfr_at_input, with_cfr, default_output, die, escape_filter_path, ffmpeg_base, ffmpeg_bsfs, info, probe, require_tool, run, run_analysis, run_keeping_subtitles, x264_args, X264_PRESETS, fmt_secs
+from _common import STATE, add_common, refuse_unread, analyze_levels, LEGAL_RANGE_CHOICES, legal_limits, measure_signal_range, apply_common, emit, aac_args, cfr_args, cfr_at_input, with_cfr, default_output, die, escape_filter_path, ffmpeg_base, ffmpeg_bsfs, info, probe, require_tool, run, run_analysis, run_keeping_subtitles, x264_args, X264_PRESETS, fmt_secs
 from _common.emit import note, refuse, warn
 from _common.color import is_rgb, rgb_to_bt709_filter
 from _common.alpha import (add_alpha_args, audio_line, check_alpha_args, decoder_args_for, default_ext, finish_chain,
@@ -504,6 +504,7 @@ def main() -> int:
     add_common(ap)
     args = ap.parse_args()
     apply_common(args)
+    refuse_unread(ap, args, [(d, args.to_sdr, "with --to-sdr") for d in ("tonemap", "peak", "desat")])
     # A165: a peak of 0 or below and a negative desaturation reached zscale/tonemap, which refused
     # them as an ffmpeg failure (kind ffmpeg, as if the build were at fault)
     if args.peak <= 0:

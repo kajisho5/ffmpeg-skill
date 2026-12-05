@@ -68,7 +68,7 @@ from _common.timeline import output_timecode_args
 from _common.emit import refuse, refuse_still
 from _common.words import parse_word_ranges, plan_word_ranges, read_word_list
 from _common.decision import UNWRITTEN_AUDIO_EXT
-from _common import guard_sidecar, refuse_unwritten_output
+from _common import guard_sidecar, refuse_unwritten_output, refuse_unread
 from _common import warn, record_fallback, refuse_existing_outputs, sibling_temp, source_codec_video_args, STATE, add_common, apply_common, audio_codec_for, emit, aac_args, cfr_args, cfr_filter, graph_with_cfr, default_output, die, ffmpeg_base, info, is_audio_output, time_arg, probe, run, X264_PRESETS, keyframes_near, concat_list_line, place_output, refuse_output_is_input, fmt_secs, measure_frame_timing, dry_run_input_pending
 
 # outputs whose re-encode dropped a subtitle/data stream (reported as dropped_non_av_streams)
@@ -1868,6 +1868,9 @@ def main() -> int:
 
     if not math.isfinite(args.declick_ms) or args.declick_ms < 0:
         die(f"--declick-ms must be a finite number of ms, 0 or more, got {args.declick_ms:g}")
+    joins = bool(args.segments or args.remove or args.word_segments)
+    refuse_unread(ap, args, [(d, args.snap == "beats", "with --snap beats") for d in ("snap_source", "snap_tolerance", "min_confidence")]
+                  + [(d, joins, "where pieces are joined (--segments, --remove, --word-segments)") for d in ("declick_ms", "no_declick")])
     DECLICK_S = 0.0 if args.no_declick else args.declick_ms / 1000
     outcomes: List[dict] = []
     join_reencoded = False

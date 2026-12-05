@@ -28,7 +28,7 @@ import argparse
 import re
 import sys
 
-from _common import add_common, overlay_format, apply_common, aac_args, cfr_args, cfr_at_input, with_cfr, default_output, die, emit, ffmpeg_base, info, probe, run_keeping_subtitles, video_args, X264_PRESETS, fmt_secs, fps_value
+from _common import add_common, refuse_unread, overlay_format, apply_common, aac_args, cfr_args, cfr_at_input, with_cfr, default_output, die, emit, ffmpeg_base, info, probe, run_keeping_subtitles, video_args, X264_PRESETS, fmt_secs, fps_value
 from _common.emit import note
 from _common.probe import display_size, square_pixels, square_pixels_note
 from _common.decision import boxblur_chroma_radius
@@ -55,10 +55,16 @@ def main() -> int:
     add_common(ap)
     args = ap.parse_args()
     apply_common(args)
+    refuse_unread(ap, args, [("blur_strength", args.mode == "blur", "with --mode blur"), ("block_size", args.mode == "pixelate", "with --mode pixelate")])
     if args.fps is not None and args.fps <= 0:
         die(f"--fps must be positive, got {args.fps:g}")
 
-    if args.rect and re.fullmatch(r"\d+([:,x]\d+){3}", args.rect):
+    if args.rect is not None:
+        given = [f"--{k}" for k in ("x", "y", "width", "height") if getattr(args, k) is not None]
+        if given:  # the two forms of one rectangle: one of them would be dropped
+            die(f"--rect and {given[0]} both give the rectangle; pass one form")
+        if not re.fullmatch(r"\d+([:,x]\d+){3}", args.rect):
+            die(f"give the rectangle as --rect X:Y:W:H (four whole numbers), got {args.rect!r}")
         args.x, args.y, args.width, args.height = (int(n) for n in re.split("[:,x]", args.rect))
     if None in (args.x, args.y, args.width, args.height):
         die("give the rectangle as --rect X:Y:W:H (four whole numbers) or as --x --y --width --height")

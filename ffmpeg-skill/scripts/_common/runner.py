@@ -4163,6 +4163,18 @@ def with_flags(argv: Sequence[str], flags: Sequence[str]) -> List[str]:
     return argv + list(flags)
 
 
+def refuse_unread(ap: argparse.ArgumentParser, args: argparse.Namespace, reads: Sequence[Tuple[str, bool, str]]) -> None:
+    """3.8.5's rule in one step: an option given away from its default that this call does not read
+    is refused, not dropped. `reads` holds (dest, read, need): whether this call reads `dest`, and
+    what makes a call read it ("with --method trim"). tests/test_guards.py runs every option of
+    every tool against it."""
+    for dest, read, need in reads:
+        if not read and getattr(args, dest, None) != ap.get_default(dest):
+            flag = next((o for a in ap._actions if a.dest == dest for o in a.option_strings if o.startswith("--")), dest)
+            fix = f"add {need[5:]}, or leave {flag} out" if need.startswith("with ") else f"leave {flag} out"
+            die(f"{flag} was given, and it is only read {need}: {fix}", kind="input", hint=fix)
+
+
 BUILD_COMPONENT_REASONS = ("filter_missing", "encoder_missing")
 
 

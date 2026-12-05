@@ -50,7 +50,7 @@ from typing import Dict, List, Optional
 
 from _common.runner import carried_stream_maps, child_exit_code, fail_if_classified, kept_clause, mark_delivered
 from _common.color import bt709_matrix_filter, hdr_rgb_matrix_args, hdr_rgb_matrix_filter
-from _common import STATE, run_analysis, add_common, apply_common, bt709_label_filter, bt709_matrix_args, bt709_tag_args, child_args, emit, cfr_args, cfr_filter, default_output, die, encoder_args, ffmpeg_base, info, probe, require_tool, run, run_tool, validate_color, pad_filters, add_pad_fill_args, fmt_secs
+from _common import STATE, run_analysis, add_common, apply_common, refuse_unread, bt709_label_filter, bt709_matrix_args, bt709_tag_args, child_args, emit, cfr_args, cfr_filter, default_output, die, encoder_args, ffmpeg_base, info, probe, require_tool, run, run_tool, validate_color, pad_filters, add_pad_fill_args, fmt_secs
 from _common.decision import chain_with_rate, enlarge_args, hdr_tag_args, warn_mostly_cropped, hw_preset_video, restate_last_swap
 from _common.emit import note, record_fallback, record_skip, refuse, stream_inventory_step, warn
 from _common.probe import AUDIO_MEDIA_EXT, PROBED_AUDIO, PROBED_VIDEO, display_size, probed_maps, square_pixels, square_pixels_note
@@ -690,6 +690,12 @@ def main() -> int:
     args.normalize = args.preset in PLATFORM_OF and not args.no_normalize
 
     p = PRESETS[args.preset]
+    framed = bool(p["w"] and p["h"]) and not args.no_scale
+    padded, sized_by = framed and args.fit != "crop", f"with a --preset that has a frame size ({args.preset} has none, or --no-scale)"
+    refuse_unread(ap, args, [("allow_long", bool(p["max"]), f"with a --preset that has a length limit ({args.preset} has none)"),
+                             ("fit", framed, sized_by), ("pad_color", padded, "with --fit pad and a preset frame size"),
+                             ("pad_fill", padded, "with --fit pad and a preset frame size"),
+                             ("pad_blur", padded and args.pad_fill == "blur", "with --pad-fill blur and a preset frame size")])
     meta = probe(args.input)
     if not meta.get("video"):
         die("input has no video stream")
