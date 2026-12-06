@@ -4072,8 +4072,8 @@ Tests: `SmartCutTests` in `tests/test_cut_copy.py`.
   a tag cut before the job existed (every tag up to v3.6.3) has no dispatch trigger at its own
   commit and cannot be recovered by CI. The job lives in `release.yml`, not a workflow file of its
   own, so it shares the `release` concurrency group and the workflow filename an npm trusted
-  publisher would name; the publish authenticates as the `release` job's does (`NPM_TOKEN`, with
-  `--provenance`).
+  publisher would name; the publish authenticates as the `release` job's does (npm trusted
+  publishing, with `--provenance`).
 - **A recovered version below one npm has is published as `backport`; the plugin branch takes it
   only when the branch's tip is older, and the MCP Registry only when it goes out as `latest`.**
   `latest` is what `npx ffmpeg-skill` installs, so it never moves back; the plugin branch only
