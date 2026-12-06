@@ -2883,12 +2883,20 @@ class TimelineValidationTests(unittest.TestCase):
                                 "transition": {"type": "fade", "duration": 0}}, probes, rel)
         self.assertEqual(tl_zero["transition_frames"], 0)
 
-        # Per docs/design-decisions.md, speed 0 / 0.0 means "no speed change" (1.0) in both paths.
-        for zero_speed in (0, 0.0):
+        # Per docs/design-decisions.md, speed 0 / 0.0 / "0" means "no speed change" (1.0) everywhere.
+        for zero_speed in (0, 0.0, "0"):
             with self.subTest(zero_speed=zero_speed):
                 tl_spd = tl_mod.build({"clips": [{"src": "a.mp4", "speed": zero_speed}]}, probes, rel)
                 self.assertEqual(tl_spd["clips"][0]["speed"], 1.0)
                 render.validate_project({"clips": [{"src": "a.mp4", "speed": zero_speed}]})
+                removed, head, reason = render._trim(
+                    {"clips": [{"src": "a.mp4", "in": 0, "out": 10, "speed": zero_speed}]},
+                    {"clips": [{"src": "a.mp4", "in": 2, "out": 8, "speed": zero_speed}]},
+                    10.0,
+                )
+                self.assertIsNone(reason)
+                self.assertEqual(head, 2.0)
+                self.assertEqual(removed, [[0.0, 2.0], [8.0, 10.0]])
 
         for bad_speed in ("", -1):
             with self.subTest(render_speed=bad_speed):

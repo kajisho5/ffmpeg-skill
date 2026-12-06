@@ -1691,7 +1691,7 @@ def _trim(old: Dict[str, Any], new: Dict[str, Any], end: float) -> "Tuple[List[L
     o0 = probe(oc[-1]["src"]).get("duration") if o0 is None and o1 is not None else o0
     if i1 < i0 or (o1 is None) != (o0 is None) or (o1 is not None and o1 > o0):
         return [], 0.0, "clips: the new cut has frames the previous render does not have, so nothing to compare them with"
-    speeds = [float(c.get("speed") or 1) for c in (oc[0], oc[-1])]
+    speeds = [float(c.get("speed") or 1) or 1.0 for c in (oc[0], oc[-1])]
     head, removed = (i1 - i0) / speeds[0], []
     if head > 0:
         removed.append([0.0, round(head, 6)])
