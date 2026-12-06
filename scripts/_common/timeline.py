@@ -275,7 +275,7 @@ def build(proj: Dict[str, Any], probes: Dict[str, Dict[str, Any]], rel) -> Dict[
             end = min(end, dur)
         if end <= start:
             raise TimelineError(f"clip {i}: out ({end:g}) is not after in ({start:g})")
-        speed = _number(1.0 if c.get("speed") is None else c["speed"], f"clips[{i}].speed", low=0, inclusive=False)
+        speed = _number(1.0 if c.get("speed") is None else c["speed"], f"clips[{i}].speed", low=0) or 1.0
         picture = _picture(meta)
         reframe = bool(picture and abs(Fraction(*picture) - Fraction(width, height)) > Fraction(1, 100))
         if reframe:

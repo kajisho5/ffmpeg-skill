@@ -661,7 +661,7 @@ def validate_project(proj: Dict[str, Any], timeline: bool = False, stop_after: O
                     spd = float(item["speed"])
                 except (TypeError, ValueError):
                     spd = float("nan")
-                if not (0 < spd < float("inf")):
+                if not (0 <= spd < float("inf")):
                     die(f"clips[{i}]: speed must be a positive number, got {item['speed']!r:.60}")
             if item.get("snap") is not None:
                 # the render reads a clip's snap only on a clip it cuts (in/out), the export never
@@ -2356,9 +2356,9 @@ def main() -> int:
             part = src
         if c.get("speed") is not None:
             spd = float(c["speed"])
-            if not (spd > 0) or spd != spd or spd == float("inf"):
+            if not (0 <= spd < float("inf")):
                 die(f"clip {i}: speed must be a positive number, got {c['speed']!r}")
-            if abs(spd - 1.0) > 1e-6:  # speed 1.0 used to cost a full re-encode for nothing
+            if spd and abs(spd - 1.0) > 1e-6:  # speed 0 means no speed change; 1.0 used to cost a full re-encode for nothing
                 dur = (probe(part).get("duration") or 0.0) if not STATE.dry_run else planned_clip_length(c, src, i)
                 fitted = str(work / f"clip{i:02d}_speed{mid}")
                 sh("fit.py", part, "--duration", f"{dur / spd:.3f}", "--method", "speed", "-o", fitted, stage="clips")

@@ -2854,7 +2854,7 @@ class CommonFacadeTests(unittest.TestCase):
 class TimelineValidationTests(unittest.TestCase):
     """Pure-Python regression tests for timeline.build() and render.validate_project() numeric guards."""
 
-    def test_refuses_negative_transition_duration_and_zero_speed_or_frame_fields(self):
+    def test_refuses_negative_transition_duration_and_invalid_speed_or_frame_fields(self):
         from _common import timeline as tl_mod
         import render
 
@@ -2867,9 +2867,8 @@ class TimelineValidationTests(unittest.TestCase):
         for proj, word in (
             ({"clips": [{"src": "a.mp4"}, {"src": "b.mp4"}],
               "transition": {"type": "fade", "duration": -1.0}}, "transition.duration"),
-            ({"clips": [{"src": "a.mp4", "speed": 0}]}, "clips[0].speed"),
-            ({"clips": [{"src": "a.mp4", "speed": 0.0}]}, "clips[0].speed"),
             ({"clips": [{"src": "a.mp4", "speed": ""}]}, "clips[0].speed"),
+            ({"clips": [{"src": "a.mp4", "speed": -1}]}, "clips[0].speed"),
             ({"clips": [{"src": "a.mp4"}], "frame": {"fps": 0}}, "frame.fps"),
             ({"clips": [{"src": "a.mp4"}], "frame": {"width": 0}}, "frame"),
             ({"clips": [{"src": "a.mp4"}], "frame": {"height": 0.5}}, "frame"),
@@ -2884,7 +2883,14 @@ class TimelineValidationTests(unittest.TestCase):
                                 "transition": {"type": "fade", "duration": 0}}, probes, rel)
         self.assertEqual(tl_zero["transition_frames"], 0)
 
-        for bad_speed in (0, 0.0, ""):
+        # Per docs/design-decisions.md, speed 0 / 0.0 means "no speed change" (1.0) in both paths.
+        for zero_speed in (0, 0.0):
+            with self.subTest(zero_speed=zero_speed):
+                tl_spd = tl_mod.build({"clips": [{"src": "a.mp4", "speed": zero_speed}]}, probes, rel)
+                self.assertEqual(tl_spd["clips"][0]["speed"], 1.0)
+                render.validate_project({"clips": [{"src": "a.mp4", "speed": zero_speed}]})
+
+        for bad_speed in ("", -1):
             with self.subTest(render_speed=bad_speed):
                 with self.assertRaises(SystemExit):
                     render.validate_project({"clips": [{"src": "a.mp4", "speed": bad_speed}]})
