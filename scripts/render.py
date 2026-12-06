@@ -655,13 +655,13 @@ def validate_project(proj: Dict[str, Any], timeline: bool = False, stop_after: O
             # every clip stage starts from rel(c["src"]): without one it was a KeyError traceback
             if not item.get("src"):
                 die(f"clips[{i}]: no src")
-            if item.get("speed") and not timeline:
+            if item.get("speed") is not None and not timeline:
                 # the clips stage reads float(speed): "fast" or [2] was a traceback there (A13)
                 try:
                     spd = float(item["speed"])
                 except (TypeError, ValueError):
                     spd = float("nan")
-                if not (0 < spd < float("inf")):
+                if not (0 <= spd < float("inf")):
                     die(f"clips[{i}]: speed must be a positive number, got {item['speed']!r:.60}")
             if item.get("snap") is not None:
                 # the render reads a clip's snap only on a clip it cuts (in/out), the export never
@@ -1691,7 +1691,7 @@ def _trim(old: Dict[str, Any], new: Dict[str, Any], end: float) -> "Tuple[List[L
     o0 = probe(oc[-1]["src"]).get("duration") if o0 is None and o1 is not None else o0
     if i1 < i0 or (o1 is None) != (o0 is None) or (o1 is not None and o1 > o0):
         return [], 0.0, "clips: the new cut has frames the previous render does not have, so nothing to compare them with"
-    speeds = [float(c.get("speed") or 1) for c in (oc[0], oc[-1])]
+    speeds = [float(c.get("speed") or 1) or 1.0 for c in (oc[0], oc[-1])]
     head, removed = (i1 - i0) / speeds[0], []
     if head > 0:
         removed.append([0.0, round(head, 6)])
@@ -2354,11 +2354,11 @@ def main() -> int:
                                              "run's result"})
         else:
             part = src
-        if c.get("speed"):
+        if c.get("speed") is not None:
             spd = float(c["speed"])
-            if not (spd > 0) or spd != spd or spd == float("inf"):
+            if not (0 <= spd < float("inf")):
                 die(f"clip {i}: speed must be a positive number, got {c['speed']!r}")
-            if abs(spd - 1.0) > 1e-6:  # speed 1.0 used to cost a full re-encode for nothing
+            if spd and abs(spd - 1.0) > 1e-6:  # speed 0 means no speed change; 1.0 used to cost a full re-encode for nothing
                 dur = (probe(part).get("duration") or 0.0) if not STATE.dry_run else planned_clip_length(c, src, i)
                 fitted = str(work / f"clip{i:02d}_speed{mid}")
                 sh("fit.py", part, "--duration", f"{dur / spd:.3f}", "--method", "speed", "-o", fitted, stage="clips")
