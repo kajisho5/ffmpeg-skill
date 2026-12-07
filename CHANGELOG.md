@@ -6,6 +6,15 @@
 
 (nothing yet)
 
+## 4.40.10
+
+_Automated release: version and notes generated from pull requests merged since 4.40.9._
+
+### Fixed
+
+- `sync.py` and `multicam.py` now compute the full overlap range in `refine()` when correlating unequal-length clips, instead of truncating both envelopes to `min(len(ref_e), len(oth_e))`.
+- fix(sync): use full overlap range in refine() for unequal-length clips (#875)
+
 ## 4.40.9
 
 _Automated release: version and notes generated from pull requests merged since 4.40.8._
