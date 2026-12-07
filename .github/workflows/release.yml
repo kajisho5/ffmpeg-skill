@@ -328,12 +328,12 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         if: steps.check.outputs.already_released == 'false'
         with:
-          node-version: "20"
+          node-version: "24"
           registry-url: "https://registry.npmjs.org"
 
       # The installable plugin tree (the npm tarball's contents, 2.6 MB instead of the 28 MB
       # repository) goes to the `plugin` branch, one commit per release, for plugin hosts to
-      # fetch with git alone. It runs before the npm publish so a missing npm token does not
+      # fetch with git alone. It runs before the npm publish so an npm refusal does not
       # hold it back, and it must not hold the npm publish back either: the tag already exists,
       # so a re-run would skip every step below and that version would never reach npm. So the
       # step may fail without stopping the job, and the last step turns the job red for it. A
@@ -344,16 +344,14 @@ jobs:
         continue-on-error: true
         run: bash .github/scripts/publish_plugin_branch.sh
 
-      # Requires an npm access token in this repo's Settings -> Secrets and variables ->
-      # Actions, named NPM_TOKEN (npmjs.com -> your avatar -> Access Tokens -> Generate New
-      # Token -> Granular Access Token or Automation, with publish permission on this
-      # package). Without it, this step fails but the tag/GitHub Release above still stand --
-      # only the npm publish is skipped, so a missing token never blocks the rest of a release.
+      # Authenticates by npm trusted publishing: npm trusts this repository's release.yml
+      # (npmjs.com -> the package -> Settings -> Trusted publishing) and the CLI exchanges this
+      # job's OIDC token (`id-token: write` above) for a short-lived publish credential, so no
+      # npm token is stored. It needs npm 11.5.1 or later, which Node 24's bundled npm is. If
+      # npm refuses it, this step fails but the tag/GitHub Release above still stand.
       - name: Publish to npm
         if: steps.check.outputs.already_released == 'false'
         run: npm publish --provenance --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
       # A green job is not a correct release (2026-09-11: three "successful" runs published
       # 1.0.0-1.0.2 by mistake). So check the *result*, not the exit code: the registry's `latest`
@@ -531,10 +529,10 @@ jobs:
   #   gh workflow run release.yml --ref vX.Y.Z -f version=X.Y.Z
   #
   # Why here and not in a workflow file of its own: the npm publish authenticates the way the
-  # `release` job's does (the NPM_TOKEN secret, with `--provenance` signed through this job's
-  # OIDC token). Kept in release.yml it stays on the one workflow file an npm trusted publisher
-  # would name if the package moves to trusted publishing (a trusted publisher names a repository
-  # and a workflow filename, optionally an environment, not a branch), and in the `release`
+  # `release` job's does (npm trusted publishing, through this job's OIDC token). Kept in
+  # release.yml it stays on the one workflow file the package's npm trusted publisher names (a
+  # trusted publisher names a repository and a workflow filename, optionally an environment, not
+  # a branch), and in the `release`
   # concurrency group, so it never runs beside a release.
   #
   # Why it runs on the tag and refuses anything else: the provenance attestation npm publishes
@@ -643,14 +641,13 @@ jobs:
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "20"
+          node-version: "24"
           registry-url: "https://registry.npmjs.org"
 
       # The same publish as the `release` job's, with the dist-tag named: npm's default would be
       # `latest` whatever the version.
       - name: Publish the tagged version to npm
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           DIST_TAG: ${{ steps.state.outputs.dist_tag }}
         run: npm publish --provenance --access public --tag "$DIST_TAG"
 
