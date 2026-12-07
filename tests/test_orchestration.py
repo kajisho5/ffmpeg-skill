@@ -3832,6 +3832,228 @@ class TimelineExportTests(unittest.TestCase):
         self.assertEqual((file.findtext("timecode/string"), file.findtext("timecode/frame"),
                           file.findtext("timecode/displayformat")), ("01:00:00;00", "107892", "DF"))
 
+    def test_xmeml_exports_image_logo_and_video_overlays_on_upper_tracks(self):
+        import xml.etree.ElementTree as ET
+        badge = self.dir / "badge.png"
+        logo = self.dir / "brand-logo.png"
+        sh("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
+           "-i", "color=c=red:s=200x100:d=0.04", "-frames:v", "1", badge)
+        sh("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
+           "-i", "color=c=blue:s=320x160:d=0.04", "-frames:v", "1", logo)
+        brand = self.dir / "overlay-brand.json"
+        brand.write_text(json.dumps({"logo": logo.name, "logo_position": "top-left",
+                                     "logo_scale": 160, "logo_opacity": 0.85, "safe_margin": 40}),
+                         encoding="utf-8")
+        project = self.dir / "overlays-xmeml.json"
+        project.write_text(json.dumps({
+            "output": "overlays-out.mp4",
+            "frame": {"fps": 30},
+            "brand": brand.name,
+            "clips": [{"src": "a.mp4", "in": 0, "out": 6}],
+            "overlays": [
+                {"image": badge.name, "start": 1, "end": 4, "position": "bottom-right", "scale": 160, "margin": 20, "opacity": 0.75},
+                {"logo": True, "start": 0.5, "end": 2.5},
+                {"text": "Episode 12", "start": 1, "end": 3},
+                {"video": "tc25.mov", "start": 2, "end": 4, "position": "10,15", "scale": 80, "opacity": 0.5},
+                {"image": badge.name, "start": 4, "end": 5, "position": "center"},
+            ],
+        }), encoding="utf-8")
+        out = self.dir / "overlays.xml"
+        if out.exists():
+            out.unlink()
+        doc = json.loads(script("render.py", project, "--export-timeline", out, "--json").stdout)
+        self.assertEqual(doc["status"], "completed")
+        self.assertTrue(doc["verified"])
+        self.assertEqual(set(doc["timeline"]),
+                         {"format", "rate", "duration", "frames", "clips", "transition",
+                          "transition_frames", "music", "markers", "notes", "not_exported"})
+        self.assertIn("overlays[2]: text overlay (burn it with render.py, or add a title in the editor)",
+                      doc["timeline"]["not_exported"])
+        self.assertNotIn("overlays (logos, images, text and video layers)", doc["timeline"]["not_exported"])
+
+        root = ET.parse(out).getroot()
+        tracks = root.findall("./sequence/media/video/track")
+        self.assertEqual(len(tracks), 5, "V1 plus one upper track per exported image/logo/video overlay")
+        v_ov = [t.find("clipitem") for t in tracks[1:]]
+        self.assertEqual([c.findtext("name") for c in v_ov],
+                         ["badge.png", "brand-logo.png", "tc25.mov", "badge.png"])
+        self.assertEqual([tuple(int(c.findtext(k)) for k in ("start", "end", "in", "out")) for c in v_ov],
+                         [(30, 120, 0, 90), (15, 75, 0, 60), (60, 120, 0, 60), (120, 150, 0, 30)])
+
+        def motion(clip):
+            eff = clip.find("filter/effect[effectid='basic']")
+            scale = eff.findtext("parameter[parameterid='scale']/value")
+            horiz = float(eff.findtext("parameter[parameterid='center']/value/horiz"))
+            vert = float(eff.findtext("parameter[parameterid='center']/value/vert"))
+            op = clip.findtext("filter/effect[effectid='opacity']/parameter[parameterid='opacity']/value")
+            return scale, horiz, vert, op
+
+        # 640x360 sequence: badge 200x100 scaled to 160x80 at bottom-right margin 20 -> center (540, 300)
+        s0, h0, v0, op0 = motion(v_ov[0])
+        self.assertEqual((s0, op0), ("80", "75"))
+        self.assertAlmostEqual(h0, 540 / 640 - 0.5, places=6)
+        self.assertAlmostEqual(v0, 300 / 360 - 0.5, places=6)
+
+        # brand logo 320x160 -> brand defaults: scale 160 (50%), top-left, safe_margin 40, opacity 0.85 -> center (120, 80)
+        s1, h1, v1, op1 = motion(v_ov[1])
+        self.assertEqual((s1, op1), ("50", "85"))
+        self.assertAlmostEqual(h1, 120 / 640 - 0.5, places=6)
+        self.assertAlmostEqual(v1, 80 / 360 - 0.5, places=6)
+
+        # tc25.mov 160x90 (25fps, TC 01:00:00:00) scaled to 80x45 at 10,15 -> center (50, 37.5), opacity 50%
+        s2, h2, v2, op2 = motion(v_ov[2])
+        self.assertEqual((s2, op2), ("50", "50"))
+        self.assertAlmostEqual(h2, 50 / 640 - 0.5, places=6)
+        self.assertAlmostEqual(v2, 37.5 / 360 - 0.5, places=6)
+        vid_file = v_ov[2].find("file")
+        self.assertEqual((vid_file.findtext("rate/timebase"), vid_file.findtext("rate/ntsc")), ("25", "FALSE"))
+        self.assertEqual((vid_file.findtext("timecode/string"), vid_file.findtext("timecode/frame")), ("01:00:00:00", "90000"))
+        self.assertEqual(int(vid_file.findtext("duration")), 75)
+        self.assertEqual(v_ov[2].findall("link"), [], "video overlays stay video-only with no audio link")
+        self.assertEqual(len(root.findall("./sequence/media/audio/track[1]/clipitem")), 1)
+
+        # second badge.png reuses the first <file id>, whose duration covers the longer 90-frame use
+        self.assertIsNone(v_ov[3].find("file/pathurl"))
+        self.assertEqual(v_ov[3].find("file").get("id"), v_ov[0].find("file").get("id"))
+        self.assertEqual(int(v_ov[0].findtext("file/duration")), 90)
+        s3, h3, v3, op3 = motion(v_ov[3])
+        self.assertEqual((s3, h3, v3, op3), (None, 0.0, 0.0, None))
+        files = root.findall(".//file")
+        for fid in {f.get("id") for f in files}:
+            self.assertEqual(sum(f.get("id") == fid and f.find("pathurl") is not None for f in files), 1)
+
+        # FCPXML, EDL and OTIO keep listing overlays in not_exported unchanged
+        for suffix in ("fcpxml", "edl", "otio"):
+            other = self.dir / f"overlays.{suffix}"
+            if other.exists():
+                other.unlink()
+            other_doc = json.loads(script("render.py", project, "--export-timeline", other, "--json").stdout)
+            self.assertIn("overlays (logos, images, text and video layers)", other_doc["timeline"]["not_exported"], suffix)
+
+    def test_xmeml_overlay_not_exported_reports_text_chromakey_fade_and_unmappable_geometry(self):
+        import xml.etree.ElementTree as ET
+        tl_mod = self._tl()
+        probes = self._probes(**{"a.mp4": 6, "pip.mp4": 4})
+        probes["/m/logo.png"] = {"video": {"width": 200, "height": 100}, "format": "png_pipe"}
+        probes["/m/unknown.png"] = {"video": {}, "format": "png_pipe"}
+        tl = tl_mod.build({
+            "frame": {"fps": 30},
+            "clips": [{"src": "a.mp4"}],
+            "overlays": [
+                {"text": "Banner", "start": 0, "end": 2},
+                {"video": "pip.mp4", "start": 1, "end": 3, "chromakey": "0x00ff00", "chromakey_similarity": 0.2},
+                {"image": "logo.png", "start": 0, "end": 4, "fade": 0.5, "opacity": 0},
+                {"image": "unknown.png", "scale": 120, "position": "top-right", "margin": 12},
+                {"image": "unknown.png", "position": "center"},
+            ],
+        }, probes, lambda p: f"/m/{p}")
+        root = ET.fromstring(tl_mod.to_xmeml(tl))
+        tracks = root.findall("./sequence/media/video/track")
+        self.assertEqual(len(tracks), 5, "V1 plus 4 exported overlays (text skipped)")
+        # opacity: 0 is preserved, not treated as falsy default 1.0
+        self.assertEqual(tracks[2].findtext("clipitem/filter/effect[effectid='opacity']/parameter/value"), "0")
+        # unknown dimensions with center still maps (0, 0) without claiming position was dropped
+        center_eff = tracks[4].find("clipitem/filter/effect[effectid='basic']")
+        self.assertEqual((center_eff.findtext("parameter[parameterid='center']/value/horiz"),
+                          center_eff.findtext("parameter[parameterid='center']/value/vert")), ("0", "0"))
+        x_not = tl_mod.summary(tl, "xmeml")["not_exported"]
+        self.assertEqual(x_not, [
+            "overlays[0]: text overlay (burn it with render.py, or add a title in the editor)",
+            "overlays[1] (pip.mp4): chromakey",
+            "overlays[2] (logo.png): fade",
+            "overlays[3] (unknown.png): scale, position, margin",
+        ])
+        for fmt in ("fcpxml", "edl", "otio"):
+            self.assertEqual(tl_mod.summary(tl, fmt)["not_exported"],
+                             ["overlays (logos, images, text and video layers)"], fmt)
+
+    def test_xmeml_overlay_timing_clamping_positions_and_validation(self):
+        import xml.etree.ElementTree as ET
+        tl_mod = self._tl()
+        probes = self._probes(**{"a.mp4": 4, "short.mp4": 1.5, "badfps.mp4": 2})
+        probes["/m/badfps.mp4"]["video"]["fps"] = 12.5
+        probes["/m/img.png"] = {"video": {"width": 100, "height": 50}, "format": "png_pipe"}
+        probes["/m/aud.m4a"] = {"duration": 2.0, "audio": {"channels": 2}}
+        rel = lambda p: f"/m/{p}"  # noqa: E731
+
+        # Clamping end past timeline end and video shorter than window + negative X,Y + platform safe margins
+        tl = tl_mod.build({
+            "frame": {"width": 1000, "height": 1000, "fps": 30},
+            "clips": [{"src": "a.mp4"}],
+            "overlays": [
+                {"image": "img.png", "start": 1, "end": 10, "position": "-20,-10"},
+                {"video": "short.mp4", "start": 1, "end": 4, "position": "top-right", "platform": "tiktok"},
+                {"image": "img.png", "position": "top-right", "platform": "tiktok", "margin": 0},
+            ],
+        }, probes, rel)
+        root = ET.fromstring(tl_mod.to_xmeml(tl))
+        ov = [t.find("clipitem") for t in root.findall("./sequence/media/video/track")[1:]]
+        self.assertEqual([tuple(int(c.findtext(k)) for k in ("start", "end", "in", "out")) for c in ov],
+                         [(30, 120, 0, 90), (30, 75, 0, 45), (0, 120, 0, 120)])
+        self.assertEqual(int(ov[1].findtext("duration")), 45)
+        self.assertTrue(any("past the end of the timeline" in n for n in tl["notes"]), tl["notes"])
+        self.assertTrue(any("short.mp4" in n and "1.500s" in n for n in tl["notes"]), tl["notes"])
+        # -20,-10 for 100x50 on 1000x1000 -> top-left (880, 940), center (930, 965)
+        c0 = ov[0].find("filter/effect[effectid='basic']/parameter[parameterid='center']/value")
+        self.assertAlmostEqual(float(c0.findtext("horiz")), 930 / 1000 - 0.5, places=6)
+        self.assertAlmostEqual(float(c0.findtext("vert")), 965 / 1000 - 0.5, places=6)
+        # explicit margin: 0 overrides tiktok safe margins for 100x50 top-right -> center (950, 25)
+        c2 = ov[2].find("filter/effect[effectid='basic']/parameter[parameterid='center']/value")
+        self.assertAlmostEqual(float(c2.findtext("horiz")), 950 / 1000 - 0.5, places=6)
+        self.assertAlmostEqual(float(c2.findtext("vert")), 25 / 1000 - 0.5, places=6)
+        # platform tiktok safe margins differ from margin: 0
+        c1 = ov[1].find("filter/effect[effectid='basic']/parameter[parameterid='center']/value")
+        self.assertNotAlmostEqual(float(c1.findtext("vert")), float(c2.findtext("vert")), places=2)
+
+        bad_cases = [
+            ({"image": "img.png", "start": -1}, "must not be negative"),
+            ({"image": "img.png", "start": 4}, "at or after the end"),
+            ({"image": "img.png", "start": 2, "end": 2}, "not after start"),
+            ({"image": "img.png", "start": 1.0, "end": 1.001}, "shorter than one frame"),
+            ({"image": "img.png", "opacity": 1.5}, "within 0..1"),
+            ({"image": "img.png", "scale": 0}, "positive"),
+            ({"image": "img.png", "fade": -0.5}, "non-negative"),
+            ({"image": "img.png", "position": "diagonal"}, "position"),
+            ({"image": "img.png", "platform": "unknown-app"}, "unknown platform"),
+            ({"logo": True}, "brand.json"),
+            ({"video": "aud.m4a"}, "no video stream"),
+            ({"video": "badfps.mp4"}, r"12\.5 for badfps\.mp4"),
+            ({"opacity": 0.5}, "needs logo, image, text or video"),
+        ]
+        for overlay, pattern in bad_cases:
+            with self.subTest(overlay=overlay):
+                bad_tl = tl_mod.build({"frame": {"fps": 30}, "clips": [{"src": "a.mp4"}], "overlays": [overlay]},
+                                      probes, rel)
+                with self.assertRaisesRegex(tl_mod.TimelineError, pattern):
+                    tl_mod.to_xmeml(bad_tl)
+
+    def test_xmeml_overlay_export_guards_overlay_and_brand_files(self):
+        badge = self.dir / "guard-badge.png"
+        sh("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
+           "-i", "color=c=green:s=64x64:d=0.04", "-frames:v", "1", badge)
+        brand = self.dir / "guard-brand.json"
+        brand.write_text(json.dumps({"logo": badge.name}), encoding="utf-8")
+        project = self.dir / "guard-overlay-project.json"
+        project.write_text(json.dumps({
+            "clips": [{"src": "a.mp4", "in": 0, "out": 1}],
+            "brand": brand.name,
+            "overlays": [{"logo": True}],
+        }), encoding="utf-8")
+        for label, target in (("logo", badge), ("brand", brand)):
+            with self.subTest(target=label):
+                dest = self.dir / f"guard-overlay-{label}.xml"
+                if dest.exists():
+                    dest.unlink()
+                os.link(target, dest)
+                kept = target.read_bytes()
+                for extra in (("--dry-run",), ()):
+                    refused = subprocess.run([sys.executable, str(SCRIPTS / "render.py"), str(project),
+                                              "--export-timeline", str(dest), "--overwrite", "--json", *extra],
+                                             capture_output=True, text=True)
+                    self.assertEqual(target.read_bytes(), kept)
+                    self.assertEqual(refused.returncode, 1, refused.stderr)
+                    self.assertEqual(json.loads(refused.stdout)["error"]["reason"], "output_is_input")
+
     def test_existing_file_dry_run_and_unknown_format(self):
         out, _ = self._export("guard.edl")
         before = out.read_bytes()

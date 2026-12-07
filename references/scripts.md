@@ -1217,8 +1217,13 @@ in/out/duration in the speed-adjusted sequence timebase, so `out - in` equals `e
 video and linked A1 clipitems carry the matching constant Time Remap effect (`mediatype` video
 and audio respectively). A1 gets the matching Cross Fade (+3dB) under a
 video dissolve when both clips have sound; in XMEML, when only one has, the sound is cut, not faded, and
-`timeline.notes` says so. The music bed stays on its own track. Everything else in the project -- captions,
-graphics, overlays, the silence cut, fit, a reframe the format cannot state (and `blur`'s
+`timeline.notes` says so. XMEML also places `image`, `logo` and `video` entries from `overlays[]` on
+their own video tracks above V1 with their `start`/`end` in sequence frames, `Basic Motion` (`scale`
+and `center` from `position`/`margin`/`platform`/`brand.safe_margin`), and `Opacity`; `text` overlays
+and unexported overlay options (`chromakey`, `fade`, or geometry when a layer's dimensions are unknown)
+stay in `timeline.not_exported`, while FCPXML, EDL and OTIO keep listing overlays in `not_exported`
+unchanged. The music bed stays on its own track. Everything else in the project -- captions,
+graphics, unexported overlays, the silence cut, fit, a reframe the format cannot state (and `blur`'s
 background), audio processing, loudness, export -- is listed in the result's
 `timeline.not_exported` and on stderr, never dropped silently. Media paths are absolute file URLs to the sources, nothing is
 copied or encoded, and the existing-output rule applies (`--overwrite` to replace). The
