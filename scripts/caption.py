@@ -46,6 +46,7 @@ from _platforms import (PLATFORMS, PLATFORM_CHOICES, ASS_SCRIPT_HEIGHT, ass_unit
 from _ass_overlay import (EMOJI_SENTINEL, ass_base_encoding, emoji_placeholder, ass_escape_markup,
                           strip_srt_markup, reinsert_srt_markup, carry_srt_markup, srt_alignment)
 from _common.emit import refuse  # noqa: E402
+from _common.drawtext import SHAPING_SCRIPTS
 from _common.emoji import emoji_missing_asset_note, emoji_mono_on_colour_note
 from _common import require_filter, emoji_filter_chain, EMOJI_ASSET_HINT, emoji_asset_for, emoji_codepoint_name, emoji_support, resolve_emoji_assets, NO_SPACE_SCRIPTS, char_script, text_width_em, emoji_clusters, has_emoji, detect_script, BIDI_SCRIPTS, STATE, brand_states_font, refuse_unread, script_font_for_text, signed_time_arg, brand_caption_style, color_hex, drawn_chain, layer_base_chain, load_brand, overlay_format, rgb_chain_to_bt709, video_args, add_common, apply_common, emit, aac_args, cfr_args, cfr_at_input, with_cfr, default_output, die, escape_filter_path, ffmpeg_base, fmt_smpte_time, info, MissingFpsError, TimeFieldError, parse_time, probe, run, X264_PRESETS, read_text_or_die, fmt_secs, refuse_existing_outputs, guard_sidecar, write_sidecar, fps_value
 # The line breaker, lifted into _common/text.py in 1.16.0 so graphics.py can use the same rules.
@@ -2036,7 +2037,12 @@ def main() -> int:
             emoji_cues, emoji_plan = plan_emoji(src_cues, args, play_w, play_h,
                                                 brand if args.brand else None)
     # the PNG route and --emoji none both change the drawn text, so they need the generated ASS
-    force_ass = bool(emoji_plan and (emoji_plan.get("overlays") or emoji_plan.get("mode") == "none"))
+    complex_script = (any(char_script(ch) in SHAPING_SCRIPTS for ch in sample) or
+                      bool(args.transcribe and (args.language or "").lower().replace("_", "-").split("-")[0] in SHAPING_SCRIPTS))
+    if args.transcribe and STATE.dry_run and not complex_script:
+        side_notes.append("the burn filter can change after transcription if the words need complex shaping")
+    # subtitles= can use simple shaping; ass= can request HarfBuzz for stacked marks and Indic scripts.
+    force_ass = complex_script or bool(emoji_plan and (emoji_plan.get("overlays") or emoji_plan.get("mode") == "none"))
     if (not args.ass and not force_ass and args.animate == "none" and not args.karaoke
             and any(SRT_HIDDEN_BRACES_RE.search(t) for _s, _e, t in src_cues)):
         # A68 (#457): ffmpeg's SRT reader hands `{curly}` to libass as an override block, which
@@ -2060,6 +2066,7 @@ def main() -> int:
             args._word_timings = shift_words(whisper_word_timings(
                 args.srt if args.srt and not (args.text or args.transcribe) else srt_path), args.offset)
         ass_path = args.write_ass or os.path.splitext(output)[0] + ".ass"
+        require_filter("ass", "burning captions")
         claim([(ass_path, "ASS")])
         w, h = display_size(meta["video"])
         if not STATE.dry_run:  # the generated ASS is an artifact of this run: a plan writes nothing
@@ -2134,6 +2141,8 @@ def main() -> int:
     # parse time ("No option name near ...") instead of saying "No such filter" (#393)
     if args.ass:
         vf = f"ass=filename={escape_filter_path(args.ass)}"
+        if complex_script:
+            vf += ":shaping=complex"
         if args.fonts_dir:
             vf += f":fontsdir={escape_filter_path(args.fonts_dir)}"
     else:
