@@ -76,7 +76,7 @@ def exact_rate(fps: float) -> Fraction:
     return frac
 
 
-def _number(value: Any, what: str) -> float:
+def _number(value: Any, what: str, *, low: Optional[float] = None, inclusive: bool = True) -> float:
     """A numeric project value (a rate, a size, a speed, a transition length) as a float, or a
     TimelineError naming it -- never float()'s traceback."""
     try:
@@ -85,6 +85,8 @@ def _number(value: Any, what: str) -> float:
         number = math.nan
     if not math.isfinite(number):
         raise TimelineError(f"{what}: {value!r} is not a number")
+    if low is not None and (number < low if inclusive else number <= low):
+        raise TimelineError(f"{what} must be {'non-negative' if low == 0 and inclusive else 'positive'}, got {value!r}")
     return number
 
 
@@ -211,8 +213,8 @@ def build(proj: Dict[str, Any], probes: Dict[str, Dict[str, Any]], rel) -> Dict[
             raise TimelineError(f"clips[{i}]: no src")
     frame = proj.get("frame") or {}
     first = probes[rel(clips_in[0]["src"])]
-    frame_fps = _number(frame["fps"], "frame.fps") if frame.get("fps") else None
-    fps = frame_fps or (first.get("video") or {}).get("fps")
+    frame_fps = _number(frame["fps"], "frame.fps", low=0, inclusive=False) if frame.get("fps") is not None else None
+    fps = frame_fps if frame_fps is not None else (first.get("video") or {}).get("fps")
     if not fps:
         raise TimelineError("no frame rate: the first clip has no video stream and project.frame.fps is not set")
     rate = exact_rate(float(fps))
@@ -224,8 +226,8 @@ def build(proj: Dict[str, Any], probes: Dict[str, Dict[str, Any]], rel) -> Dict[
     ratio = aspect_ratio(aspect) if aspect else None
     if aspect and ratio is None:
         raise TimelineError(f"frame.aspect {aspect!r}: use W:H with whole numbers, like 16:9 (fit.py refuses it too)")
-    want_w, want_h = (int(_number(frame[k], f"frame.{k}")) if frame.get(k) else None for k in ("width", "height"))
-    if (want_w or 0) < 0 or (want_h or 0) < 0:
+    want_w, want_h = (int(_number(frame[k], f"frame.{k}")) if frame.get(k) is not None else None for k in ("width", "height"))
+    if (want_w is not None and want_w <= 0) or (want_h is not None and want_h <= 0):
         raise TimelineError(f"frame width/height must be positive, got {frame.get('width')!r} x {frame.get('height')!r}")
     src_w, src_h = _picture(first) or (1920, 1080)
     fit_mode = str(frame.get("fit") or "pad")
@@ -243,7 +245,7 @@ def build(proj: Dict[str, Any], probes: Dict[str, Dict[str, Any]], rel) -> Dict[
 
     trans = proj.get("transition") or {}
     t_type = str(trans.get("type", "fade")) if len(clips_in) > 1 else "none"
-    d_frames = 0 if t_type == "none" else fr(_number(trans.get("duration", 0.5), "transition.duration"))
+    d_frames = 0 if t_type == "none" else fr(_number(trans.get("duration", 0.5), "transition.duration", low=0))
     notes: List[str] = []
     if d_frames and t_type != "fade":
         notes.append(f'transition "{t_type}" is exported as a cross dissolve: editors do not share xfade\'s other patterns')
@@ -273,9 +275,7 @@ def build(proj: Dict[str, Any], probes: Dict[str, Dict[str, Any]], rel) -> Dict[
             end = min(end, dur)
         if end <= start:
             raise TimelineError(f"clip {i}: out ({end:g}) is not after in ({start:g})")
-        speed = _number(c.get("speed") or 1.0, f"clips[{i}].speed")
-        if not speed > 0:
-            raise TimelineError(f"clip {i}: speed must be positive, got {c.get('speed')!r}")
+        speed = _number(1.0 if c.get("speed") is None else c["speed"], f"clips[{i}].speed", low=0) or 1.0
         picture = _picture(meta)
         reframe = bool(picture and abs(Fraction(*picture) - Fraction(width, height)) > Fraction(1, 100))
         if reframe:
