@@ -186,10 +186,9 @@ def refine(ref_s: List[float], oth_s: List[float], coarse_offset: float, fine_st
     centre = int(round(coarse_offset * SR / fine_step))
     span = int(window_s * SR / fine_step)
     best_lag, best_val = centre, -float("inf")
-    n = min(len(ref_e), len(oth_e))
     for lag in range(centre - span, centre + span + 1):
         # ref[i] ~ oth[i - lag]
-        lo, hi = max(0, lag), min(n, n + lag)
+        lo, hi = max(0, lag), min(len(ref_e), len(oth_e) + lag)
         if hi - lo < 10:
             continue
         val = 0.0
