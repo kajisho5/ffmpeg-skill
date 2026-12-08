@@ -47,7 +47,7 @@ from _ass_overlay import (EMOJI_SENTINEL, ass_base_encoding, emoji_placeholder, 
                           strip_srt_markup, reinsert_srt_markup, carry_srt_markup, srt_alignment)
 from _common.emit import refuse  # noqa: E402
 from _common.emoji import emoji_missing_asset_note, emoji_mono_on_colour_note
-from _common import require_filter, emoji_filter_chain, EMOJI_ASSET_HINT, emoji_asset_for, emoji_codepoint_name, emoji_support, resolve_emoji_assets, NO_SPACE_SCRIPTS, char_script, text_width_em, emoji_clusters, has_emoji, detect_script, BIDI_SCRIPTS, STATE, brand_states_font, refuse_unread, script_font_for_text, signed_time_arg, brand_caption_style, color_hex, drawn_chain, layer_base_chain, load_brand, overlay_format, rgb_chain_to_bt709, video_args, add_common, apply_common, emit, aac_args, cfr_args, cfr_at_input, with_cfr, default_output, die, escape_filter_path, ffmpeg_base, fmt_smpte_time, info, MissingFpsError, TimeFieldError, parse_time, probe, run, X264_PRESETS, read_text_or_die, fmt_secs, refuse_existing_outputs, guard_sidecar, write_sidecar, fps_value
+from _common import SHAPING_SCRIPTS, require_filter, emoji_filter_chain, EMOJI_ASSET_HINT, emoji_asset_for, emoji_codepoint_name, emoji_support, resolve_emoji_assets, NO_SPACE_SCRIPTS, char_script, text_width_em, emoji_clusters, has_emoji, detect_script, BIDI_SCRIPTS, STATE, brand_states_font, refuse_unread, script_font_for_text, signed_time_arg, brand_caption_style, color_hex, drawn_chain, layer_base_chain, load_brand, overlay_format, rgb_chain_to_bt709, video_args, add_common, apply_common, emit, aac_args, cfr_args, cfr_at_input, with_cfr, default_output, die, escape_filter_path, ffmpeg_base, fmt_smpte_time, info, MissingFpsError, TimeFieldError, parse_time, probe, run, X264_PRESETS, read_text_or_die, fmt_secs, refuse_existing_outputs, guard_sidecar, write_sidecar, fps_value
 # The line breaker, lifted into _common/text.py in 1.16.0 so graphics.py can use the same rules.
 # The ASR bridge and the SRT reader/writer live in _common.asr since 1.17 (silence.py --filler
 # shares them). They stay caption.py's public names -- every caller and test that reached for
@@ -2046,6 +2046,18 @@ def main() -> int:
         info("cue text has braces that ffmpeg's SRT reader would hide; drawing the cues through the generated ASS")
         side_notes.append("the cues hold text in braces, which a plain SRT burn does not draw ({...} is an override "
                           "block to libass), so they were drawn through the generated ASS, braces included")
+    if (not args.ass and not force_ass and args.animate == "none" and not args.karaoke
+            and _script in SHAPING_SCRIPTS and sample.strip()):
+        # 877: libass reorders and re-clusters Thai/Lao/Indic marks only with harfbuzz shaping, and
+        # the subtitles= filter has no shaping option (it renders shaping=simple: a Thai tone mark
+        # above an upper vowel is dropped, silently, with ffmpeg exiting 0). The cues go through
+        # the generated ASS, which is burned with ass=...:shaping=complex below.
+        force_ass = True
+        info(f"{_script} text needs complex shaping, which subtitles= does not do; drawing the cues through "
+             "the generated ASS with ass=...:shaping=complex")
+        side_notes.append("the cues are written in a script libass shapes only with harfbuzz (Thai, Lao, Khmer, "
+                          "Myanmar or an Indic script) and the subtitles= filter always shapes simply, so they "
+                          "were drawn through the generated ASS with shaping=complex")
     if emoji_plan and emoji_plan.get("box_px"):
         args._emoji_box_px = emoji_plan["box_px"]
 
@@ -2134,6 +2146,9 @@ def main() -> int:
     # parse time ("No option name near ...") instead of saying "No such filter" (#393)
     if args.ass:
         vf = f"ass=filename={escape_filter_path(args.ass)}"
+        if _script in SHAPING_SCRIPTS:
+            # 877: ask for complex shaping explicitly instead of trusting libass's auto choice
+            vf += ":shaping=complex"
         if args.fonts_dir:
             vf += f":fontsdir={escape_filter_path(args.fonts_dir)}"
     else:

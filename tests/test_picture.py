@@ -2256,6 +2256,21 @@ class PictureTests(MediaFixtures):
         sh("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", out, "-ss", "1", "-vframes", "1", frame)
         self.assertTrue(frame.exists())
 
+    def test_caption_thai_cues_are_burned_with_complex_shaping(self):
+        """#877: libass only stacks Thai tone marks on upper vowels (ที่, ปี่) with harfbuzz shaping,
+        and the subtitles= filter has no shaping option at all -- it draws shaping=simple and drops
+        the marks with ffmpeg exiting 0. Complex-script cues must go through the generated ASS, which
+        is burned with ass=...:shaping=complex; Latin cues keep the plain SRT burn."""
+        thai = OUT / "thai_shaping.srt"
+        thai.write_text("1\n00:00:00,000 --> 00:00:02,000\nนาทีที่ 85 ปี่ ชี้ ที่นี่\n", encoding="utf-8")
+        proc = script("caption.py", self.src, "--srt", thai, "--lang", "th", "--dry-run", "-o", OUT / "thai_shaping.mp4")
+        self.assertIn(":shaping=complex", proc.stderr, "Thai cues must be shaped by harfbuzz (ass=...:shaping=complex)")
+        self.assertIn("ass=filename=", proc.stderr)
+        self.assertNotIn("subtitles=filename=", proc.stderr, "the subtitles= filter cannot shape Thai")
+        latin = script("caption.py", self.src, "--text", self.cues, "--dry-run", "-o", OUT / "latin_shaping.mp4")
+        self.assertIn("subtitles=filename=", latin.stderr, "Latin cues keep the plain SRT burn")
+        self.assertNotIn("shaping=", latin.stderr)
+
     def test_caption_font_with_comma_and_colon_does_not_corrupt_ass_style(self):
         """caption.py's --font flows into two ASS constructs escape_drawtext() was never meant to
         cover: the comma-delimited [V4+ Styles] Style: line (write_ass()), and the comma-separated
