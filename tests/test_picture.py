@@ -2263,11 +2263,15 @@ class PictureTests(MediaFixtures):
         is burned with ass=...:shaping=complex; Latin cues keep the plain SRT burn."""
         thai = OUT / "thai_shaping.srt"
         thai.write_text("1\n00:00:00,000 --> 00:00:02,000\nนาทีที่ 85 ปี่ ชี้ ที่นี่\n", encoding="utf-8")
-        proc = script("caption.py", self.src, "--srt", thai, "--lang", "th", "--dry-run", "-o", OUT / "thai_shaping.mp4")
+        # --font keeps the run off the font gate: a CI box has no Thai face, and this test reads the
+        # filter graph, not the pixels (the coverage warning it records is not an error)
+        proc = script("caption.py", self.src, "--srt", thai, "--lang", "th", "--font", "DejaVu Sans",
+                      "--dry-run", "-o", OUT / "thai_shaping.mp4")
         self.assertIn(":shaping=complex", proc.stderr, "Thai cues must be shaped by harfbuzz (ass=...:shaping=complex)")
         self.assertIn("ass=filename=", proc.stderr)
         self.assertNotIn("subtitles=filename=", proc.stderr, "the subtitles= filter cannot shape Thai")
-        latin = script("caption.py", self.src, "--text", self.cues, "--dry-run", "-o", OUT / "latin_shaping.mp4")
+        latin = script("caption.py", self.src, "--text", self.cues, "--font", "DejaVu Sans",
+                       "--dry-run", "-o", OUT / "latin_shaping.mp4")
         self.assertIn("subtitles=filename=", latin.stderr, "Latin cues keep the plain SRT burn")
         self.assertNotIn("shaping=", latin.stderr)
 

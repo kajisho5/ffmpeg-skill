@@ -2037,27 +2037,20 @@ def main() -> int:
                                                 brand if args.brand else None)
     # the PNG route and --emoji none both change the drawn text, so they need the generated ASS
     force_ass = bool(emoji_plan and (emoji_plan.get("overlays") or emoji_plan.get("mode") == "none"))
+    braces = any(SRT_HIDDEN_BRACES_RE.search(t) for _s, _e, t in src_cues)
     if (not args.ass and not force_ass and args.animate == "none" and not args.karaoke
-            and any(SRT_HIDDEN_BRACES_RE.search(t) for _s, _e, t in src_cues)):
+            and (braces or _script in SHAPING_SCRIPTS)):
         # A68 (#457): ffmpeg's SRT reader hands `{curly}` to libass as an override block, which
         # draws nothing of it, while the generated ASS draws the braces and their text; the cues
-        # go the generated-ASS way, so the burned words are the words given
+        # go the generated-ASS way, so the burned words are the words given.
+        # 877: libass shapes Thai/Lao/Khmer/Myanmar/Indic marks only with harfbuzz, and the
+        # subtitles= filter has no shaping option (a Thai tone mark above an upper vowel is
+        # dropped, silently, with ffmpeg exiting 0), so those cues take the generated ASS too.
         force_ass = True
-        info("cue text has braces that ffmpeg's SRT reader would hide; drawing the cues through the generated ASS")
         side_notes.append("the cues hold text in braces, which a plain SRT burn does not draw ({...} is an override "
-                          "block to libass), so they were drawn through the generated ASS, braces included")
-    if (not args.ass and not force_ass and args.animate == "none" and not args.karaoke
-            and _script in SHAPING_SCRIPTS and sample.strip()):
-        # 877: libass reorders and re-clusters Thai/Lao/Indic marks only with harfbuzz shaping, and
-        # the subtitles= filter has no shaping option (it renders shaping=simple: a Thai tone mark
-        # above an upper vowel is dropped, silently, with ffmpeg exiting 0). The cues go through
-        # the generated ASS, which is burned with ass=...:shaping=complex below.
-        force_ass = True
-        info(f"{_script} text needs complex shaping, which subtitles= does not do; drawing the cues through "
-             "the generated ASS with ass=...:shaping=complex")
-        side_notes.append("the cues are written in a script libass shapes only with harfbuzz (Thai, Lao, Khmer, "
-                          "Myanmar or an Indic script) and the subtitles= filter always shapes simply, so they "
-                          "were drawn through the generated ASS with shaping=complex")
+                          "block to libass), so they were drawn through the generated ASS, braces included" if braces
+                          else "the cues are in a script libass shapes only with harfbuzz, which subtitles= does not "
+                               "do, so they were drawn through the generated ASS with shaping=complex")
     if emoji_plan and emoji_plan.get("box_px"):
         args._emoji_box_px = emoji_plan["box_px"]
 
@@ -2145,10 +2138,8 @@ def main() -> int:
     # the path as a named option: with a positional first value a build without the filter fails at
     # parse time ("No option name near ...") instead of saying "No such filter" (#393)
     if args.ass:
-        vf = f"ass=filename={escape_filter_path(args.ass)}"
-        if _script in SHAPING_SCRIPTS:
-            # 877: ask for complex shaping explicitly instead of trusting libass's auto choice
-            vf += ":shaping=complex"
+        # 877: ask for complex shaping explicitly instead of trusting libass's auto choice
+        vf = f"ass=filename={escape_filter_path(args.ass)}" + (":shaping=complex" if _script in SHAPING_SCRIPTS else "")
         if args.fonts_dir:
             vf += f":fontsdir={escape_filter_path(args.fonts_dir)}"
     else:
