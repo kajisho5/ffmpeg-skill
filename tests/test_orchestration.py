@@ -3878,7 +3878,7 @@ class TimelineExportTests(unittest.TestCase):
         self.assertEqual([c.findtext("name") for c in v_ov],
                          ["badge.png", "brand-logo.png", "tc25.mov", "badge.png"])
         self.assertEqual([tuple(int(c.findtext(k)) for k in ("start", "end", "in", "out")) for c in v_ov],
-                         [(30, 120, 0, 90), (15, 75, 0, 60), (60, 120, 0, 60), (120, 150, 0, 30)])
+                         [(30, 121, 0, 91), (15, 76, 0, 61), (60, 90, 60, 90), (120, 151, 0, 31)])
 
         def motion(clip):
             eff = clip.find("filter/effect[effectid='basic']")
@@ -3912,10 +3912,10 @@ class TimelineExportTests(unittest.TestCase):
         self.assertEqual(v_ov[2].findall("link"), [], "video overlays stay video-only with no audio link")
         self.assertEqual(len(root.findall("./sequence/media/audio/track[1]/clipitem")), 1)
 
-        # second badge.png reuses the first <file id>, whose duration covers the longer 90-frame use
+        # second badge.png reuses the first <file id>, whose duration covers the longer 91-frame use
         self.assertIsNone(v_ov[3].find("file/pathurl"))
         self.assertEqual(v_ov[3].find("file").get("id"), v_ov[0].find("file").get("id"))
-        self.assertEqual(int(v_ov[0].findtext("file/duration")), 90)
+        self.assertEqual(int(v_ov[0].findtext("file/duration")), 91)
         s3, h3, v3, op3 = motion(v_ov[3])
         self.assertEqual((s3, h3, v3, op3), (None, 0.0, 0.0, None))
         files = root.findall(".//file")
@@ -3967,6 +3967,32 @@ class TimelineExportTests(unittest.TestCase):
             self.assertEqual(tl_mod.summary(tl, fmt)["not_exported"],
                              ["overlays (logos, images, text and video layers)"], fmt)
 
+    def test_xmeml_overlay_window_matches_render_grid_and_video_clock(self):
+        import xml.etree.ElementTree as ET
+        tl_mod = self._tl()
+        from _common.decision import frame_window
+        probes = self._probes(**{"a.mp4": 6, "layer.mp4": 6})
+        probes["/m/img.png"] = {"video": {"width": 100, "height": 50}, "format": "png_pipe"}
+        rel = lambda p: f"/m/{p}"  # noqa: E731
+        for fps, ratio in ((30, "30/1"), (29.97, "30000/1001")):
+            for start, end in ((1, 2), (1.01, 2), (2, 4)):
+                with self.subTest(fps=fps, start=start, end=end):
+                    tl = tl_mod.build({
+                        "frame": {"fps": fps},
+                        "clips": [{"src": "a.mp4"}],
+                        "overlays": [{"image": "img.png", "start": start, "end": end},
+                                     {"video": "layer.mp4", "start": start, "end": end}],
+                    }, probes, rel)
+                    rate = tl["rate"]
+                    lo, hi = frame_window(start, end, {"video": {"r_frame_rate": ratio}})
+                    visible = [i for i in range(tl["total"]) if lo <= i / rate <= hi]
+                    first, stop = visible[0], visible[-1] + 1
+                    root = ET.fromstring(tl_mod.to_xmeml(tl))
+                    still, motion = root.findall("./sequence/media/video/track/clipitem")[1:]
+                    expected = [(first, stop, 0, stop - first), (first, stop, first, stop)]
+                    for clip, bounds in zip((still, motion), expected):
+                        self.assertEqual(tuple(int(clip.findtext(k)) for k in ("start", "end", "in", "out")), bounds)
+
     def test_xmeml_overlay_timing_clamping_positions_and_validation(self):
         import xml.etree.ElementTree as ET
         tl_mod = self._tl()
@@ -3989,7 +4015,7 @@ class TimelineExportTests(unittest.TestCase):
         root = ET.fromstring(tl_mod.to_xmeml(tl))
         ov = [t.find("clipitem") for t in root.findall("./sequence/media/video/track")[1:]]
         self.assertEqual([tuple(int(c.findtext(k)) for k in ("start", "end", "in", "out")) for c in ov],
-                         [(30, 120, 0, 90), (30, 75, 0, 45), (0, 120, 0, 120)])
+                         [(30, 120, 0, 90), (30, 45, 30, 45), (0, 120, 0, 120)])
         self.assertEqual(int(ov[1].findtext("duration")), 45)
         self.assertTrue(any("past the end of the timeline" in n for n in tl["notes"]), tl["notes"])
         self.assertTrue(any("short.mp4" in n and "1.500s" in n for n in tl["notes"]), tl["notes"])
@@ -4009,7 +4035,7 @@ class TimelineExportTests(unittest.TestCase):
             ({"image": "img.png", "start": -1}, "must not be negative"),
             ({"image": "img.png", "start": 4}, "at or after the end"),
             ({"image": "img.png", "start": 2, "end": 2}, "not after start"),
-            ({"image": "img.png", "start": 1.0, "end": 1.001}, "shorter than one frame"),
+            ({"image": "img.png", "start": 1.001, "end": 1.002}, "shorter than one frame"),
             ({"image": "img.png", "opacity": 1.5}, "within 0..1"),
             ({"image": "img.png", "scale": 0}, "positive"),
             ({"image": "img.png", "fade": -0.5}, "non-negative"),

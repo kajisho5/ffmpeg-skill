@@ -30,7 +30,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from _common.decision import MissingFpsError, aspect_ratio, frame_size, parse_time
+from _common.decision import MissingFpsError, aspect_ratio, frame_size, frame_window, parse_time, stream_starts
 from _common.emit import warn
 from _common.probe import display_size
 
@@ -671,24 +671,38 @@ def _xmeml_overlays(tl: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], List[str]
             raise TimelineError(f"overlays[{i}].start must not be negative, got {ov['start']!r}")
         if start_s >= total_seconds:
             raise TimelineError(f"overlays[{i}].start ({start_s:g}s) is at or after the end of the timeline ({float(total_seconds):.3f}s)")
+        end_s = None
         if ov.get("end") is not None:
             end_s = _seconds(ov["end"], f"overlays[{i}].end", float(rate))
             if end_s <= start_s:
                 raise TimelineError(f"overlays[{i}]: end ({end_s:g}) is not after start ({start_s:g})")
             if end_s > total_seconds + 1e-6:
                 notes.append(f"overlays[{i}].end ({end_s:g}s) is past the end of the timeline ({float(total_seconds):.3f}s): the overlay ends with the timeline")
-            end_frame = min(fr(end_s), total)
-        else:
-            end_frame = total
-        start_frame = fr(start_s)
+        # frame_window() returns the half-frame boundaries used by the renderer;
+        # XMEML starts at the first selected frame and ends just after the last.
+        lo, hi = frame_window(start_s, end_s, {"video": {"fps": float(rate)}})
+        start_frame = round(lo * rate + 0.5)
+        end_frame = total if hi is None else min(round(hi * rate + 0.5), total)
+        if end_frame <= start_frame:
+            raise TimelineError(f"overlays[{i}] ({name}) is shorter than one frame on the sequence grid")
+        source_in = 0
         dur = float(meta["video"].get("duration") or meta.get("duration") or 0.0) if is_video else 0.0
         media_frames = fr(dur) if dur > 0 else 0
-        if end_frame <= start_frame or (is_video and dur > 0 and media_frames <= 0):
-            raise TimelineError(f"overlays[{i}] ({name}) is shorter than one frame on the sequence grid")
+        if is_video:
+            # The normal overlay render gates visibility; it never restarts the layer at start.
+            origin = stream_starts(meta)[0]
+            origin_frame = fr(origin)
+            start_frame = max(start_frame, math.ceil(origin * rate - 1e-6))
+            source_in = start_frame - origin_frame
+            if dur > 0:
+                media_end = origin_frame + media_frames
+                if end_frame > media_end:
+                    end_frame = media_end
+                    notes.append(f"overlays[{i}] ({name}) ends at frame {end_frame}: the video layer is {dur:.3f}s long")
+            if end_frame <= start_frame:
+                not_exported.append(f"overlays[{i}] ({name}): no video frames in the requested window (the editor cannot carry a held last frame)")
+                continue
         clip_len = end_frame - start_frame
-        if is_video and media_frames > 0 and clip_len > media_frames:
-            clip_len, end_frame = media_frames, start_frame + media_frames
-            notes.append(f"overlays[{i}] ({name}) ends at frame {end_frame}: the video layer is {dur:.3f}s long")
         bget = lambda key, default: (brand[key] if brand and brand.get(key) is not None else default)  # noqa: E731
         raw_opacity = ov["opacity"] if ov.get("opacity") is not None else (bget("logo_opacity", 1.0) if kind == "logo" else 1.0)
         opacity = _number(raw_opacity, f"overlays[{i}].opacity", low=0)
@@ -748,6 +762,7 @@ def _xmeml_overlays(tl: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], List[str]
             not_exported.append(f"overlays[{i}] ({name}): {', '.join(dropped)}")
         ov_fps = (meta.get("video") or {}).get("fps") if is_video else None
         exported.append({"index": i, "src": path, "name": name, "start": start_frame, "end": end_frame, "length": clip_len,
+                         "source_in": source_in, "source_out": source_in + clip_len,
                          "media_frames": media_frames, "media_seconds": Fraction(dur).limit_denominator(1000000),
                          "rate": exact_rate(float(ov_fps)) if ov_fps else rate, "timecode": (meta.get("timecode") or {}) if is_video else {},
                          "has_video": True, "has_audio": bool(is_video and meta.get("audio")), "picture": picture,
@@ -811,7 +826,7 @@ def to_xmeml(tl: Dict[str, Any]) -> str:
             unknown_durations[c["src"]] = max(unknown_durations.get(c["src"], 0), end)
     for ov in overlays:
         if not ov["media_frames"]:
-            end = math.ceil(Fraction(ov["length"]) * file_rate(ov) / rate)
+            end = math.ceil(Fraction(ov["source_out"]) * file_rate(ov) / rate)
             unknown_durations[ov["src"]] = max(unknown_durations.get(ov["src"], 0), end)
 
     file_ids: Dict[str, str] = {}
@@ -958,9 +973,9 @@ def to_xmeml(tl: Dict[str, Any]) -> str:
     overlay_tracks: List[str] = []
     for n, ov in enumerate(overlays, 1):
         overlay_tracks += ["    <track>", f'      <clipitem id="clipitem-overlay-{n}">', f"        <name>{q(ov['name'])}</name>",
-                           f"        <duration>{ov['media_frames'] or ov['length']}</duration>", *rate_xml(rate, "        "),
+                           f"        <duration>{ov['media_frames'] or ov['source_out']}</duration>", *rate_xml(rate, "        "),
                            f"        <start>{ov['start']}</start>", f"        <end>{ov['end']}</end>",
-                           "        <in>0</in>", f"        <out>{ov['length']}</out>",
+                           f"        <in>{ov['source_in']}</in>", f"        <out>{ov['source_out']}</out>",
                            *file_xml(ov, "        "), *overlay_filters_xml(ov, "        "),
                            "      </clipitem>", "    </track>"]
     for note in overlay_notes:

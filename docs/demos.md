@@ -819,7 +819,7 @@ python3 scripts/render.py demos/out/fixtures/project.json --export-timeline demo
 python3 scripts/render.py demos/out/fixtures/project.json --export-timeline demos/out/render_project_timeline.xml
 ```
 
-**Look for:** Clips, a transition, captions and a title card described as JSON and rendered in one pass.
+**Look for:** Clips, a transition, captions and a title card described as JSON and rendered in one pass. XMEML puts the timed logo on V2 from frame 31 through frame 60.
 
 ### A keyed video layer in a project
 
