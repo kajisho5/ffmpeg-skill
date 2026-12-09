@@ -2023,7 +2023,6 @@ def main() -> int:
     # overlay composited after the ass= filter. A cue file that has no emoji costs nothing here.
     emoji_plan = None
     emoji_cues = None
-    src_cues = []  # an --ass burn names its own cues; the SRT-side checks below read none
     if not args.ass:
         if args.text or args.transcribe:
             src_cues = cues
@@ -2038,7 +2037,7 @@ def main() -> int:
                                                 brand if args.brand else None)
     # the PNG route and --emoji none both change the drawn text, so they need the generated ASS
     force_ass = bool(emoji_plan and (emoji_plan.get("overlays") or emoji_plan.get("mode") == "none"))
-    braces = any(SRT_HIDDEN_BRACES_RE.search(t) for _s, _e, t in src_cues)
+    braces = not args.ass and any(SRT_HIDDEN_BRACES_RE.search(t) for _s, _e, t in src_cues)
     if (not args.ass and not force_ass and args.animate == "none" and not args.karaoke
             and (braces or _script in SHAPING_SCRIPTS)):
         # A68 (#457): ffmpeg's SRT reader hands `{curly}` to libass as an override block, which
