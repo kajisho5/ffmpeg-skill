@@ -2023,6 +2023,7 @@ def main() -> int:
     # overlay composited after the ass= filter. A cue file that has no emoji costs nothing here.
     emoji_plan = None
     emoji_cues = None
+    src_cues = []  # an --ass burn names its own cues; the SRT-side checks below read none
     if not args.ass:
         if args.text or args.transcribe:
             src_cues = cues
