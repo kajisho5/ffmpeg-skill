@@ -6,6 +6,15 @@
 
 (nothing yet)
 
+## 4.40.13
+
+_Automated release: version and notes generated from pull requests merged since 4.40.12._
+
+### Fixed
+
+- `--fps 0` (or below) is refused by every tool that takes it, through the one shared range step (`kind: input`). `caption.py` used to read 0 as "not given". `caption.py --auto-seconds 0` and `fit.py --max-speed 0` are refused up front instead of failing later at a cue or a speed factor.
+- Refuse --fps 0 and a 0 that means nothing, in the shared range step (#883)
+
 ## 4.40.12
 
 _Automated release: version and notes generated from pull requests merged since 4.40.11._
