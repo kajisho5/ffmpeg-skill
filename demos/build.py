@@ -337,6 +337,8 @@ def build_fixtures(force=False):
                          "position": "bottom"},
             "graphics": [{"template": "title", "title": "ffmpeg-skill",
                           "subtitle": "one project file, one render", "start": 0, "end": 2.5}],
+            "overlays": [{"image": str(FIX / "logo.png"), "start": 1.01, "end": 2,
+                          "position": "top-right", "scale": 160}],
             "export": {"preset": "youtube"},
         }
         path.write_text(json.dumps(project, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -924,7 +926,7 @@ def demo_render_project(ctx):
     xmeml = ctx.path("timeline.xml")
     ctx.script("render.py", FIX / "project.json", "--export-timeline", xmeml)
     ctx.expect(xmeml, "render.py --export-timeline XMEML")
-    ctx.note("the same project also opens in an editor: .xml is Premiere/Resolve XMEML; .otio / .fcpxml / .edl remain available")
+    ctx.note("Premiere/Resolve XMEML includes the timed logo on V2, from frame 31 through frame 60")
     return before, after
 
 
@@ -1864,7 +1866,7 @@ _ROWS = [
      demo_template_tiktok, "video", "latin"),
 
     ("render_project", PROJECTS, "Whole edit from one project file",
-     "Clips, a transition, captions and a title card described as JSON and rendered in one pass.",
+     "Clips, a transition, captions and a title card described as JSON and rendered in one pass." " XMEML puts the timed logo on V2 from frame 31 through frame 60.",
      demo_render_project, "video", "latin"),
     ("render_pip", PROJECTS, "A keyed video layer in a project",
      "The 16:9 master is reframed to 9:16 on a blurred background, then a green-screen clip is keyed and composited at the bottom. The overlays stage runs after fit, so \"scale\": 540 is the full width of the delivered frame.",

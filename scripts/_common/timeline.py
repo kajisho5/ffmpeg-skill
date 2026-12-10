@@ -16,9 +16,11 @@ Only what an editor timeline can carry is exported: clips (with in/out and speed
 transition between them, a music bed on its own audio track, and chapters as markers, on a
 sequence of the project's frame (sized by the rule fit.py renders it with). FCPXML also states
 how a clip of another aspect fills that frame (`adjust-conform`); EDL, XMEML and OTIO cannot.
-Everything else in the project -- captions, graphics, overlays, the silence cut, fit/crop, a
-reframe the format cannot state, audio processing, loudness, the export preset -- is listed
-under `not_exported`, never silently dropped.
+XMEML also places `image`, `logo` and `video` entries from `overlays[]` on their own upper video
+tracks with their timing, position, scale and opacity; FCPXML, EDL and OTIO leave overlays in
+`not_exported`. Everything else in the project -- captions, graphics, unexported overlays or
+overlay options, the silence cut, fit/crop, a reframe the format cannot state, audio processing,
+loudness, the export preset -- is listed under `not_exported`, never silently dropped.
 """
 import json
 import math
@@ -28,7 +30,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from _common.decision import MissingFpsError, aspect_ratio, frame_size, parse_time
+from _common.decision import MissingFpsError, aspect_ratio, frame_size, frame_window, parse_time, stream_starts
 from _common.emit import warn
 from _common.probe import display_size
 
@@ -200,7 +202,8 @@ def output_timecode_args(meta: Dict[str, Any], first_frame: Optional[float], rat
     return ["-metadata:s:v:0", f"timecode={label}", "-metadata", f"timecode={label}"]
 
 
-def build(proj: Dict[str, Any], probes: Dict[str, Dict[str, Any]], rel) -> Dict[str, Any]:
+def build(proj: Dict[str, Any], probes: Dict[str, Dict[str, Any]], rel,
+          brand: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """The editor-neutral timeline: every time in frames at `rate`.
 
     `probes` maps each resolved clip/music path to its probe(); `rel` resolves a project path
@@ -369,7 +372,9 @@ def build(proj: Dict[str, Any], probes: Dict[str, Dict[str, Any]], rel) -> Dict[
             "rate_source": "frame.fps" if frame_fps is not None else f"the first clip {clips[0]['name']}", "width": width, "height": height,
             "fit": fit_mode, "reframed": list(dict.fromkeys(reframed)),
             "clips": clips, "transition": t_type if d_frames else "none", "transition_frames": d_frames,
-            "music": music, "markers": markers, "total": total, "notes": notes, "not_exported": not_exported}
+            "music": music, "markers": markers, "total": total, "notes": notes, "not_exported": not_exported,
+            "overlays_in": proj.get("overlays"), "probes": probes, "rel": rel, "brand": brand,
+            "template_platform": str(proj["check"].get("platform") or "") if proj.get("template") and isinstance(proj.get("check"), dict) else ""}
 
 
 def _reframe_note(tl: Dict[str, Any], fmt: str) -> List[str]:
@@ -612,16 +617,171 @@ def to_fcpxml(tl: Dict[str, Any]) -> str:
 
 
 # ---------------------------------------------------------------------------------------- XMEML
+_OVERLAY_POS = ("top-left", "top", "top-right", "left", "center", "right", "bottom-left", "bottom", "bottom-right")
+
+
+def _xmeml_overlays(tl: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], List[str], List[str]]:
+    """Resolve `overlays[]` for XMEML only: image, logo and video entries on upper tracks,
+    everything XMEML cannot carry in `not_exported`, and any end-clamping notes."""
+    overlays_in = tl.get("overlays_in")
+    if not overlays_in:
+        return [], [], []
+    if not isinstance(overlays_in, list):
+        raise TimelineError(f"overlays: must be a list of objects [{{...}}], got {type(overlays_in).__name__}")
+    rate, total, W, H = tl["rate"], tl["total"], tl["width"], tl["height"]
+    total_seconds = Fraction(total) / rate
+    probes, rel, brand = tl.get("probes") or {}, tl["rel"], tl.get("brand")
+    fr = lambda s: math.floor(Fraction(s).limit_denominator(1000000) * rate + Fraction(1, 2))  # noqa: E731
+    exported: List[Dict[str, Any]] = []
+    not_exported: List[str] = []
+    notes: List[str] = []
+    for i, ov in enumerate(overlays_in):
+        if not isinstance(ov, dict):
+            raise TimelineError(f"overlays[{i}]: must be an object {{...}}, got {type(ov).__name__}")
+        if ov.get("logo"):
+            if not brand or not brand.get("logo"):
+                raise TimelineError(f"overlays[{i}]: logo needs a brand.json with a 'logo' entry")
+            kind, resolved = "logo", brand["logo"]
+        elif ov.get("image"):
+            if not isinstance(ov["image"], str):
+                raise TimelineError(f"overlays[{i}].image: must be a file path")
+            kind, resolved = "image", rel(ov["image"])
+        elif ov.get("text"):
+            not_exported.append(f"overlays[{i}]: text overlay (burn it with render.py, or add a title in the editor)")
+            continue
+        elif ov.get("video"):
+            if not isinstance(ov["video"], str):
+                raise TimelineError(f"overlays[{i}].video: must be a file path")
+            kind, resolved = "video", rel(ov["video"])
+        else:
+            raise TimelineError(f"overlays[{i}] needs logo, image, text or video")
+        path = os.path.abspath(resolved)
+        name = os.path.basename(path)
+        meta = probes[resolved] if resolved in probes else probes.get(path)
+        if not isinstance(meta, dict):
+            raise TimelineError(f"overlays[{i}].{kind}: missing probe for {name}")
+        if not isinstance(meta.get("video"), dict):
+            raise TimelineError(f"overlays[{i}].{kind} ({name}) has no video stream")
+        is_video = kind == "video"
+        fmt_name = str(meta.get("format") or "")
+        if not is_video and fmt_name and fmt_name != "image2" and not fmt_name.endswith("_pipe"):
+            raise TimelineError(f"overlays[{i}].{kind} ({name}) is not a still image (use \"video\" for a moving layer)")
+        start_s = _seconds(ov["start"], f"overlays[{i}].start", float(rate)) if ov.get("start") is not None else 0.0
+        if start_s < 0:
+            raise TimelineError(f"overlays[{i}].start must not be negative, got {ov['start']!r}")
+        if start_s >= total_seconds:
+            raise TimelineError(f"overlays[{i}].start ({start_s:g}s) is at or after the end of the timeline ({float(total_seconds):.3f}s)")
+        end_s = None
+        if ov.get("end") is not None:
+            end_s = _seconds(ov["end"], f"overlays[{i}].end", float(rate))
+            if end_s <= start_s:
+                raise TimelineError(f"overlays[{i}]: end ({end_s:g}) is not after start ({start_s:g})")
+            if end_s > total_seconds + 1e-6:
+                notes.append(f"overlays[{i}].end ({end_s:g}s) is past the end of the timeline ({float(total_seconds):.3f}s): the overlay ends with the timeline")
+        # frame_window() returns the half-frame boundaries used by the renderer;
+        # XMEML starts at the first selected frame and ends just after the last.
+        lo, hi = frame_window(start_s, end_s, {"video": {"fps": float(rate)}})
+        start_frame = round(lo * rate + 0.5)
+        end_frame = total if hi is None else min(round(hi * rate + 0.5), total)
+        if end_frame <= start_frame:
+            raise TimelineError(f"overlays[{i}] ({name}) is shorter than one frame on the sequence grid")
+        source_in = 0
+        dur = float(meta["video"].get("duration") or meta.get("duration") or 0.0) if is_video else 0.0
+        media_frames = fr(dur) if dur > 0 else 0
+        if is_video:
+            # The normal overlay render gates visibility; it never restarts the layer at start.
+            origin = stream_starts(meta)[0]
+            origin_frame = fr(origin)
+            start_frame = max(start_frame, math.ceil(origin * rate - 1e-6))
+            source_in = start_frame - origin_frame
+            if dur > 0:
+                media_end = origin_frame + media_frames
+                if end_frame > media_end:
+                    end_frame = media_end
+                    notes.append(f"overlays[{i}] ({name}) ends at frame {end_frame}: the video layer is {dur:.3f}s long")
+            if end_frame <= start_frame:
+                not_exported.append(f"overlays[{i}] ({name}): no video frames in the requested window (the editor cannot carry a held last frame)")
+                continue
+        clip_len = end_frame - start_frame
+        bget = lambda key, default: (brand[key] if brand and brand.get(key) is not None else default)  # noqa: E731
+        raw_opacity = ov["opacity"] if ov.get("opacity") is not None else (bget("logo_opacity", 1.0) if kind == "logo" else 1.0)
+        opacity = _number(raw_opacity, f"overlays[{i}].opacity", low=0)
+        if opacity > 1:
+            raise TimelineError(f"overlays[{i}].opacity must be within 0..1, got {raw_opacity!r}")
+        raw_scale = ov["scale"] if ov.get("scale") is not None else (bget("logo_scale", 160) if kind == "logo" else None)
+        scale_w = _number(raw_scale, f"overlays[{i}].scale", low=1) if raw_scale is not None else None
+        fade = _number(ov["fade"], f"overlays[{i}].fade", low=0) if ov.get("fade") is not None else 0.0
+        dropped = (["chromakey"] if ov.get("chromakey") else []) + (["fade"] if fade > 0 else [])
+        raw_pos = ov["position"] if ov.get("position") is not None else (bget("logo_position", "top-right") if kind == "logo" else "top-right")
+        pos, xy = str(raw_pos), None
+        if pos not in _OVERLAY_POS:
+            parts = pos.split(",")
+            try:
+                if len(parts) != 2:
+                    raise ValueError
+                xy = (int(parts[0]), int(parts[1]))
+            except ValueError:
+                raise TimelineError(f"overlays[{i}].position {raw_pos!r}: use X,Y in pixels or one of {', '.join(_OVERLAY_POS)}")
+        margin_explicit = ov.get("margin") is not None
+        margin = int(_number(ov["margin"], f"overlays[{i}].margin")) if margin_explicit else int(_number(bget("safe_margin", 24), "brand.safe_margin"))
+        edges: Dict[str, int] = {}
+        if ov.get("platform") is not None or tl.get("template_platform"):
+            from _platforms import PLATFORMS, resolve as resolve_platform, safe_margins_px
+            plat = resolve_platform(ov.get("platform") if ov.get("platform") is not None else tl.get("template_platform"))
+            if ov.get("platform") is not None and plat not in PLATFORMS:
+                raise TimelineError(f"overlays[{i}].platform {ov['platform']!r}: unknown platform")
+            if plat in PLATFORMS and PLATFORMS[plat].get("frame") and not margin_explicit and margin == 24:
+                edges = safe_margins_px(plat, W, H)
+        picture = _picture(meta)
+        scale_pct: Optional[float] = None
+        center: Optional[Tuple[float, float]] = None
+        if picture:
+            iw, ih = picture
+            lw, lh = (scale_w, ih * scale_w / iw) if scale_w is not None else (float(iw), float(ih))
+            if scale_w is not None:
+                scale_pct = 100.0 * scale_w / iw
+            if xy is not None:
+                x = (W - lw + xy[0]) if xy[0] < 0 else float(xy[0])
+                y = (H - lh + xy[1]) if xy[1] < 0 else float(xy[1])
+            else:
+                mt, mb, ml, mr = (edges.get(e, margin) for e in ("top", "bottom", "left", "right"))
+                x = float(ml) if "left" in pos else (W - lw - mr if "right" in pos else (W - lw) / 2.0)
+                y = float(mt) if "top" in pos else (H - lh - mb if "bottom" in pos else (H - lh) / 2.0)
+            hx, vy = (x + lw / 2.0) / W - 0.5, (y + lh / 2.0) / H - 0.5
+            center = (0.0 if abs(hx) < 1e-12 else hx, 0.0 if abs(vy) < 1e-12 else vy)
+        else:
+            if scale_w is not None:
+                dropped.append("scale")
+            if pos == "center":
+                center = (0.0, 0.0)
+            else:
+                dropped.append("position")
+                if margin_explicit or edges:
+                    dropped.append("margin")
+        if dropped:
+            not_exported.append(f"overlays[{i}] ({name}): {', '.join(dropped)}")
+        ov_fps = (meta.get("video") or {}).get("fps") if is_video else None
+        exported.append({"index": i, "src": path, "name": name, "start": start_frame, "end": end_frame, "length": clip_len,
+                         "source_in": source_in, "source_out": source_in + clip_len,
+                         "media_frames": media_frames, "media_seconds": Fraction(dur).limit_denominator(1000000),
+                         "rate": exact_rate(float(ov_fps)) if ov_fps else rate, "timecode": (meta.get("timecode") or {}) if is_video else {},
+                         "has_video": True, "has_audio": bool(is_video and meta.get("audio")), "picture": picture,
+                         "scale_pct": scale_pct, "center": center, "opacity": opacity})
+    return exported, not_exported, notes
+
+
 def to_xmeml(tl: Dict[str, Any]) -> str:
     """Final Cut Pro 7 XML (XMEML v5, imported by Premiere Pro and DaVinci Resolve): V1 and
-    linked A1 clips, a separate music track, centred cross dissolves, sequence markers and the
-    standard constant-speed Time Remap effect. For a retimed clip, in/out/duration use the
-    speed-adjusted sequence timebase, as FCP7 and Premiere expect; each file separately states
-    its nearest whole/NTSC rate and source start timecode. XMEML has no portable spatial-conform field,
-    so reframe is left to the editor and summary() names it in not_exported.
+    linked A1 clips, each image/logo/video overlay on its own upper video track, a separate music
+    track, centred cross dissolves, sequence markers and the standard constant-speed Time Remap
+    effect. For a retimed clip, in/out/duration use the speed-adjusted sequence timebase, as FCP7
+    and Premiere expect; each file separately states its nearest whole/NTSC rate and source start
+    timecode. XMEML has no portable spatial-conform field, so reframe is left to the editor and
+    summary() names it in not_exported.
     """
     from xml.sax.saxutils import escape as _xml_escape
     rate, clips, d = tl["rate"], tl["clips"], tl["transition_frames"]
+    overlays, _, overlay_notes = _xmeml_overlays(tl)
     q = lambda s: _xml_escape(_xml_text(s), {'"': "&quot;"})  # noqa: E731
     audio_source = ["        <sourcetrack>", "          <mediatype>audio</mediatype>",
                     "          <trackindex>1</trackindex>", "        </sourcetrack>"]
@@ -664,6 +824,10 @@ def to_xmeml(tl: Dict[str, Any]) -> str:
             source_out = source_window(c)[1]
             end = math.ceil(Fraction(source_out) * Fraction(c["speed"]) * file_rate(c) / rate)
             unknown_durations[c["src"]] = max(unknown_durations.get(c["src"], 0), end)
+    for ov in overlays:
+        if not ov["media_frames"]:
+            end = math.ceil(Fraction(ov["source_out"]) * file_rate(ov) / rate)
+            unknown_durations[ov["src"]] = max(unknown_durations.get(ov["src"], 0), end)
 
     file_ids: Dict[str, str] = {}
     written: set = set()
@@ -689,10 +853,44 @@ def to_xmeml(tl: Dict[str, Any]) -> str:
                pad + f"    <frame>{tc}</frame>", pad + f"    <displayformat>{'DF' if drop else 'NDF'}</displayformat>",
                pad + "  </timecode>", pad + "  <media>"]
         if c.get("has_video"):
-            out.append(pad + "    <video/>")
+            if c.get("picture"):
+                out += [pad + "    <video>", pad + "      <samplecharacteristics>",
+                        pad + f"        <width>{c['picture'][0]}</width>", pad + f"        <height>{c['picture'][1]}</height>",
+                        pad + "      </samplecharacteristics>", pad + "    </video>"]
+            else:
+                out.append(pad + "    <video/>")
         if c.get("has_audio"):
             out.append(pad + "    <audio/>")
         return out + [pad + "  </media>", pad + "</file>"]
+
+    def overlay_filters_xml(ov: Dict[str, Any], pad: str) -> List[str]:
+        out: List[str] = []
+        motion: List[str] = []
+        if ov["scale_pct"] is not None:
+            motion += [pad + "    <parameter>", pad + "      <parameterid>scale</parameterid>",
+                       pad + "      <name>Scale</name>", pad + "      <valuemin>0</valuemin>",
+                       pad + "      <valuemax>10000</valuemax>", pad + f"      <value>{ov['scale_pct']:.10g}</value>",
+                       pad + "    </parameter>"]
+        if ov["center"] is not None:
+            motion += [pad + "    <parameter>", pad + "      <parameterid>center</parameterid>",
+                       pad + "      <name>Center</name>", pad + "      <value>",
+                       pad + f"        <horiz>{ov['center'][0]:.10g}</horiz>",
+                       pad + f"        <vert>{ov['center'][1]:.10g}</vert>",
+                       pad + "      </value>", pad + "    </parameter>"]
+        if motion:
+            out += [pad + "<filter>", pad + "  <effect>", pad + "    <name>Basic Motion</name>",
+                    pad + "    <effectid>basic</effectid>", pad + "    <effectcategory>motion</effectcategory>",
+                    pad + "    <effecttype>motion</effecttype>", pad + "    <mediatype>video</mediatype>",
+                    *motion, pad + "  </effect>", pad + "</filter>"]
+        if abs(ov["opacity"] - 1.0) > 1e-6:
+            out += [pad + "<filter>", pad + "  <effect>", pad + "    <name>Opacity</name>",
+                    pad + "    <effectid>opacity</effectid>", pad + "    <effectcategory>motion</effectcategory>",
+                    pad + "    <effecttype>motion</effecttype>", pad + "    <mediatype>video</mediatype>",
+                    pad + "    <parameter>", pad + "      <parameterid>opacity</parameterid>",
+                    pad + "      <name>opacity</name>", pad + "      <valuemin>0</valuemin>",
+                    pad + "      <valuemax>100</valuemax>", pad + f"      <value>{ov['opacity'] * 100:.10g}</value>",
+                    pad + "    </parameter>", pad + "  </effect>", pad + "</filter>"]
+        return out
 
     def speed_xml(c: Dict[str, Any], media: str, pad: str) -> List[str]:
         if abs(c.get("speed", 1.0) - 1.0) <= 1e-6:
@@ -772,6 +970,17 @@ def to_xmeml(tl: Dict[str, Any]) -> str:
               and c["has_video"] and clips[i]["has_video"]):
             sound, silent = (c, clips[i]) if c["has_audio"] else (clips[i], c)
             tl["notes"].append(f"the sound of clips[{sound['index']}] ({sound['name']}) is cut, not faded, at its dissolve with clips[{silent['index']}] ({silent['name']}), which has no sound")
+    overlay_tracks: List[str] = []
+    for n, ov in enumerate(overlays, 1):
+        overlay_tracks += ["    <track>", f'      <clipitem id="clipitem-overlay-{n}">', f"        <name>{q(ov['name'])}</name>",
+                           f"        <duration>{ov['media_frames'] or ov['source_out']}</duration>", *rate_xml(rate, "        "),
+                           f"        <start>{ov['start']}</start>", f"        <end>{ov['end']}</end>",
+                           f"        <in>{ov['source_in']}</in>", f"        <out>{ov['source_out']}</out>",
+                           *file_xml(ov, "        "), *overlay_filters_xml(ov, "        "),
+                           "      </clipitem>", "    </track>"]
+    for note in overlay_notes:
+        if note not in tl["notes"]:
+            tl["notes"].append(note)
     audio_tracks = ["    <audio>", "    <track>", *audio, "    </track>"]
     if tl["music"]:
         m = dict(tl["music"], has_audio=True, has_video=False, rate=rate, tc_start=0, drop_frame=False)
@@ -789,7 +998,8 @@ def to_xmeml(tl: Dict[str, Any]) -> str:
            "    <frame>0</frame>", "    <displayformat>NDF</displayformat>", "  </timecode>", "  <media>", "    <video>",
            "      <format>", "        <samplecharacteristics>", *rate_xml(rate, "          "),
            f"          <width>{tl['width']}</width>", f"          <height>{tl['height']}</height>",
-           "        </samplecharacteristics>", "      </format>", "    <track>", *video, "    </track>", "    </video>",
+           "        </samplecharacteristics>", "      </format>", "    <track>", *video, "    </track>",
+           *overlay_tracks, "    </video>",
            *audio_tracks, "  </media>", *markers, "  </sequence>", "</xmeml>"]
     return "\n".join(out) + "\n"
 
@@ -919,9 +1129,17 @@ def parse_error(path: str, fmt: str) -> Optional[str]:
 def summary(tl: Dict[str, Any], fmt: str) -> Dict[str, Any]:
     """The part of the timeline a caller reads back in render.py's --json document."""
     rate = tl["rate"]
+    not_exported = list(tl["not_exported"])
+    if fmt == "xmeml" and tl.get("overlays_in"):
+        ov_dropped = _xmeml_overlays(tl)[1]
+        if _NOT_EXPORTED["overlays"] in not_exported:
+            idx = not_exported.index(_NOT_EXPORTED["overlays"])
+            not_exported[idx:idx + 1] = ov_dropped
+        else:
+            not_exported.extend(ov_dropped)
     return {"format": fmt, "rate": f"{rate.numerator}/{rate.denominator}" if rate.denominator != 1 else str(rate.numerator),
             "duration": round(float(Fraction(tl["total"]) / rate), 3), "frames": tl["total"],
             "clips": len(tl["clips"]), "transition": tl["transition"],
             "transition_frames": tl["transition_frames"], "music": bool(tl["music"]),
             "markers": len(tl["markers"]), "notes": tl["notes"],
-            "not_exported": tl["not_exported"] + _reframe_note(tl, fmt)}
+            "not_exported": not_exported + _reframe_note(tl, fmt)}
