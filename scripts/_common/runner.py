@@ -4175,6 +4175,18 @@ def refuse_unread(ap: argparse.ArgumentParser, args: argparse.Namespace, reads: 
             die(f"{flag} was given, and it is only read {need}: {fix}", kind="input", hint=fix)
 
 
+LANG_TOKEN_RE = re.compile(r"^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$")  # a stream's language tag (BCP 47)
+LANG_HINT_RE = re.compile(r"^[A-Za-z]{2,3}([-_][A-Za-z0-9]{2,8})*$")  # a hint: the locale form ja_JP too (A71)
+
+
+def refuse_bad_lang(value: Optional[str], flag: str, tag: bool = False) -> None:
+    """A language code a tool reads is refused when it is not one: as a track tag (BCP 47), or as the
+    hint a font pick and the line breaker read, which also take a locale's ja_JP."""
+    if value and not (LANG_TOKEN_RE if tag else LANG_HINT_RE).match(value):
+        die(f"{flag}: '{value}' is not a language code (two or three letters, optionally with a region, e.g. en, ja, pt-BR"
+            + (")" if tag else ", ja_JP)"), kind="input")
+
+
 BUILD_COMPONENT_REASONS = ("filter_missing", "encoder_missing")
 
 
