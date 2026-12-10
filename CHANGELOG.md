@@ -6,6 +6,15 @@
 
 (nothing yet)
 
+## 4.40.15
+
+_Automated release: version and notes generated from pull requests merged since 4.40.14._
+
+### Fixed
+
+- A refusal names an option the way the caller typed it. `freeze.py --duration 0` used to say `--hold must be > 0`. `cropdetect.py`/`verify.py --duration` said `--seconds`, `straighten.py --angle` said `--degrees`, and `loop.py --count` said `--times`. The same holds for every option with two spellings, in every error message and hint.
+- Name an option in a refusal the way the caller typed it (#884)
+
 ## 4.40.14
 
 _Automated release: version and notes generated from pull requests merged since 4.40.13._
