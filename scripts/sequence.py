@@ -161,8 +161,6 @@ def main() -> int:
     args = argument_parser().parse_args()
     apply_common(args)
 
-    if args.fps <= 0:
-        die("--fps must be > 0")
     for flag, value in (("--width", args.width), ("--height", args.height)):
         # A109: 0 read as "not given" and a negative size reached ffmpeg (kind ffmpeg)
         if value is not None and value < 1:

@@ -72,8 +72,6 @@ def main() -> int:
     target = time_arg(args.duration, "--duration", args.fps)
     if target <= 0:
         die("--duration must be > 0")
-    if args.fps <= 0:
-        die("--fps must be > 0")
     rate = rate_text(args.fps)  # a rational --fps exactly: 30000/1001, not 29.97 (#840)
     if args.width <= 0 or args.height <= 0:
         die(f"--width/--height must be > 0, got width={args.width} height={args.height}")

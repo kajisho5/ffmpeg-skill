@@ -99,8 +99,6 @@ def main() -> int:
         die(f"--cell-width/--cell-height must be > 0, got width={args.cell_width} height={args.cell_height}")
     if args.cell_width % 2 or args.cell_height % 2:
         die(f"--cell-width/--cell-height must be even (4:2:0 chroma), got width={args.cell_width} height={args.cell_height}")
-    if args.fps <= 0:
-        die(f"--fps must be > 0, got {args.fps:g}")
     if args.gap < 0 or args.gap % 2:
         die(f"--gap must be >= 0 and even, got {args.gap}")
     validate_color(args.background, "--background")
