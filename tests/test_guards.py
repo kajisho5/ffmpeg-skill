@@ -688,6 +688,32 @@ class NumericGuard(unittest.TestCase):
                             taken[f"{tool} {flag}={value}"] = next((l for l in proc.stderr.splitlines() if l.startswith("error:")), "ran")[:160]
         self.assertEqual(taken, {})
 
+    def test_a_range_a_shared_type_states_is_refused_on_every_tool_that_takes_it(self):
+        """--fps is one type (decision.fps_value) in fifteen tools; fourteen refused 0 by hand and
+        caption.py read it as unset. The type states its range (`fps_value.range`) and runner's
+        range step reads it, so --fps 0 is refused with kind input wherever --fps is taken, and a
+        0 that means nothing elsewhere (--auto-seconds, --max-speed) is refused before it is used."""
+        clip = str(ROOT / "demos" / "footage" / "veo_sea.mp4")
+        sys.path.insert(0, str(ROOT / "scripts"))
+        import _contract
+        from _common import decision
+        taken = {}
+        with tempfile.TemporaryDirectory() as tmp:
+            facts = sweep.facts_for(clip, tmp)
+            calls = [(tool, base, ext, "--fps") for tool, (base, ext) in sweep.TABLE.items() if " " not in tool and any(
+                a.type is decision.fps_value for a in _contract._capture_parser(ROOT / "scripts" / f"{tool}.py")._actions)]
+            calls += [("caption", sweep.TABLE["caption"][0], ".mp4", "--auto-seconds"), ("fit", sweep.TABLE["fit"][0], ".mp4", "--max-speed")]
+            self.assertGreater(len(calls), 5)
+            for tool, base, ext, flag in calls:
+                out = ["-o", str(Path(tmp) / f"zero{ext}")] if ext else []
+                proc = subprocess.run([sys.executable, str(ROOT / "scripts" / f"{tool}.py"), clip, *[a.format(**facts) for a in base],
+                                       f"{flag}=0", *out, "--dry-run", "--json", "--overwrite"], capture_output=True, text=True,
+                                      encoding="utf-8", errors="replace", timeout=120)
+                err = (json.loads(proc.stdout or "{}").get("error") or {}) if proc.stdout.strip().startswith("{") else {}
+                if proc.returncode == 0 or err.get("kind") != "input" or f"{flag} 0 is outside what this option takes" not in err.get("message", ""):
+                    taken[f"{tool} {flag}=0"] = err.get("message") or proc.stderr[-160:]
+        self.assertEqual(taken, {})
+
 
 _OUTPUT_FLAGS = {"-o", "--output", "--out", "--output-dir", "--out-dir", "--outdir"}
 _WRITE_METHODS = {"write_text", "write_bytes", "mkdir", "touch", "symlink_to", "hardlink_to"}
