@@ -17,6 +17,7 @@ import argparse
 import concurrent.futures
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -66,8 +67,14 @@ READ_AT_RUN = {
 
 
 def value(spec):
-    """One value away from the default, or None where the probe has none to give."""
+    """One value away from the default and inside the range its help states (a value outside it is
+    refused before anything could ignore it), or None where the probe has none to give."""
     d, kind = spec.get("default"), spec["type"]
+    span = re.search(r"(-?\d+(?:\.\d+)?)\.\.(-?\d+(?:\.\d+)?)", spec.get("description", ""))
+    if span and kind in ("integer", "number"):
+        lo, hi = float(span[1]), float(span[2])
+        pick = next((v for v in ((lo + hi) / 2, (3 * lo + hi) / 4, hi) if v not in (d, 0)), None)  # 0 is "unchanged" on many
+        return None if pick is None else str(int(pick)) if kind == "integer" else f"{pick:g}"
     if "enum" in spec:
         other = [e for e in spec["enum"] if e != d]
         return str(other[-1]) if other else None
