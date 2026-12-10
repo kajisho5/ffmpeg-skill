@@ -504,7 +504,7 @@ def main() -> int:
     add_common(ap)
     args = ap.parse_args()
     apply_common(args)
-    refuse_unread(ap, args, [(d, args.to_sdr, "with --to-sdr") for d in ("tonemap", "peak", "desat")])
+    refuse_unread(ap, args, [(d, args.to_sdr, "with --to-sdr") for d in ("tonemap", "peak", "desat")] + [("lut_strength", args.lut, "with --lut FILE")])
     # A165: a peak of 0 or below and a negative desaturation reached zscale/tonemap, which refused
     # them as an ffmpeg failure (kind ffmpeg, as if the build were at fault)
     if args.peak <= 0:
