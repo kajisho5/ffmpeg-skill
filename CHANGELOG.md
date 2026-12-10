@@ -6,6 +6,15 @@
 
 (nothing yet)
 
+## 4.40.16
+
+_Automated release: version and notes generated from pull requests merged since 4.40.15._
+
+### Fixed
+
+- `color.py --lut-strength` without `--lut` is refused instead of ignored. The check that finds an option one mode reads and another drops now tries a value inside each option's stated range, so it sees options like this one.
+- Refuse color --lut-strength without --lut, and try ranged options inside their range (#886)
+
 ## 4.40.15
 
 _Automated release: version and notes generated from pull requests merged since 4.40.14._
