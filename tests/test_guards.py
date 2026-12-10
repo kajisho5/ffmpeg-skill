@@ -714,6 +714,38 @@ class NumericGuard(unittest.TestCase):
                     taken[f"{tool} {flag}=0"] = err.get("message") or proc.stderr[-160:]
         self.assertEqual(taken, {})
 
+    def test_a_refusal_names_an_option_the_way_the_caller_typed_it(self):
+        """`freeze.py --duration 0` was refused as `--hold must be > 0`, a spelling the caller never
+        wrote. Every numeric option with two long spellings, on every tool in the sweep's table, is
+        given 0 and -1 under each spelling; a refusal names that spelling and no other
+        (emit.typed_spellings, run by die() on every message and hint)."""
+        clip = str(ROOT / "demos" / "footage" / "veo_sea.mp4")
+        sys.path.insert(0, str(ROOT / "scripts"))
+        import _contract
+        named, tried = {}, 0
+        with tempfile.TemporaryDirectory() as tmp:
+            facts = sweep.facts_for(clip, tmp)
+            for tool, (base, ext) in sweep.TABLE.items():
+                if " " in tool or tool == "verify":  # verify.py has no dry run
+                    continue
+                for a in _contract._capture_parser(ROOT / "scripts" / f"{tool}.py")._actions:
+                    longs = [o for o in a.option_strings if o.startswith("--")]
+                    if len(longs) < 2 or a.type not in (int, float) or set(longs) & set(base):  # the base gives it already
+                        continue
+                    for spelling in longs:
+                        for value in ("0", "-1"):
+                            out = ["-o", str(Path(tmp) / f"alias{ext}")] if ext else []
+                            proc = subprocess.run([sys.executable, str(ROOT / "scripts" / f"{tool}.py"), clip, *[x.format(**facts) for x in base],
+                                                   f"{spelling}={value}", *out, "--dry-run", "--overwrite"], capture_output=True, text=True,
+                                                  encoding="utf-8", errors="replace", timeout=120)
+                            tried += 1
+                            said = "\n".join(l for l in proc.stderr.splitlines() if l.startswith(("error:", "hint:")))
+                            others = [o for o in longs if o != spelling and re.search(rf"(?<![\w-]){re.escape(o)}(?![\w-])", said)]
+                            if proc.returncode and others:
+                                named[f"{tool} {spelling}={value}"] = said[:160]
+        self.assertGreater(tried, 10)
+        self.assertEqual(named, {})
+
 
 _OUTPUT_FLAGS = {"-o", "--output", "--out", "--output-dir", "--out-dir", "--outdir"}
 _WRITE_METHODS = {"write_text", "write_bytes", "mkdir", "touch", "symlink_to", "hardlink_to"}
