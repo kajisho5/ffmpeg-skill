@@ -6,6 +6,17 @@
 
 (nothing yet)
 
+## 4.40.12
+
+_Automated release: version and notes generated from pull requests merged since 4.40.11._
+
+### Fixed
+
+- `caption.py` draws Thai, Lao, Khmer, Myanmar and Indic cues through the generated ASS with
+  `shaping=complex`: the `subtitles=` filter shapes simply and silently dropped Thai tone marks
+  above upper vowels (`ที่` came out `ที`) (#877).
+- fix(caption): burn Thai and other complex scripts with shaping=complex (#882)
+
 ## 4.40.11
 
 _Automated release: version and notes generated from pull requests merged since 4.40.10._
