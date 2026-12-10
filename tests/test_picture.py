@@ -7388,6 +7388,21 @@ class CaptionDrawingAuditTests(unittest.TestCase):
                 self.assertEqual(err["kind"], "input", err)
                 self.assertTrue(err["message"].startswith("--language:"), err)
 
+    def test_a_language_hint_that_is_no_language_code_is_refused(self):
+        """caption.py --language X and graphics.py --lang 'XYZ!' were taken outside a mux and read as
+        the font pick's hint; the locale form ja_JP stays a hint (A71). runner.refuse_bad_lang."""
+        cue_file = OUT / "lang_hint.txt"
+        cue_file.write_text("0:00-0:01 hello\n", encoding="utf-8")
+        for tool, args in (("caption.py", ["--text", cue_file, "--language"]), ("graphics.py", ["--template", "title", "--title", "T", "--lang"])):
+            for value, ok in (("X", False), ("XYZ!", False), ("ja_JP", True), ("pt-BR", True)):
+                with self.subTest(tool=tool, value=value):
+                    proc = script(tool, self.src, *args, value, "--dry-run", "--json", "-o", OUT / "lang_hint.mp4", expect_fail=not ok)
+                    doc = json.loads(proc.stdout)
+                    self.assertEqual(doc["status"], "completed" if ok else "failed", doc)
+                    if not ok:
+                        self.assertEqual(doc["error"]["kind"], "input")
+                        self.assertIn("is not a language code", doc["error"]["message"])
+
     @unittest.skipIf(_no_fontconfig() or shutil.which("fc-match") is None,
                      "no fc-match here: the bold face cannot be resolved")
     def test_font_used_names_the_bold_face_libass_draws(self):
