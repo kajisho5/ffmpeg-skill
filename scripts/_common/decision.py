@@ -216,6 +216,7 @@ def rate_text(fps: float) -> str:
 
 
 fps_value.json_type = "number"  # type: ignore[attr-defined]  # the contract's schema type, as for type=float
+fps_value.range = " (> 0)"  # type: ignore[attr-defined]  # runner's range step refuses 0 and below for every tool
 
 
 def _on_windows() -> bool:
