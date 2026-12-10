@@ -52,8 +52,6 @@ def main() -> int:
 
     if args.scale is not None and not 0.0 < args.scale <= 1.0:
         die(f"--scale must be > 0 and <= 1, got {args.scale}")
-    if args.fps is not None and args.fps <= 0:
-        die(f"--fps must be > 0, got {args.fps}")
 
     meta = probe(args.input)
     if not meta.get("video"):

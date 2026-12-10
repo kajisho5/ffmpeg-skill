@@ -58,8 +58,6 @@ def main() -> int:
     target = time_arg(args.duration, "--duration", args.fps)
     if target <= 0:
         die("--duration must be > 0")
-    if args.fps <= 0:
-        die("--fps must be > 0")
     if args.zoom_amount <= 1.0:
         die(f"--zoom-amount must be > 1.0, got {args.zoom_amount}")
     if args.pan and not args.zoom:

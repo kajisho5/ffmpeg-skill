@@ -716,7 +716,7 @@ def apply_common(args: "argparse.Namespace") -> None:
     # one step for every number a tool takes (#645): the range its help states as a..b or "> 0" (#749)
     # is the range it takes, a negative needs a help that names one, and nothing but a sample count is past a million
     for a in getattr(getattr(STATE, "parser", None), "_actions", ()):
-        v, text = getattr(args, a.dest, None), a.help or ""
+        v, text = getattr(args, a.dest, None), (a.help or "") + getattr(a.type, "range", "")  # a shared type states its own
         span = re.search(r"(-?\d+(?:\.\d+)?)\.\.(-?\d+(?:\.\d+)?)|> 0\b", text)
         if (a.type in (int, float) or getattr(a.type, "json_type", None) == "number") and isinstance(v, (int, float)) and v != a.default and a.dest not in ("timeout", "length_samples") and (
                 (not 0 < v <= 1e6 if span[0] == "> 0" else not float(span[1]) <= v <= float(span[2])) if span
