@@ -1115,7 +1115,8 @@ raise SystemExit(export.main())
 
     def test_export_gif_takes_fps_dither_and_palette_size(self):
         """#889: the GIF preset's 12 fps, bayer dither and 256-colour palette were literals with no
-        flag; the defaults still plan the old command byte for byte."""
+        flag; the defaults still plan the old command byte for byte. An abbreviation and an explicit
+        default are recognised as given, while an option-looking positional after -- is not."""
         def planned(*extra):
             doc = json.loads(script("export.py", self.src, "--preset", "gif", *extra, "-o", OUT / "gif_options.gif",
                                     "--dry-run", "--json").stdout)
@@ -1130,13 +1131,25 @@ raise SystemExit(export.main())
         self.assertIn("fps=24", chosen)
         self.assertIn("palettegen=stats_mode=diff:max_colors=128", chosen)
         self.assertIn("paletteuse=dither=sierra2_4a:diff_mode=rectangle", chosen)
-        for flag, value in (("--gif-fps", "24"), ("--gif-dither", "none"), ("--gif-colors", "128")):
+        # an abbreviation reaches the same option
+        self.assertIn("fps=24", planned("--gif-f", "24"))
+        for flag, value in (("--gif-fps", "24"), ("--gif-dither", "none"), ("--gif-colors", "128"),
+                            ("--gif-fps", "12"), ("--gif-dither", "bayer"), ("--gif-colors", "256")):
             proc = script("export.py", self.src, "--preset", "youtube", flag, value, "-o", OUT / "gif_options.mp4",
                           "--json", expect_fail=True)
             err = json.loads(proc.stdout)["error"]
             self.assertEqual(err["kind"], "input", err)
             self.assertIn(flag, err["message"])
             self.assertIn("--preset gif", err["message"])
+        err = json.loads(script("export.py", self.src, "--preset", "youtube", "--gif-f", "24",
+                                "-o", OUT / "gif_options.mp4", "--json", expect_fail=True).stdout)["error"]
+        self.assertIn("--gif-fps", err["message"])
+        # a positional named like the option after a bare -- is not the option
+        named = OUT / "--gif-fps=24"
+        shutil.copyfile(self.src, named)
+        doc = json.loads(script("export.py", "--preset", "youtube", "--dry-run", "--json", "--overwrite",
+                                "-o", OUT / "gif_options.mp4", "--", named.name, cwd=OUT).stdout)
+        self.assertEqual(doc["status"], "completed")
         for flag, value in (("--gif-fps", "0"), ("--gif-colors", "257")):
             proc = script("export.py", self.src, "--preset", "gif", flag, value, "-o", OUT / "gif_options.gif",
                           "--json", expect_fail=True)
