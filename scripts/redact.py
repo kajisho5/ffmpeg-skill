@@ -56,8 +56,6 @@ def main() -> int:
     args = ap.parse_args()
     apply_common(args)
     refuse_unread(ap, args, [("blur_strength", args.mode == "blur", "with --mode blur"), ("block_size", args.mode == "pixelate", "with --mode pixelate")])
-    if args.fps is not None and args.fps <= 0:
-        die(f"--fps must be positive, got {args.fps:g}")
 
     if args.rect is not None:
         given = [f"--{k}" for k in ("x", "y", "width", "height") if getattr(args, k) is not None]

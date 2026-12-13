@@ -419,8 +419,6 @@ def crop_rect(args, w: int, h: int, x: "Optional[int]", y: "Optional[int]", suff
     with its own option names, #683). x/y None: the box is centred. Width and height must be even
     (4:2:0 chroma) and the box inside the frame: refused, never rounded. An odd x/y is taken as
     given (exact=1), not moved to the chroma grid."""
-    if args.fps is not None and args.fps <= 0:
-        die(f"--fps must be positive, got {args.fps:g}")
     if (x or 0) < 0 or (y or 0) < 0:
         die(f"--x/--y must be >= 0, got x={x} y={y}")
     if w <= 0 or h <= 0:
@@ -553,7 +551,7 @@ def main() -> int:
     d.add_argument("--method", choices=["speed", "trim"],
                    help="how to reach the duration (small retimes default to speed; larger changes need an explicit choice)")
     d.add_argument("--from-center", action="store_true", help="with --method trim, keep the middle instead of the start")
-    d.add_argument("--max-speed", type=float, default=4.0, help="refuse speed factors above this (default 4x)")
+    d.add_argument("--max-speed", type=float, default=4.0, help="refuse speed factors above this, > 0 (default 4x)")
     d.add_argument("--smooth", choices=["none", "blend", "interpolate"], default="none",
                    help="slow-motion quality: blend (frame blending) or interpolate (motion-compensated, slow but fluid). default none = duplicate frames")
     a = ap.add_argument_group("aspect")
@@ -616,8 +614,6 @@ def main() -> int:
     method_given = args.method is not None
     args.method = args.method or "speed"
 
-    if args.fps is not None and args.fps <= 0:
-        die(f"--fps must be positive, got {args.fps:g}")
     if not args.duration and not args.aspect and not args.width and not args.height and not args.fps and not args.rotate and not args.flip and not (args.fade_in or args.fade_out) and not args.zoom:
         die("nothing to do: give --duration, --aspect, --width/--height, --rotate/--flip, --zoom and/or --fps")
     if args.zoom_amount is not None and args.zoom_amount <= 1.0:  # a negative --zoom-start is refused in apply_common

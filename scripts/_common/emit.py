@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import shlex
 import stat
 import sys
@@ -68,6 +69,18 @@ def neutralize(msg: Any) -> Any:
     return msg
 
 
+# A message names an option the way the caller typed it: `freeze.py --duration 0` was refused as
+# `--hold must be > 0`, a spelling the caller never wrote. die() passes every message and hint
+# through this; test_guards.NumericGuard.test_a_refusal_names_an_option_the_way_the_caller_typed_it
+def typed_spellings(text: "Optional[str]") -> "Optional[str]":
+    argv = {x.split("=")[0] for x in sys.argv[1:]}
+    for a in getattr(getattr(STATE, "parser", None), "_actions", ()) if text else ():
+        longs = [o for o in a.option_strings if o.startswith("--")]
+        for typed in [o for o in longs if o in argv][:1 if len(longs) > 1 else 0]:
+            text = re.sub(r"(?<![\w-])(" + "|".join(re.escape(o) for o in longs if o != typed) + r")(?![\w-])", typed, text)
+    return text
+
+
 def die(msg: str, code: int = 1, kind: str = "input", *, ctx: "Optional[Context]" = None,
         error_extra: "Optional[Dict[str, Any]]" = None, **extra: Any) -> "None":
     """Exit with a message. Under --json also print a machine-readable failure document
@@ -83,8 +96,8 @@ def die(msg: str, code: int = 1, kind: str = "input", *, ctx: "Optional[Context]
     collector's records (warn() and friends) are merged into the document as emit() merges them."""
     if extra.get("hint") is None and kind == "input" and getattr(ctx or STATE, "smpte_hint", None):
         extra["hint"] = (ctx or STATE).smpte_hint  # an hh:mm:ss:ff flag read past a timecoded source's end (#411)
-    hint = neutralize(extra.pop("hint", None))
-    msg = neutralize(msg)
+    hint = typed_spellings(neutralize(extra.pop("hint", None)))
+    msg = typed_spellings(neutralize(msg))
     ctx = ctx or STATE  # 1.10: the optional per-request Context (2.0 makes it required); STATE is the default instance
     _set_current_ctx(ctx)  # the atexit hook has no argument: it reads the ctx emit()/die() last used
     ctx.plan = None  # a failed run plans nothing (the exit hook must not write a plan for it)

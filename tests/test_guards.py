@@ -656,6 +656,21 @@ class IgnoredFlagGuard(unittest.TestCase):
                   if (t, f) not in unread_options.READ_AT_RUN]
         self.assertEqual(unread, [], "options taken and not read: refuse them with runner.refuse_unread")
 
+    def test_an_option_with_a_stated_range_is_tried_inside_it(self):
+        """color.py --lut-strength (0..1) without --lut was ignored, and the guard above missed it: its
+        value (the default times 1.5) was outside the range and refused first. A ranged option is
+        tried inside its range, never at 0 (unchanged on many) or at its default."""
+        import unread_options
+        for spec, want in (({"type": "number", "default": 1.0, "description": "blend, 0..1 (default 1)"}, "0.5"),
+                           ({"type": "number", "description": "exposure in stops, -3..3 (default 0)"}, "-1.5"),
+                           ({"type": "integer", "default": 20, "description": "block size, 2..64"}, "33")):
+            self.assertEqual(unread_options.value(spec), want, spec)
+        proc = subprocess.run([sys.executable, str(ROOT / "scripts" / "color.py"), str(ROOT / "demos" / "footage" / "veo_sea.mp4"),
+                               "--correct", "--lut-strength", "0.5", "--dry-run", "--json"], capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=120)
+        self.assertEqual(json.loads(proc.stdout)["error"]["kind"], "input", proc.stdout[-300:])
+        self.assertIn("only read with --lut", proc.stdout)
+
 
 class NumericGuard(unittest.TestCase):
     """numeric (#749, #645, #630): a number an option cannot take was taken and read as another
@@ -687,6 +702,64 @@ class NumericGuard(unittest.TestCase):
                         if proc.returncode == 0 or not (f"{flag} {float(value):g} is outside what this option takes" in proc.stderr or "invalid choice" in proc.stderr):
                             taken[f"{tool} {flag}={value}"] = next((l for l in proc.stderr.splitlines() if l.startswith("error:")), "ran")[:160]
         self.assertEqual(taken, {})
+
+    def test_a_range_a_shared_type_states_is_refused_on_every_tool_that_takes_it(self):
+        """--fps is one type (decision.fps_value) in fifteen tools; fourteen refused 0 by hand and
+        caption.py read it as unset. The type states its range (`fps_value.range`) and runner's
+        range step reads it, so --fps 0 is refused with kind input wherever --fps is taken, and a
+        0 that means nothing elsewhere (--auto-seconds, --max-speed) is refused before it is used."""
+        clip = str(ROOT / "demos" / "footage" / "veo_sea.mp4")
+        sys.path.insert(0, str(ROOT / "scripts"))
+        import _contract
+        from _common import decision
+        taken = {}
+        with tempfile.TemporaryDirectory() as tmp:
+            facts = sweep.facts_for(clip, tmp)
+            calls = [(tool, base, ext, "--fps") for tool, (base, ext) in sweep.TABLE.items() if " " not in tool and any(
+                a.type is decision.fps_value for a in _contract._capture_parser(ROOT / "scripts" / f"{tool}.py")._actions)]
+            calls += [("caption", sweep.TABLE["caption"][0], ".mp4", "--auto-seconds"), ("fit", sweep.TABLE["fit"][0], ".mp4", "--max-speed")]
+            self.assertGreater(len(calls), 5)
+            for tool, base, ext, flag in calls:
+                out = ["-o", str(Path(tmp) / f"zero{ext}")] if ext else []
+                proc = subprocess.run([sys.executable, str(ROOT / "scripts" / f"{tool}.py"), clip, *[a.format(**facts) for a in base],
+                                       f"{flag}=0", *out, "--dry-run", "--json", "--overwrite"], capture_output=True, text=True,
+                                      encoding="utf-8", errors="replace", timeout=120)
+                err = (json.loads(proc.stdout or "{}").get("error") or {}) if proc.stdout.strip().startswith("{") else {}
+                if proc.returncode == 0 or err.get("kind") != "input" or f"{flag} 0 is outside what this option takes" not in err.get("message", ""):
+                    taken[f"{tool} {flag}=0"] = err.get("message") or proc.stderr[-160:]
+        self.assertEqual(taken, {})
+
+    def test_a_refusal_names_an_option_the_way_the_caller_typed_it(self):
+        """`freeze.py --duration 0` was refused as `--hold must be > 0`, a spelling the caller never
+        wrote. Every numeric option with two long spellings, on every tool in the sweep's table, is
+        given 0 and -1 under each spelling; a refusal names that spelling and no other
+        (emit.typed_spellings, run by die() on every message and hint)."""
+        clip = str(ROOT / "demos" / "footage" / "veo_sea.mp4")
+        sys.path.insert(0, str(ROOT / "scripts"))
+        import _contract
+        named, tried = {}, 0
+        with tempfile.TemporaryDirectory() as tmp:
+            facts = sweep.facts_for(clip, tmp)
+            for tool, (base, ext) in sweep.TABLE.items():
+                if " " in tool or tool == "verify":  # verify.py has no dry run
+                    continue
+                for a in _contract._capture_parser(ROOT / "scripts" / f"{tool}.py")._actions:
+                    longs = [o for o in a.option_strings if o.startswith("--")]
+                    if len(longs) < 2 or a.type not in (int, float) or set(longs) & set(base):  # the base gives it already
+                        continue
+                    for spelling in longs:
+                        for value in ("0", "-1"):
+                            out = ["-o", str(Path(tmp) / f"alias{ext}")] if ext else []
+                            proc = subprocess.run([sys.executable, str(ROOT / "scripts" / f"{tool}.py"), clip, *[x.format(**facts) for x in base],
+                                                   f"{spelling}={value}", *out, "--dry-run", "--overwrite"], capture_output=True, text=True,
+                                                  encoding="utf-8", errors="replace", timeout=120)
+                            tried += 1
+                            said = "\n".join(l for l in proc.stderr.splitlines() if l.startswith(("error:", "hint:")))
+                            others = [o for o in longs if o != spelling and re.search(rf"(?<![\w-]){re.escape(o)}(?![\w-])", said)]
+                            if proc.returncode and others:
+                                named[f"{tool} {spelling}={value}"] = said[:160]
+        self.assertGreater(tried, 10)
+        self.assertEqual(named, {})
 
 
 _OUTPUT_FLAGS = {"-o", "--output", "--out", "--output-dir", "--out-dir", "--outdir"}

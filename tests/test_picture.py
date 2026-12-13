@@ -2256,6 +2256,25 @@ class PictureTests(MediaFixtures):
         sh("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", out, "-ss", "1", "-vframes", "1", frame)
         self.assertTrue(frame.exists())
 
+    def test_caption_thai_cues_are_burned_with_complex_shaping(self):
+        """#877: libass only stacks Thai tone marks on upper vowels (ที่, ปี่) with harfbuzz shaping,
+        and the subtitles= filter has no shaping option at all -- it draws shaping=simple and drops
+        the marks with ffmpeg exiting 0. Complex-script cues must go through the generated ASS, which
+        is burned with ass=...:shaping=complex; Latin cues keep the plain SRT burn."""
+        thai = OUT / "thai_shaping.srt"
+        thai.write_text("1\n00:00:00,000 --> 00:00:02,000\nนาทีที่ 85 ปี่ ชี้ ที่นี่\n", encoding="utf-8")
+        # --font keeps the run off the font gate: a CI box has no Thai face, and this test reads the
+        # filter graph, not the pixels (the coverage warning it records is not an error)
+        proc = script("caption.py", self.src, "--srt", thai, "--lang", "th", "--font", "DejaVu Sans",
+                      "--dry-run", "-o", OUT / "thai_shaping.mp4")
+        self.assertIn(":shaping=complex", proc.stderr, "Thai cues must be shaped by harfbuzz (ass=...:shaping=complex)")
+        self.assertIn("ass=filename=", proc.stderr)
+        self.assertNotIn("subtitles=filename=", proc.stderr, "the subtitles= filter cannot shape Thai")
+        latin = script("caption.py", self.src, "--text", self.cues, "--font", "DejaVu Sans",
+                       "--dry-run", "-o", OUT / "latin_shaping.mp4")
+        self.assertIn("subtitles=filename=", latin.stderr, "Latin cues keep the plain SRT burn")
+        self.assertNotIn("shaping=", latin.stderr)
+
     def test_caption_font_with_comma_and_colon_does_not_corrupt_ass_style(self):
         """caption.py's --font flows into two ASS constructs escape_drawtext() was never meant to
         cover: the comma-delimited [V4+ Styles] Style: line (write_ass()), and the comma-separated
@@ -7368,6 +7387,21 @@ class CaptionDrawingAuditTests(unittest.TestCase):
                 err = json.loads(proc.stdout)["error"]
                 self.assertEqual(err["kind"], "input", err)
                 self.assertTrue(err["message"].startswith("--language:"), err)
+
+    def test_a_language_hint_that_is_no_language_code_is_refused(self):
+        """caption.py --language X and graphics.py --lang 'XYZ!' were taken outside a mux and read as
+        the font pick's hint; the locale form ja_JP stays a hint (A71). runner.refuse_bad_lang."""
+        cue_file = OUT / "lang_hint.txt"
+        cue_file.write_text("0:00-0:01 hello\n", encoding="utf-8")
+        for tool, args in (("caption.py", ["--text", cue_file, "--language"]), ("graphics.py", ["--template", "title", "--title", "T", "--lang"])):
+            for value, ok in (("X", False), ("XYZ!", False), ("ja_JP", True), ("pt-BR", True)):
+                with self.subTest(tool=tool, value=value):
+                    proc = script(tool, self.src, *args, value, "--dry-run", "--json", "-o", OUT / "lang_hint.mp4", expect_fail=not ok)
+                    doc = json.loads(proc.stdout)
+                    self.assertEqual(doc["status"], "completed" if ok else "failed", doc)
+                    if not ok:
+                        self.assertEqual(doc["error"]["kind"], "input")
+                        self.assertIn("is not a language code", doc["error"]["message"])
 
     @unittest.skipIf(_no_fontconfig() or shutil.which("fc-match") is None,
                      "no fc-match here: the bold face cannot be resolved")

@@ -726,8 +726,6 @@ def main() -> int:
     args.quality_given = any(a == "--quality" or a.startswith("--quality=") for a in sys.argv[1:])
     args.transition_given = any(a == "--transition" or a.startswith("--transition=") for a in sys.argv[1:])
     apply_common(args)
-    if args.fps is not None and args.fps <= 0:
-        die(f"--fps must be positive, got {args.fps:g}")
     # nan and inf are refused by the parser (finite_float) and a negative length by apply_common: it
     # was taken as the one-frame minimum and the join succeeded with a transition nobody asked for
 

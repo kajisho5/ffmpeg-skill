@@ -6,6 +6,53 @@
 
 (nothing yet)
 
+## 4.40.16
+
+_Automated release: version and notes generated from pull requests merged since 4.40.15._
+
+### Fixed
+
+- `color.py --lut-strength` without `--lut` is refused instead of ignored. The check that finds an option one mode reads and another drops now tries a value inside each option's stated range, so it sees options like this one.
+- Refuse color --lut-strength without --lut, and try ranged options inside their range (#886)
+
+## 4.40.15
+
+_Automated release: version and notes generated from pull requests merged since 4.40.14._
+
+### Fixed
+
+- A refusal names an option the way the caller typed it. `freeze.py --duration 0` used to say `--hold must be > 0`. `cropdetect.py`/`verify.py --duration` said `--seconds`, `straighten.py --angle` said `--degrees`, and `loop.py --count` said `--times`. The same holds for every option with two spellings, in every error message and hint.
+- Name an option in a refusal the way the caller typed it (#884)
+
+## 4.40.14
+
+_Automated release: version and notes generated from pull requests merged since 4.40.13._
+
+### Fixed
+
+- A language code that is not one is refused wherever it is read. Before, it was checked only as a mux track's tag. `caption.py --language X` outside `--mode mux` and `graphics.py --lang 'XYZ!'` were taken, and silently meant "no hint" to the font pick and the line breaker. The locale form `ja_JP` stays accepted as a hint.
+- Refuse a language code that is not one wherever it is read (#885)
+
+## 4.40.13
+
+_Automated release: version and notes generated from pull requests merged since 4.40.12._
+
+### Fixed
+
+- `--fps 0` (or below) is refused by every tool that takes it, through the one shared range step (`kind: input`). `caption.py` used to read 0 as "not given". `caption.py --auto-seconds 0` and `fit.py --max-speed 0` are refused up front instead of failing later at a cue or a speed factor.
+- Refuse --fps 0 and a 0 that means nothing, in the shared range step (#883)
+
+## 4.40.12
+
+_Automated release: version and notes generated from pull requests merged since 4.40.11._
+
+### Fixed
+
+- `caption.py` draws Thai, Lao, Khmer, Myanmar and Indic cues through the generated ASS with
+  `shaping=complex`: the `subtitles=` filter shapes simply and silently dropped Thai tone marks
+  above upper vowels (`ที่` came out `ที`) (#877).
+- fix(caption): burn Thai and other complex scripts with shaping=complex (#882)
+
 ## 4.40.11
 
 _Automated release: version and notes generated from pull requests merged since 4.40.10._

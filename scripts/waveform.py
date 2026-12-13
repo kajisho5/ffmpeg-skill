@@ -233,8 +233,6 @@ def main() -> int:
     for token in args.color.split("|"):
         validate_color(token, "--color")
     validate_color(args.background, "--background")
-    if args.fps <= 0:
-        die(f"--fps must be > 0, got {args.fps:g}")
 
     meta = probe(args.input)
     if not meta.get("audio"):
