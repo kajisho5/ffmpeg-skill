@@ -691,8 +691,8 @@ def _xmeml_overlays(tl: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], List[str]
         if is_video:
             # The normal overlay render gates visibility; it never restarts the layer at start.
             origin = stream_starts(meta)[0]
-            origin_frame = fr(origin)
-            start_frame = max(start_frame, math.ceil(origin * rate - 1e-6))
+            origin_frame = math.ceil(origin * rate - 1e-6)
+            start_frame = max(start_frame, origin_frame)
             source_in = start_frame - origin_frame
             if dur > 0:
                 media_end = origin_frame + media_frames

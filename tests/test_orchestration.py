@@ -3993,6 +3993,19 @@ class TimelineExportTests(unittest.TestCase):
                     for clip, bounds in zip((still, motion), expected):
                         self.assertEqual(tuple(int(clip.findtext(k)) for k in ("start", "end", "in", "out")), bounds)
 
+        # Fractional stream origin (0.01s at 30 fps) aligns source_in and media_end to the first usable frame.
+        frac_probes = self._probes(**{"a.mp4": 3, "offset.mp4": 1})
+        frac_probes["/m/offset.mp4"]["start_time"] = 0.0
+        frac_probes["/m/offset.mp4"]["video"]["start_time"] = 0.01
+        tl = tl_mod.build({
+            "frame": {"fps": 30},
+            "clips": [{"src": "a.mp4"}],
+            "overlays": [{"video": "offset.mp4", "start": 0, "end": 2}],
+        }, frac_probes, rel)
+        root = ET.fromstring(tl_mod.to_xmeml(tl))
+        motion = root.findall("./sequence/media/video/track/clipitem")[1]
+        self.assertEqual(tuple(int(motion.findtext(k)) for k in ("start", "end", "in", "out")), (1, 31, 0, 30))
+
     def test_xmeml_overlay_timing_clamping_positions_and_validation(self):
         import xml.etree.ElementTree as ET
         tl_mod = self._tl()
