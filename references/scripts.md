@@ -146,7 +146,7 @@ probe.py INPUT... [--compact] [--field duration|video.fps|...] [--keyframes-near
 `--keyframes-near` adds `keyframes`: for each time, the video keyframes within `--keyframe-window`
 seconds, and the nearest of those at or before it (`before`) and at or after it (`after`; either is
 `null` when none is within the window), in seconds from the file's start. These are where a stream copy can start, and where `cut.py --smart` stops re-encoding.
-JSON with `duration`, `video{codec,width,height,fps,pix_fmt,color_space,rotation,variable_frame_rate_suspected,hdr,hdr_signal,bt2020_or_hdr,hdr_format,start_time}`
+JSON with `duration`, `video{codec,width,height,fps,pix_fmt,field_order,color_space,rotation,variable_frame_rate_suspected,hdr,hdr_signal,bt2020_or_hdr,hdr_format,start_time}`
 (`hdr`, and `hdr_signal` equal to it, is true only for a PQ / HLG transfer or Dolby Vision -- since 2.0;
 `bt2020_or_hdr` also counts BT.2020 primaries on an SDR transfer, which `hdr_format` names "BT.2020 SDR"),
 `audio{codec,channels,sample_rate,start_time}` (`start_time`: where the stream starts on the file's

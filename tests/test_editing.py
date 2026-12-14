@@ -331,6 +331,7 @@ class EditingTests(MediaFixtures):
                 fields = sh("ffprobe", "-v", "error", "-select_streams", "V:0", "-show_entries",
                             "stream=field_order", "-of", "default=nw=1:nk=1", src).stdout.strip()
                 self.assertEqual(fields, field_order)
+                self.assertEqual(probe(str(src))["video"].get("field_order"), field_order)
                 result = json.loads(script("fit.py", src, "--width", "80", "-o", out, "--json").stdout)
                 self.assertEqual(result["status"], "completed")
                 self.assertEqual(probe(str(out))["video"]["width"], 80)

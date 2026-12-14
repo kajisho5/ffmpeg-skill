@@ -5,6 +5,7 @@
     python3 tests/run_parallel.py --jobs 2
     python3 tests/run_parallel.py --part 2/3  # CI: the second of three machines' share
     python3 tests/run_parallel.py --first scripts/audio.py,test_editing   # those modules' tests start first
+    python3 tests/run_parallel.py --max-skips 5  # fail when more than 5 tests skip (default: 10% of those run, at least 25)
 
 The tests of `python3 tests/test_all.py` and `python3 -m unittest tests.test_contract`, in the same
 modules; only the wall time changes. test_contract used to run only under --part, so a local run
@@ -74,6 +75,15 @@ def _flatten(suite):
 
 SKIP_MARK = "SKIPPED-TEST: "
 CLASS_SKIP = ", every test in it: "
+SKIP_FLOOR = 25
+
+
+def skip_limit(ran: int, asked: "int | None" = None) -> int:
+    """How many skipped tests a run may report before it fails: --max-skips when given, else at
+    most 10% of the tests run, never fewer than 25 (#558 item 13)."""
+    if asked is not None:
+        return asked
+    return max(SKIP_FLOOR, int(ran * 0.10))
 
 
 def skip_summary(skipped: "dict[str, int]") -> str:
@@ -192,8 +202,12 @@ def main() -> int:
     ap.add_argument("--part", metavar="I/N", help="run only part I of N (1-based); for CI jobs")
     ap.add_argument("--first", metavar="ITEM[,ITEM]", default="",
                     help="start these modules first: test modules, changed files, or git:REV (only reorders)")
+    ap.add_argument("--max-skips", type=int, default=None, metavar="N",
+                    help="fail the run when more than N tests are skipped (default: at most 10%% of the tests run, at least 25)")
     ap.add_argument("--shard", nargs=3, metavar=("MODULE", "K", "N"), help=argparse.SUPPRESS)
     args = ap.parse_args()
+    if args.max_skips is not None and args.max_skips < 0:
+        ap.error("--max-skips must be 0 or more")
     if args.shard:
         return run_shard(args.shard[0], int(args.shard[1]), int(args.shard[2]))
     names = all_modules()
@@ -238,9 +252,15 @@ def main() -> int:
                 print("\n".join(shown[-3:]))
             sys.stdout.flush()
     print(skip_summary(skipped))
+    skipped_n = sum(skipped.values())
+    limit = skip_limit(ran, args.max_skips)
+    over = skipped_n > limit
+    if over:
+        print(f"FAILED: {skipped_n} skipped test(s) exceed the limit of {limit} "
+              f"({'--max-skips' if args.max_skips is not None else '10% of the tests run, at least 25'})")
     print(f"\n{ran} tests, {len(names)} modules in {len(work)} processes, {jobs} at a time, {time.time() - t0:.0f}s wall; "
-          + ("FAILED: " + ", ".join(failed) if failed else "all OK"))
-    return 1 if failed else 0
+          + ("FAILED: " + ", ".join(failed) if failed else "FAILED: too many skipped tests" if over else "all OK"))
+    return 1 if failed or over else 0
 
 
 if __name__ == "__main__":

@@ -4446,6 +4446,8 @@ sys.exit(fit.main())
         whole = "setUpClass (test_x.T)" + run_parallel.CLASS_SKIP + "no ffmpeg"
         self.assertEqual(run_parallel.skip_summary({whole: 1, "Windows": 2}).splitlines()[1],
                          "skipped: 2 test(s), and 1 whole class(es) whose tests did not run, 2 reason(s)")
+        self.assertEqual((run_parallel.skip_limit(1000), run_parallel.skip_limit(10), run_parallel.skip_limit(1000, 3)),
+                         (100, 25, 3))
         work = [(n, k, run_parallel.SHARDS.get(n, 1)) for n in names for k in range(run_parallel.SHARDS.get(n, 1))]
         self.assertEqual(set(run_parallel.ROUGH_SECONDS), set(names), "every module needs a cost to be balanced")
         for n in (1, 2, 3, 5, len(work)):
@@ -4514,6 +4516,9 @@ sys.exit(fit.main())
         self.assertNotIn("      - name: Install ffmpeg (Linux)", b)
         for job in (linux, other, seven):
             self.assertRegex(job, r"(?m)^      - run: python3? tests/run_parallel\.py --part \$\{\{ matrix\.part \}\}/3 --first git:HEAD\^1$")
+        for job in (linux, other, seven):
+            self.assertNotIn('|| echo "doctor exit', job)
+            self.assertIn("doctor_exit", job)
 
     def test_run_parallel_first_maps_every_script_to_its_tests_and_only_reorders_680(self):
         """#680: `run_parallel.py --first` starts the modules that test a changed file first. The map is
@@ -5434,15 +5439,15 @@ sys.exit(fit.main())
             self.skipTest("the hung ffmpeg is a #!/bin/sh shim on a POSIX-only PATH")
         shim = self.out("hang_analysis_shim")
         shim.mkdir()
-        (shim / "ffmpeg").write_text("#!/bin/sh\nsleep 8\nexit 1\n")
+        finished = shim / "finished"
+        (shim / "ffmpeg").write_text(f"#!/bin/sh\nsleep 30\ntouch '{finished}'\nexit 1\n")
         (shim / "ffmpeg").chmod(0o755)
         (shim / "ffprobe").symlink_to(shutil.which("ffprobe"))
         env = dict(os.environ, PATH=str(shim) + os.pathsep + os.environ["PATH"])
-        t0 = time.time()
         proc = tool("scenes", self.src, "--timeout", "1", "--json", env=env, check=False)
         self.assertEqual(proc.returncode, 124, proc.stderr[-300:])
         self.assertEqual(json.loads(proc.stdout)["error"]["kind"], "timeout")
-        self.assertLess(time.time() - t0, 6)
+        self.assertFalse(finished.exists(), "the hung ffmpeg ran to completion: --timeout did not kill it")
 
     def test_caller_supplied_text_files_fail_as_kind_input(self):
         """--text/--srt/--chapters/--commands/--notes files that are missing, a directory or not
@@ -7022,17 +7027,16 @@ sys.exit(fit.main())
         timeout well before the shim's own sleep would have returned."""
         shim = self.out("hang_shim")
         shim.mkdir(exist_ok=True)
-        (shim / "ffmpeg").write_text("#!/bin/sh\nsleep 8\nexit 1\n")
+        finished = shim / "finished"
+        (shim / "ffmpeg").write_text(f"#!/bin/sh\nsleep 30\ntouch '{finished}'\nexit 1\n")
         (shim / "ffmpeg").chmod(0o755)
         (shim / "ffprobe").symlink_to(shutil.which("ffprobe"))
         env = dict(os.environ, PATH=str(shim) + os.pathsep + os.environ["PATH"])
-        t0 = time.time()
         proc = tool("fit", self.src, "--aspect", "9:16", "--progress", "--timeout", "1", "--json",
                     "-o", self.out("hang.mp4"), env=env, check=False)
-        elapsed = time.time() - t0
         self.assertEqual(proc.returncode, 124, proc.stderr[-300:])
         self.assertEqual(json.loads(proc.stdout)["error"]["kind"], "timeout")
-        self.assertLess(elapsed, 6, f"--progress waited {elapsed:.1f}s on a silent ffmpeg; the limit was 1 s")
+        self.assertFalse(finished.exists(), f"--progress waited for the silent ffmpeg instead of killing it at the timeout ({proc.stderr[-300:]})")
 
     @unittest.skipIf(platform.system() == "Windows", "the failing ffmpeg is a #!/bin/sh shim on a POSIX-only PATH")
     def test_analysis_tools_report_an_ffmpeg_failure_instead_of_an_empty_result(self):
@@ -12359,13 +12363,12 @@ class Issue415Tests(unittest.TestCase):
             self.assertEqual(runner._limit_for(["ffprobe", "-i", "x"]), runner.PROBE_TIMEOUT)
         finally:
             _common.STATE.timeout = saved
-        env = self.shim("ffprobe", "exec sleep 60\n")
-        import time
-        t0 = time.monotonic()
+        finished = self.tmp / "shim_test_ffprobe_through_run_is_bounded_by_a_lower_timeout" / "finished"
+        env = self.shim("ffprobe", f"sleep 60\ntouch '{finished}'\nexit 0\n")
         proc = tool("cut", self.src, "--start", "1", "--end", "2", "--timeout", "3", "-o", self.tmp / "probe_hang.mp4",
                     "--json", env=env, check=False)
-        self.assertLess(time.monotonic() - t0, 40)
         self.assertEqual((proc.returncode, json.loads(proc.stdout)["error"]["kind"]), (124, "timeout"))
+        self.assertFalse(finished.exists(), "the hung ffprobe ran to completion: --timeout did not kill it")
 
 
 

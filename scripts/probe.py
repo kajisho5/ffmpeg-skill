@@ -63,7 +63,7 @@ def main() -> int:
         die(f"--keyframe-window must be a positive, finite number of seconds, got {args.keyframe_window:g}")
     if args.keyframes_near is not None and not any(t.strip() for t in args.keyframes_near.split(",")):
         die("--keyframes-near takes one or more times (e.g. 12.4,47), got none")
-    results = [probe(p) for p in args.inputs]
+    results = [probe(p, advise_deinterlace=True) for p in args.inputs]
     for result in results:
         if result.get("dry_run"):
             # The shared probe's zero-valued stub supports planning arithmetic. It carries
@@ -120,8 +120,8 @@ def main() -> int:
             line = f"{r['file']}: {dur:.3f}s" if dur is not None else f"{r['file']}: ?s"
             if v:
                 line += f" | {v.get('width')}x{v.get('height')} @ {v.get('fps')}fps {v.get('codec')} {v.get('pix_fmt')}"
-                if v.get("variable_frame_rate_suspected"):
-                    line += " (VFR?)"
+                if v.get("variable_frame_rate_suspected") or v.get("field_order") in ("tt", "bb", "tb", "bt"):
+                    line += " (VFR?)" if v.get("variable_frame_rate_suspected") else " (interlaced)"
                 if v.get("bt2020_or_hdr"):  # hdr_format also names the BT.2020 SDR case
                     line += f" [{v.get('hdr_format')}]"
                 if r.get("levels", {}).get("looks_like_log"):
