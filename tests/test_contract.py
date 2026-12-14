@@ -70,11 +70,19 @@ def script_sources():
     return sorted(SCRIPTS.glob("*.py")) + sorted(SCRIPTS.glob("*/*.py"))
 
 
-def sh(*cmd, check=True, env=None, cwd=None):
-    proc = subprocess.run([str(c) for c in cmd], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", env=env, cwd=cwd)
+def sh(*cmd, check=True, env=None, cwd=None, timeout=None):
+    proc = subprocess.run([str(c) for c in cmd], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", env=env, cwd=cwd, timeout=timeout)
     if check and proc.returncode != 0:
         raise AssertionError(f"{cmd}\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}")
     return proc
+
+
+def hang_command(marker, seconds=30):
+    """The body of a one-process stand-in that hangs: the shell execs Python, which sleeps, then
+    touches `marker` and fails, so killing it leaves no child holding the captured pipes."""
+    code = (f"import pathlib, sys, time; time.sleep({seconds}); "
+            f"pathlib.Path({str(marker)!r}).touch(); sys.exit(1)")
+    return "exec " + shlex.quote(sys.executable) + " -c " + shlex.quote(code) + "\n"
 
 
 def ffmpeg(*args):
@@ -4442,10 +4450,12 @@ sys.exit(fit.main())
         self.assertEqual(run_parallel.skip_summary({}), "\nskipped: none")
         self.assertEqual(run_parallel.skip_summary({"no drawtext": 2, "Windows": 5}).splitlines()[1:],
                          ["skipped: 7 test(s), 2 reason(s)", "    5  Windows", "    2  no drawtext"])
-        # a skipped setUpClass is a class, not one test
-        whole = "setUpClass (test_x.T)" + run_parallel.CLASS_SKIP + "no ffmpeg"
+        # a skipped setUpClass is a class, not one test; its marker carries the class's test count
+        whole = "setUpClass (test_x.T)" + run_parallel.CLASS_SKIP + "7 test(s): no ffmpeg"
         self.assertEqual(run_parallel.skip_summary({whole: 1, "Windows": 2}).splitlines()[1],
                          "skipped: 2 test(s), and 1 whole class(es) whose tests did not run, 2 reason(s)")
+        self.assertEqual(run_parallel.skipped_tests({whole: 1, "Windows": 2}), 9)
+        self.assertEqual(run_parallel.skipped_tests({"Windows": 2}), 2)
         self.assertEqual((run_parallel.skip_limit(1000), run_parallel.skip_limit(10), run_parallel.skip_limit(1000, 3)),
                          (100, 25, 3))
         work = [(n, k, run_parallel.SHARDS.get(n, 1)) for n in names for k in range(run_parallel.SHARDS.get(n, 1))]
@@ -5440,11 +5450,11 @@ sys.exit(fit.main())
         shim = self.out("hang_analysis_shim")
         shim.mkdir()
         finished = shim / "finished"
-        (shim / "ffmpeg").write_text(f"#!/bin/sh\nsleep 30\ntouch '{finished}'\nexit 1\n")
+        (shim / "ffmpeg").write_text("#!/bin/sh\n" + hang_command(finished), encoding="utf-8")
         (shim / "ffmpeg").chmod(0o755)
         (shim / "ffprobe").symlink_to(shutil.which("ffprobe"))
         env = dict(os.environ, PATH=str(shim) + os.pathsep + os.environ["PATH"])
-        proc = tool("scenes", self.src, "--timeout", "1", "--json", env=env, check=False)
+        proc = tool("scenes", self.src, "--timeout", "1", "--json", env=env, check=False, timeout=15)
         self.assertEqual(proc.returncode, 124, proc.stderr[-300:])
         self.assertEqual(json.loads(proc.stdout)["error"]["kind"], "timeout")
         self.assertFalse(finished.exists(), "the hung ffmpeg ran to completion: --timeout did not kill it")
@@ -7028,12 +7038,12 @@ sys.exit(fit.main())
         shim = self.out("hang_shim")
         shim.mkdir(exist_ok=True)
         finished = shim / "finished"
-        (shim / "ffmpeg").write_text(f"#!/bin/sh\nsleep 30\ntouch '{finished}'\nexit 1\n")
+        (shim / "ffmpeg").write_text("#!/bin/sh\n" + hang_command(finished), encoding="utf-8")
         (shim / "ffmpeg").chmod(0o755)
         (shim / "ffprobe").symlink_to(shutil.which("ffprobe"))
         env = dict(os.environ, PATH=str(shim) + os.pathsep + os.environ["PATH"])
         proc = tool("fit", self.src, "--aspect", "9:16", "--progress", "--timeout", "1", "--json",
-                    "-o", self.out("hang.mp4"), env=env, check=False)
+                    "-o", self.out("hang.mp4"), env=env, check=False, timeout=15)
         self.assertEqual(proc.returncode, 124, proc.stderr[-300:])
         self.assertEqual(json.loads(proc.stdout)["error"]["kind"], "timeout")
         self.assertFalse(finished.exists(), f"--progress waited for the silent ffmpeg instead of killing it at the timeout ({proc.stderr[-300:]})")
@@ -12364,9 +12374,9 @@ class Issue415Tests(unittest.TestCase):
         finally:
             _common.STATE.timeout = saved
         finished = self.tmp / "shim_test_ffprobe_through_run_is_bounded_by_a_lower_timeout" / "finished"
-        env = self.shim("ffprobe", f"sleep 60\ntouch '{finished}'\nexit 0\n")
+        env = self.shim("ffprobe", hang_command(finished, 60))
         proc = tool("cut", self.src, "--start", "1", "--end", "2", "--timeout", "3", "-o", self.tmp / "probe_hang.mp4",
-                    "--json", env=env, check=False)
+                    "--json", env=env, check=False, timeout=30)
         self.assertEqual((proc.returncode, json.loads(proc.stdout)["error"]["kind"]), (124, "timeout"))
         self.assertFalse(finished.exists(), "the hung ffprobe ran to completion: --timeout did not kill it")
 

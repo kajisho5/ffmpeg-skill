@@ -120,8 +120,8 @@ def main() -> int:
             line = f"{r['file']}: {dur:.3f}s" if dur is not None else f"{r['file']}: ?s"
             if v:
                 line += f" | {v.get('width')}x{v.get('height')} @ {v.get('fps')}fps {v.get('codec')} {v.get('pix_fmt')}"
-                if v.get("variable_frame_rate_suspected") or v.get("field_order") in ("tt", "bb", "tb", "bt"):
-                    line += " (VFR?)" if v.get("variable_frame_rate_suspected") else " (interlaced)"
+                line += " (VFR?)" if v.get("variable_frame_rate_suspected") else ""
+                line += " (interlaced)" if v.get("field_order") in ("tt", "bb", "tb", "bt") else ""
                 if v.get("bt2020_or_hdr"):  # hdr_format also names the BT.2020 SDR case
                     line += f" [{v.get('hdr_format')}]"
                 if r.get("levels", {}).get("looks_like_log"):
