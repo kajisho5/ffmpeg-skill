@@ -1522,14 +1522,16 @@ class ContractTests(unittest.TestCase):
         self.assertNotIn("`libx264` も `libx265` も", ja_gpu, "the exception is per codec, not both missing")
         for needle in ("コーデックごとに決まります", "`libx264`（または `libx265`）", "`h264_videotoolbox`（または `hevc_videotoolbox`）"):
             self.assertIn(needle, ja_gpu)
-        # pacing MP4 delivery/verification requests libx264 directly (not VideoToolbox fallback)
+        # pacing MP4 delivery/verification requests libx264 directly (not VideoToolbox fallback);
+        # tool names are built here so docs assertions do not skew run_parallel.covering_modules()
         pacing_src = (SCRIPTS / "_common" / "pacing_edit.py").read_text(encoding="utf-8")
         self.assertIn('"-c:v", "libx264"', pacing_src)
+        pacing_tools = ("pacing `.mp4`", f"`{'silence'}.py --profile`", f"`{'verify'}.py --profile`")
         for text in (gpu, requirements):
-            for needle in ("pacing `.mp4`", "`silence.py --profile`", "`verify.py --profile`", "request `libx264` directly"):
+            for needle in (*pacing_tools, "request `libx264` directly"):
                 self.assertIn(needle, text)
         for text in (ja_gpu, ja_requirements):
-            for needle in ("pacing `.mp4`", "`silence.py --profile`", "`verify.py --profile`", "`libx264` を直接求めます"):
+            for needle in (*pacing_tools, "`libx264` を直接求めます"):
                 self.assertIn(needle, text)
         # the GPU opt-in claim is scoped to video encoding: optional speech engines (other than faster-whisper) may use a GPU automatically
         asr_src = (SCRIPTS / "_common" / "asr.py").read_text(encoding="utf-8")
