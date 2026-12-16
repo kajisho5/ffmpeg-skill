@@ -1522,6 +1522,27 @@ class ContractTests(unittest.TestCase):
         self.assertNotIn("`libx264` も `libx265` も", ja_gpu, "the exception is per codec, not both missing")
         for needle in ("コーデックごとに決まります", "`libx264`（または `libx265`）", "`h264_videotoolbox`（または `hevc_videotoolbox`）"):
             self.assertIn(needle, ja_gpu)
+        # pacing MP4 delivery/verification requests libx264 directly (not VideoToolbox fallback)
+        pacing_src = (SCRIPTS / "_common" / "pacing_edit.py").read_text(encoding="utf-8")
+        self.assertIn('"-c:v", "libx264"', pacing_src)
+        for text in (gpu, requirements):
+            for needle in ("pacing `.mp4`", "`silence.py --profile`", "`verify.py --profile`", "request `libx264` directly"):
+                self.assertIn(needle, text)
+        for text in (ja_gpu, ja_requirements):
+            for needle in ("pacing `.mp4`", "`silence.py --profile`", "`verify.py --profile`", "`libx264` を直接求めます"):
+                self.assertIn(needle, text)
+        # the GPU opt-in claim is scoped to video encoding: optional speech engines (other than faster-whisper) may use a GPU automatically
+        asr_src = (SCRIPTS / "_common" / "asr.py").read_text(encoding="utf-8")
+        self.assertIn('WhisperModel(model, device="cpu"', asr_src)
+        self.assertIn('cmd = [whisper_exe, wav, "--model", model,', asr_src)
+        self.assertNotIn("; a GPU is used only if you opt in", requirements, "GPU opt-in claim must be scoped to video encoding")
+        self.assertIn("for video encoding, a GPU is used only if you opt in", requirements)
+        for needle in ("openai-whisper", "whisper.cpp", "faster-whisper", "CUDA"):
+            self.assertIn(needle, requirements)
+        self.assertNotIn("動かします。GPU を使うのは", ja_requirements, "GPU opt-in claim must be scoped to video encoding")
+        self.assertIn("映像のエンコードで GPU を使うのは", ja_requirements)
+        for needle in ("openai-whisper", "whisper.cpp", "faster-whisper", "CUDA"):
+            self.assertIn(needle, ja_requirements)
 
     def test_claude_plugin_marketplace_lists_the_plugin(self):
         """Without .claude-plugin/marketplace.json, `claude plugin install` and `claude plugin
