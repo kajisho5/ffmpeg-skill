@@ -887,6 +887,8 @@ npx ffmpeg-skill doctor --json              # checks the invoked npm package, no
 
 ## Requirements
 
+**CPU-only video editing works out of the box.** ffmpeg-skill runs FFmpeg and ffprobe locally and requires neither a GPU, VRAM, nor a local language model. Your agent can use a cloud or local model independently of FFmpeg. Hardware encoding is opt-in, and speech recognition is only needed for transcription.
+
 - FFmpeg 6.1+ (3.0.0 removed 5.x; an older build is refused). Required by at least one tool (so `doctor`'s `ok` needs them all): `libx264`, `aac`, and the `drawtext`, `subtitles` (libass), `loudnorm`, `xfade`, `acrossfade`, `amix`, `overlay`, `scdet`, `silencedetect`, `cropdetect`, `tile`, `tpad`, `boxblur`, `hqdn3d`, `yadif`, `reverse`, `rotate`, `showwaves`, `v360`, `xstack` and `vidstabdetect`/`vidstabtransform` (libvidstab, `stabilize.py` only) filters; `doctor --json` lists them as `capabilities.required`. Needed only by the flags that use them: `libx265`, `prores_ks`, `libzimg` / `zscale`, `libmp3lame`, `libopus`, `libvorbis`, the `ass` filter. `doctor` tells you which are present. The apt and gyan.dev builds carry all of them; some Homebrew bottles lack `libass` / `libfreetype` / `libzimg`, which `doctor` reports as missing.
 - Python 3.10+, standard library only (3.0.0 removed 3.9)
   - Python 3.10 is deprecated since 4.38.0: 5.0.0 requires 3.11+ (#838)

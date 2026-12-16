@@ -848,6 +848,8 @@ npx ffmpeg-skill doctor --json              # checks the invoked npm package, no
 
 ## 動作環境
 
+**動画編集は CPU だけで動きます。** ffmpeg-skill は FFmpeg と ffprobe をローカルで実行し、GPU、VRAM、ローカルの言語モデルは不要です。エージェントは FFmpeg とは別に、クラウドまたはローカルのモデルを使えます。ハードウェアエンコードは任意で、音声認識は文字起こしを使う場合だけ必要です。
+
 - FFmpeg 6.1 以上（3.0.0 で 5.x をやめ、古いビルドは断ります）。少なくとも 1 つのツールが必要とするもの（なので `doctor` の `ok` にはすべてが必要）: `libx264`、`aac`、そして `drawtext`、`subtitles`（libass）、`loudnorm`、`xfade`、`acrossfade`、`amix`、`overlay`、`scdet`、`silencedetect`、`cropdetect`、`tile`、`tpad`、`boxblur`、`hqdn3d`、`yadif`、`reverse`、`rotate`、`showwaves`、`v360`、`xstack`、`vidstabdetect`/`vidstabtransform`（libvidstab、`stabilize.py` だけ）のフィルター。`doctor --json` はこれらを `capabilities.required` に並べます。使うフラグのときだけ必要なもの: `libx265`、`prores_ks`、`libzimg` / `zscale`、`libmp3lame`、`libopus`、`libvorbis`、`ass` フィルター。どれがあるかは `doctor` が言います。apt と gyan.dev のビルドにはすべて入っています。Homebrew のボトルには `libass` / `libfreetype` / `libzimg` の無いものがあり、`doctor` は無いと報告します。
 - Python 3.10 以上、標準ライブラリだけ（3.0.0 で 3.9 をやめました）
 - Node 16 以上は `npx` のインストーラーにだけ必要です
