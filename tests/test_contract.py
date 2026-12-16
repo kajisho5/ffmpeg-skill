@@ -1474,6 +1474,93 @@ class ContractTests(unittest.TestCase):
         self.assertIn('href="README.ja.md"', en[:en.index("\n### Review page\n")])
         self.assertIn('href="README.md"', ja[:ja.index('<a id="review-page">')])
 
+    def test_plugin_skill_copy_fallback_resolves_every_script_in_a_lone_copy(self):
+        """#896. The plugin copy of SKILL.md reaches the tools by `../../scripts/`, which holds only
+        while the plugin tree stays together; a skill manager (Magpie) copied SKILL.md alone and the
+        path pointed nowhere. The generated copy says what to do then, and the rule has to land on
+        real files: its first draft set `<skill-dir>` to `scripts/` itself, and every command, which
+        appends `scripts/` again, resolved to nothing (0 of 42 paths). So this builds the layouts
+        (intact plugin, `scripts/` beside the file, a plugin cache, nothing anywhere), applies the
+        rule the note states, and requires every script the copy names, and the `doctor` check the
+        note gives, to exist where the commands look (`<skill-dir>/scripts/NAME.py`). The READMEs
+        say the plugin is installed as a whole; the root SKILL.md, which npx installs with
+        `scripts/` beside it, does not carry the note."""
+        import importlib.util
+        import tempfile
+        spec = importlib.util.spec_from_file_location(
+            "build_plugin_skill", ROOT / ".github" / "scripts" / "build_plugin_skill.py")
+        gen = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gen)
+        copy = (ROOT / "skills" / "ffmpeg-skill" / "SKILL.md").read_text(encoding="utf-8")
+        root_text = (ROOT / "SKILL.md").read_text(encoding="utf-8")
+        note = " ".join(gen.NOTE.replace("> ", "").split())
+        self.assertIn(note, " ".join(copy.replace("> ", "").split()))
+        self.assertIn("set `<skill-dir>` to the directory that contains `scripts/`", note)
+        self.assertIn("python3 <skill-dir>/scripts/_contract.py doctor", note)
+        self.assertIn("Never guess a script path", note)
+        self.assertNotIn("copied this file", root_text)
+        body = copy.split(gen.NOTE, 1)[1]
+        real = {p.name for p in (ROOT / "scripts").glob("*.py")}
+        # the commands name a script bare (`cut.py`) or as `scripts/_contract.py`; both run <skill-dir>/scripts/NAME.py
+        wanted = (set(re.findall(r"(?<![\w/.-])([A-Za-z_]\w*\.py)\b", body)) & real) | {"_contract.py"}
+        self.assertGreater(len(wanted), 15, "the copy names the scripts it runs")
+
+        def resolve(skill_file, caches):
+            """The note's rule: the plugin root two up, else a directory that contains `scripts/`:
+            beside the file, or a plugin root in the plugin cache."""
+            here = skill_file.parent
+            if (here / ".." / ".." / "scripts").is_dir():
+                return (here / ".." / "..").resolve()
+            for candidate in (here, *caches):
+                if (candidate / "scripts").is_dir():
+                    return candidate
+            return None
+
+        def tree(root, scripts=True, skill=None):
+            if scripts:
+                (root / "scripts").mkdir(parents=True)
+                for name in real:
+                    (root / "scripts" / name).write_text("", encoding="utf-8")
+            if skill:
+                (skill.parent).mkdir(parents=True, exist_ok=True)
+                skill.write_text(copy, encoding="utf-8")
+            return skill
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            intact = tree(tmp / "plugin", skill=tmp / "plugin" / "skills" / "ffmpeg-skill" / "SKILL.md")
+            beside = tree(tmp / "beside" / "ffmpeg-skill", skill=tmp / "beside" / "ffmpeg-skill" / "SKILL.md")
+            lone = tree(tmp / "library", scripts=False, skill=tmp / "library" / "skills" / "ffmpeg-skill" / "SKILL.md")
+            cache = tmp / "cache" / "ffmpeg-skill"
+            tree(cache)
+            cases = {"intact plugin": (intact, [], intact.parents[2]),
+                     "scripts beside the file": (beside, [], beside.parent),
+                     "plugin cache": (lone, [cache], cache),
+                     "nothing anywhere": (lone, [], None)}
+            for label, (skill_file, caches, expected) in cases.items():
+                skill_dir = resolve(skill_file, caches)
+                self.assertEqual(skill_dir and skill_dir.resolve(), expected and expected.resolve(), label)
+                if skill_dir is None:
+                    continue
+                missing = sorted(n for n in wanted if not (skill_dir / "scripts" / n).is_file())
+                self.assertEqual(missing, [], f"{label}: `<skill-dir>/scripts/NAME.py` resolves to nothing")
+        for name, tail in (("README.md", "`npx ffmpeg-skill`: its `SKILL.md` has `scripts/` beside it"),
+                           ("README.ja.md", "`../../scripts/`")):
+            text = (ROOT / name).read_text(encoding="utf-8")
+            self.assertIn(tail, text, name)
+            paragraph = next(p for p in text.split("\n\n") if tail in p)
+            self.assertIn("`skills/ffmpeg-skill/SKILL.md`", paragraph, name)
+
+    def test_changelog_fragments_are_plain_utf8_starting_with_their_heading(self):
+        """#896 review: a fragment saved with a UTF-8 byte-order mark does not start with `###`
+        for the release parser, which filed it under `Changed` instead of `Fixed`."""
+        for path in sorted((ROOT / "changelog.d").glob("*.md")):
+            if path.name == "README.md":
+                continue
+            raw = path.read_bytes()
+            self.assertFalse(raw.startswith(b"\xef\xbb\xbf"), f"{path.name} starts with a byte-order mark")
+            self.assertRegex(raw.decode("utf-8"), r"\A### (Fixed|Added|Changed)\r?\n", path.name)
+
     def test_claude_plugin_marketplace_lists_the_plugin(self):
         """Without .claude-plugin/marketplace.json, `claude plugin install` and `claude plugin
         marketplace add kajisho5/ffmpeg-skill` both fail ("not found in any configured
