@@ -2827,6 +2827,7 @@ without `--measure-only` and a window without `--bands` or `--stereo-width`.
 ```
 export.py INPUT --preset youtube|youtube4k|reels|tiktok|shorts|linkedin|facebook|x|youtube-hdr|youtube-av1|prores|dnxhr-lb|dnxhr-sq|dnxhr-hq|dnxhr-hqx|dnxhr-444|prores4444|prores4444xq|qtrle|vp9-alpha|hap-alpha|png-sequence|key-fill|h265|gif|copy
                 [--fit pad|crop] [--no-scale] [--allow-long] [--crf N | --max-mb MB] [--normalize | --no-normalize] [-o OUT]
+                [--gif-fps N] [--gif-dither bayer|sierra2_4a|floyd_steinberg|none] [--gif-colors N]
 export.py INPUT --preset copy --repair [-o OUT]
 export.py --list
 ```
@@ -2876,6 +2877,9 @@ overhead) in place of its CRF, and the encode runs in two passes. The written si
 retains the file with a `size_over_limit` warning. Refused for a preset that does not encode
 with x264 (and under `--hw`), with `--crf`,
 for a source with no duration, and when the budget leaves under 100 kb/s for the picture.
+The GIF preset takes `--gif-fps N` (default 12), `--gif-dither bayer|sierra2_4a|floyd_steinberg|none`
+(default bayer, at `bayer_scale=5`) and `--gif-colors N` (2..256, default 256). Each is refused
+without `--preset gif`, and the defaults plan the same palettegen/paletteuse chain as before.
 Scales into the preset frame (pad by default), tags BT.709 (a BT.601-matrix or RGB source is converted to it, as by every re-encode), sets `+faststart`,
 trims to the table's platform maximums (Reels 90 s, X 140 s; the table's as of its date, and
 platforms change them) unless `--allow-long`, and says
