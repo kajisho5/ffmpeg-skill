@@ -4066,6 +4066,47 @@ class TimelineExportTests(unittest.TestCase):
                 with self.assertRaisesRegex(tl_mod.TimelineError, pattern):
                     tl_mod.to_xmeml(bad_tl)
 
+    def test_xmeml_overlay_reads_a_default_value_as_unset_under_a_brand_like_the_render(self):
+        """overlay.py takes the brand's logo position and opacity when the given value is its parser
+        default, and the brand's safe_margin when --margin is 24: a project that writes those
+        defaults out renders at the brand's place, and the export must put the layer there too."""
+        import xml.etree.ElementTree as ET
+        tl_mod = self._tl()
+        probes = self._probes(**{"a.mp4": 4, "short.mp4": 1})
+        probes["/m/img.png"] = {"video": {"width": 100, "height": 50}, "format": "png_pipe"}
+        probes["/m/logo.png"] = {"video": {"width": 100, "height": 50}, "format": "png_pipe"}
+        rel = lambda p: f"/m/{p}"  # noqa: E731
+        brand = {"logo": "/m/logo.png", "logo_opacity": 0.5, "logo_position": "top-left",
+                 "logo_scale": 100, "safe_margin": 40}
+        tl = tl_mod.build({
+            "frame": {"width": 1000, "height": 1000, "fps": 30},
+            "clips": [{"src": "a.mp4"}],
+            "overlays": [
+                {"logo": True, "opacity": 1, "position": "top-right"},
+                {"image": "img.png", "position": "top-right", "margin": 24},
+                {"image": "img.png", "position": "top-right", "margin": 10},
+            ],
+        }, probes, rel, brand=brand)
+        root = ET.fromstring(tl_mod.to_xmeml(tl))
+        ov = [t.find("clipitem") for t in root.findall("./sequence/media/video/track")[1:]]
+        center = lambda c: tuple(float(c.find("filter/effect[effectid='basic']/parameter[parameterid='center']/value").findtext(k))  # noqa: E731
+                                 for k in ("horiz", "vert"))
+        # logo: brand top-left with margin 40 -> center (90, 65); opacity 0.5
+        self.assertAlmostEqual(center(ov[0])[0], 90 / 1000 - 0.5, places=6)
+        self.assertAlmostEqual(center(ov[0])[1], 65 / 1000 - 0.5, places=6)
+        self.assertIn("50", ov[0].findtext("filter/effect[effectid='opacity']/parameter[parameterid='opacity']/value") or "")
+        # image with margin 24 under a brand: the brand's 40 -> center (1000-40-50, 40+25)
+        self.assertAlmostEqual(center(ov[1])[0], 910 / 1000 - 0.5, places=6)
+        self.assertAlmostEqual(center(ov[1])[1], 65 / 1000 - 0.5, places=6)
+        # any other margin is the caller's
+        self.assertAlmostEqual(center(ov[2])[0], 940 / 1000 - 0.5, places=6)
+
+        # a video layer whose window holds no frames is left out, after its values are checked
+        bad = tl_mod.build({"frame": {"fps": 30}, "clips": [{"src": "a.mp4"}],
+                            "overlays": [{"video": "short.mp4", "start": 2, "scale": 0}]}, probes, rel)
+        with self.assertRaisesRegex(tl_mod.TimelineError, "positive"):
+            tl_mod.to_xmeml(bad)
+
     def test_xmeml_overlay_export_guards_overlay_and_brand_files(self):
         badge = self.dir / "guard-badge.png"
         sh("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
