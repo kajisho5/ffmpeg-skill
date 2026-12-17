@@ -6,6 +6,15 @@
 
 (nothing yet)
 
+## 4.40.20
+
+_Automated release: version and notes generated from pull requests merged since 4.40.19._
+
+### Fixed
+
+- The plugin's generated `skills/ffmpeg-skill/SKILL.md` says what to do when `../../scripts/` is missing because a skill manager copied the file alone (use a `scripts/` next to it or in the plugin cache, else stop and ask for a whole-plugin reinstall), and the README plugin section says to install the plugin as a whole (#896).
+- Say what to do when a skill manager copies the plugin's SKILL.md alone (#896) (#905)
+
 ## 4.40.19
 
 _Automated release: version and notes generated from pull requests merged since 4.40.18._
