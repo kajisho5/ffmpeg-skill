@@ -6,6 +6,19 @@
 
 (nothing yet)
 
+## 4.40.18
+
+_Automated release: version and notes generated from pull requests merged since 4.40.17._
+
+### Fixed
+
+- XMEML overlay tracks use the rendered frame window and keep video layers on their original clock (#880).
+
+### Added
+
+- `render.py --export-timeline edit.xml` exports `image`, `logo` and `video` entries from `overlays[]` onto upper XMEML video tracks with timing, `position`, `scale` and `opacity`, leaving `text` overlays and unexported overlay options (`chromakey`, `fade`, or unmappable geometry) in `timeline.not_exported` while keeping FCPXML, EDL and OTIO unchanged (#849).
+- feat(render): export image, logo and video overlays to XMEML tracks (#849) (#880)
+
 ## 4.40.17
 
 _Automated release: version and notes generated from pull requests merged since 4.40.16._
