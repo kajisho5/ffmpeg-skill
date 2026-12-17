@@ -8,7 +8,11 @@ description: 'Edit video and audio with local FFmpeg: cut, join, reframe, speed,
 > and the plugin root is two directories up: `<skill-dir>` below means that root, so the
 > scripts are at `<this file's directory>/../../scripts/`. Every plain path below
 > (`references/...`, `docs/...`, `templates/...`, `scripts/...`) is under that root too, not
-> next to this file.
+> next to this file. If `<this file's directory>/../../scripts/` is missing, a skill manager copied
+> this file alone: set `<skill-dir>` to the directory that contains `scripts/` (this file's directory,
+> or the plugin's root in the plugin cache), and check it with
+> `python3 <skill-dir>/scripts/_contract.py doctor`; if there is none, stop and tell the user to
+> reinstall the whole plugin. Never guess a script path.
 
 # ffmpeg-skill
 
