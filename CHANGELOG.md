@@ -6,6 +6,17 @@
 
 (nothing yet)
 
+## 4.40.22
+
+_Automated release: version and notes generated from pull requests merged since 4.40.21._
+
+### Fixed
+
+- The corpus downloader can refresh an existing cache on Windows, including
+  `--force` downloads and replacement of truncated files. The downloaded size
+  and any pinned digest are checked before replacing the cached file.
+- fix: refresh existing corpus caches on Windows (#893)
+
 ## 4.40.21
 
 _Automated release: version and notes generated from pull requests merged since 4.40.20._
