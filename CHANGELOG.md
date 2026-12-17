@@ -6,6 +6,16 @@
 
 (nothing yet)
 
+## 4.40.17
+
+_Automated release: version and notes generated from pull requests merged since 4.40.16._
+
+### Fixed
+
+- README.md and README.ja.md say plainly in Requirements, and at the top of the GPU entry, that ffmpeg-skill ships no language model and needs no GPU or VRAM: FFmpeg runs on the CPU by default, `--hw` is the opt-in, and the calling agent may be a cloud service or a local model (#897).
+- docs: clarify CPU-only requirements and per-codec hardware fallback (#901)
+- chore(deps): bump actions/setup-node from 7.1.0 to 7.2.0 (#888)
+
 ## 4.40.16
 
 _Automated release: version and notes generated from pull requests merged since 4.40.15._
