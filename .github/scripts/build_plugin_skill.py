@@ -29,7 +29,11 @@ NOTE = (
     "> and the plugin root is two directories up: `<skill-dir>` below means that root, so the\n"
     "> scripts are at `<this file's directory>/../../scripts/`. Every plain path below\n"
     "> (`references/...`, `docs/...`, `templates/...`, `scripts/...`) is under that root too, not\n"
-    "> next to this file.\n"
+    "> next to this file. If `<this file's directory>/../../scripts/` is missing, a skill manager copied\n"
+    "> this file alone: set `<skill-dir>` to the directory that contains `scripts/` (this file's directory,\n"
+    "> or the plugin's root in the plugin cache), and check it with\n"
+    "> `python3 <skill-dir>/scripts/_contract.py doctor`; if there is none, stop and tell the user to\n"
+    "> reinstall the whole plugin. Never guess a script path.\n"
 )
 RELATIVE_LINK = re.compile(r"\]\((?!https?://|#|/|\.\./|mailto:)([^)]+)\)")
 
