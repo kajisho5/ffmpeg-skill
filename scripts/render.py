@@ -1437,6 +1437,33 @@ def export_timeline(proj: Dict[str, Any], rel, dest: str, project_path: str) -> 
     paths = [rel(c["src"]) for c in proj.get("clips") or [] if c.get("src")]
     if (proj.get("audio") or {}).get("music"):
         paths.append(rel(proj["audio"]["music"]))
+    brand = None
+    guarded: List[str] = []
+    if fmt == "xmeml" and proj.get("overlays"):
+        overlays = proj["overlays"]
+        if not isinstance(overlays, list):
+            die(f"overlays: must be a list of objects [{{...}}], got {type(overlays).__name__} {overlays!r:.60}", kind="input")
+        if any(isinstance(ov, dict) and (ov.get("logo") or ov.get("image") or ov.get("video")) for ov in overlays) and proj.get("brand"):
+            if not isinstance(proj["brand"], str):
+                die(f"brand: must be a file path, got {type(proj['brand']).__name__}", kind="input")
+            brand_path = rel(proj["brand"])
+            brand = load_brand(brand_path)
+            guarded.append(brand_path)
+        for i, ov in enumerate(overlays):
+            if not isinstance(ov, dict):
+                die(f"overlays[{i}]: must be an object {{...}}, got {type(ov).__name__} {ov!r:.60}", kind="input")
+            if ov.get("logo"):
+                if not brand or not brand.get("logo"):
+                    die(f"--export-timeline: overlays[{i}]: logo needs a brand.json with a 'logo' entry", kind="input")
+                paths.append(brand["logo"])
+            elif ov.get("image"):
+                if not isinstance(ov["image"], str):
+                    die(f"--export-timeline: overlays[{i}].image: must be a file path", kind="input")
+                paths.append(rel(ov["image"]))
+            elif ov.get("video"):
+                if not isinstance(ov["video"], str):
+                    die(f"--export-timeline: overlays[{i}].video: must be a file path", kind="input")
+                paths.append(rel(ov["video"]))
     probes: Dict[str, Dict[str, Any]] = {}
     for path in paths:
         if path in probes:
@@ -1466,7 +1493,7 @@ def export_timeline(proj: Dict[str, Any], rel, dest: str, project_path: str) -> 
             die(f"--export-timeline: fit.fit {fit['fit']!r}: use pad, crop or blur (fit.py's --fit)", kind="input")
         frame.update({k: fit[k] for k in ("aspect", "fit", "width", "height", "fps") if fit.get(k) is not None})
     try:
-        tl = tlmod.build(dict(proj, frame=frame), probes, rel)
+        tl = tlmod.build(dict(proj, frame=frame), probes, rel, brand=brand)
         if isinstance(fit, dict) and fit.get("fps") is not None:
             tl["rate_source"] = "fit.fps"
         text = tlmod.WRITERS[fmt](tl)  # a writer refuses what its format cannot hold (EDL: 999 events, 24 h)
@@ -1474,7 +1501,7 @@ def export_timeline(proj: Dict[str, Any], rel, dest: str, project_path: str) -> 
         die(f"--export-timeline: {exc}", kind="input")
     report = tlmod.summary(tl, fmt)
     chapter_file = rel(proj["chapters"]) if isinstance(proj.get("chapters"), str) else ""
-    guard_sidecar(dest, project_path, chapter_file, *paths)
+    guard_sidecar(dest, project_path, chapter_file, *paths, *guarded)
     verification: List[Dict[str, Any]] = []
     if not STATE.dry_run:
         try:
