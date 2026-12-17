@@ -121,6 +121,44 @@ def require_ffmpeg_or_skip(*binaries):
 
 
 class CorpusCoverageTests(unittest.TestCase):
+    def test_fetch_promotes_a_verified_download_over_an_existing_cache(self):
+        import corpus
+        import hashlib
+        payload = b"verified download"
+        sample = {"id": "sample", "file": "sample.mp4", "url": "https://example.invalid/sample",
+                  "max_mb": 1, "bytes": len(payload), "sha256": hashlib.sha256(payload).hexdigest()}
+        for cached, force in ((None, False), (b"short", False), (b"old cache", True)):
+            with self.subTest(cached=cached, force=force), tempfile.TemporaryDirectory() as tmp, \
+                    unittest.mock.patch.object(corpus, "DEST", Path(tmp)):
+                target = Path(tmp) / sample["file"]
+                partial = target.with_suffix(".mp4.part")
+                if cached is not None:
+                    target.write_bytes(cached)
+                if force:
+                    partial.write_bytes(b"stale partial download")
+                response = io.BytesIO(payload)
+                response.status = 200
+                head = unittest.mock.Mock(headers={"Content-Length": str(len(payload))})
+                with unittest.mock.patch.object(corpus.urllib.request, "urlopen", side_effect=[head, response]):
+                    self.assertEqual(corpus.fetch(sample, force=force), target)
+                self.assertEqual(target.read_bytes(), payload)
+                self.assertFalse(partial.exists())
+
+    def test_fetch_preserves_the_existing_cache_when_the_download_breaks_its_pin(self):
+        import corpus
+        sample = {"id": "sample", "file": "sample.mp4", "url": "https://example.invalid/sample",
+                  "max_mb": 1, "bytes": 3, "sha256": "0" * 64}
+        with tempfile.TemporaryDirectory() as tmp, unittest.mock.patch.object(corpus, "DEST", Path(tmp)):
+            target = Path(tmp) / sample["file"]
+            target.write_bytes(b"existing cache")
+            response = io.BytesIO(b"bad")
+            response.status = 200
+            head = unittest.mock.Mock(headers={"Content-Length": "3"})
+            with unittest.mock.patch.object(corpus.urllib.request, "urlopen", side_effect=[head, response]):
+                with self.assertRaisesRegex(RuntimeError, "downloaded file does not match"):
+                    corpus.fetch(sample, force=True)
+            self.assertEqual(target.read_bytes(), b"existing cache")
+
     def test_expect_needs_a_cached_sample_and_reports_partial_coverage(self):
         import corpus
         entries = [{"id": "one", "file": "one.mov", "expect": {"video.width": 64}},

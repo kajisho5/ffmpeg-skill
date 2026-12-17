@@ -2,6 +2,11 @@
   "rule": "A class of the defect ledger (docs/defect-ledger/) with `threshold` or more entries has a guard: a test that runs every tool and fails wherever the class shows, so a fix of one tool is not the end of a class that keeps coming back. revert_proof.py refuses a fix whose class is due and has no guard (`pending`), and tests/test_guards.py fails when a class becomes due without being listed here.",
   "threshold": 3,
   "classes": {
+    "paths": {
+      "test": "test_contract.ContractTests.test_a_media_output_with_no_extension_is_refused_before_ffmpeg",
+      "also": "test_contract.CorpusCoverageTests.test_fetch_promotes_a_verified_download_over_an_existing_cache",
+      "how": "the contract test enumerates every single-input media-writing tool from sweep.TABLE and rejects extensionless output names before execution, in addition to its real-run refusal check; FlagValueTests.test_an_output_ffmpeg_would_split_into_files_it_names_is_refused checks generated output names and preservation of existing siblings; CorpusCoverageTests checks fresh, truncated and forced cache promotion on real files, including Windows replacement semantics and preservation of an existing cache when the download fails its pin"
+    },
     "time": {
       "test": "test_guards.TimeGuard.test_no_tool_leaves_chapters_at_the_source_times",
       "also": "test_guards.TimeGuard.test_a_sound_read_alone_counts_from_the_files_start",

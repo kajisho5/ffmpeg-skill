@@ -126,7 +126,7 @@ def fetch(entry: dict, force: bool = False) -> Path:
         raise RuntimeError(f"{entry['id']}: got {size} of {total} bytes")
     if not matches_pin(tmp, entry):
         raise RuntimeError(f"{entry['id']}: downloaded file does not match the pinned size or SHA-256")
-    tmp.rename(out)
+    tmp.replace(out)
     return out
 
 
