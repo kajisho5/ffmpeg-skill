@@ -4101,6 +4101,18 @@ class TimelineExportTests(unittest.TestCase):
         # any other margin is the caller's
         self.assertAlmostEqual(center(ov[2])[0], 940 / 1000 - 0.5, places=6)
 
+        # a margin written as 24 is overlay.py's default: the destination's safe margins still apply
+        # (#906 follow-up), with or without a brand, and both read it through one function
+        plain = {"image": "img.png", "position": "top-right", "platform": "tiktok"}
+        centers = []
+        for ov_ in (plain, dict(plain, margin=24)):
+            t = tl_mod.build({"frame": {"width": 1080, "height": 1920, "fps": 30}, "clips": [{"src": "a.mp4"}],
+                              "overlays": [ov_]}, probes, rel)
+            centers.append(center(ET.fromstring(tl_mod.to_xmeml(t)).findall("./sequence/media/video/track")[1].find("clipitem")))
+        self.assertEqual(centers[0], centers[1])
+        for script in ("overlay.py", "_common/timeline.py"):
+            self.assertIn("layer_defaults(", (SCRIPTS / script).read_text(encoding="utf-8"), script)
+
         # a video layer whose window holds no frames is left out, after its values are checked
         bad = tl_mod.build({"frame": {"fps": 30}, "clips": [{"src": "a.mp4"}],
                             "overlays": [{"video": "short.mp4", "start": 2, "scale": 0}]}, probes, rel)
