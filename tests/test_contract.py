@@ -1474,6 +1474,78 @@ class ContractTests(unittest.TestCase):
         self.assertIn('href="README.ja.md"', en[:en.index("\n### Review page\n")])
         self.assertIn('href="README.md"', ja[:ja.index('<a id="review-page">')])
 
+    def test_requirements_say_plainly_that_no_gpu_vram_or_local_llm_is_needed(self):
+        """#897. "No cloud, no API keys" and "local first" read as "you must run a local LLM", and the
+        GPU entry reads as "a GPU matters". The Requirements section of README.md and README.ja.md
+        says in one place that no model ships, the CPU is the default, `--hw` (or `FFMPEG_SKILL_HW=1`)
+        is the opt-in, with the one exception the contract states (an Apple Silicon build with no
+        `libx264`/`libx265` but a VideoToolbox encoder uses it unasked; review of #897), and the
+        calling agent (cloud or local) is separate; the GPU entry opens with the same answer. The
+        Japanese check compares only what survives translation: GPU, VRAM, LLM, `--hw`."""
+        en = (ROOT / "README.md").read_text(encoding="utf-8")
+        ja = (ROOT / "README.ja.md").read_text(encoding="utf-8")
+
+        def section(text, heading, nxt):
+            return text.split(heading, 1)[1].split(nxt, 1)[0]
+
+        requirements = section(en, "\n## Requirements\n", "\n## ")
+        self.assertIn("No GPU, VRAM or local LLM", requirements)
+        for needle in ("ships no language model", "CPU by default", "`--hw`", "cloud service or a local model",
+                       "`FFMPEG_SKILL_HW=1`", "`FFMPEG_SKILL_ENCODE`", "`hw=1`", "decided per codec",
+                       "no `libx264` (or no `libx265`)", "VideoToolbox", "`--no-hw`"):
+            self.assertIn(needle, requirements)
+        gpu = section(en, "\n### Does it encode on the GPU?\n", "\n## ")
+        self.assertTrue(gpu.lstrip().startswith("No GPU is needed"), gpu[:80])
+        self.assertIn("`FFMPEG_SKILL_HW=1`", gpu.lstrip().split("\n\n", 1)[0])
+        self.assertNotIn("only if you opt in with `--hw` (", requirements, "opt-in is not `--hw` alone")
+        # the claim is as wide as the contract: the same two exceptions to `--hw`-only are stated there
+        contract_doc = " ".join((ROOT / "docs" / "contract.md").read_text(encoding="utf-8").split())
+        self.assertIn("`FFMPEG_SKILL_HW=1` makes the GPU this machine's default", contract_doc)
+        self.assertIn("takes VideoToolbox without `--hw`", contract_doc)
+        # `FFMPEG_SKILL_ENCODE` house settings opt in too, and the VideoToolbox exception is per codec
+        self.assertIn("`hw=0|1`", contract_doc)
+        self.assertIn("no `libx264` (or no `libx265`) but has the matching VideoToolbox encoder", contract_doc)
+        self.assertIn("`FFMPEG_SKILL_ENCODE`", gpu.lstrip().split("\n\n", 1)[0])
+        ja_requirements = section(ja, '<a id="requirements"></a>\n\n## ', "\n## ")
+        for needle in ("GPU", "VRAM", "LLM", "`--hw`", "(#does-it-encode-on-the-gpu)", "`FFMPEG_SKILL_HW=1`",
+                       "`libx264`", "`libx265`", "VideoToolbox", "`--no-hw`", "`FFMPEG_SKILL_ENCODE`", "`hw=1`"):
+            self.assertIn(needle, ja_requirements)
+        ja_gpu = section(ja, '<a id="does-it-encode-on-the-gpu"></a>\n\n### ', "\n## ")
+        self.assertIn("(#requirements)", ja_gpu.split("\n\n", 2)[1])
+        self.assertIn("`FFMPEG_SKILL_HW=1`", ja_gpu.split("\n\n", 2)[1].split("ツールが実際に使う", 1)[0])
+        self.assertIn("`FFMPEG_SKILL_ENCODE`", ja_gpu.split("\n\n", 2)[1].split("ツールが実際に使う", 1)[0])
+        self.assertNotIn("`libx264` も `libx265` も", ja_requirements, "the exception is per codec, not both missing")
+        # the FAQ paragraphs (the whole entry, not only the opener) say the same, per codec
+        self.assertNotIn("no `libx264` and no `libx265`", gpu)
+        self.assertIn("decided per codec", gpu)
+        self.assertIn("no `libx264` (or no `libx265`) but with `h264_videotoolbox` (or `hevc_videotoolbox`)", gpu)
+        self.assertNotIn("`libx264` も `libx265` も", ja_gpu, "the exception is per codec, not both missing")
+        for needle in ("コーデックごとに決まります", "`libx264`（または `libx265`）", "`h264_videotoolbox`（または `hevc_videotoolbox`）"):
+            self.assertIn(needle, ja_gpu)
+        # pacing MP4 delivery/verification requests libx264 directly (not VideoToolbox fallback);
+        # tool names are built here so docs assertions do not skew run_parallel.covering_modules()
+        pacing_src = (SCRIPTS / "_common" / "pacing_edit.py").read_text(encoding="utf-8")
+        self.assertIn('"-c:v", "libx264"', pacing_src)
+        pacing_tools = ("pacing `.mp4`", f"`{'silence'}.py --profile`", f"`{'verify'}.py --profile`")
+        for text in (gpu, requirements):
+            for needle in (*pacing_tools, "request `libx264` directly"):
+                self.assertIn(needle, text)
+        for text in (ja_gpu, ja_requirements):
+            for needle in (*pacing_tools, "`libx264` を直接求めます"):
+                self.assertIn(needle, text)
+        # the GPU opt-in claim is scoped to video encoding: optional speech engines (other than faster-whisper) may use a GPU automatically
+        asr_src = (SCRIPTS / "_common" / "asr.py").read_text(encoding="utf-8")
+        self.assertIn('WhisperModel(model, device="cpu"', asr_src)
+        self.assertIn('cmd = [whisper_exe, wav, "--model", model,', asr_src)
+        self.assertNotIn("; a GPU is used only if you opt in", requirements, "GPU opt-in claim must be scoped to video encoding")
+        self.assertIn("for video encoding, a GPU is used only if you opt in", requirements)
+        for needle in ("openai-whisper", "whisper.cpp", "faster-whisper", "CUDA"):
+            self.assertIn(needle, requirements)
+        self.assertNotIn("動かします。GPU を使うのは", ja_requirements, "GPU opt-in claim must be scoped to video encoding")
+        self.assertIn("映像のエンコードで GPU を使うのは", ja_requirements)
+        for needle in ("openai-whisper", "whisper.cpp", "faster-whisper", "CUDA"):
+            self.assertIn(needle, ja_requirements)
+
     def test_claude_plugin_marketplace_lists_the_plugin(self):
         """Without .claude-plugin/marketplace.json, `claude plugin install` and `claude plugin
         marketplace add kajisho5/ffmpeg-skill` both fail ("not found in any configured
