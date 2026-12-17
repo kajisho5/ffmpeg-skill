@@ -6,6 +6,15 @@
 
 (nothing yet)
 
+## 4.40.23
+
+_Automated release: version and notes generated from pull requests merged since 4.40.22._
+
+### Fixed
+
+- `render.py --export-timeline edit.xml`: an overlay with a `platform` and a written `margin` of `24` keeps the destination's safe margins, as the render does. `overlay.py` and the export now read a layer's default position, opacity, margin and width through one function (#849).
+- Read a layer's defaults through one function in overlay.py and the export (#907)
+
 ## 4.40.22
 
 _Automated release: version and notes generated from pull requests merged since 4.40.21._
