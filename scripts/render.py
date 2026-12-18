@@ -2053,7 +2053,7 @@ def main() -> int:
     PROJECT_SOURCE.update(src=None, timecode=[])
     WORK_DIR["path"] = None
     DELIVERY["path"] = None
-    STATE.audit_log = os.path.abspath(args.audit_log) if args.audit_log else None
+    STATE.audit_log = as_file(args.audit_log) if args.audit_log else None
     for written in (args.work, args.cache, args.audit_log):  # written by this process itself (#572)
         if written:  # by its absolute name: "pipe:x" and "-" are a directory or a file here, not a stream
             refuse_outside_roots(as_file(written), "output")
