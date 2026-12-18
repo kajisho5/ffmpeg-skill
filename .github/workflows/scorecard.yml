@@ -1,6 +1,6 @@
 # OpenSSF Scorecard. The pins started from ossf/scorecard's own scorecard-analysis.yml and
 # Dependabot moves them (2026-11-28: ossf/scorecard-action v2.6.0,
-# github/codeql-action/upload-sarif v4.39.5). branch_protection_rule is the trigger the
+# github/codeql-action/upload-sarif v4.39.7). branch_protection_rule is the trigger the
 # Branch-Protection check documents:
 # https://github.com/ossf/scorecard/blob/main/docs/checks.md#branch-protection
 name: Scorecard supply-chain security
@@ -45,6 +45,6 @@ jobs:
           retention-days: 5
 
       - name: Upload to code-scanning
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: results.sarif
