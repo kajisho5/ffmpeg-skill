@@ -2705,6 +2705,35 @@ class OnePassRenderTests(MediaFixtures):
             self.assertGreater(red[0], 5000, t)  # the 120x60 logo is there
             self.assertLess(abs(red[0] - red[1]), red[1] * 0.05, (t, red))
 
+    def test_captions_with_emoji_drawn_as_pngs_read_into_the_one_encode(self):
+        """#357, the second stage: caption.py draws an emoji it has a PNG for as an overlay input,
+        so its plan is a graph, not a chain. That graph is read into the export's like a still
+        layer's: one encode, verified, and the emoji on the pixels the staged render puts them."""
+        from _fixtures import _emoji_assets
+        cues = OUT / "onepass_emoji_cues.txt"
+        cues.write_text("0:00-0:02 Party \U0001f389 time\n0:02-0:04 Thumbs \U0001f44d up\n", encoding="utf-8")
+        docs = {}
+        with unittest.mock.patch.dict(os.environ, {"FFMPEG_SKILL_EMOJI_ASSETS": str(_emoji_assets())}):
+            for path in ("fused", "staged"):
+                proj = OUT / f"onepass_emoji_{path}.json"
+                proj.write_text(json.dumps({"clips": [{"src": str(self.flat)}], "frame": {"aspect": "9:16", "fit": "crop"},
+                                            "captions": {"text": str(cues)}, "export": {"preset": "reels"},
+                                            "output": str(OUT / f"onepass_emoji_{path}.mp4")}), encoding="utf-8")
+                docs[path] = json.loads(script("render.py", proj, "--overwrite", "--json", *(["--staged"] if path == "staged" else [])).stdout)
+        fused, staged = docs["fused"], docs["staged"]
+        self.assertEqual((fused["render_path"], fused["render_path_reason"]), ("fused", None))
+        self.assertEqual(len(self._encodes(fused)), 1, fused["commands"])
+        self.assertIn(".png", self._encodes(fused)[0])  # the emoji are inputs of the one encode
+        self.assertTrue(fused["verified"] and staged["verified"])
+        for t, rgb in ((1.0, (255, 165, 0)), (3.0, (255, 215, 0))):  # 1f389 is orange, 1f44d gold (_emoji_assets)
+            counts = []
+            for path in ("fused", "staged"):
+                f = subprocess.run(["ffmpeg", "-v", "error", "-ss", str(t), "-i", str(OUT / f"onepass_emoji_{path}.mp4"), "-frames:v", "1",
+                                    "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True, check=True).stdout
+                counts.append(sum(1 for i in range(0, len(f), 3) if all(abs(f[i + k] - rgb[k]) < 40 for k in range(3))))
+            self.assertGreater(counts[0], 500, (t, counts))  # the emoji is drawn
+            self.assertLess(abs(counts[0] - counts[1]), counts[1] * 0.1, (t, counts))
+
     def test_every_reason_for_the_staged_path_is_named(self):
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from _fixtures import make_multistream
@@ -2753,15 +2782,15 @@ class OnePassRenderTests(MediaFixtures):
             proc = reason("silent", None, src=silent)
             self.assertEqual(json.loads(proc.stdout)["render_path_reason"], "loudness_not_planned")
             self.assertIn("render path: staged (loudness_not_planned)", proc.stderr)
-        # a stage whose plan does not read into one chain, or that refused: emoji drawn as PNG overlays are
-        # inputs of their own (only where libass draws no colour, so the plans are given here)
+        # a stage whose plan refused, or does not read into the one graph (here a sound filter of its
+        # own), so the plans are given here
         sys.path.insert(0, str(SCRIPTS))
         import render
         work = OUT / "onepass_unit"
         work.mkdir(exist_ok=True)
         for name, script_name, command in (
                 ("fit_not_planned", "fit.py", None), ("captions_not_planned", "caption.py", None),
-                ("captions_not_one_picture_chain", "caption.py", ["ffmpeg", "-i", "x", "-i", "e.png", "-filter_complex", "[0:v][1:v]overlay", "o"])):
+                ("captions_not_one_picture_chain", "caption.py", ["ffmpeg", "-i", "x", "-vf", "null", "-af", "volume=2", "o"])):
             with self.subTest(reason=name):
                 def planned(script_, argv, command=command, script_name=script_name, **spec):
                     if script_ == script_name:

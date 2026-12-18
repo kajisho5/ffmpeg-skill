@@ -750,7 +750,7 @@ Two facts apply to every item:
     export runs them from one `-filter_complex`. In order, each with a fused-against-staged test:
     1. still and text overlays (done: an image, logo or text layer reads into the one graph; a
        video or keyed layer stays staged);
-    2. emoji captions (PNG inputs, the same mechanism);
+    2. emoji captions (done: the PNG inputs and the caption graph read in like a still layer);
     3. graphics templates;
     4. a cut, with loudness measured on the cut range and caption times on the cut's clock, once
        cut.py can plan itself without render restating its rules;
