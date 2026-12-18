@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from _common import STATE, add_common, apply_common, child_args, die, emit, info, run_tool, MEDIA_EXT as _MEDIA_EXT
-from _common.runner import (with_flags, ENCODE_ENV, HW_FORCED_ENV, OWNED_ENV, _OutputLock, add_hw_orchestrator_args, copy_to_sibling, env_hw, read_json,
+from _common.runner import (with_flags, ENCODE_ENV, HW_FORCED_ENV, OWNED_ENV, WRITE_ROOTS_ENV, _OutputLock, add_hw_orchestrator_args, copy_to_sibling, env_hw, read_json,
                             owned_identity, stop_children)
 from _common.emit import absorb_stage_hw, audit, note, record_skip, shown, steps_encoder_report, warn
 from _common.decision import NO_DEFAULT_ENCODE_EXT, brand_asset_files, rebase_project_paths
@@ -334,7 +334,7 @@ def run_step(argv: List[str], per_call: "Optional[float]" = None,
     # before a bare `--` in the step, where argparse still reads them as options (#510 review)
     cmd = [str(HERE / script)] + with_flags(argv[1:], child_args() + (["--json"] if "--json" not in argv[1:] else []))
     log("  → " + " ".join(os.path.basename(c) if i < 1 else c for i, c in enumerate(cmd)))
-    env = dict(os.environ, **{OWNED_ENV: str(owned)}) if owned else None
+    env = dict(os.environ, **({OWNED_ENV: str(owned)} if owned else {}))  # with main()'s WRITE_ROOTS_ENV
     proc = run_tool(cmd, per_call=per_call, env=env)
     try:
         doc = json.loads(proc.stdout)
@@ -854,6 +854,8 @@ def main() -> int:
     # run created them and left them empty (a plan leaves nothing behind, sweep F15)
     for d in (outdir, work):  # its cache, deliveries and intermediates are written here (#572)
         refuse_outside_roots(str(d), "output")
+    # every step inherits it: what a recipe step writes stays inside the batch (GHSA-vp73-3mwv-x47j)
+    os.environ[WRITE_ROOTS_ENV] = os.pathsep.join(str(d) for d in (folder, outdir, work.resolve()))
     created = [d for d in (outdir, work) if not d.exists()]
     outdir.mkdir(parents=True, exist_ok=True)
     work.mkdir(parents=True, exist_ok=True)

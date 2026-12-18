@@ -1284,6 +1284,7 @@ def _refuse_url_media(cmd: Sequence[str]) -> None:
 
 
 ROOTS_ENV = "FFMPEG_SKILL_ROOTS"
+WRITE_ROOTS_ENV = "_FFMPEG_SKILL_WRITE_ROOTS"  # batch.py sets it for its recipe steps: the batch's own directories
 _TEMPLATES = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "templates")
 
 
@@ -1291,13 +1292,13 @@ def _under(real: str, root: str) -> bool:
     return real == root or real.startswith(root.rstrip(os.sep) + os.sep)
 
 
-def outside_roots(path: Any, what: str = "input") -> "Optional[Tuple[str, List[str], List[str]]]":
+def outside_roots(path: Any, what: str = "input", env: str = ROOTS_ENV) -> "Optional[Tuple[str, List[str], List[str]]]":
     """With FFMPEG_SKILL_ROOTS set (os.pathsep-separated absolute directories), (resolved path,
     roots, entries) for a path that does not resolve (symlinks followed) under one of them (#572),
     else None. The system temp directory, where the tools write their intermediates and pass them
     between processes, is always allowed, and so is reading the skill's own templates. An entry
     that is not absolute allows nothing."""
-    raw = os.environ.get(ROOTS_ENV, "")
+    raw = os.environ.get(env, "")
     p = str(path)
     if not raw.strip() or p in ("-", os.devnull) or p.startswith("pipe:"):
         return None
@@ -1314,6 +1315,13 @@ def outside_roots(path: Any, what: str = "input") -> "Optional[Tuple[str, List[s
 def refuse_outside_roots(path: Any, what: str = "input") -> None:
     """outside_roots(), refused: kind input, error.reason path_outside_roots."""
     hit, p = outside_roots(path, what), str(path)
+    # a recipe is untrusted JSON: a batch.py step writes inside the batch's own directories (input
+    # folder, output, work) or the system temp directory, symlinks followed (GHSA-vp73-3mwv-x47j)
+    batch = outside_roots(path, what, WRITE_ROOTS_ENV) if what == "output" else None
+    if batch:
+        refuse("input", "output_outside_batch",
+               f"output {p!r} resolves to {batch[0]!r}, outside the batch's own directories ({os.pathsep.join(batch[1])}); "
+               "a recipe step writes beside its source ({in}.srt), to {out}, or under output_dir", path=p, resolved=batch[0], roots=batch[1])
     if not hit:
         return
     real, roots, entries = hit

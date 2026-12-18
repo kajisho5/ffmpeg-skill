@@ -2365,6 +2365,42 @@ class OrchestrationTests(MediaFixtures):
             self.assertIn("scripts/", proc.stderr)
             self.assertFalse(marker.exists(), f"step {step} must not have executed")
 
+    def test_a_batch_recipe_step_writes_only_inside_the_batch(self):
+        """GHSA-vp73-3mwv-x47j: only a step's script name was checked, so a recipe someone else
+        wrote could point a side file (--edl, --timemap, --plan, -o) at ../ or an absolute path
+        and write or replace a file anywhere the user can write. A step now writes inside the
+        input folder, the output directory or the work directory, symlinks followed; a side file
+        beside its source still works. The tools' temp directory is one of its own here, so the
+        paths are outside it wherever OUT is."""
+        base = OUT / "batch_writes"
+        shutil.rmtree(base, ignore_errors=True)
+        folder, tmp, away = base / "top" / "in", base / "tmp", base / "top" / "away"
+        for d in (folder, tmp, away):
+            d.mkdir(parents=True)
+        shutil.copy(self.src, folder / "a.mp4")
+        env = dict(os.environ, TMPDIR=str(tmp), TEMP=str(tmp), TMP=str(tmp))
+        recipe = base / "batch.json"
+
+        def run(step, **kw):
+            recipe.write_text(json.dumps({"glob": "*.mp4", "steps": [step]}), encoding="utf-8")
+            return sh(sys.executable, SCRIPTS / "batch.py", folder, "--recipe", recipe, "--fast", "--force", "--json",
+                      env=env, cwd=folder, **kw)
+
+        outside = base / "top" / "outside.edl"
+        steps = [["silence.py", "{in}", "--edl", "../outside.edl", "-o", "{out}"],
+                 ["silence.py", "{in}", "--edl", str(outside), "-o", "{out}"],
+                 ["silence.py", "{in}", "--timemap", str(outside.with_suffix(".json")), "-o", "{out}"],
+                 ["cut.py", "{in}", "--start", "0", "--end", "1", "-o", str(outside.with_suffix(".mp4"))]]
+        if hasattr(os, "symlink"):
+            os.symlink(away, folder / "link")
+            steps.append(["silence.py", "{in}", "--edl", "link/outside.edl", "-o", "{out}"])
+        for step in steps:
+            row = json.loads(run(step, expect_fail=True).stdout)["results"][0]
+            self.assertEqual((row["error"].get("kind"), row["error"].get("reason")), ("input", "output_outside_batch"), step)
+            self.assertEqual([p.name for p in (base / "top").iterdir() if p.is_file()] + [p.name for p in away.iterdir()], [], step)
+        run(["silence.py", "{in}", "--edl", "{in}.edl", "-o", "{out}"])
+        self.assertTrue((folder / "a.mp4.edl").is_file())
+
     def test_batch_refuses_a_fixed_ext_recipe_that_collapses_two_sources_to_one_output(self):
         """final_path() falls back to each source's OWN extension by default, so files that only
         differ by extension don't collide -- but a recipe with a fixed "ext" (e.g. converting a
@@ -5269,7 +5305,7 @@ class Issue429DecidedTests(unittest.TestCase):
         ran was stored under the old key, and a later restore of the old file served an output made
         from the edited one. Here the recipe's own second step rewrites the first step's logo."""
         folder = self._folder("changed_while", n=1)
-        logo = folder / "logo.png"
+        logo = folder / "in" / "logo.png"  # inside the batch: a step writes nowhere else (GHSA-vp73-3mwv-x47j)
         sh("ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=red:s=32x32", "-frames:v", "1", logo)
         recipe = self._recipe(folder, [["overlay.py", "{in}", "--image", str(logo), "-o", "{out}"],
                                        ["look.py", "{in}", "-o", str(logo)]])
