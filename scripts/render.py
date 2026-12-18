@@ -1921,6 +1921,20 @@ def overlay_argv(ov: Dict[str, Any], i: int, rel: Any, brand_args: List[str], pl
     return argv + brand_args + ([] if ov.get("platform") else platform_args)
 
 
+def graphics_argv(g: Dict[str, Any], i: int, brand_args: List[Any], platform_args: List[Any]) -> List[Any]:
+    """graphics.py's arguments for graphics[i], after its input and -o; the staged loop and the
+    one-pass plan build them here, so the two paths cannot drift apart."""
+    if not isinstance(g, dict) or not g.get("template"):
+        die(f"graphics[{i}] needs a template")
+    argv: List[Any] = option_args("--template", g["template"])
+    for k, flag in (("name", "--name"), ("title", "--title"), ("subtitle", "--subtitle"), ("start", "--start"), ("end", "--end"), ("position", "--position"), ("from", "--from"), ("scale", "--scale"), ("primary", "--primary"), ("text_color", "--text-color"), ("lang", "--lang"),
+                    ("text", "--text"), ("top", "--top"), ("bottom", "--bottom"), ("duration", "--duration"), ("margin", "--margin"), ("platform", "--platform")):
+        if g.get(k) is not None:
+            argv += option_args(flag, g[k])
+    # the entry's own "platform" is the more specific statement than the template's destination
+    return argv + brand_args + ([] if g.get("platform") else platform_args)
+
+
 def fuse_blocker(proj: Dict[str, Any], args: Any, src: Optional[str], preset: str) -> Optional[str]:
     """Why this project renders stage by stage; None when it renders in one pass."""
     clip = (proj.get("clips") or [None])[0] if len(proj.get("clips") or []) == 1 else None
@@ -1930,7 +1944,7 @@ def fuse_blocker(proj: Dict[str, Any], args: Any, src: Optional[str], preset: st
                             ("preview", args.preview),  # a preview never writes the final, which the one-pass export does
                             ("export_not_a_platform_preset", resolve_platform(preset) not in PLATFORM_OF),
                             ("clips_cut_or_joined", not meta or any(clip.get(k) is not None for k in ("in", "out", "speed"))),
-                            *((f"{k}_stage", bool(proj.get(k))) for k in ("audiogram", "silence", "graphics", "audio")),
+                            *((f"{k}_stage", bool(proj.get(k))) for k in ("audiogram", "silence", "audio")),
                             # a still or text layer reads into the one graph (#357); a moving or keyed one is its own stage
                             ("overlays_stage", any(not isinstance(o, dict) or o.get("video") or o.get("chromakey") for o in proj.get("overlays") or [])),
                             ("source_variable_frame_rate", video.get("variable_frame_rate_suspected")),
@@ -1966,7 +1980,7 @@ def _option(cmd: List[str], flag: str) -> Optional[str]:
     return cmd[cmd.index(flag) + 1] if flag in cmd[:-1] else None
 
 
-def _graph_stage(cmd: List[str], src: str, n: int, cur: str, extra_inputs: int) -> "Optional[Tuple[List[List[str]], str, str]]":
+def _graph_stage(cmd: List[str], src: str, n: str, cur: str, extra_inputs: int) -> "Optional[Tuple[List[List[str]], str, str]]":
     """A stage's planned graph read into the one-pass render's: (its extra inputs' arguments, its
     graph with the main picture read from [cur] and its other inputs numbered after the
     `extra_inputs` already taken, its output label), or None when it is not one graph over `src`
@@ -1998,7 +2012,8 @@ def _graph_stage(cmd: List[str], src: str, n: int, cur: str, extra_inputs: int) 
 
 def render_fused(src: str, work: Path, mid: str, fit: Dict[str, Any], fit_argv: List[Any], cap_argv: Optional[List[Any]],
                  ld: Optional[Dict[str, Any]], export_argv: List[Any], output: str,
-                 overlay_argvs: "Optional[List[List[Any]]]" = None) -> "Tuple[Optional[str], Dict[str, Any]]":
+                 overlay_argvs: "Optional[List[List[Any]]]" = None,
+                 graphics_argvs: "Optional[List[List[Any]]]" = None) -> "Tuple[Optional[str], Dict[str, Any]]":
     """(None, the caption stage's report) after the one encode, or (the reason, {}) before any when
     a stage's plan cannot be read into it."""
     meta = probe(src)
@@ -2032,7 +2047,7 @@ def render_fused(src: str, work: Path, mid: str, fit: Dict[str, Any], fit_argv: 
     extra: List[List[str]] = []
     cur = "IN"
 
-    def take(cmd: List[str], n: int) -> bool:
+    def take(cmd: List[str], n: str) -> bool:
         nonlocal cur, chains
         if "-filter_complex" not in cmd:
             if "-af" in cmd or cmd.count("-i") != 1:
@@ -2056,14 +2071,20 @@ def render_fused(src: str, work: Path, mid: str, fit: Dict[str, Any], fit_argv: 
         doc = stage_recipe("caption.py", [src, "-o", out] + cap_argv, input=src, output=out, meta=planned)
         if not doc:
             return "captions_not_planned", {}
-        if not take(doc.get("command") or [], 0):
+        if not take(doc.get("command") or [], "c"):
             return "captions_not_one_picture_chain", {}  # a sound filter, or a graph over another stream
         report = doc.get("caption") or {}
+    # in the staged order: captions, graphics, overlays; each plan refused or failed, or reading
+    # another stream, sends the render to the staged path, which runs it and says why
+    for i, g_argv in enumerate(graphics_argvs or []):
+        out = str(work / f"graphics{i:02d}{mid}")
+        doc = stage_recipe("graphics.py", [src, "-o", out] + g_argv, input=src, output=out, meta=planned)
+        if not doc or not take(doc.get("command") or [], f"g{i}"):
+            return "graphics_stage", {}
     for i, ov_argv in enumerate(overlay_argvs or []):
         out = str(work / f"overlay{i:02d}{mid}")
         doc = stage_recipe("overlay.py", [src, "-o", out] + ov_argv, input=src, output=out, meta=planned)
-        # its plan refused or failed, or reads another stream: the staged path runs it and says why
-        if not doc or not take(doc.get("command") or [], i + 1):
+        if not doc or not take(doc.get("command") or [], f"o{i}"):
             return "overlays_stage", {}
     if graph and chains:
         graph.append(f"[{cur}]{','.join(chains)}[g{len(graph)}]")
@@ -2636,12 +2657,13 @@ def main() -> int:
             record_skip("the loudness stage is not run: the video has no audio", "loudness_no_audio", stage="loudness")
             ld = None
         why, fused_caption = render_fused(current, work, mid, fit, fit_argv, cap_argv, ld, export_options(ex, proj, output, bool(ld)), output,
-                                          [overlay_argv(ov, i, rel, brand_args, platform_args) for i, ov in enumerate(proj.get("overlays") or [])])
+                                          [overlay_argv(ov, i, rel, brand_args, platform_args) for i, ov in enumerate(proj.get("overlays") or [])],
+                                          [graphics_argv(g, i, brand_args, platform_args) for i, g in enumerate(proj.get("graphics") or [])])
         render_path.update(render_path="fused" if why is None else "staged", render_path_reason=why)
     fused = render_path["render_path"] == "fused"
     info(f"render path: {render_path['render_path']}" + (f" ({render_path['render_path_reason']})" if not fused else ""))
     if fused:
-        stages_done += [st for st, on in (("fit", fit), ("captions", cap), ("overlays", proj.get("overlays")), ("loudness", ld), ("export", True)) if on]
+        stages_done += [st for st, on in (("fit", fit), ("captions", cap), ("graphics", proj.get("graphics")), ("overlays", proj.get("overlays")), ("loudness", ld), ("export", True)) if on]
         caption_report = fused_caption or None
         if cap and cap.get("text"):
             captioned_srt = {"srt": str(work / "captioned.srt"), "video": str(work / f"captioned{mid}"), "cached": False}
@@ -2688,17 +2710,9 @@ def main() -> int:
         return 0
 
     # ---- graphics
-    for i, g in enumerate(proj.get("graphics") or []):
+    for i, g in enumerate([] if fused else proj.get("graphics") or []):
         nxt = str(work / f"graphics{i:02d}{mid}")
-        if not g.get("template"):
-            die(f"graphics[{i}] needs a template")
-        argv = [current, "-o", nxt] + option_args("--template", g["template"])
-        for k, flag in (("name", "--name"), ("title", "--title"), ("subtitle", "--subtitle"), ("start", "--start"), ("end", "--end"), ("position", "--position"), ("from", "--from"), ("scale", "--scale"), ("primary", "--primary"), ("text_color", "--text-color"), ("lang", "--lang"),
-                        ("text", "--text"), ("top", "--top"), ("bottom", "--bottom"), ("duration", "--duration"), ("margin", "--margin"), ("platform", "--platform")):
-            if g.get(k) is not None:
-                argv += option_args(flag, g[k])
-        # the entry's own "platform" is the more specific statement than the template's destination
-        sh("graphics.py", *(argv + brand_args + ([] if g.get("platform") else platform_args)), stage="graphics")
+        sh("graphics.py", current, "-o", nxt, *graphics_argv(g, i, brand_args, platform_args), stage="graphics")
         current = nxt
         if "graphics" not in stages_done:
             stages_done.append("graphics")

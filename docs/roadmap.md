@@ -751,7 +751,7 @@ Two facts apply to every item:
     1. still and text overlays (done: an image, logo or text layer reads into the one graph; a
        video or keyed layer stays staged);
     2. emoji captions (done: the PNG inputs and the caption graph read in like a still layer);
-    3. graphics templates;
+    3. graphics templates (done: every template reads in, a chain or a graph of colour sources);
     4. a cut, with loudness measured on the cut range and caption times on the cut's clock, once
        cut.py can plan itself without render restating its rules;
     5. joins.

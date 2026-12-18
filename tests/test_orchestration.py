@@ -2734,6 +2734,36 @@ class OnePassRenderTests(MediaFixtures):
             self.assertGreater(counts[0], 500, (t, counts))  # the emoji is drawn
             self.assertLess(abs(counts[0] - counts[1]), counts[1] * 0.1, (t, counts))
 
+    def test_graphics_templates_read_into_the_one_encode(self):
+        """#357, the third stage: a graphics template plans itself like a layer (a chain, or a graph
+        of colour sources over the picture) and reads into the export's one graph, in the staged
+        order (captions, graphics, overlays). One encode, verified, and the lower third's accent bar
+        on the pixels the staged render puts it."""
+        docs = {}
+        for path in ("fused", "staged"):
+            proj = OUT / f"onepass_graphics_{path}.json"
+            proj.write_text(json.dumps({"clips": [{"src": str(self.flat)}], "frame": {"aspect": "9:16", "fit": "crop"},
+                                        "captions": {"text": str(self.flat_cues)},
+                                        "graphics": [{"template": "lower-third", "name": "Ada Lovelace", "title": "Analyst", "start": 0.5, "end": 3.5},
+                                                     {"template": "progress"}],
+                                        "overlays": [{"text": "Layer", "position": "top-left"}],
+                                        "export": {"preset": "reels"}, "output": str(OUT / f"onepass_graphics_{path}.mp4")}), encoding="utf-8")
+            docs[path] = json.loads(script("render.py", proj, "--overwrite", "--json", *(["--staged"] if path == "staged" else [])).stdout)
+        fused, staged = docs["fused"], docs["staged"]
+        self.assertEqual((fused["render_path"], fused["render_path_reason"]), ("fused", None))
+        self.assertEqual(len(self._encodes(fused)), 1, fused["commands"])
+        self.assertTrue(fused["verified"] and staged["verified"])
+        self.assertIn("graphics", fused["stages"])
+        for t in (0.2, 2.0):  # before the lower third (the progress bar only), then both
+            counts = []
+            for path in ("fused", "staged"):
+                f = subprocess.run(["ffmpeg", "-v", "error", "-ss", str(t), "-i", str(OUT / f"onepass_graphics_{path}.mp4"), "-frames:v", "1",
+                                    "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True, check=True).stdout
+                diff = sum(1 for i in range(0, len(f), 3) if max(abs(f[i + k] - 0x60) for k in range(3)) > 40)
+                counts.append(diff)  # pixels off the flat grey: captions, graphics and the layer
+            self.assertGreater(counts[0], 2000, (t, counts))
+            self.assertLess(abs(counts[0] - counts[1]), counts[1] * 0.05, (t, counts))
+
     def test_every_reason_for_the_staged_path_is_named(self):
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from _fixtures import make_multistream
@@ -2758,7 +2788,6 @@ class OnePassRenderTests(MediaFixtures):
             "export_not_a_platform_preset": ({"export": {"preset": "h265"}}, []),
             "clips_cut_or_joined": ({"clips": [{"src": str(self.flat), "in": 0, "out": 2}]}, []),
             "silence_stage": ({"silence": {"threshold": -40}}, []),
-            "graphics_stage": ({"graphics": [{"template": "lower-third", "name": "A", "start": 0, "end": 1}]}, []),
             # a moving or keyed layer is its own stage; a still or text one reads into the one graph (below)
             "overlays_stage": ({"overlays": [{"video": str(self.flat)}]}, []), "audio_stage": ({"audio": {"gain": 1}}, []),
             "audiogram_stage": ({"audiogram": {"background": "black"}}, []),
@@ -2790,7 +2819,8 @@ class OnePassRenderTests(MediaFixtures):
         work.mkdir(exist_ok=True)
         for name, script_name, command in (
                 ("fit_not_planned", "fit.py", None), ("captions_not_planned", "caption.py", None),
-                ("captions_not_one_picture_chain", "caption.py", ["ffmpeg", "-i", "x", "-vf", "null", "-af", "volume=2", "o"])):
+                ("captions_not_one_picture_chain", "caption.py", ["ffmpeg", "-i", "x", "-vf", "null", "-af", "volume=2", "o"]),
+                ("graphics_stage", "graphics.py", None)):
             with self.subTest(reason=name):
                 def planned(script_, argv, command=command, script_name=script_name, **spec):
                     if script_ == script_name:
@@ -2798,7 +2828,8 @@ class OnePassRenderTests(MediaFixtures):
                     return {"command": ["ffmpeg", "-i", "x", "-vf", "null", "o"]}
                 with unittest.mock.patch.object(render, "stage_recipe", planned), unittest.mock.patch.object(render, "sh") as export:
                     why, _ = render.render_fused(str(self.flat), work, ".mp4", {"aspect": "9:16"}, ["--aspect", "9:16"],
-                                                 ["--text", str(self.flat_cues)], None, [], str(work / "o.mp4"))
+                                                 ["--text", str(self.flat_cues)], None, [], str(work / "o.mp4"),
+                                                 graphics_argvs=[["--template", "title", "--title", "T"]])
                 self.assertEqual(why, name)
                 export.assert_not_called()
 
@@ -5188,8 +5219,10 @@ class MissingComponentFirstTests(unittest.TestCase):
                 self.assertEqual((rc_dry, rc), (1, 1), (dry, real))
                 keys = ("kind", "message", "reason", "details", "hint")
                 self.assertEqual({k: real["error"].get(k) for k in keys}, {k: dry["error"].get(k) for k in keys})
+                # the template's title reads into the one-pass export (#357), so the export's command
+                # is the one that names drawtext; still refused before any stage encodes
                 self.assertEqual((real["error"]["reason"], real["error"]["details"], real.get("stage")),
-                                 ("filter_missing", {"name": "drawtext"}, "graphics.py"), real)
+                                 ("filter_missing", {"name": "drawtext"}, "export.py" if name == "render.py" else "graphics.py"), real)
                 self.assertEqual(real["commands"], [], "no stage encoded before the refusal")
                 if first_stage:
                     self.assertNotIn(first_stage, stderr)
