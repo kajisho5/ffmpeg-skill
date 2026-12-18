@@ -6,6 +6,24 @@
 
 (nothing yet)
 
+## 4.40.36
+
+_Automated release: version and notes generated from pull requests merged since 4.40.35._
+
+### Changed
+
+- A tool reads an unchanged file with ffprobe once per run instead of once per question: `fit.py --aspect 9:16 --fit crop` read its input 9 times (once per crop sample) and now reads it once, 30 ffmpeg/ffprobe calls down to 20 and 3.76 s down to 2.95 s on a 3 s 720p clip. A file that is rewritten during the run (a new inode, size or modification time) is read again.
+- Read an unchanged file with ffprobe once per run (#926)
+
+## 4.40.35
+
+_Automated release: version and notes generated from pull requests merged since 4.40.34._
+
+### Changed
+
+- `caption.py`, `graphics.py` and `overlay.py` copy AAC sound into an MP4, MOV or MKV output instead of encoding it again, since they draw on the picture and leave the sound alone. A render no longer adds one AAC generation per drawing stage (seven at 192k measured 6.4 dB more noise than one). Other codecs are encoded to AAC as before.
+- Copy AAC sound in the stages that only draw on the picture (#913)
+
 ## 4.40.34
 
 _Automated release: version and notes generated from pull requests merged since 4.40.33._

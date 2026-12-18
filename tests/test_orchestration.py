@@ -1625,6 +1625,25 @@ class OrchestrationTests(MediaFixtures):
                                  "--dry-run", "--json").stdout)
         self.assertEqual(set(re.findall(r"-preset (\w+)", " ".join(pack["commands"]))), {"medium"})
 
+    def test_a_stage_that_leaves_the_sound_alone_copies_aac(self):
+        """caption, graphics and overlay draw on the picture only: AAC sound is copied into an
+        MP4/MOV/MKV (each AAC re-encode is one more lossy generation), and any other codec is
+        encoded to AAC as before."""
+        pcm = OUT / "keep_audio_pcm.mov"
+        sh("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", self.src, "-t", "2", "-c:v", "copy",
+           "-c:a", "pcm_s16le", pcm)
+        cues = OUT / "keep_audio_cues.txt"
+        cues.write_text("0:00-0:01 hi\n", encoding="utf-8")
+        calls = {"caption.py": ["--text", cues], "graphics.py": ["--template", "title", "--title", "Hi"],
+                 "overlay.py": ["--text", "hi"]}
+        for tool, extra in calls.items():
+            for src, want in ((self.src, "-c:a copy"), (pcm, "-c:a aac")):
+                with self.subTest(tool=tool, src=Path(src).name):
+                    doc = json.loads(script(tool, src, *extra, "-o", OUT / f"keep_audio_{Path(tool).stem}.mp4",
+                                            "--dry-run", "--json").stdout)
+                    enc = [c for c in doc["commands"] if " -c:v " in c]
+                    self.assertTrue(enc and want in enc[-1], enc)
+
     def test_a_dropped_layer_sound_and_a_cut_grid_cell_are_said(self):
         """docs/stumbles.jsonl: overlay --video drew the layer and left its sound out, and grid stopped
         at the shortest cell, both with status ok and nothing in the result. The layer's sound is now
@@ -1642,6 +1661,7 @@ class OrchestrationTests(MediaFixtures):
         padded = json.loads(script("grid.py", self.src, layer, "--cols", "2", "--rows", "1", "--pad", "-o",
                                    OUT / "said_grid.mp4", "--dry-run", "--json").stdout)
         self.assertFalse(any("shortest" in n for n in padded.get("notes", [])), padded.get("notes"))
+
     def test_render_clip_cuts_before_a_join_use_the_intermediate_preset(self):
         """Without an encoding export, two or more clips still meet join.py, which re-encodes each
         of them (render never joins with --copy): the clip cuts are intermediates and run at

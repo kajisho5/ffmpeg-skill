@@ -371,6 +371,41 @@ class OutputProbeRoleTests(unittest.TestCase):
             self.assertEqual(doc["status"], "completed")
             codes = [w["code"] for w in (doc.get("diagnostics") or {}).get("warnings", [])]
             self.assertIn("audio_tracks_dropped", codes)
+class ProbeReadOnceTests(unittest.TestCase):
+    """fit.py read its input 9 times in one run (once per crop sample, through seek_args()): a
+    file that has not changed is now read by ffprobe once per process, and read again as soon
+    as it is rewritten (a new inode, size or modification time)."""
+
+    @classmethod
+    def setUpClass(cls):
+        require_ffmpeg_or_skip("ffmpeg", "ffprobe")
+
+    def test_an_unchanged_file_is_read_once_and_a_rewritten_one_again(self):
+        sys.path.insert(0, str(SCRIPTS))
+        import _common.probe
+        probe_mod = sys.modules["_common.probe"]
+        with tempfile.TemporaryDirectory() as tmp:
+            clip = Path(tmp) / "a.mp4"
+            make = lambda seconds: subprocess.run(  # noqa: E731
+                ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"testsrc2=s=160x120:d={seconds}", "-pix_fmt", "yuv420p", str(clip)],
+                check=True)
+            make(1)
+            reads = []
+            real = probe_mod.run
+
+            def counting(cmd, *a, **kw):
+                if "-show_chapters" in cmd:
+                    reads.append(cmd[-1])
+                return real(cmd, *a, **kw)
+            with unittest.mock.patch.object(probe_mod, "run", counting):
+                first = probe_mod.probe(str(clip), required=False)
+                again = probe_mod.probe(str(clip), required=False)
+                self.assertEqual(len(reads), 1, reads)
+                self.assertEqual(first, again)
+                make(2)  # the same name, another file
+                changed = probe_mod.probe(str(clip), required=False)
+                self.assertEqual(len(reads), 2, reads)
+                self.assertAlmostEqual(changed["duration"], 2.0, places=1)
 
 
 class ContractTests(unittest.TestCase):
