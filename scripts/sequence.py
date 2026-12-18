@@ -25,17 +25,13 @@ from fractions import Fraction
 from pathlib import Path
 
 from _common import STATE, add_common, apply_common, default_output, die, emit, ffmpeg_base, fingerprint, info, probe, refuse_output_is_input, require_tool, run, video_args, X264_PRESETS, concat_list_line, fmt_secs, fps_value
+from _common.decision import even
 from _common.emit import note, refuse, warn
 from _common.probe import display_size, square_pixels_note
 from _common.runner import register_plan_input
 from _common.timeline import TimelineError, exact_rate
 
 SEQUENCE_PLAN_ENV = "FFMPEG_SKILL_REPLAY_SEQUENCE_FRAMES"
-
-
-def even(n: float) -> int:
-    v = int(round(n))
-    return v if v % 2 == 0 else v + 1
 
 
 def _concat_list_line(path: Path) -> str:

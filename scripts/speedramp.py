@@ -20,31 +20,15 @@ import math
 import re
 import sys
 from fractions import Fraction
-from typing import Any, List, Tuple
+from typing import Tuple
 
-from _common.decision import atempo_chain_with_lead, av_trim, conform_filter, delivered_rate, frame_durations, frame_rate, grid_at_or_after, on_frame, stream_starts
+from _common.decision import atempo_chain, av_trim, conform_filter, delivered_rate, frame_durations, frame_rate, grid_at_or_after, on_frame, stream_starts
 from _common.runner import with_mapped_chapters
 from _common import add_common, apply_common, aac_args, default_output, die, emit, ffmpeg_base, info, probe, run, video_args, X264_PRESETS, fmt_secs, time_arg
 from _common.emit import input_length, refuse_still
 
 MAX_SPEED = 20.0
 MIN_SPEED = 0.05
-
-
-def atempo_chain(factor: float, sample_rate: Any = 0) -> str:
-    """atempo accepts 0.5..100 per instance; chain for factors outside that range. The chain is
-    led by the samples atempo leaves out (atempo_chain_with_lead, at the track's `sample_rate`):
-    without them every segment's sound came out 21 ms early at 1x and 40 ms at 0.5x (#523)."""
-    parts: List[str] = []
-    remaining = factor
-    while remaining < 0.5:
-        parts.append("0.5")
-        remaining /= 0.5
-    while remaining > 100.0:
-        parts.append("100.0")
-        remaining /= 100.0
-    parts.append(f"{remaining:.6f}")
-    return atempo_chain_with_lead(parts, sample_rate)
 
 
 def parse_segment(raw: str) -> Tuple[float, float, float]:

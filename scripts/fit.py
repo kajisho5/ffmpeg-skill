@@ -66,7 +66,7 @@ from fractions import Fraction
 from typing import Any, List, Optional
 
 from _common.runner import require_tool, run_analysis, with_mapped_chapters, read_json, JsonTooDeep, absent_word, refuse_output_is_input
-from _common.decision import seek_margin, enlarge_args, warn_mostly_cropped, atempo_chain_with_lead, line_matrix_filter, delivered_rate, frame_durations, frame_rate, grid_at_or_after, length_output_t, ntsc_rate, stream_starts
+from _common.decision import seek_margin, enlarge_args, warn_mostly_cropped, atempo_chain, line_matrix_filter, delivered_rate, frame_durations, frame_rate, grid_at_or_after, length_output_t, ntsc_rate, stream_starts
 from _common.placement import bbox
 from _common.timeline import exact_rate, output_timecode_args
 from _common import escape_filter_path, video_args, STATE, add_common, apply_common, refuse_unread, emit, aac_args, aspect_ratio, cfr_args, cfr_filter, default_output, die, ffmpeg_base, info, probe, run, run_keeping_subtitles, validate_color, pad_filters, add_pad_fill_args, X264_PRESETS, time_arg, fmt_secs, frame_size, display_size, square_pixels, square_pixels_note, note, with_cfr, fps_value, rate_text
@@ -96,23 +96,6 @@ def parse_aspect(value: str) -> Fraction:
     if ratio is None:
         die(f"bad aspect '{value}', use W:H like 16:9")
     return ratio
-
-
-def atempo_chain(factor: float, sample_rate: Any = 0) -> str:
-    """atempo accepts 0.5..100 per instance; chain for extreme factors. The chain is led by the
-    samples atempo leaves out (atempo_chain_with_lead, at the track's `sample_rate`), so the
-    retimed sound keeps its timing against the retimed picture (#523: about 21 ms early in input
-    time without them)."""
-    parts: List[str] = []
-    remaining = factor
-    while remaining < 0.5:
-        parts.append("0.5")
-        remaining /= 0.5
-    while remaining > 100.0:
-        parts.append("100.0")
-        remaining /= 100.0
-    parts.append(f"{remaining:.6f}")
-    return atempo_chain_with_lead(parts, sample_rate)
 
 
 def picture_output_t(target: float, meta: dict) -> str:
