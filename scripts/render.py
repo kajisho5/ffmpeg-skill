@@ -1894,6 +1894,33 @@ def export_options(ex: Dict[str, Any], proj: Dict[str, Any], output: str, loudne
     return argv + (["--no-normalize"] if resolve_platform(ex["preset"]) in PLATFORM_OF else [])  # an alias (youtube-shorts) too
 
 
+def overlay_argv(ov: Dict[str, Any], i: int, rel: Any, brand_args: List[str], platform_args: List[str]) -> List[str]:
+    """overlay.py's arguments for overlays[i], after its input and -o: one builder for the staged
+    stage and the one-pass render's plan of it."""
+    argv: List[str] = []
+    if ov.get("logo"):
+        argv.append("--logo")
+    elif ov.get("image"):
+        argv += ["--image", rel(ov["image"])]
+    elif ov.get("text"):
+        argv += option_args("--text", ov["text"])
+    elif ov.get("video"):
+        # #326: sized and placed here, after fit, against the frame that ships
+        argv += ["--video", rel(ov["video"])]
+    else:
+        die(f"overlays[{i}] needs logo, image, text or video")
+    for k, flag in (("position", "--position"), ("start", "--start"), ("end", "--end"), ("fade", "--fade"), ("opacity", "--opacity"), ("scale", "--scale"), ("font_size", "--font-size"), ("font", "--font"), ("font_file", "--font-file"), ("margin", "--margin"), ("platform", "--platform"),
+                    ("chromakey", "--chromakey"), ("chromakey_similarity", "--chromakey-similarity"), ("chromakey_blend", "--chromakey-blend")):
+        if ov.get(k) is not None:
+            # font_file is a path: the same one project_input_files() guards
+            argv += option_args(flag, rel(ov[k]) if k == "font_file" and ov[k] else ov[k])
+    if ov.get("box"):
+        argv.append("--box")
+    # review 12: the overlay stage was the one stage that never heard which destination this
+    # is, so a template's top-left logo landed 24 px in -- under TikTok's own status bar.
+    return argv + brand_args + ([] if ov.get("platform") else platform_args)
+
+
 def fuse_blocker(proj: Dict[str, Any], args: Any, src: Optional[str], preset: str) -> Optional[str]:
     """Why this project renders stage by stage; None when it renders in one pass."""
     clip = (proj.get("clips") or [None])[0] if len(proj.get("clips") or []) == 1 else None
@@ -1903,7 +1930,9 @@ def fuse_blocker(proj: Dict[str, Any], args: Any, src: Optional[str], preset: st
                             ("preview", args.preview),  # a preview never writes the final, which the one-pass export does
                             ("export_not_a_platform_preset", resolve_platform(preset) not in PLATFORM_OF),
                             ("clips_cut_or_joined", not meta or any(clip.get(k) is not None for k in ("in", "out", "speed"))),
-                            *((f"{k}_stage", bool(proj.get(k))) for k in ("audiogram", "silence", "graphics", "overlays", "audio")),
+                            *((f"{k}_stage", bool(proj.get(k))) for k in ("audiogram", "silence", "graphics", "audio")),
+                            # a still or text layer reads into the one graph (#357); a moving or keyed one is its own stage
+                            ("overlays_stage", any(not isinstance(o, dict) or o.get("video") or o.get("chromakey") for o in proj.get("overlays") or [])),
                             ("source_variable_frame_rate", video.get("variable_frame_rate_suspected")),
                             ("source_rotated_or_anamorphic", video.get("rotation") or video.get("sample_aspect_ratio") not in (None, "1:1")),
                             ("source_hdr", video.get("bt2020_or_hdr")),
@@ -1937,8 +1966,39 @@ def _option(cmd: List[str], flag: str) -> Optional[str]:
     return cmd[cmd.index(flag) + 1] if flag in cmd[:-1] else None
 
 
+def _graph_stage(cmd: List[str], src: str, n: int, cur: str, extra_inputs: int) -> "Optional[Tuple[List[List[str]], str, str]]":
+    """A stage's planned graph read into the one-pass render's: (its extra inputs' arguments, its
+    graph with the main picture read from [cur] and its other inputs numbered after the
+    `extra_inputs` already taken, its output label), or None when it is not one graph over `src`
+    and stills. Labels are prefixed per stage so two stages' [ov] or [out] do not meet."""
+    at = [i for i, a in enumerate(cmd[:-1]) if a == "-i"]
+    fc, outs = _option(cmd, "-filter_complex"), [cmd[i + 1] for i, a in enumerate(cmd[:-1]) if a == "-map" and cmd[i + 1].startswith("[")]
+    if not at or not fc or len(outs) != 1 or "-af" in cmd or os.path.abspath(cmd[at[0] + 1]) != os.path.abspath(src):
+        return None
+    inputs = [cmd[at[k - 1] + 2:i] + ["-i", cmd[i + 1]] for k, i in enumerate(at) if k]
+    # a looped still never ends: the stage bounds its output with -t (the main input's length), and
+    # in the one graph that bound goes on the still itself, or the export would run forever
+    bound = _option(cmd[at[-1] + 2:], "-t")
+    inputs = [a if "-loop" not in a or "-t" in a[:-2] or not bound else a[:-2] + ["-t", bound] + a[-2:] for a in inputs]
+
+    def label(m: "re.Match[str]") -> str:
+        name = m.group(1)
+        k = re.fullmatch(r"(\d+):v", name)
+        if k:
+            return f"[{cur}]" if k.group(1) == "0" else f"[{int(k.group(1)) + extra_inputs}:v]"
+        if re.fullmatch(r"\d+(:.*)?", name):
+            raise ValueError(name)  # the stage reads a stream other than a picture
+        return f"[s{n}_{name}]"
+    try:
+        graph = re.sub(r"\[([^\]]+)\]", label, fc)
+    except ValueError:
+        return None
+    return inputs, graph, f"s{n}_{outs[0][1:-1]}"
+
+
 def render_fused(src: str, work: Path, mid: str, fit: Dict[str, Any], fit_argv: List[Any], cap_argv: Optional[List[Any]],
-                 ld: Optional[Dict[str, Any]], export_argv: List[Any], output: str) -> "Tuple[Optional[str], Dict[str, Any]]":
+                 ld: Optional[Dict[str, Any]], export_argv: List[Any], output: str,
+                 overlay_argvs: "Optional[List[List[Any]]]" = None) -> "Tuple[Optional[str], Dict[str, Any]]":
     """(None, the caption stage's report) after the one encode, or (the reason, {}) before any when
     a stage's plan cannot be read into it."""
     meta = probe(src)
@@ -1976,6 +2036,34 @@ def render_fused(src: str, work: Path, mid: str, fit: Dict[str, Any], fit_argv: 
             return "captions_not_one_picture_chain", {}  # emoji overlays are inputs of their own
         chains.append(_option(cmd, "-vf") or "null")
         report = doc.get("caption") or {}
+    # a still or text layer (#357): drawtext is one more chain; a still is an input and a graph, and
+    # from the first graph on the picture runs through named pads ([IN] is the export's own picture)
+    graph: List[str] = []
+    extra: List[List[str]] = []
+    cur = "IN"
+    for i, ov_argv in enumerate(overlay_argvs or []):
+        out = str(work / f"overlay{i:02d}{mid}")
+        doc = stage_recipe("overlay.py", [src, "-o", out] + ov_argv, input=src, output=out, meta=planned)
+        cmd = (doc or {}).get("command") or []
+        if not doc:
+            return "overlays_stage", {}  # its plan refused or failed: the staged path runs it and says why
+        if "-filter_complex" not in cmd:
+            if "-af" in cmd or cmd.count("-i") != 1:
+                return "overlays_stage", {}
+            chains.append(_option(cmd, "-vf") or "null")
+            continue
+        if chains or not graph:
+            graph.append(f"[{cur}]{','.join(chains) or 'null'}[g{len(graph)}]")
+            cur, chains = f"g{len(graph) - 1}", []
+        read = _graph_stage(cmd, src, i, cur, len(extra))
+        if read is None:
+            return "overlays_stage", {}
+        extra += read[0]
+        graph.append(read[1])
+        cur = read[2]
+    if graph and chains:
+        graph.append(f"[{cur}]{','.join(chains)}[g{len(graph)}]")
+        cur, chains = f"g{len(graph) - 1}", []
     af = None
     if ld and (meta.get("audio") or {}).get("codec"):
         out = str(work / f"loudnorm{mid}")
@@ -1984,7 +2072,8 @@ def render_fused(src: str, work: Path, mid: str, fit: Dict[str, Any], fit_argv: 
         if not af:
             return "loudness_not_planned", {}
     sh("export.py", src, *export_argv, stage="export",
-       env={STAGE_ENV: json.dumps({"input": src, "output": output, "meta": planned, "vf": ",".join(chains) or None, "af": af})})
+       env={STAGE_ENV: json.dumps({"input": src, "output": output, "meta": planned, "vf": ",".join(chains) or None, "af": af,
+                                   **({"graph": ";".join(graph), "graph_out": cur, "inputs": extra} if graph else {})})})
     if ld and af and isinstance(_LAST_DOC.get("loudness"), dict) and not STATE.dry_run:
         # loudness.py's own check, on the delivery the export measured: the stage wrote no file of its own
         m, want = _LAST_DOC["loudness"], {k: float(default if ld.get(key) is None else ld[key]) for k, key, default in (("lufs", "lufs", -14.0), ("tp_max", "tp", -1.0))}
@@ -2542,12 +2631,13 @@ def main() -> int:
         if ld and not _has_sound(current, proj, rel):
             record_skip("the loudness stage is not run: the video has no audio", "loudness_no_audio", stage="loudness")
             ld = None
-        why, fused_caption = render_fused(current, work, mid, fit, fit_argv, cap_argv, ld, export_options(ex, proj, output, bool(ld)), output)
+        why, fused_caption = render_fused(current, work, mid, fit, fit_argv, cap_argv, ld, export_options(ex, proj, output, bool(ld)), output,
+                                          [overlay_argv(ov, i, rel, brand_args, platform_args) for i, ov in enumerate(proj.get("overlays") or [])])
         render_path.update(render_path="fused" if why is None else "staged", render_path_reason=why)
     fused = render_path["render_path"] == "fused"
     info(f"render path: {render_path['render_path']}" + (f" ({render_path['render_path_reason']})" if not fused else ""))
     if fused:
-        stages_done += [st for st, on in (("fit", fit), ("captions", cap), ("loudness", ld), ("export", True)) if on]
+        stages_done += [st for st, on in (("fit", fit), ("captions", cap), ("overlays", proj.get("overlays")), ("loudness", ld), ("export", True)) if on]
         caption_report = fused_caption or None
         if cap and cap.get("text"):
             captioned_srt = {"srt": str(work / "captioned.srt"), "video": str(work / f"captioned{mid}"), "cached": False}
@@ -2613,30 +2703,9 @@ def main() -> int:
         return 0
 
     # ---- overlays
-    for i, ov in enumerate(proj.get("overlays") or []):
+    for i, ov in enumerate([] if fused else proj.get("overlays") or []):
         nxt = str(work / f"overlay{i:02d}{mid}")
-        argv = [current, "-o", nxt]
-        if ov.get("logo"):
-            argv.append("--logo")
-        elif ov.get("image"):
-            argv += ["--image", rel(ov["image"])]
-        elif ov.get("text"):
-            argv += option_args("--text", ov["text"])
-        elif ov.get("video"):
-            # #326: sized and placed here, after fit, against the frame that ships
-            argv += ["--video", rel(ov["video"])]
-        else:
-            die(f"overlays[{i}] needs logo, image, text or video")
-        for k, flag in (("position", "--position"), ("start", "--start"), ("end", "--end"), ("fade", "--fade"), ("opacity", "--opacity"), ("scale", "--scale"), ("font_size", "--font-size"), ("font", "--font"), ("font_file", "--font-file"), ("margin", "--margin"), ("platform", "--platform"),
-                        ("chromakey", "--chromakey"), ("chromakey_similarity", "--chromakey-similarity"), ("chromakey_blend", "--chromakey-blend")):
-            if ov.get(k) is not None:
-                # font_file is a path: the same one project_input_files() guards
-                argv += option_args(flag, rel(ov[k]) if k == "font_file" and ov[k] else ov[k])
-        if ov.get("box"):
-            argv.append("--box")
-        # review 12: the overlay stage was the one stage that never heard which destination this
-        # is, so a template's top-left logo landed 24 px in -- under TikTok's own status bar.
-        sh("overlay.py", *(argv + brand_args + ([] if ov.get("platform") else platform_args)), stage="overlays")
+        sh("overlay.py", current, "-o", nxt, *overlay_argv(ov, i, rel, brand_args, platform_args), stage="overlays")
         current = nxt
         if "overlays" not in stages_done:
             stages_done.append("overlays")

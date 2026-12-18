@@ -744,6 +744,17 @@ Two facts apply to every item:
   - Done when: a project with cuts and overlays renders in one encode where its steps allow it,
     falls back with a named reason where they do not, and a test compares it with the staged
     render the way #785's test does.
+  - Plan (2026-12-18, rebuild audit): widen the stage plans from one filter chain to a graph.
+    Each stage still plans itself (its command, stopped before ffmpeg); render reads its extra
+    inputs and its filter graph, renames the graph's labels per stage and joins the graphs, and the
+    export runs them from one `-filter_complex`. In order, each with a fused-against-staged test:
+    1. still and text overlays (done: an image, logo or text layer reads into the one graph; a
+       video or keyed layer stays staged);
+    2. emoji captions (PNG inputs, the same mechanism);
+    3. graphics templates;
+    4. a cut, with loudness measured on the cut range and caption times on the cut's clock, once
+       cut.py can plan itself without render restating its rules;
+    5. joins.
 - **Edit on a proxy, conform at the end** (#633 idea 5).
   - Why: on long or 4K sources most of the time goes to waiting on full-size encodes.
   - Known: `proxy.py` makes the small copy, and #783's `render.py --preview` renders a project
