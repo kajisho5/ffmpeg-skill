@@ -1643,6 +1643,25 @@ class OrchestrationTests(MediaFixtures):
                                             "--dry-run", "--json").stdout)
                     enc = [c for c in doc["commands"] if " -c:v " in c]
                     self.assertTrue(enc and want in enc[-1], enc)
+
+    def test_a_dropped_layer_sound_and_a_cut_grid_cell_are_said(self):
+        """docs/stumbles.jsonl: overlay --video drew the layer and left its sound out, and grid stopped
+        at the shortest cell, both with status ok and nothing in the result. The layer's sound is now
+        named (audio_tracks_dropped, with the call that puts it in), and the cut is a note naming --pad."""
+        layer = OUT / "said_layer.mp4"
+        sh("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", self.src, "-t", "1", "-c:v", "libx264",
+           "-preset", "ultrafast", "-c:a", "aac", layer)
+        doc = json.loads(script("overlay.py", self.src, "--video", layer, "--scale", "100", "-o", OUT / "said_pip.mp4",
+                                "--dry-run", "--json").stdout)
+        said = [w for w in (doc.get("diagnostics") or {}).get("warnings", []) if w["code"] == "audio_tracks_dropped"]
+        self.assertTrue(said and "--replace" in said[0]["message"] and said[0]["dropped"] == 1, doc.get("diagnostics"))
+        grid = json.loads(script("grid.py", self.src, layer, "--cols", "2", "--rows", "1", "-o", OUT / "said_grid.mp4",
+                                 "--dry-run", "--json").stdout)
+        self.assertTrue(any("--pad" in n and "shortest" in n for n in grid.get("notes", [])), grid.get("notes"))
+        padded = json.loads(script("grid.py", self.src, layer, "--cols", "2", "--rows", "1", "--pad", "-o",
+                                   OUT / "said_grid.mp4", "--dry-run", "--json").stdout)
+        self.assertFalse(any("shortest" in n for n in padded.get("notes", [])), padded.get("notes"))
+
     def test_render_clip_cuts_before_a_join_use_the_intermediate_preset(self):
         """Without an encoding export, two or more clips still meet join.py, which re-encodes each
         of them (render never joins with --copy): the clip cuts are intermediates and run at
