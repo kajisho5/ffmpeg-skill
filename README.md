@@ -74,6 +74,8 @@ npx ffmpeg-skill
 
 After an edit, ask your agent for the review page ("show me the review page"), or run `npx ffmpeg-skill review project.json --result run.json` yourself (`python3 scripts/_review.py` from a checkout). It writes one local HTML file. It shows the sources, every step with its checks, the result in a phone frame with the platform's safe area, and a timeline. Press the number of a clip or a caption, write what should change, and copy the instruction it builds back to your agent. Nothing is uploaded; the page speaks English, Japanese, Korean and Chinese.
 
+One round can carry many marks: each number you press becomes its own row of the same instruction, so you can mark every spot before you copy anything. The page is a snapshot of one run and does not update itself. After your agent renders again, build it again from the new result (`--overwrite` replaces it in the same folder). The instruction you composed lives only in the open page, so copy it before you rebuild. The viewer plays the rendered output file itself. The timeline's tracks are stills and a waveform, and nothing is composited in the browser, so more tracks do not make the preview heavier.
+
 <p align="center">
   <a href="https://kajisho5.github.io/ffmpeg-skill/#review"><img src="site/media/review_en.png" width="820" alt="the review page: sources and work steps on the left, the source frames and the vertical result with a timeline in the middle, the selected caption and the instruction for the agent on the right"></a><br>
   <sub>The talk above as a vertical short, on the review page (AI-generated footage).</sub>
