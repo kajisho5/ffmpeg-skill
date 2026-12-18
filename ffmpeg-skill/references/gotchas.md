@@ -392,7 +392,8 @@ Anything chained by hand through three re-encodes should be one `render.py`
 project instead, so the plan is one file and the user can change one number.
 Re-encodes use x264 `medium`; for long files add `--preset veryfast` to
 intermediates and keep the default for the final export. `render.py` encodes its intermediates at
-`superfast` by itself since 2.16 (veryfast in 2.15) when its project ends in an encoding export
+`superfast` by itself since 2.16 (veryfast in 2.15) when its project ends in an encoding export,
+and its clip cuts when two or more clips are joined
 (`--intermediate-preset medium` turns it off). On Apple Silicon,
 `--hw` (or `FFMPEG_SKILL_HW=1` for the machine) moves h264/hevc/prores encodes to
 VideoToolbox: 2–7× faster, 1.1–2.9× the bytes at the same quality (1.9–3.5× on HDR). Off macOS
