@@ -2531,6 +2531,36 @@ class OnePassRenderTests(MediaFixtures):
                                  "--work", "onepass_relative_work", "--dry-run", "--json", cwd=OUT).stdout)  # a relative --work too
         self.assertEqual((plan["render_path"], len(self._encodes(plan))), ("fused", 1), "the plan is the one command")
 
+    def test_a_still_and_a_text_layer_read_into_the_one_encode(self):
+        """#357, the first stage past fit, captions and loudness: a still layer (an input and a graph)
+        and a text layer (a drawtext chain) are read into the export's one graph. The render is one
+        encode, verified, and the layers land where the staged render puts them."""
+        logo = OUT / "onepass_logo.png"
+        sh("ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=red:s=120x60,format=rgba", "-frames:v", "1", logo)
+        docs = {}
+        for path in ("fused", "staged"):
+            proj = OUT / f"onepass_layers_{path}.json"
+            script("render.py", "--template", "reels", self.flat, "--cues", self.flat_cues, "--write-project", proj,
+                   "-o", OUT / f"onepass_layers_{path}.mp4", "--json")
+            p = json.loads(proj.read_text(encoding="utf-8"))
+            p["overlays"] = [{"image": str(logo), "position": "top-right"}, {"text": "Layer", "position": "bottom-left", "start": 1, "end": 3}]
+            p["output"] = str(OUT / f"onepass_layers_{path}.mp4")
+            proj.write_text(json.dumps(p), encoding="utf-8")
+            docs[path] = json.loads(script("render.py", proj, "--overwrite", "--json", *(["--staged"] if path == "staged" else [])).stdout)
+        fused, staged = docs["fused"], docs["staged"]
+        self.assertEqual((fused["render_path"], fused["render_path_reason"]), ("fused", None))
+        self.assertEqual(len(self._encodes(fused)), 1, fused["commands"])
+        self.assertTrue(fused["verified"] and staged["verified"])
+        self.assertIn("overlays", fused["stages"])
+        for t in (0.5, 2.0):  # the logo alone, then the logo and the text
+            frames = []
+            for path in ("fused", "staged"):
+                frames.append(subprocess.run(["ffmpeg", "-v", "error", "-ss", str(t), "-i", str(OUT / f"onepass_layers_{path}.mp4"),
+                                              "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True, check=True).stdout)
+            red = [sum(1 for i in range(0, len(f), 3) if f[i] > 200 and f[i + 1] < 60 and f[i + 2] < 60) for f in frames]
+            self.assertGreater(red[0], 5000, t)  # the 120x60 logo is there
+            self.assertLess(abs(red[0] - red[1]), red[1] * 0.05, (t, red))
+
     def test_every_reason_for_the_staged_path_is_named(self):
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from _fixtures import make_multistream
@@ -2556,7 +2586,8 @@ class OnePassRenderTests(MediaFixtures):
             "clips_cut_or_joined": ({"clips": [{"src": str(self.flat), "in": 0, "out": 2}]}, []),
             "silence_stage": ({"silence": {"threshold": -40}}, []),
             "graphics_stage": ({"graphics": [{"template": "lower-third", "name": "A", "start": 0, "end": 1}]}, []),
-            "overlays_stage": ({"overlays": [{"text": "hi"}]}, []), "audio_stage": ({"audio": {"gain": 1}}, []),
+            # a moving or keyed layer is its own stage; a still or text one reads into the one graph (below)
+            "overlays_stage": ({"overlays": [{"video": str(self.flat)}]}, []), "audio_stage": ({"audio": {"gain": 1}}, []),
             "audiogram_stage": ({"audiogram": {"background": "black"}}, []),
             "fit_not_one_picture_chain": ({"fit": {"duration": 3, "method": "trim"}}, []),
             "fit_changes_frame_rate": ({"frame": {"aspect": "9:16", "fit": "crop", "fps": 25}}, []),

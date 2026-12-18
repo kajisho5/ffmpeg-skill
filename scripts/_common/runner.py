@@ -66,15 +66,46 @@ def _joined(pre: str, own: Optional[str]) -> str:
     return ",".join(x for x in (pre, own) if x)
 
 
+def _graph_command(cmd: List[str], spec: Dict[str, Any]) -> List[str]:
+    """The export's command reading its picture through the one-pass render's graph (#357, a still
+    layer): the graph's extra inputs after the main one, the graph from the export's own picture
+    ([IN]) to [graph_out], then the export's own -vf, mapped from one -filter_complex."""
+    at = cmd.index("-i") + 2
+    vmap = next((i for i in range(len(cmd) - 1) if cmd[i] == "-map" and re.match(r"0:[vV]", cmd[i + 1])), None)
+    if "-filter_complex" in cmd or vmap is None:
+        raise RuntimeError("one-pass render: the export's command has a graph of its own or no picture map")
+    own = _option_value(cmd, "-vf")
+    head, _, last = (own or "").rpartition(",")
+    rate = last if last.startswith("fps=") else ""  # a trailing rate filter goes first, as _joined() puts it
+    own = head if rate else own
+    graph = spec["graph"].replace("[IN]", f"[{cmd[vmap + 1]}]" + (f"{rate}," if rate else ""), 1)
+    graph += f";[{spec['graph_out']}]{own or 'null'}[_vx]"
+    out = [a for i, a in enumerate(cmd) if not (a == "-vf" or i > 0 and cmd[i - 1] == "-vf")]
+    vmap = next(i for i in range(len(out) - 1) if out[i] == "-map" and re.match(r"0:[vV]", out[i + 1]))
+    out[vmap + 1] = "[_vx]"
+    out[vmap:vmap] = ["-filter_complex", graph]
+    at = out.index("-i") + 2
+    out[at:at] = [a for args in spec.get("inputs") or [] for a in args]
+    return out
+
+
+def _option_value(cmd: List[str], flag: str) -> Optional[str]:
+    return cmd[cmd.index(flag) + 1] if flag in cmd[:-1] else None
+
+
 def _stage_command(cmd: List[str], ctx: "Context") -> List[str]:
     spec = stage_spec()
     if not spec or len(cmd) < 2 or os.path.abspath(cmd[-1]) != os.path.abspath(spec.get("output") or "-"):
         return cmd
     if spec.get("recipe"):
+        if not ctx.dry_run:
+            flush_drawtext_textfiles(cmd)  # the one-pass export reads them (in render's work directory)
         sys.stdout.write(json.dumps({"status": "recipe", "command": list(cmd), "notes": ctx.notes, "diagnostics": {
             "warnings": ctx.warnings, "fallbacks": ctx.fallbacks, "skipped": ctx.skipped}, **ctx.recipe_extra}) + "\n")
         sys.exit(0)
     cmd = list(cmd)
+    if spec.get("graph"):
+        cmd = _graph_command(cmd, spec)
     for flag in ("-vf", "-af"):
         if spec.get(flag[1:]) and flag in cmd:
             cmd[cmd.index(flag) + 1] = _joined(spec[flag[1:]], cmd[cmd.index(flag) + 1])
@@ -4015,6 +4046,12 @@ def _drawtext_tmpdir(create: bool = True) -> str:
     if not create:
         # --dry-run names the path it WOULD use and creates nothing (a dry run writes nothing).
         return os.path.join(tempfile.gettempdir(), "ffmpeg-skill-text-%d" % os.getpid())
+    if stage_spec().get("recipe") and stage_spec().get("output"):
+        # a planned stage's text is read by the one-pass export after this process ends: it goes in
+        # render.py's work directory (private, removed by render), not a directory removed at exit
+        _DRAWTEXT_TMPDIR = os.path.join(os.path.dirname(os.path.abspath(stage_spec()["output"])), "drawtext")
+        os.makedirs(_DRAWTEXT_TMPDIR, exist_ok=True)
+        return _DRAWTEXT_TMPDIR
     import atexit
     _DRAWTEXT_TMPDIR = tempfile.mkdtemp(prefix="ffmpeg-skill-text-")
     atexit.register(shutil.rmtree, _DRAWTEXT_TMPDIR, True)
