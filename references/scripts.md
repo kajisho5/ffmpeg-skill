@@ -1180,7 +1180,9 @@ overlays, audiogram; x265 on the HDR path) encode with this preset instead of `m
 preset sets the delivered quality, so the earlier `medium` passes cost time the file does not
 keep: a 30 s 1080p reels render took 41.7 s instead of 51.8 s on FFmpeg 8.0.1 (SSIM 0.997
 between the two deliveries); `superfast` (2.16) took it to 30 s from veryfast's 33 s on 8.0.1, the
-same time on 6.1, at the same quality. `medium` restores the stages' default; `--fast` still overrides
+same time on 6.1, at the same quality. Without an export, a project of two or more clips still re-encodes
+every clip in the join, so the clip cuts alone take this preset (the join keeps `medium`): two 4 s 1080p
+clips rendered in 25.0 s instead of 37.4 s at the same quality. `medium` restores the stages' default; `--fast` still overrides
 everything; a stage given its own `--preset` keeps it. The result names it as
 `intermediate_preset` (`null` when not applied, and on a one-encode render, which has no intermediate).
 `--export-timeline FILE` (2.1) writes the project's cut as an editor timeline instead of
