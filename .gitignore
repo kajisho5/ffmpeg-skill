@@ -26,3 +26,11 @@ scratchpad/
 # GitHub Pages build (.github/scripts/build_pages.py)
 _pages/
 _site/
+
+# secrets: never committed, whatever a tool writes next to the checkout
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+id_rsa*
