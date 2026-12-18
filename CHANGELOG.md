@@ -6,6 +6,13 @@
 
 (nothing yet)
 
+## 4.40.32
+
+_Automated release: version and notes generated from pull requests merged since 4.40.31._
+
+- ci: move the three codeql-action steps to 4.39.7 together (#923)
+- chore(deps): bump softprops/action-gh-release from 3.0.5 to 3.0.6 (#918)
+
 ## 4.40.31
 
 _Automated release: version and notes generated from pull requests merged since 4.40.30._
