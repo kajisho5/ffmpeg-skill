@@ -123,6 +123,9 @@ def main() -> int:
     durations = [input_length(m) for m, still in zip(metas, stills) if not still]
     target_duration = max(durations) if args.pad else min(durations)
     durations = [target_duration if still else input_length(m) for m, still in zip(metas, stills)]
+    if not args.pad and max(durations) - target_duration > 0.05:  # the longer cells are cut: say so, with the flag that keeps them
+        note(f"the grid stops at its shortest clip ({target_duration:.2f} s); {max(durations) - target_duration:.2f} s of the "
+             "longest is cut. --pad holds each shorter cell's last frame out to the longest instead")
 
     # each label is drawn with a font that covers its own script, as every other text-drawing tool
     # picks one (through 3.1.3 a Japanese or Thai filename came out as tofu, #411); `font_used` is
