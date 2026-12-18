@@ -30,7 +30,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from _common.decision import MissingFpsError, aspect_ratio, frame_size, frame_window, parse_time, stream_starts
+from _common.decision import MissingFpsError, aspect_ratio, frame_size, frame_window, layer_defaults, parse_time, stream_starts
 from _common.emit import warn
 from _common.probe import display_size
 
@@ -699,20 +699,18 @@ def _xmeml_overlays(tl: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], List[str]
                 if end_frame > media_end:
                     end_frame = media_end
                     notes.append(f"overlays[{i}] ({name}) ends at frame {end_frame}: the video layer is {dur:.3f}s long")
-            if end_frame <= start_frame:
-                not_exported.append(f"overlays[{i}] ({name}): no video frames in the requested window (the editor cannot carry a held last frame)")
-                continue
-        clip_len = end_frame - start_frame
-        bget = lambda key, default: (brand[key] if brand and brand.get(key) is not None else default)  # noqa: E731
-        raw_opacity = ov["opacity"] if ov.get("opacity") is not None else (bget("logo_opacity", 1.0) if kind == "logo" else 1.0)
+        clip_len = end_frame - start_frame  # 0 or less: a video layer with no frames in the window, left out below
+        fade = _number(ov["fade"], f"overlays[{i}].fade", low=0) if ov.get("fade") is not None else 0.0
+        dropped = (["chromakey"] if ov.get("chromakey") else []) + (["fade"] if fade > 0 else [])
+        given_opacity = _number(ov["opacity"], f"overlays[{i}].opacity", low=0) if ov.get("opacity") is not None else 1.0
+        given_margin = int(_number(ov["margin"], f"overlays[{i}].margin")) if ov.get("margin") is not None else 24
+        # overlay.py's own reading (layer_defaults), so the export puts the layer where the render does
+        raw_pos, raw_opacity, margin, raw_scale, platform_margins = layer_defaults(
+            kind == "logo", brand, str(ov["position"]) if ov.get("position") is not None else "top-right", given_opacity, given_margin, ov.get("scale"))
         opacity = _number(raw_opacity, f"overlays[{i}].opacity", low=0)
         if opacity > 1:
             raise TimelineError(f"overlays[{i}].opacity must be within 0..1, got {raw_opacity!r}")
-        raw_scale = ov["scale"] if ov.get("scale") is not None else (bget("logo_scale", 160) if kind == "logo" else None)
         scale_w = _number(raw_scale, f"overlays[{i}].scale", low=1) if raw_scale is not None else None
-        fade = _number(ov["fade"], f"overlays[{i}].fade", low=0) if ov.get("fade") is not None else 0.0
-        dropped = (["chromakey"] if ov.get("chromakey") else []) + (["fade"] if fade > 0 else [])
-        raw_pos = ov["position"] if ov.get("position") is not None else (bget("logo_position", "top-right") if kind == "logo" else "top-right")
         pos, xy = str(raw_pos), None
         if pos not in _OVERLAY_POS:
             parts = pos.split(",")
@@ -722,15 +720,13 @@ def _xmeml_overlays(tl: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], List[str]
                 xy = (int(parts[0]), int(parts[1]))
             except ValueError:
                 raise TimelineError(f"overlays[{i}].position {raw_pos!r}: use X,Y in pixels or one of {', '.join(_OVERLAY_POS)}")
-        margin_explicit = ov.get("margin") is not None
-        margin = int(_number(ov["margin"], f"overlays[{i}].margin")) if margin_explicit else int(_number(bget("safe_margin", 24), "brand.safe_margin"))
         edges: Dict[str, int] = {}
         if ov.get("platform") is not None or tl.get("template_platform"):
             from _platforms import PLATFORMS, resolve as resolve_platform, safe_margins_px
             plat = resolve_platform(ov.get("platform") if ov.get("platform") is not None else tl.get("template_platform"))
             if ov.get("platform") is not None and plat not in PLATFORMS:
                 raise TimelineError(f"overlays[{i}].platform {ov['platform']!r}: unknown platform")
-            if plat in PLATFORMS and PLATFORMS[plat].get("frame") and not margin_explicit and margin == 24:
+            if plat in PLATFORMS and PLATFORMS[plat].get("frame") and platform_margins:
                 edges = safe_margins_px(plat, W, H)
         picture = _picture(meta)
         scale_pct: Optional[float] = None
@@ -756,8 +752,11 @@ def _xmeml_overlays(tl: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], List[str]
                 center = (0.0, 0.0)
             else:
                 dropped.append("position")
-                if margin_explicit or edges:
+                if margin != 24 or edges:
                     dropped.append("margin")
+        if clip_len <= 0:  # after every value is checked: a window with no frames still refuses a bad one
+            not_exported.append(f"overlays[{i}] ({name}): no video frames in the requested window (the editor cannot carry a held last frame)")
+            continue
         if dropped:
             not_exported.append(f"overlays[{i}] ({name}): {', '.join(dropped)}")
         ov_fps = (meta.get("video") or {}).get("fps") if is_video else None

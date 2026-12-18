@@ -1694,6 +1694,20 @@ def load_brand(path: Optional[str]) -> Dict[str, Any]:
     return brand
 
 
+# overlay.py's reading of a layer's position, opacity, margin and width, shared with the XMEML
+# export so both put the layer in one place: a value equal to its default ("top-right", 1, 24,
+# unset) reads as unset and takes a logo's brand value, any layer's brand safe_margin when a
+# brand is given, and a destination's safe margins (the last item) when the margin is still 24.
+def layer_defaults(logo: bool, brand: Optional[Dict[str, Any]], position: str, opacity: float, margin: int, scale: Optional[float]) -> Tuple[str, float, int, Optional[float], bool]:
+    b = brand or {}
+    if logo:
+        position = b.get("logo_position", "top-right") if position == "top-right" else position
+        opacity = float(b.get("logo_opacity", 1.0)) if opacity == 1 else opacity
+        scale = int(b.get("logo_scale", 160)) if scale is None else scale
+    margin = int(b.get("safe_margin", margin)) if brand is not None and margin == 24 else margin
+    return position, opacity, margin, scale, margin == 24
+
+
 # Every key of a render.py project that names a file. render.py reads each one relative to the
 # project file (its rel()); a copy of the project written anywhere else -- batch.py's per-item
 # project in its work directory, multicam.py --write-project -- has to carry them absolute, or

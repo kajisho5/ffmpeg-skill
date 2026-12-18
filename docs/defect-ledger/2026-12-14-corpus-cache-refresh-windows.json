@@ -1,0 +1,8 @@
+{
+  "date": "2026-12-14",
+  "issue": null,
+  "class": "paths",
+  "what": "Corpus cache refresh used Path.rename to promote a validated download over an existing file. Windows refuses that overwrite, so both --force and refresh of a truncated cache failed with FileExistsError.",
+  "escaped": "Corpus coverage tests checked corrupt cache pins and missing samples, but never completed a download into an already occupied cache path on Windows.",
+  "mechanism": "Use Path.replace after the existing size and digest checks. CorpusCoverageTests.test_fetch_promotes_a_verified_download_over_an_existing_cache exercises fresh, truncated and forced-cache paths with real temporary files; test_fetch_preserves_the_existing_cache_when_the_download_breaks_its_pin proves failed validation leaves the old cache intact."
+}

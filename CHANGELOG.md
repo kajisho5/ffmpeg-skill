@@ -6,6 +6,62 @@
 
 (nothing yet)
 
+## 4.40.24
+
+_Automated release: version and notes generated from pull requests merged since 4.40.23._
+
+### Changed
+
+- `.gitignore` ignores `.env` files (keeping `.env.example`), `*.pem`, `*.key` and `id_rsa*`, so a key file left beside the checkout is not committed by accident.
+- Ignore secret files in .gitignore (#908)
+
+## 4.40.23
+
+_Automated release: version and notes generated from pull requests merged since 4.40.22._
+
+### Fixed
+
+- `render.py --export-timeline edit.xml`: an overlay with a `platform` and a written `margin` of `24` keeps the destination's safe margins, as the render does. `overlay.py` and the export now read a layer's default position, opacity, margin and width through one function (#849).
+- Read a layer's defaults through one function in overlay.py and the export (#907)
+
+## 4.40.22
+
+_Automated release: version and notes generated from pull requests merged since 4.40.21._
+
+### Fixed
+
+- The corpus downloader can refresh an existing cache on Windows, including
+  `--force` downloads and replacement of truncated files. The downloaded size
+  and any pinned digest are checked before replacing the cached file.
+- fix: refresh existing corpus caches on Windows (#893)
+
+## 4.40.21
+
+_Automated release: version and notes generated from pull requests merged since 4.40.20._
+
+### Fixed
+
+- `render.py --export-timeline edit.xml`: with a brand file, an overlay that writes out a logo's position `top-right`, opacity `1` or a margin of `24` is placed with the brand's values, as the render places it; a video layer with no frames in its window is still checked before it is left out (follow-up to #880, #849).
+- Export brand defaults on XMEML overlays as the render reads them (#906)
+
+## 4.40.20
+
+_Automated release: version and notes generated from pull requests merged since 4.40.19._
+
+### Fixed
+
+- The plugin's generated `skills/ffmpeg-skill/SKILL.md` says what to do when `../../scripts/` is missing because a skill manager copied the file alone (use a `scripts/` next to it or in the plugin cache, else stop and ask for a whole-plugin reinstall), and the README plugin section says to install the plugin as a whole (#896).
+- Say what to do when a skill manager copies the plugin's SKILL.md alone (#896) (#905)
+
+## 4.40.19
+
+_Automated release: version and notes generated from pull requests merged since 4.40.18._
+
+### Changed
+
+- `references/gotchas.md` says what to do when a source already has burned-in subtitles before a reframe and new captions (#902). They survive the reframe, no check sees them, and the same line ends up shown twice. Look at a frame first, then crop the band away or cover a known box with `redact.py`, then caption.
+- Say what to do when a source already has burned-in subtitles before a reframe (#902) (#904)
+
 ## 4.40.18
 
 _Automated release: version and notes generated from pull requests merged since 4.40.17._
