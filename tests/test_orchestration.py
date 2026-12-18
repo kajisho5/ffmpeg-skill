@@ -5058,8 +5058,10 @@ class MissingComponentFirstTests(unittest.TestCase):
                 self.assertEqual((rc_dry, rc), (1, 1), (dry, real))
                 keys = ("kind", "message", "reason", "details", "hint")
                 self.assertEqual({k: real["error"].get(k) for k in keys}, {k: dry["error"].get(k) for k in keys})
+                # the template's title reads into the one-pass export (#357), so the export's command
+                # is the one that names drawtext; still refused before any stage encodes
                 self.assertEqual((real["error"]["reason"], real["error"]["details"], real.get("stage")),
-                                 ("filter_missing", {"name": "drawtext"}, "graphics.py"), real)
+                                 ("filter_missing", {"name": "drawtext"}, "export.py" if name == "render.py" else "graphics.py"), real)
                 self.assertEqual(real["commands"], [], "no stage encoded before the refusal")
                 if first_stage:
                     self.assertNotIn(first_stage, stderr)
