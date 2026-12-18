@@ -1284,7 +1284,7 @@ def _refuse_url_media(cmd: Sequence[str]) -> None:
 
 
 ROOTS_ENV = "FFMPEG_SKILL_ROOTS"
-WRITE_ROOTS_ENV = "_FFMPEG_SKILL_WRITE_ROOTS"  # batch.py sets it for its recipe steps: the batch's own directories
+WRITE_ROOTS_ENV = "_FFMPEG_SKILL_WRITE_ROOTS"  # batch.py gives it to its recipe steps: the batch's own directories, a JSON list
 _TEMPLATES = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "templates")
 
 
@@ -1303,7 +1303,8 @@ def outside_roots(path: Any, what: str = "input", env: str = ROOTS_ENV) -> "Opti
     if not raw.strip() or p in ("-", os.devnull) or p.startswith("pipe:"):
         return None
     import tempfile
-    entries = [e for e in raw.split(os.pathsep) if e.strip()]
+    # the batch's list is JSON: a directory name may hold os.pathsep, and a split one names another directory
+    entries = [e for e in (json.loads(raw) if env == WRITE_ROOTS_ENV else raw.split(os.pathsep)) if e.strip()]
     roots = [os.path.normcase(os.path.realpath(e)) for e in entries if os.path.isabs(e)]
     real = os.path.normcase(os.path.realpath(p))
     allowed = roots + [os.path.normcase(os.path.realpath(tempfile.gettempdir()))]

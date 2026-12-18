@@ -365,6 +365,9 @@ def audit(event: str, details: Dict[str, Any], *, default_path: Optional[str] = 
         return {"path": None, "written": False, "reason": "no_audit_log"}
     if ctx.dry_run:
         return {"path": path, "written": False, "reason": "dry_run"}
+    from _common import runner
+    if runner.outside_roots(path, "output", runner.WRITE_ROOTS_ENV):  # beside a plan a recipe step named, outside the batch
+        return {"path": path, "written": False, "reason": "outside_batch"}
     rec: Dict[str, Any] = {"ts": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
                            "tool": os.path.splitext(os.path.basename(sys.argv[0] or "?"))[0], "event": event, "pid": os.getpid()}
     if plan_sha256:

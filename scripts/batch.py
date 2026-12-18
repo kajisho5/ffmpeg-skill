@@ -272,6 +272,7 @@ _LOG = threading.local()
 # its own output check (runner.OWNED_ENV). A file edited or replaced since, one an earlier run
 # left, or one another item delivered (two items naming one side file) is still refused.
 _OWN_OUTPUTS: Dict[str, Dict[str, Dict[str, int]]] = {}
+_WRITE_ROOTS: List[str] = []  # the batch's input folder, output and work directories (runner.WRITE_ROOTS_ENV)
 _OWN_LOCK = threading.Lock()
 # source -> (final path, its owned_identity() before the last step started), while that step runs
 _WATCHED: Dict[str, Any] = {}
@@ -334,7 +335,9 @@ def run_step(argv: List[str], per_call: "Optional[float]" = None,
     # before a bare `--` in the step, where argparse still reads them as options (#510 review)
     cmd = [str(HERE / script)] + with_flags(argv[1:], child_args() + (["--json"] if "--json" not in argv[1:] else []))
     log("  → " + " ".join(os.path.basename(c) if i < 1 else c for i, c in enumerate(cmd)))
-    env = dict(os.environ, **({OWNED_ENV: str(owned)} if owned else {}))  # with main()'s WRITE_ROOTS_ENV
+    env = dict(os.environ, **({OWNED_ENV: str(owned)} if owned else {}))
+    if _WRITE_ROOTS:  # given to the step only, never set in this process; a nested batch keeps the outer batch's
+        env.setdefault(WRITE_ROOTS_ENV, json.dumps(_WRITE_ROOTS))
     proc = run_tool(cmd, per_call=per_call, env=env)
     try:
         doc = json.loads(proc.stdout)
@@ -854,8 +857,8 @@ def main() -> int:
     # run created them and left them empty (a plan leaves nothing behind, sweep F15)
     for d in (outdir, work):  # its cache, deliveries and intermediates are written here (#572)
         refuse_outside_roots(str(d), "output")
-    # every step inherits it: what a recipe step writes stays inside the batch (GHSA-vp73-3mwv-x47j)
-    os.environ[WRITE_ROOTS_ENV] = os.pathsep.join(str(d) for d in (folder, outdir, work.resolve()))
+    # run_step() gives them to every step: what a recipe step writes stays inside the batch (GHSA-vp73-3mwv-x47j)
+    _WRITE_ROOTS[:] = [str(d) for d in (folder, outdir, work.resolve())]
     created = [d for d in (outdir, work) if not d.exists()]
     outdir.mkdir(parents=True, exist_ok=True)
     work.mkdir(parents=True, exist_ok=True)

@@ -2398,8 +2398,23 @@ class OrchestrationTests(MediaFixtures):
             row = json.loads(run(step, expect_fail=True).stdout)["results"][0]
             self.assertEqual((row["error"].get("kind"), row["error"].get("reason")), ("input", "output_outside_batch"), step)
             self.assertEqual([p.name for p in (base / "top").iterdir() if p.is_file()] + [p.name for p in away.iterdir()], [], step)
+        # a nested batch keeps the outer batch's directories: its own input folder is not one of them
+        shutil.copy(self.src, away / "b.mp4")
+        inner = base / "inner.json"
+        inner.write_text(json.dumps({"glob": "*.mp4", "output_dir": str(folder / "out" / "inner"),
+                                     "steps": [["silence.py", "{in}", "--edl", "{in}.edl", "-o", "{out}"]]}), encoding="utf-8")
+        run(["batch.py", str(away), "--recipe", str(inner)], expect_fail=True)
+        # a plan render.py refuses is recorded beside the plan, which a step may name anywhere
+        (away / "plan.json").write_text(json.dumps({"plan_version": 999}), encoding="utf-8")
+        run(["render.py", str(away / "plan.json")], expect_fail=True)
+        self.assertEqual(sorted(p.name for p in away.iterdir()), ["b.mp4", "plan.json"])
         run(["silence.py", "{in}", "--edl", "{in}.edl", "-o", "{out}"])
         self.assertTrue((folder / "a.mp4.edl").is_file())
+        if os.pathsep == ":":  # a directory name that holds the list separator is still one directory
+            folder = base / "top" / "in:two"
+            folder.mkdir()
+            shutil.copy(self.src, folder / "a.mp4")
+            run(["silence.py", "{in}", "--edl", "{in}.edl", "-o", "{out}"])
 
     def test_batch_refuses_a_fixed_ext_recipe_that_collapses_two_sources_to_one_output(self):
         """final_path() falls back to each source's OWN extension by default, so files that only
