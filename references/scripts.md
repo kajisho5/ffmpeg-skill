@@ -1520,6 +1520,12 @@ on the grid. With `--beats` the file is decoded once, at 22050 Hz, and the
 `supported + unsupported == len(beats)` always, and `supported_beats` is that
 supported subset — the list `cut.py --snap beats` moves onto.
 
+A `notes` line reports competing tempo peaks with their fitted phase in seconds and strength
+relative to the strongest autocorrelation peak. A competing peak must reach at least 0.2 of that
+strength. The phase estimate weights each onset by evidence of recurrence at the candidate period.
+These estimates describe the mixed audio. The selected grid still governs beat snapping, and
+`confidence` still describes that grid.
+
 **Audio-only input and timing (after 3.2.0).** INPUT may be a WAV, FLAC, MP3 or any
 file with no video stream: no scene detection runs, the file is one scene from 0 to
 its duration, and the document carries `"audio_only": true`. `--beats`,

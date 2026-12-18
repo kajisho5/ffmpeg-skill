@@ -339,30 +339,22 @@ def main() -> int:
         fine = rms_envelope(fine_samples or [], beat_block)
         grid = beat_grid(fine, beat_block / beat_rate, bpm_range=beat_range,
                          min_confidence=args.min_confidence, duration=dur,
-                         pcm=fine_samples, pcm_rate=beat_rate)
-        result["beats"] = grid["beats"]
-        result["beat_grid"] = {
-            # The regular grid AND the subset a measured onset supports. A tool that MOVES
-            # something (cut.py --snap beats) may only use the subset; scenes.py reports both,
-            # because here the regular grid is the measurement being made.
-            "supported_beats": grid["supported_beats"],
-            "tempo_bpm": grid["tempo_bpm"], "interval": grid["interval"],
-            "confidence": grid["confidence"], "phase": grid["phase"],
-            "onsets": len(grid["onsets"]), "supported": grid["supported"],
-            "unsupported": grid["unsupported"], "method": grid["method"],
-            "step_s": grid["step_s"], "range_bpm": grid["range_bpm"], "usable": grid["usable"],
-            # after 3.2.0, additive: how each onset was timed below the envelope step
-            # ("pcm-window-ratio": placed on the decoded samples; null: at the step)
-            "onset_refinement": grid["onset_refinement"],
-        }
+                         pcm=fine_samples, pcm_rate=beat_rate, report_alternatives=True)
+        alternatives = grid.pop("alternatives", [])
+        result["beats"] = grid.pop("beats")
+        grid["onsets"] = len(grid["onsets"])
+        result["beat_grid"] = grid
+        if alternatives:
+            note("--beats: other tempo peaks (strength relative to strongest autocorrelation): "
+                 + ", ".join(f"{bpm:.2f} BPM at {phase:.4f} s (strength {value:.2f})" for bpm, phase, value in alternatives))
         if pending:
             info("--beats: [dry-run] the input does not exist yet, nothing measured")
         elif grid["tempo_bpm"] is None:
             info(f"--beats: no steady pulse in this audio (confidence {grid['confidence']:.2f}) -- "
                  "speech, ambience or rubato has no tempo to measure")
         else:
-            info(f"--beats: {grid['tempo_bpm']:.1f} BPM, {len(grid['beats'])} beats, confidence "
-                 f"{grid['confidence']:.2f} ({grid['supported']} of {len(grid['beats'])} grid points "
+            info(f"--beats: {grid['tempo_bpm']:.1f} BPM, {len(result['beats'])} beats, confidence "
+                 f"{grid['confidence']:.2f} ({grid['supported']} of {len(result['beats'])} grid points "
                  f"have a measured onset)"
                  + ("" if grid["usable"] else f" -- below --min-confidence {args.min_confidence}, usable: false"))
 
