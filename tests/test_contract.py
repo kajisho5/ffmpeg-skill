@@ -4594,27 +4594,21 @@ sys.exit(fit.main())
         self.assertIn("--no-overlay", (ROOT / ".github" / "scripts" / "revert_proof.py").read_text(encoding="utf-8"))
         self.assertNotIn("revert_proof", (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
 
-    def test_shipped_code_does_not_grow(self):
-        """.github/code-budget.json: the shipped code has a ceiling. A fix that adds a refusal, a
-        reason and a result field is the code the next fix repairs (the file records the numbers
-        that led here), so a change that adds lines removes as many, and the ceiling is lowered
-        when code goes. Counted: non-blank, non-comment lines of scripts/ and mcp/ Python."""
+    def test_code_budget_keeps_the_fix_limits_and_reports_the_size(self):
+        """.github/code-budget.json holds the fix-size limit and the error budget the freeze follows
+        (#632). The shipped-code ceiling it also held was retired on 2026-12-18: raised 77 times in a
+        month, it did not bound growth. The count is reported in the CI job summary instead
+        (.github/scripts/code_size.py), with the same rule: non-blank, non-comment lines."""
         budget = json.loads((ROOT / ".github" / "code-budget.json").read_text(encoding="utf-8"))
-        # the same file holds the fix-size limit and the error budget the freeze follows (#632)
         self.assertIsInstance(budget["feature_freeze"], bool)
         self.assertGreater(budget["fix_max_net_lines"], 0)
         self.assertEqual(set(budget["budget"]) - {"rule", "measured_by"}, {"fix_of_fix_share_max", "median_net_lines_per_fix_max"})
-        lines = 0
-        for base in ("scripts", "mcp"):
-            for path in sorted((ROOT / base).rglob("*.py")):
-                lines += sum(1 for line in path.read_text(encoding="utf-8").splitlines()
-                             if line.strip() and not line.strip().startswith("#"))
-        self.assertLessEqual(
-            lines, budget["max_lines"],
-            f"shipped code is {lines} lines, {lines - budget['max_lines']} over the ceiling in "
-            ".github/code-budget.json: remove as much as this change adds (a refusal in place of a "
-            "new behaviour, a shared helper in place of a copy), or raise the ceiling with the reason "
-            "in the PR body")
+        self.assertNotIn("max_lines", budget, "the ceiling is reported, not enforced: no test reads it")
+        out = subprocess.run([sys.executable, str(ROOT / ".github" / "scripts" / "code_size.py")],
+                             capture_output=True, text=True, check=True).stdout
+        self.assertGreater(int(out), 0)
+        ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        self.assertIn("code_size.py --base", ci)
 
     def test_ci_parts_cover_every_test_module_exactly_once(self):
         """CI runs `run_parallel.py --part I/3` on three machines and each passes on its own exit

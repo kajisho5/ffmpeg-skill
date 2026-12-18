@@ -2,10 +2,11 @@
 
 - Runtime use of the skill is documented in `SKILL.md`; this file is for agents that review,
   audit or change the repository itself.
-- **Before reporting a defect, read `docs/design-decisions.md` and `docs/design-decisions.d/`**
-  (one file per decision after the file's last section). They list behaviours that look
-  like bugs but are decisions, each with its rationale and the test that pins it. Report one of
-  them only if the rationale no longer holds, and say which sentence is wrong.
+- **Before reporting a defect, search the design decisions for it**: `grep -rn WORD
+  docs/design-decisions.md docs/design-decisions.d/` with the tool, flag or behaviour (the file
+  is about 690 KB, too large to read whole). They list behaviours that look like bugs but are
+  decisions, each with its rationale and the test that pins it. Report one of them only if the
+  rationale no longer holds, and say which sentence is wrong.
 - Verify a finding against the tree at the commit you are reviewing, not against a summary: at
   least one earlier review reported committed media that is not in git and colour flags that were
   already validated.
