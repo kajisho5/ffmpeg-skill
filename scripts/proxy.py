@@ -27,13 +27,9 @@ import argparse
 import sys
 
 from _common import add_common, apply_common, cfr_args, with_cfr, default_output, die, emit, ffmpeg_base, info, probe, run_keeping_subtitles, video_args, fmt_secs, fps_value
+from _common.decision import even
 from _common.emit import note
 from _common.probe import display_size, square_pixels, square_pixels_note
-
-
-def even(n: float) -> int:
-    v = int(round(n))
-    return v if v % 2 == 0 else v + 1
 
 
 def main() -> int:
