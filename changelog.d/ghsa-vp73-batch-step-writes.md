@@ -9,7 +9,8 @@
   followed. A nested `batch.py` step stays inside the inner batch and the outer one, and the audit
   record of a plan `render.py` refuses is not written beside a plan outside them. A side file
   named `-` is checked as the file of that name in the working directory, which is what gets
-  written (under `FFMPEG_SKILL_ROOTS` too). A recipe's `suffix` and `ext` are parts of the
+  written (under `FFMPEG_SKILL_ROOTS` too), and so is a `--work` or `--cache` directory named
+  like a stream (`pipe:w`) for `batch.py` and `render.py`. A recipe's `suffix` and `ext` are parts of the
   delivered file's name and are refused with a path separator: `"suffix": "/../../x"` had the
   result delivered outside `output_dir`. A recipe that wrote a side file elsewhere on purpose
   names a path under `output_dir` instead (GHSA-vp73-3mwv-x47j, reported by kasparovabi).

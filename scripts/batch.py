@@ -862,7 +862,7 @@ def main() -> int:
     # directories are created for the plan as well -- and removed again afterwards when a dry
     # run created them and left them empty (a plan leaves nothing behind, sweep F15)
     for d in (outdir, work):  # its cache, deliveries and intermediates are written here (#572)
-        refuse_outside_roots(str(d), "output")
+        refuse_outside_roots(os.path.abspath(d), "output")  # by its absolute name: "pipe:w" is a directory here, not a stream
     # run_step() gives them to every step: what a recipe step writes stays inside the batch (GHSA-vp73-3mwv-x47j)
     _WRITE_ROOTS[:] = [str(d) for d in (folder, outdir, work.resolve())]
     created = [d for d in (outdir, work) if not d.exists()]

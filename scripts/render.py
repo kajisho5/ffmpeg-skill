@@ -2055,8 +2055,8 @@ def main() -> int:
     DELIVERY["path"] = None
     STATE.audit_log = os.path.abspath(args.audit_log) if args.audit_log else None
     for written in (args.work, args.cache, args.audit_log):  # written by this process itself (#572)
-        if written:
-            refuse_outside_roots(written, "output")
+        if written:  # by its absolute name: "pipe:x" and "-" are a directory or a file here, not a stream
+            refuse_outside_roots(os.path.abspath(written), "output")
 
     if args.compare_project and (args.stop_after or args.export_timeline or args.write_project or args.init or args.list_templates):
         die("--compare-project checks a delivered render against the previous one: it does not combine with --stop-after, "

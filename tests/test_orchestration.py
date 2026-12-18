@@ -2391,8 +2391,11 @@ class OrchestrationTests(MediaFixtures):
                  ["silence.py", "{in}", "--edl", str(outside), "-o", "{out}"],
                  ["silence.py", "{in}", "--timemap", str(outside.with_suffix(".json")), "-o", "{out}"],
                  ["cut.py", "{in}", "--start", "0", "--end", "1", "-o", str(outside.with_suffix(".mp4"))]]
-        if hasattr(os, "symlink"):
+        try:  # an account without symlink rights cannot make one: that case is skipped there
             os.symlink(away, folder / "link")
+        except (OSError, AttributeError):
+            pass
+        else:
             steps.append(["silence.py", "{in}", "--edl", "link/outside.edl", "-o", "{out}"])
         for step in steps:
             row = json.loads(run(step, expect_fail=True).stdout)["results"][0]
@@ -2415,6 +2418,10 @@ class OrchestrationTests(MediaFixtures):
                          encoding="utf-8")
         run(["batch.py", str(folder / "sub"), "--recipe", str(inner)], expect_fail=True)
         self.assertFalse((folder / "stray.edl").exists())
+        if os.pathsep == ":":  # a work directory named like a stream (pipe:w) is a directory in the working directory
+            inner.write_text(json.dumps({"glob": "*.mp4", "steps": [["silence.py", "{in}", "--list"]]}), encoding="utf-8")
+            run(["batch.py", str(folder / "sub"), "--recipe", str(inner), "--work", "pipe:w"], cwd=away, expect_fail=True)
+            self.assertEqual(sorted(p.name for p in away.iterdir()), ["b.mp4", "plan.json"])
         # a side file named "-" is a file of that name in the working directory, not stdout
         row = json.loads(run(["silence.py", "{in}", "--list", "--edl", "-"], cwd=away, expect_fail=True).stdout)["results"][0]
         self.assertEqual(row["error"].get("reason"), "output_outside_batch")
