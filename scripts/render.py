@@ -2025,42 +2025,46 @@ def render_fused(src: str, work: Path, mid: str, fit: Dict[str, Any], fit_argv: 
                    **{key: _option(cmd, flag) for key, flag in (("pix_fmt", "-pix_fmt"), ("color_space", "-colorspace"),
                                                                 ("color_primaries", "-color_primaries"), ("color_transfer", "-color_trc"))
                       if _option(cmd, flag)}}
+    # a stage's plan is one more chain, or (captions with emoji drawn as PNGs, a still layer: #357)
+    # extra inputs and a graph; from the first graph on, the picture runs through named pads ([IN]
+    # is the export's own picture)
+    graph: List[str] = []
+    extra: List[List[str]] = []
+    cur = "IN"
+
+    def take(cmd: List[str], n: int) -> bool:
+        nonlocal cur, chains
+        if "-filter_complex" not in cmd:
+            if "-af" in cmd or cmd.count("-i") != 1:
+                return False
+            chains.append(_option(cmd, "-vf") or "null")
+            return True
+        if chains or not graph:
+            graph.append(f"[{cur}]{','.join(chains) or 'null'}[g{len(graph)}]")
+            cur, chains = f"g{len(graph) - 1}", []
+        read = _graph_stage(cmd, src, n, cur, len(extra))
+        if read is None:
+            return False
+        extra.extend(read[0])
+        graph.append(read[1])
+        cur = read[2]
+        return True
+
     report: Dict[str, Any] = {}
     if cap_argv:
         out = str(work / f"captioned{mid}")
         doc = stage_recipe("caption.py", [src, "-o", out] + cap_argv, input=src, output=out, meta=planned)
-        cmd = (doc or {}).get("command") or []
         if not doc:
             return "captions_not_planned", {}
-        if "-filter_complex" in cmd or "-af" in cmd or cmd.count("-i") != 1:
-            return "captions_not_one_picture_chain", {}  # emoji overlays are inputs of their own
-        chains.append(_option(cmd, "-vf") or "null")
+        if not take(doc.get("command") or [], 0):
+            return "captions_not_one_picture_chain", {}  # a sound filter, or a graph over another stream
         report = doc.get("caption") or {}
-    # a still or text layer (#357): drawtext is one more chain; a still is an input and a graph, and
-    # from the first graph on the picture runs through named pads ([IN] is the export's own picture)
-    graph: List[str] = []
-    extra: List[List[str]] = []
-    cur = "IN"
     for i, ov_argv in enumerate(overlay_argvs or []):
         out = str(work / f"overlay{i:02d}{mid}")
         doc = stage_recipe("overlay.py", [src, "-o", out] + ov_argv, input=src, output=out, meta=planned)
-        cmd = (doc or {}).get("command") or []
-        if not doc:
-            return "overlays_stage", {}  # its plan refused or failed: the staged path runs it and says why
-        if "-filter_complex" not in cmd:
-            if "-af" in cmd or cmd.count("-i") != 1:
-                return "overlays_stage", {}
-            chains.append(_option(cmd, "-vf") or "null")
-            continue
-        if chains or not graph:
-            graph.append(f"[{cur}]{','.join(chains) or 'null'}[g{len(graph)}]")
-            cur, chains = f"g{len(graph) - 1}", []
-        read = _graph_stage(cmd, src, i, cur, len(extra))
-        if read is None:
+        # its plan refused or failed, or reads another stream: the staged path runs it and says why
+        if not doc or not take(doc.get("command") or [], i + 1):
             return "overlays_stage", {}
-        extra += read[0]
-        graph.append(read[1])
-        cur = read[2]
     if graph and chains:
         graph.append(f"[{cur}]{','.join(chains)}[g{len(graph)}]")
         cur, chains = f"g{len(graph) - 1}", []
