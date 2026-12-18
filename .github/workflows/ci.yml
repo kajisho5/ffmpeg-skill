@@ -99,6 +99,10 @@ jobs:
       - run: python tests/run_parallel.py --part ${{ matrix.part }}/3 --first git:HEAD^1
       - run: node bin/install.js
         if: matrix.part == 1
+      # the shipped-code line count, reported not enforced (the ceiling it replaces was raised 77 times)
+      - name: Shipped code size
+        if: github.event_name == 'pull_request' && matrix.part == 1 && matrix.python == '3.13'
+        run: python3 .github/scripts/code_size.py --base "origin/${{ github.base_ref }}" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Cross-module -k and reverse-order test isolation (Linux)
         if: runner.os == 'Linux' && matrix.part == 1 && matrix.python == '3.10'
         run: |

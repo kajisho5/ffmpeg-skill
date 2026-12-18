@@ -48,7 +48,7 @@ that knows the answer measures nothing.
    it; do not add the feature here.
 
 6. **Teach without adding a name.** Under the feature freeze nothing may be added to the
-   contract, and shipped code may not grow (`.github/code-budget.json`). A help string costs
+   contract, and every line of shipped code is reported against the PR. A help string costs
    neither: write the option's help so that it uses the word people reach for. Change
    `runner._teach` only when a whole class of guess is missed, and remove what a loose rule gets
    wrong: a spelling match that suggested `--duration` for `--ratio` was worse than silence.
