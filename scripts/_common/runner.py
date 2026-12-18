@@ -1315,6 +1315,7 @@ def _refuse_url_media(cmd: Sequence[str]) -> None:
 
 
 ROOTS_ENV = "FFMPEG_SKILL_ROOTS"
+WRITE_ROOTS_ENV = "_FFMPEG_SKILL_WRITE_ROOTS"  # batch.py gives it to its recipe steps: JSON, one list of directories per batch (outer first)
 _TEMPLATES = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "templates")
 
 
@@ -1322,29 +1323,72 @@ def _under(real: str, root: str) -> bool:
     return real == root or real.startswith(root.rstrip(os.sep) + os.sep)
 
 
-def outside_roots(path: Any, what: str = "input") -> "Optional[Tuple[str, List[str], List[str]]]":
+def outside_roots(path: Any, what: str = "input", entries: "Optional[List[str]]" = None) -> "Optional[Tuple[str, List[str], List[str]]]":
     """With FFMPEG_SKILL_ROOTS set (os.pathsep-separated absolute directories), (resolved path,
     roots, entries) for a path that does not resolve (symlinks followed) under one of them (#572),
     else None. The system temp directory, where the tools write their intermediates and pass them
     between processes, is always allowed, and so is reading the skill's own templates. An entry
-    that is not absolute allows nothing."""
-    raw = os.environ.get(ROOTS_ENV, "")
+    that is not absolute allows nothing. `entries` given: those directories instead of the variable's."""
     p = str(path)
-    if not raw.strip() or p in ("-", os.devnull) or p.startswith("pipe:"):
+    if entries is None:
+        raw = os.environ.get(ROOTS_ENV, "")
+        if not raw.strip():
+            return None
+        entries = [e for e in raw.split(os.pathsep) if e.strip()]
+    if p in ("-", os.devnull) or re.fullmatch(r"pipe:\d*", p):  # ffmpeg's streams; "pipe:w" and "pipe:x.json" are files
         return None
     import tempfile
-    entries = [e for e in raw.split(os.pathsep) if e.strip()]
     roots = [os.path.normcase(os.path.realpath(e)) for e in entries if os.path.isabs(e)]
-    real = os.path.normcase(os.path.realpath(p))
     allowed = roots + [os.path.normcase(os.path.realpath(tempfile.gettempdir()))]
-    if any(_under(real, r) for r in allowed + ([os.path.normcase(os.path.realpath(_TEMPLATES))] if what == "input" else [])):
-        return None
-    return real, roots, entries
+    if what == "input":
+        allowed.append(os.path.normcase(os.path.realpath(_TEMPLATES)))
+    names = [p]
+    if what == "output":
+        # a written path with "..": what stands before each ".." is created on the way (mkdir -p)
+        # and its lexical form is where a lock or a log beside it goes, so each is held to the
+        # roots as well as the place the whole path resolves to. The folder the name itself is in
+        # is held too: the lock, the staging file and the final rename go there, so a name that is a
+        # link into the roots is replaced by a file where the link stands
+        full = os.path.join(os.getcwd(), p).replace(os.altsep or os.sep, os.sep)
+        parts = full.split(os.sep)
+        names.append(os.path.dirname(full) or os.sep)
+        if ".." in parts:
+            names += [os.sep.join(parts[:i]) or os.sep for i, part in enumerate(parts) if part == ".."] + [os.path.abspath(full)]
+    for name in names:
+        real = os.path.normcase(os.path.realpath(name))
+        if not any(_under(real, r) for r in allowed):
+            return real, roots, entries
+    return None
+
+
+def as_file(path: Any) -> str:
+    """A file or directory this process writes itself, named so the directory guards read it as
+    one: "-" and "pipe:x" are ffmpeg's streams only as ffmpeg's arguments. Joined to the working
+    directory and not normalised, so ".." after a symlink still resolves through the link."""
+    return os.path.join(os.getcwd(), str(path))
+
+
+def outside_batch(path: Any) -> "Optional[Tuple[str, List[str], List[str]]]":
+    """outside_roots() for an output, against the directories of every batch.py this process runs
+    under: a nested batch's step stays inside the inner batch and inside the outer one. The first
+    batch the path is outside of, else None."""
+    for group in json.loads(os.environ.get(WRITE_ROOTS_ENV) or "[]"):
+        hit = outside_roots(path, "output", group)
+        if hit:
+            return hit
+    return None
 
 
 def refuse_outside_roots(path: Any, what: str = "input") -> None:
     """outside_roots(), refused: kind input, error.reason path_outside_roots."""
     hit, p = outside_roots(path, what), str(path)
+    # a recipe is untrusted JSON: a batch.py step writes inside the batch's own directories (input
+    # folder, output, work) or the system temp directory, symlinks followed (GHSA-vp73-3mwv-x47j)
+    batch = outside_batch(path) if what == "output" else None
+    if batch:
+        refuse("input", "output_outside_batch",
+               f"output {p!r} resolves to {batch[0]!r}, outside the batch's own directories ({os.pathsep.join(batch[1])}); "
+               "a recipe step writes beside its source ({in}.srt), to {out}, or under output_dir", path=p, resolved=batch[0], roots=batch[1])
     if not hit:
         return
     real, roots, entries = hit
@@ -2345,6 +2389,10 @@ def guard_sidecar(path: str, *inputs: str, siblings: Sequence[str] = ()) -> None
                    f"{path!r} is also another file this run writes ({other!r}); give each its own path",
                    output=path, other=other)
     _check_output_path([path])
+    if path != os.devnull:
+        # "-" and "pipe:1" are ffmpeg's stdout only as ffmpeg's output: here they are a file of
+        # that name in the working directory, so the directory guards read them as one
+        refuse_outside_roots(as_file(path), "output")
     refuse_output_is_input(path, *[p for p in inputs if p])
     refuse_existing_outputs([path])
 

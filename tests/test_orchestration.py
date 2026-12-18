@@ -2382,6 +2382,130 @@ class OrchestrationTests(MediaFixtures):
             self.assertIn("scripts/", proc.stderr)
             self.assertFalse(marker.exists(), f"step {step} must not have executed")
 
+    def test_a_batch_recipe_step_writes_only_inside_the_batch(self):
+        """GHSA-vp73-3mwv-x47j: only a step's script name was checked, so a recipe someone else
+        wrote could point a side file (--edl, --timemap, --plan, -o) at ../ or an absolute path
+        and write or replace a file anywhere the user can write. A step now writes inside the
+        input folder, the output directory or the work directory, symlinks followed; a side file
+        beside its source still works. The tools' temp directory is one of its own here, so the
+        paths are outside it wherever OUT is."""
+        base = OUT / "batch_writes"
+        shutil.rmtree(base, ignore_errors=True)
+        folder, tmp, away = base / "top" / "in", base / "tmp", base / "top" / "away"
+        for d in (folder, tmp, away):
+            d.mkdir(parents=True)
+        shutil.copy(self.src, folder / "a.mp4")
+        env = dict(os.environ, TMPDIR=str(tmp), TEMP=str(tmp), TMP=str(tmp))
+        recipe = base / "batch.json"
+
+        def run(step, **kw):
+            recipe.write_text(json.dumps({"glob": "*.mp4", "steps": [step]}), encoding="utf-8")
+            return sh(sys.executable, SCRIPTS / "batch.py", folder, "--recipe", recipe, "--fast", "--force", "--json",
+                      env=env, cwd=kw.pop("cwd", folder), **kw)
+
+        outside = base / "top" / "outside.edl"
+        steps = [["silence.py", "{in}", "--edl", "../outside.edl", "-o", "{out}"],
+                 ["silence.py", "{in}", "--edl", str(outside), "-o", "{out}"],
+                 ["silence.py", "{in}", "--timemap", str(outside.with_suffix(".json")), "-o", "{out}"],
+                 ["cut.py", "{in}", "--start", "0", "--end", "1", "-o", str(outside.with_suffix(".mp4"))]]
+        try:  # an account without symlink rights cannot make one: that case is skipped there
+            os.symlink(away, folder / "link")
+        except (OSError, AttributeError):
+            pass
+        else:
+            steps.append(["silence.py", "{in}", "--edl", "link/outside.edl", "-o", "{out}"])
+        for step in steps:
+            row = json.loads(run(step, expect_fail=True).stdout)["results"][0]
+            self.assertEqual((row["error"].get("kind"), row["error"].get("reason")), ("input", "output_outside_batch"), step)
+            self.assertEqual([p.name for p in (base / "top").iterdir() if p.is_file()] + [p.name for p in away.iterdir()], [], step)
+        if (folder / "link").is_symlink():
+            # an output whose name is a link outside the batch, pointing in (CodeRabbit on #924): the
+            # lock, the staging file and the rename go beside the name, so the link was replaced by
+            # the written file where it stands; the folder the name is in is held to the batch too
+            (folder / "kept.mp4").write_bytes(b"kept")
+            (away / "note.edl").symlink_to(folder / "kept.edl")
+            (away / "cut.mp4").symlink_to(folder / "kept.mp4")
+            for step in (["silence.py", "{in}", "--edl", str(away / "note.edl"), "--overwrite", "-o", "{out}"],
+                         ["cut.py", "{in}", "--start", "0", "--end", "1", "--overwrite", "-o", str(away / "cut.mp4")]):
+                row = json.loads(run(step, expect_fail=True).stdout)["results"][0]
+                self.assertEqual(row["error"].get("reason"), "output_outside_batch", step)
+                self.assertEqual(sorted((p.name, p.is_symlink()) for p in away.iterdir()), [("cut.mp4", True), ("note.edl", True)], step)
+            self.assertEqual((folder / "kept.mp4").read_bytes(), b"kept")
+            for name in ("note.edl", "cut.mp4"):
+                (away / name).unlink()
+            (folder / "kept.mp4").unlink()
+        # a nested batch keeps the outer batch's directories: its own input folder is not one of them
+        shutil.copy(self.src, away / "b.mp4")
+        inner = base / "inner.json"
+        inner.write_text(json.dumps({"glob": "*.mp4", "output_dir": str(folder / "out" / "inner"),
+                                     "steps": [["silence.py", "{in}", "--edl", "{in}.edl", "-o", "{out}"]]}), encoding="utf-8")
+        run(["batch.py", str(away), "--recipe", str(inner)], expect_fail=True)
+        # a plan render.py refuses is recorded beside the plan, which a step may name anywhere
+        (away / "plan.json").write_text(json.dumps({"plan_version": 999}), encoding="utf-8")
+        run(["render.py", str(away / "plan.json")], expect_fail=True)
+        self.assertEqual(sorted(p.name for p in away.iterdir()), ["b.mp4", "plan.json"])
+        # a nested batch's step stays inside the inner batch too, not anywhere in the outer one
+        (folder / "sub").mkdir()
+        shutil.copy(self.src, folder / "sub" / "c.mp4")
+        inner.write_text(json.dumps({"glob": "*.mp4", "steps": [["silence.py", "{in}", "--list", "--edl", str(folder / "stray.edl")]]}),
+                         encoding="utf-8")
+        run(["batch.py", str(folder / "sub"), "--recipe", str(inner)], expect_fail=True)
+        self.assertFalse((folder / "stray.edl").exists())
+        if os.pathsep == ":":  # a work directory named like a stream (pipe:w) is a directory in the working directory
+            inner.write_text(json.dumps({"glob": "*.mp4", "steps": [["silence.py", "{in}", "--list"]]}), encoding="utf-8")
+            run(["batch.py", str(folder / "sub"), "--recipe", str(inner), "--work", "pipe:w"], cwd=away, expect_fail=True)
+            self.assertEqual(sorted(p.name for p in away.iterdir()), ["b.mp4", "plan.json"])
+            # what stands before a ".." is created on the way, and a side file named like a stream is a file
+            run(["batch.py", str(folder / "sub"), "--recipe", str(inner), "--work", str(away / "new" / ".." / ".." / "in" / "sub" / "w")],
+                expect_fail=True)
+            run(["silence.py", "{in}", "--timemap", "pipe:x.json", "-o", "{out}"], cwd=away, expect_fail=True)
+            self.assertEqual(sorted(p.name for p in away.iterdir()), ["b.mp4", "plan.json"])
+            if (folder / "link").is_symlink():  # ".." after a symlink leaves through the link's target, not its name
+                run(["batch.py", str(folder / "sub"), "--recipe", str(inner), "--work", "link/../made"], expect_fail=True)
+                self.assertFalse((base / "top" / "made").exists())
+        # a side file named "-" is a file of that name in the working directory, not stdout
+        row = json.loads(run(["silence.py", "{in}", "--list", "--edl", "-"], cwd=away, expect_fail=True).stdout)["results"][0]
+        self.assertEqual(row["error"].get("reason"), "output_outside_batch")
+        self.assertFalse((away / "-").exists())
+        # "suffix" and "ext" are parts of the delivered name: a separator in one named another directory
+        for key, value in (("suffix", "/../../../escaped"), ("ext", "mp4/../../../escaped.mp4")):
+            (folder / "out" / "a").mkdir(parents=True, exist_ok=True)
+            recipe.write_text(json.dumps({"glob": "*.mp4", key: value, "steps": [
+                ["cut.py", "{in}", "--start", "0", "--end", "1", "-o", "{out}"], ["silence.py", "{in}", "--list"]]}), encoding="utf-8")
+            proc = sh(sys.executable, SCRIPTS / "batch.py", folder, "--recipe", recipe, "--fast", "--force", env=env, cwd=folder, expect_fail=True)
+            self.assertIn("path separator", proc.stderr, key)
+            self.assertEqual([p.name for p in (base / "top").iterdir() if p.is_file()], [], key)
+        run(["silence.py", "{in}", "--edl", "{in}.edl", "-o", "{out}"])
+        self.assertTrue((folder / "a.mp4.edl").is_file())
+        if os.pathsep == ":":  # a directory name that holds the list separator is still one directory
+            folder = base / "top" / "in:two"
+            folder.mkdir()
+            shutil.copy(self.src, folder / "a.mp4")
+            run(["silence.py", "{in}", "--edl", "{in}.edl", "-o", "{out}"])
+
+    def test_an_audit_log_named_through_a_symlink_is_not_written_outside_the_roots(self):
+        """#924 review: render.py checked --audit-log link/../audit.jsonl where it resolves through
+        the link (inside FFMPEG_SKILL_ROOTS) and wrote it at the lexical path, outside them. A
+        written path with ".." is now held to the roots in both readings."""
+        base = OUT / "audit_link"
+        shutil.rmtree(base, ignore_errors=True)
+        safe, outside = base / "safe", base / "outside"
+        (safe / "deep").mkdir(parents=True)
+        outside.mkdir()
+        try:
+            os.symlink(safe / "deep", outside / "link")
+        except (OSError, AttributeError):
+            self.skipTest("no symlink rights")
+        (safe / "plan.json").write_text(json.dumps({"plan_version": 999}), encoding="utf-8")
+        tmp = base / "tmp"
+        tmp.mkdir()
+        env = dict(os.environ, FFMPEG_SKILL_ROOTS=str(safe), TMPDIR=str(tmp), TEMP=str(tmp), TMP=str(tmp))
+        proc = sh(sys.executable, SCRIPTS / "render.py", safe / "plan.json", "--audit-log", "link/../audit.jsonl", "--json",
+                  env=env, cwd=outside, expect_fail=True)
+        self.assertEqual(json.loads(proc.stdout)["error"].get("reason"), "path_outside_roots")
+        self.assertEqual([p.name for p in outside.iterdir()], ["link"])
+        self.assertEqual(sorted(p.name for p in safe.iterdir()), ["deep", "plan.json"])
+
     def test_batch_refuses_a_fixed_ext_recipe_that_collapses_two_sources_to_one_output(self):
         """final_path() falls back to each source's OWN extension by default, so files that only
         differ by extension don't collide -- but a recipe with a fixed "ext" (e.g. converting a
@@ -5317,7 +5441,7 @@ class Issue429DecidedTests(unittest.TestCase):
         ran was stored under the old key, and a later restore of the old file served an output made
         from the edited one. Here the recipe's own second step rewrites the first step's logo."""
         folder = self._folder("changed_while", n=1)
-        logo = folder / "logo.png"
+        logo = folder / "in" / "logo.png"  # inside the batch: a step writes nowhere else (GHSA-vp73-3mwv-x47j)
         sh("ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=red:s=32x32", "-frames:v", "1", logo)
         recipe = self._recipe(folder, [["overlay.py", "{in}", "--image", str(logo), "-o", "{out}"],
                                        ["look.py", "{in}", "-o", str(logo)]])
