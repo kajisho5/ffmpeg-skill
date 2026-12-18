@@ -1625,6 +1625,25 @@ class OrchestrationTests(MediaFixtures):
                                  "--dry-run", "--json").stdout)
         self.assertEqual(set(re.findall(r"-preset (\w+)", " ".join(pack["commands"]))), {"medium"})
 
+    def test_a_stage_that_leaves_the_sound_alone_copies_aac(self):
+        """caption, graphics and overlay draw on the picture only: AAC sound is copied into an
+        MP4/MOV/MKV (each AAC re-encode is one more lossy generation), and any other codec is
+        encoded to AAC as before."""
+        pcm = OUT / "keep_audio_pcm.mov"
+        sh("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", self.src, "-t", "2", "-c:v", "copy",
+           "-c:a", "pcm_s16le", pcm)
+        cues = OUT / "keep_audio_cues.txt"
+        cues.write_text("0:00-0:01 hi\n", encoding="utf-8")
+        calls = {"caption.py": ["--text", cues], "graphics.py": ["--template", "title", "--title", "Hi"],
+                 "overlay.py": ["--text", "hi"]}
+        for tool, extra in calls.items():
+            for src, want in ((self.src, "-c:a copy"), (pcm, "-c:a aac")):
+                with self.subTest(tool=tool, src=Path(src).name):
+                    doc = json.loads(script(tool, src, *extra, "-o", OUT / f"keep_audio_{Path(tool).stem}.mp4",
+                                            "--dry-run", "--json").stdout)
+                    enc = [c for c in doc["commands"] if " -c:v " in c]
+                    self.assertTrue(enc and want in enc[-1], enc)
+
     # --------------------------------------------- 1.17.1: the template path fits the caption size
     def _cw1_cues(self):
         cues = OUT / "cues_cw1.txt"
