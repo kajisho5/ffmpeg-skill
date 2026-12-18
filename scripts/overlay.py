@@ -570,6 +570,11 @@ def main() -> int:
         pip_meta = probe(args.video)
         if not pip_meta.get("video"):
             die(f"--video {args.video} has no video stream")
+        if pip_meta.get("audio_streams"):  # its picture is drawn, its sound is not mixed in: say so, not only in --help
+            warn(f"--video {args.video} has sound, and the output carries only the main input's: "
+                 "put the layer's in afterwards with audio.py OUT --replace LAYER (or --music LAYER to mix it)",
+                 "audio_tracks_dropped", source=len(meta.get("audio_streams") or []) + len(pip_meta["audio_streams"]),
+                 kept=1 if meta.get("audio_streams") else 0, dropped=len(pip_meta["audio_streams"]))
         layer_fps = pip_meta["video"].get("fps")
         placements = parse_placements(args.place, fps, layer_fps, pip_meta, meta) if args.place else []
         # bounds from the video streams (a longer audio track would let a range run past the last

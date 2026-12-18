@@ -6,6 +6,49 @@
 
 (nothing yet)
 
+## 4.40.32
+
+_Automated release: version and notes generated from pull requests merged since 4.40.31._
+
+- ci: move the three codeql-action steps to 4.39.7 together (#923)
+- chore(deps): bump softprops/action-gh-release from 3.0.5 to 3.0.6 (#918)
+
+## 4.40.31
+
+_Automated release: version and notes generated from pull requests merged since 4.40.30._
+
+### Changed
+
+- Code: `atempo_chain` (a copy each in `fit.py` and `speedramp.py`) and `even` (one each in `insert.py`, `proxy.py` and `sequence.py`) now live once in `_common/decision.py`. No behaviour changes; shipped code is 22 lines shorter.
+- Keep atempo_chain and even once, in decision.py (#916)
+
+## 4.40.30
+
+_Automated release: version and notes generated from pull requests merged since 4.40.29._
+
+### Fixed
+
+- `overlay.py --video` says when the layer has sound that the output leaves out (`audio_tracks_dropped`), and names `audio.py --replace` or `--music` to put it in. Before, the run completed with nothing in the result. `grid.py` without `--pad` adds a note when it cuts the longer cells at the shortest clip's length, naming `--pad`. Both were logged as `silent_wrong_result` in `docs/stumbles.jsonl`.
+- Say when overlay --video drops the layer's sound and grid cuts a cell (#921)
+
+## 4.40.29
+
+_Automated release: version and notes generated from pull requests merged since 4.40.28._
+
+### Changed
+
+- README: the `tools/list` size table is measured again on 4.40.25 (81.4 kB default, 200.2 kB full, 27.4 kB for the five-tool list). It adds `render,probe,look,check` (17.6 kB), the smallest list for an agent that edits through a project file.
+- Measure the MCP tools/list sizes again and name the smallest list (#915)
+
+## 4.40.28
+
+_Automated release: version and notes generated from pull requests merged since 4.40.27._
+
+### Changed
+
+- Development: the shipped-code ceiling in `.github/code-budget.json` is retired. It was raised 77 times in a month, from 33,187 to 38,137 lines. Each pull request's change is now reported in the CI job summary instead (`.github/scripts/code_size.py`). The fix-size limit and the feature freeze are unchanged. `AGENTS.md` now asks for a search of the design decisions before a defect report instead of a read of all 690 KB.
+- Report shipped code size instead of enforcing a ceiling (#914)
+
 ## 4.40.27
 
 _Automated release: version and notes generated from pull requests merged since 4.40.26._
