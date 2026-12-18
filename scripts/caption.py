@@ -47,14 +47,14 @@ from _ass_overlay import (EMOJI_SENTINEL, ass_base_encoding, emoji_placeholder, 
                           strip_srt_markup, reinsert_srt_markup, carry_srt_markup, srt_alignment)
 from _common.emit import refuse  # noqa: E402
 from _common.emoji import emoji_missing_asset_note, emoji_mono_on_colour_note
-from _common import SHAPING_SCRIPTS, require_filter, emoji_filter_chain, EMOJI_ASSET_HINT, emoji_asset_for, emoji_codepoint_name, emoji_support, resolve_emoji_assets, NO_SPACE_SCRIPTS, char_script, text_width_em, emoji_clusters, has_emoji, detect_script, BIDI_SCRIPTS, STATE, brand_states_font, refuse_unread, refuse_bad_lang, LANG_TOKEN_RE, script_font_for_text, signed_time_arg, brand_caption_style, color_hex, drawn_chain, layer_base_chain, load_brand, overlay_format, rgb_chain_to_bt709, video_args, add_common, apply_common, emit, aac_args, cfr_args, cfr_at_input, with_cfr, default_output, die, escape_filter_path, ffmpeg_base, fmt_smpte_time, info, MissingFpsError, TimeFieldError, parse_time, probe, run, X264_PRESETS, read_text_or_die, fmt_secs, refuse_existing_outputs, guard_sidecar, write_sidecar, fps_value
+from _common import SHAPING_SCRIPTS, require_filter, emoji_filter_chain, EMOJI_ASSET_HINT, emoji_asset_for, emoji_codepoint_name, emoji_support, resolve_emoji_assets, NO_SPACE_SCRIPTS, char_script, text_width_em, emoji_clusters, has_emoji, detect_script, BIDI_SCRIPTS, STATE, brand_states_font, refuse_unread, refuse_bad_lang, LANG_TOKEN_RE, script_font_for_text, signed_time_arg, brand_caption_style, color_hex, drawn_chain, layer_base_chain, load_brand, overlay_format, rgb_chain_to_bt709, video_args, add_common, apply_common, emit, cfr_args, cfr_at_input, with_cfr, default_output, die, escape_filter_path, ffmpeg_base, fmt_smpte_time, info, MissingFpsError, TimeFieldError, parse_time, probe, run, X264_PRESETS, read_text_or_die, fmt_secs, refuse_existing_outputs, guard_sidecar, write_sidecar, fps_value
 # The line breaker, lifted into _common/text.py in 1.16.0 so graphics.py can use the same rules.
 # The ASR bridge and the SRT reader/writer live in _common.asr since 1.17 (silence.py --filler
 # shares them). They stay caption.py's public names -- every caller and test that reached for
 # caption.parse_srt / caption.transcribe / caption.whisper_word_timings before 1.17 still does.
 from _common import asr as _asr
 from _common.asr import ENGINE_CHOICES
-from _common.decision import ntsc_rate
+from _common.decision import kept_audio_args, ntsc_rate
 from _common.emit import file_origin, note, own_end, warn
 from _common.placement import measure_placement, sample_cues
 from _common.probe import display_size, sound_clock, square_pixels, square_pixels_note
@@ -2189,7 +2189,7 @@ def main() -> int:
     if meta.get("audio"):
         cmd += ["-map", f"0:a:{args.audio_stream}"]
     cmd += video_args(meta, args.crf, args.preset) + cfr_args(meta)
-    cmd += (aac_args() if meta.get("audio") else ["-an"]) + [output]
+    cmd += (kept_audio_args(meta, output, args.audio_stream) if meta.get("audio") else ["-an"]) + [output]
     # 1.17.1: say so when the words on screen are the words that were handed in. This tool never
     # rewrites, shortens or translates a cue -- only line breaks, timing and type size move -- so
     # the honest sentence in a report ("the text is yours, unchanged") needs no extra judgement.

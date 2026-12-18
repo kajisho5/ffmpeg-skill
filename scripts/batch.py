@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from _common import STATE, add_common, apply_common, child_args, die, emit, info, run_tool, MEDIA_EXT as _MEDIA_EXT
-from _common.runner import (with_flags, ENCODE_ENV, HW_FORCED_ENV, OWNED_ENV, _OutputLock, add_hw_orchestrator_args, copy_to_sibling, env_hw, read_json,
+from _common.runner import (with_flags, ENCODE_ENV, HW_FORCED_ENV, OWNED_ENV, WRITE_ROOTS_ENV, _OutputLock, as_file, add_hw_orchestrator_args, copy_to_sibling, env_hw, read_json,
                             owned_identity, stop_children)
 from _common.emit import absorb_stage_hw, audit, note, record_skip, shown, steps_encoder_report, warn
 from _common.decision import NO_DEFAULT_ENCODE_EXT, brand_asset_files, rebase_project_paths
@@ -272,6 +272,7 @@ _LOG = threading.local()
 # its own output check (runner.OWNED_ENV). A file edited or replaced since, one an earlier run
 # left, or one another item delivered (two items naming one side file) is still refused.
 _OWN_OUTPUTS: Dict[str, Dict[str, Dict[str, int]]] = {}
+_WRITE_ROOTS: List[str] = []  # the batch's input folder, output and work directories (runner.WRITE_ROOTS_ENV)
 _OWN_LOCK = threading.Lock()
 # source -> (final path, its owned_identity() before the last step started), while that step runs
 _WATCHED: Dict[str, Any] = {}
@@ -334,7 +335,9 @@ def run_step(argv: List[str], per_call: "Optional[float]" = None,
     # before a bare `--` in the step, where argparse still reads them as options (#510 review)
     cmd = [str(HERE / script)] + with_flags(argv[1:], child_args() + (["--json"] if "--json" not in argv[1:] else []))
     log("  → " + " ".join(os.path.basename(c) if i < 1 else c for i, c in enumerate(cmd)))
-    env = dict(os.environ, **{OWNED_ENV: str(owned)}) if owned else None
+    env = dict(os.environ, **({OWNED_ENV: str(owned)} if owned else {}))
+    if _WRITE_ROOTS:  # given to the step only, never set in this process; a nested batch adds its own to the outer batch's
+        env[WRITE_ROOTS_ENV] = json.dumps(json.loads(os.environ.get(WRITE_ROOTS_ENV) or "[]") + [_WRITE_ROOTS])
     proc = run_tool(cmd, per_call=per_call, env=env)
     try:
         doc = json.loads(proc.stdout)
@@ -408,6 +411,12 @@ def check_recipe_types(recipe: Dict[str, Any]) -> None:
         value = recipe.get(key)
         if value is not None and not isinstance(value, str):
             die(f'recipe "{key}" must be a string, got {type(value).__name__} {value!r:.60}', kind="input")
+    for key in ("suffix", "ext"):
+        # a part of the delivered file's name: with a separator it named another directory, and
+        # deliver() moved the result there, outside output_dir (GHSA-vp73-3mwv-x47j review)
+        if any(c in (recipe.get(key) or "") for c in ("/", "\\", "\0")):
+            die(f'recipe "{key}" {recipe[key]!r} is a part of the output file name, not a path: it cannot hold a '
+                'path separator -- set "output_dir" to choose the folder', kind="input")
     glob = recipe.get("glob")
     if glob and (os.path.isabs(glob) or glob.startswith(("/", "\\"))):
         die(f'recipe "glob" {glob!r} is an absolute path: it matches names inside the batch folder, e.g. "*.mp4" '
@@ -853,7 +862,9 @@ def main() -> int:
     # directories are created for the plan as well -- and removed again afterwards when a dry
     # run created them and left them empty (a plan leaves nothing behind, sweep F15)
     for d in (outdir, work):  # its cache, deliveries and intermediates are written here (#572)
-        refuse_outside_roots(str(d), "output")
+        refuse_outside_roots(as_file(d), "output")  # by its absolute name: "pipe:w" is a directory here, not a stream
+    # run_step() gives them to every step: what a recipe step writes stays inside the batch (GHSA-vp73-3mwv-x47j)
+    _WRITE_ROOTS[:] = [str(d) for d in (folder, outdir, work.resolve())]
     created = [d for d in (outdir, work) if not d.exists()]
     outdir.mkdir(parents=True, exist_ok=True)
     work.mkdir(parents=True, exist_ok=True)

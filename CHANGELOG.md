@@ -6,6 +6,114 @@
 
 (nothing yet)
 
+## 4.40.37
+
+_Automated release: version and notes generated from pull requests merged since 4.40.36._
+
+### Changed
+
+- `render.py`: a template render whose captions draw emoji from PNG assets now renders in one encode (`render_path: fused`) instead of falling back to the staged path (`captions_not_one_picture_chain`). The emoji land on the same pixels as in the staged render.
+- Read captions with emoji PNGs into the one-pass render (#925)
+
+## 4.40.36
+
+_Automated release: version and notes generated from pull requests merged since 4.40.35._
+
+### Changed
+
+- A tool reads an unchanged file with ffprobe once per run instead of once per question: `fit.py --aspect 9:16 --fit crop` read its input 9 times (once per crop sample) and now reads it once, 30 ffmpeg/ffprobe calls down to 20 and 3.76 s down to 2.95 s on a 3 s 720p clip. A file that is rewritten during the run (a new inode, size or modification time) is read again.
+- Read an unchanged file with ffprobe once per run (#926)
+
+## 4.40.35
+
+_Automated release: version and notes generated from pull requests merged since 4.40.34._
+
+### Changed
+
+- `caption.py`, `graphics.py` and `overlay.py` copy AAC sound into an MP4, MOV or MKV output instead of encoding it again, since they draw on the picture and leave the sound alone. A render no longer adds one AAC generation per drawing stage (seven at 192k measured 6.4 dB more noise than one). Other codecs are encoded to AAC as before.
+- Copy AAC sound in the stages that only draw on the picture (#913)
+
+## 4.40.34
+
+_Automated release: version and notes generated from pull requests merged since 4.40.33._
+
+### Fixed
+
+- `batch.py`: a recipe step writes only inside the batch. Only the step's script name was
+  checked, so a recipe someone else wrote could point a side file or an output (`--edl`,
+  `--timemap`, `--write-srt`, `--plan`, `-o`) at `../` or an absolute path and write or replace a
+  file anywhere the user can write. Such a path is now refused before anything is written, dry
+  runs included (`kind: input`, `error.reason: output_outside_batch`): a step writes under the
+  input folder, the output directory, the work directory or the system temp directory, symlinks
+  followed. A nested `batch.py` step stays inside the inner batch and the outer one, and the audit
+  record of a plan `render.py` refuses is not written beside a plan outside them. A side file
+  named `-` is checked as the file of that name in the working directory, which is what gets
+  written (under `FFMPEG_SKILL_ROOTS` too), and so is a `--work` or `--cache` directory named
+  like a stream (`pipe:w`) for `batch.py` and `render.py`. Only `-`, the null device and `pipe:` with
+  a number are streams to the directory guards; `pipe:x.json` is a file. A written path with `..`
+  is held to the allowed directories at each point before a `..` and in its lexical form too, so
+  `link/../x` and `missing/../../x` cannot create a directory, a lock or a log outside them; with
+  `FFMPEG_SKILL_ROOTS` set, an output given as `../x` from a working directory outside the roots
+  is refused even where it ends inside them (give it as an absolute path). The folder an output's
+  name is in is held to them as well: a name that was a link outside them pointing in had its
+  lock and staging file made beside it, and was replaced by the written file there. A recipe's `suffix` and `ext` are parts of the
+  delivered file's name and are refused with a path separator: `"suffix": "/../../x"` had the
+  result delivered outside `output_dir`. A recipe that wrote a side file elsewhere on purpose
+  names a path under `output_dir` instead (GHSA-vp73-3mwv-x47j, reported by kasparovabi).
+- fix(batch): a recipe step writes only inside the batch (#924)
+
+## 4.40.33
+
+_Automated release: version and notes generated from pull requests merged since 4.40.32._
+
+### Changed
+
+- `render.py`: a template render with image, logo or text `overlays` now renders in one encode (`render_path: fused`) instead of falling back to the staged path. A 7.85 s 1080p reel with captions, loudness, a logo and a text layer took 22.6 s instead of 41.9 s (one video encode instead of five). A video or keyed layer still renders staged (`overlays_stage`).
+- Read still and text overlays into the one-pass render (#922)
+
+## 4.40.32
+
+_Automated release: version and notes generated from pull requests merged since 4.40.31._
+
+- ci: move the three codeql-action steps to 4.39.7 together (#923)
+- chore(deps): bump softprops/action-gh-release from 3.0.5 to 3.0.6 (#918)
+
+## 4.40.31
+
+_Automated release: version and notes generated from pull requests merged since 4.40.30._
+
+### Changed
+
+- Code: `atempo_chain` (a copy each in `fit.py` and `speedramp.py`) and `even` (one each in `insert.py`, `proxy.py` and `sequence.py`) now live once in `_common/decision.py`. No behaviour changes; shipped code is 22 lines shorter.
+- Keep atempo_chain and even once, in decision.py (#916)
+
+## 4.40.30
+
+_Automated release: version and notes generated from pull requests merged since 4.40.29._
+
+### Fixed
+
+- `overlay.py --video` says when the layer has sound that the output leaves out (`audio_tracks_dropped`), and names `audio.py --replace` or `--music` to put it in. Before, the run completed with nothing in the result. `grid.py` without `--pad` adds a note when it cuts the longer cells at the shortest clip's length, naming `--pad`. Both were logged as `silent_wrong_result` in `docs/stumbles.jsonl`.
+- Say when overlay --video drops the layer's sound and grid cuts a cell (#921)
+
+## 4.40.29
+
+_Automated release: version and notes generated from pull requests merged since 4.40.28._
+
+### Changed
+
+- README: the `tools/list` size table is measured again on 4.40.25 (81.4 kB default, 200.2 kB full, 27.4 kB for the five-tool list). It adds `render,probe,look,check` (17.6 kB), the smallest list for an agent that edits through a project file.
+- Measure the MCP tools/list sizes again and name the smallest list (#915)
+
+## 4.40.28
+
+_Automated release: version and notes generated from pull requests merged since 4.40.27._
+
+### Changed
+
+- Development: the shipped-code ceiling in `.github/code-budget.json` is retired. It was raised 77 times in a month, from 33,187 to 38,137 lines. Each pull request's change is now reported in the CI job summary instead (`.github/scripts/code_size.py`). The fix-size limit and the feature freeze are unchanged. `AGENTS.md` now asks for a search of the design decisions before a defect report instead of a read of all 690 KB.
+- Report shipped code size instead of enforcing a ceiling (#914)
+
 ## 4.40.27
 
 _Automated release: version and notes generated from pull requests merged since 4.40.26._

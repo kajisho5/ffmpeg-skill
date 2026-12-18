@@ -9,6 +9,12 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    # Every github/codeql-action step in a workflow must run the same version (init writes a
+    # config that analyze refuses from another version), so its three actions move in one PR.
+    groups:
+      codeql-action:
+        patterns:
+          - "github/codeql-action*"
 
   - package-ecosystem: "npm"
     directory: "/"

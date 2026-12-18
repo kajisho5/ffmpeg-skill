@@ -887,6 +887,29 @@ def atempo_lead(sample_rate: Any) -> int:
     return (pot * 2 if pot < window else pot) // 2
 
 
+def atempo_chain(factor: float, sample_rate: Any = 0) -> str:
+    """atempo accepts 0.5..100 per instance; chain for factors outside that range. The chain is led
+    by the samples atempo leaves out (atempo_chain_with_lead, at the track's `sample_rate`): without
+    them the retimed sound came out about 21 ms early at 1x and 40 ms at 0.5x (#523). fit.py and
+    speedramp.py each had a copy of this."""
+    parts: List[str] = []
+    remaining = factor
+    while remaining < 0.5:
+        parts.append("0.5")
+        remaining /= 0.5
+    while remaining > 100.0:
+        parts.append("100.0")
+        remaining /= 100.0
+    parts.append(f"{remaining:.6f}")
+    return atempo_chain_with_lead(parts, sample_rate)
+
+
+def even(n: float) -> int:
+    """`n` rounded, then up to even (a chroma-subsampled frame side); insert, proxy and sequence each had a copy."""
+    v = int(round(n))
+    return v if v % 2 == 0 else v + 1
+
+
 def atempo_chain_with_lead(stages: List[str], sample_rate: Any) -> str:
     """`atempo` stages (each value as written) led by silence and trimmed after, so the output
     keeps the input's timing from its first sample: a beep at 0.5 s of a 1x stage came out at
@@ -1501,6 +1524,15 @@ def _x265_hdr_default(v: Dict[str, Any], crf: int, preset: str) -> List[str]:
 
 def aac_args(bitrate: str = "192k") -> List[str]:
     return ["-c:a", "aac", "-b:a", bitrate]
+
+
+# A stage that draws on the picture and leaves the sound alone (caption, graphics, overlay) copies
+# AAC into a container that holds it: each AAC re-encode is one more lossy generation, and seven of
+# them at 192k measured 6.4 dB more noise than one. Any other codec or container is encoded as before.
+def kept_audio_args(meta: Dict[str, Any], output: str, stream: int = 0) -> List[str]:
+    tracks = meta.get("audio_streams") or [meta.get("audio") or {}]
+    aac = (tracks[stream] if 0 <= stream < len(tracks) else {}).get("codec") == "aac"
+    return ["-c:a", "copy"] if aac and os.path.splitext(output)[1].lower() in (".mp4", ".mov", ".m4v", ".mkv") else aac_args()
 
 
 AUDIO_CODECS = {

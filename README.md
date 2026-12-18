@@ -410,12 +410,15 @@ This lists tools to inspect, cut, reframe, export and check a clip. Add `caption
 or use a recipe from `prompts/list`. Tool names are comma-separated and the response keeps
 contract order. `FFMPEG_SKILL_MCP_FULL=1` takes precedence and lists all tools. Unlisted tools
 remain callable by name. See the [named list contract](docs/contract.md#default-toolslist-surface-core-12-opt-in-for-all-41).
+An agent that edits through a project file needs only `render,probe,look,check`, the smallest
+list: `render.py` runs every stage the project names.
 
-| `tools/list` profile | Measured JSON-RPC response | Rough tokens at 4 bytes per token |
+| `tools/list` profile (measured on 4.40.25) | JSON-RPC response | Rough tokens at 4 bytes per token |
 | --- | ---: | ---: |
-| Default 12 | 75.4 kB | 19,000 |
-| Full 41 | 193.8 kB | 48,000 |
-| Five-tool editing list above | 26.4 kB | 6,600 |
+| Default 12 | 81.4 kB | 20,000 |
+| Full 41 | 200.2 kB | 50,000 |
+| Five-tool editing list above | 27.4 kB | 6,800 |
+| `render,probe,look,check` | 17.6 kB | 4,400 |
 
 The byte counts include the JSON-RPC envelope and the final newline. Token counts
 depend on the client and tokenizer.
