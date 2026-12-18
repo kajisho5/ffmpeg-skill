@@ -20,7 +20,7 @@ media.
   step. Third-party editor kits (Remotion, Editframe and the like) are out for
   this reason.
 - **Standalone only (#633).** Not a contract tool, not listed by the MCP server.
-- **Shipped Python is under a ceiling** (`.github/code-budget.json`). The page's
+- **Keep shipped Python small** (its size is reported on every PR). The page's
   markup, CSS and JS are `scripts/_review.html`; `_review.py` only measures and
   puts one JSON document where the template says `/*DATA*/`. A new thing the page
   shows is derived in the template's script from that document; Python changes

@@ -57,8 +57,8 @@ asks what the tool does once it has one and the value is wrong.
    `.claude/skills/sibling-sweep/SKILL.md`, and fix the shared step or file the siblings in one
    issue.
 
-6. **Fix with a refusal, and count the lines.** Shipped code may not grow
-   (`.github/code-budget.json`), so prefer one bound in a shared place (`finite_float` in
+6. **Fix with a refusal, and count the lines.** Keep the fix small (each PR's
+   shipped-code change is reported in the CI job summary), so prefer one bound in a shared place (`finite_float` in
    `runner.py` is the model: one registered type covers every tool) over a check per tool. Since
    #645 a range is one of them: `apply_common` refuses a number outside the `a..b` its option's
    help states, a negative the help does not name, and anything past a million. So most findings

@@ -93,10 +93,11 @@ would have caught the original bug isn't done yet.
 
 ## Pull requests
 
-- **Shipped code has a ceiling** (`.github/code-budget.json`, `test_shipped_code_does_not_grow`).
-  A change that adds lines to `scripts/` or `mcp/` removes as many. Prefer the fix that adds least:
-  a refusal over a new behaviour, a shared helper over a copy, deleting a mode over guarding it.
-  Lower the ceiling when code is removed; raising it needs the reason in the PR body.
+- **Keep shipped code small.** CI writes each pull request's change to `scripts/` and `mcp/`
+  (non-blank, non-comment Python lines) to the job summary (`.github/scripts/code_size.py`); it is
+  reported, not enforced (the ceiling it replaced, retired 2026-12-18, was raised 77 times in a
+  month). Prefer the fix that adds least: a refusal over a new behaviour, a shared helper over a
+  copy, deleting a mode over guarding it.
 
 - Keep PRs focused — one fix or one small feature per PR.
 - Run `npm test` locally before opening; CI runs on Linux, macOS, and Windows, and

@@ -6,6 +6,24 @@
 
 (nothing yet)
 
+## 4.40.27
+
+_Automated release: version and notes generated from pull requests merged since 4.40.26._
+
+### Changed
+
+- CI: `tests/run_parallel.py` balances its three parts on durations measured on 2026-12-18 instead of the 3.0.0 figures. `test_contract`, `test_audio` and `test_guards` now run as shards, so no part waits on a single 24-minute module.
+- Balance CI parts on measured durations and shard the slow modules (#912)
+
+## 4.40.26
+
+_Automated release: version and notes generated from pull requests merged since 4.40.25._
+
+### Changed
+
+- `render.py`: with two or more clips, the clip cuts run at `--intermediate-preset` (default `superfast`) even without an export stage, since the join re-encodes every clip. A two-clip 1080p render took 25.0 s instead of 37.4 s, at the same quality (SSIM 0.9966 against 0.9968). `--intermediate-preset medium` keeps the old behaviour.
+- Cut clips at the intermediate preset when a join re-encodes them (#911)
+
 ## 4.40.25
 
 _Automated release: version and notes generated from pull requests merged since 4.40.24._

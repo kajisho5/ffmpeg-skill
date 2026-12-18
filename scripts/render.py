@@ -768,12 +768,12 @@ def sh(script: str, *argv: Any, extra: List[str] = None, stage: str = None, env:
     cache instead of re-encoded. `stages_done` is unchanged either way: a cached stage is still
     a stage that happened.
     """
-    if (INTERMEDIATE["preset"] and script in _X264_STAGES
+    if (INTERMEDIATE["preset"] and script in _X264_STAGES and (INTERMEDIATE["scope"] == "all" or stage == "clips")
             and "--preset" not in [str(a) for a in argv] + (extra or [])):
         extra = (extra or []) + ["--preset", INTERMEDIATE["preset"]]
         if not INTERMEDIATE["applied"]:
-            info(f"intermediate stages: preset {INTERMEDIATE['preset']} (the export re-encodes them; "
-                 "--intermediate-preset medium for the stages' own default)")
+            info(f"intermediate stages: preset {INTERMEDIATE['preset']} (the {'export' if INTERMEDIATE['scope'] == 'all' else 'join'} "
+                 "re-encodes them; --intermediate-preset medium for the stages' own default)")
         INTERMEDIATE["applied"] = True
     full = [str(a) for a in argv] + (extra or [])
     dest = full[full.index("-o") + 1] if "-o" in full[:-1] else None
@@ -961,7 +961,7 @@ CACHE: Dict[str, Any] = _fresh_cache()
 # `ultrafast` was faster still (26 s) but measurably worse (0.9814). `--intermediate-preset medium`
 # restores the stages' own default.
 _X264_STAGES = frozenset({"cut.py", "fit.py", "join.py", "silence.py", "caption.py", "graphics.py", "overlay.py", "waveform.py"})
-INTERMEDIATE: Dict[str, Any] = {"preset": None, "applied": False}
+INTERMEDIATE: Dict[str, Any] = {"preset": None, "applied": False, "scope": "all"}
 
 
 def _intermediate_used() -> Optional[str]:
@@ -2017,9 +2017,9 @@ def main() -> int:
                          "default for a refused plan: <plan>.audit.jsonl next to it. A record that cannot be written is a "
                          "warning, never a failure")
     ap.add_argument("--intermediate-preset", default="superfast", choices=X264_PRESETS,
-                    help="x264/x265 preset of the stages before an encoding export (default superfast: the export "
-                         "re-encodes them, and its own preset sets the delivered quality); medium = the stages' own default. "
-                         "Not used without an export stage, with --stop-after before it, with --fast, or for a copy export")
+                    help="x264/x265 preset of the stages before an encoding export, and of the clip cuts before a join of 2+ clips "
+                         "(default superfast: a later stage re-encodes them); medium = the stages' own default. "
+                         "Not used with --stop-after before that stage, with --fast, or for a copy export")
     ap.add_argument("--compare-project", metavar="OLD.json",
                     help="the project of the previous render (its output is the reference): the change the two projects "
                          "differ by becomes check.py's --expect-changed/--expect-audio-changed/--expect-removed, checked "
@@ -2272,10 +2272,12 @@ def main() -> int:
     # a malformed "export" is refused by the export stage with its own message; here it only means
     # "no encoding export", never a traceback before that refusal
     ex_preset = str(ex_cfg.get("preset") or "") if isinstance(ex_cfg, dict) else ""
-    if (ex_preset and "copy" not in PRESETS.get(ex_preset, {}).get("video", [])
-            and args.stop_after in (None, "export") and args.intermediate_preset != "medium" and not STATE.fast
-            and "preset" not in STATE.encode_policy):  # a house preset ($FFMPEG_SKILL_ENCODE) is every stage's (#576)
-        INTERMEDIATE["preset"] = args.intermediate_preset
+    # a house preset ($FFMPEG_SKILL_ENCODE) is every stage's (#576). Without an encoding export, two or
+    # more clips still meet join.py, which re-encodes every one (render never joins with --copy): their
+    # cuts are intermediates too, and only they take the preset then (scope "clips")
+    export_re = bool(ex_preset) and "copy" not in PRESETS.get(ex_preset, {}).get("video", []) and args.stop_after in (None, "export")
+    if (export_re or len(clips) > 1 and not proj.get("audiogram") and args.stop_after != "clips") and args.intermediate_preset != "medium" and not STATE.fast and "preset" not in STATE.encode_policy:
+        INTERMEDIATE.update(preset=args.intermediate_preset, scope="all" if export_re else "clips")
     stages_done: List[str] = []
     captioned_srt: Optional[Dict[str, Any]] = None
     # what the caption stage reported (wrapped/split counts and the fit-size keys), so a caller

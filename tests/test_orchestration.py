@@ -1642,6 +1642,36 @@ class OrchestrationTests(MediaFixtures):
         padded = json.loads(script("grid.py", self.src, layer, "--cols", "2", "--rows", "1", "--pad", "-o",
                                    OUT / "said_grid.mp4", "--dry-run", "--json").stdout)
         self.assertFalse(any("shortest" in n for n in padded.get("notes", [])), padded.get("notes"))
+    def test_render_clip_cuts_before_a_join_use_the_intermediate_preset(self):
+        """Without an encoding export, two or more clips still meet join.py, which re-encodes each
+        of them (render never joins with --copy): the clip cuts are intermediates and run at
+        --intermediate-preset, the join keeps medium. One clip, --stop-after clips, medium and
+        --fast keep the stages' own preset."""
+        def presets(project, *extra):
+            doc = json.loads(script("render.py", project, "--dry-run", "--json", *extra).stdout)
+            enc = [c for c in doc["commands"] if re.search(r"-c:v libx26[45]", c)]
+            cuts = [re.search(r"-preset (\S+)", c).group(1) for c in enc if " -ss " in c]
+            rest = [re.search(r"-preset (\S+)", c).group(1) for c in enc if " -ss " not in c]
+            return doc.get("intermediate_preset"), cuts, rest
+
+        two = OUT / "ip_two_clips.json"
+        two.write_text(json.dumps({"clips": [{"src": str(self.src), "in": 0, "out": 1},
+                                             {"src": str(self.src), "in": 1, "out": 2}],
+                                   "output": str(OUT / "ip_two.mp4")}), encoding="utf-8")
+        used, cuts, rest = presets(two)
+        self.assertEqual(used, "superfast")
+        self.assertEqual(cuts, ["superfast", "superfast"])
+        self.assertTrue(rest and set(rest) == {"medium"}, "the join is what the caller keeps")
+        for extra in (("--intermediate-preset", "medium"), ("--stop-after", "clips")):
+            used, cuts, _ = presets(two, *extra)
+            self.assertIsNone(used, extra)
+            self.assertEqual(set(cuts), {"medium"}, extra)
+        one = OUT / "ip_one_clip.json"
+        one.write_text(json.dumps({"clips": [{"src": str(self.src), "in": 0, "out": 1}],
+                                   "output": str(OUT / "ip_one.mp4")}), encoding="utf-8")
+        used, cuts, _ = presets(one)
+        self.assertIsNone(used)
+        self.assertEqual(set(cuts), {"medium"}, "a single cut is the delivery")
 
     # --------------------------------------------- 1.17.1: the template path fits the caption size
     def _cw1_cues(self):

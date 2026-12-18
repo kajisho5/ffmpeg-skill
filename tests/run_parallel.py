@@ -13,12 +13,12 @@ Each module runs in its own interpreter with its own OUT directory (tests/out/<m
 the modules share output names (cap_mux.mp4 is written by three tests) and must not overwrite
 each other's files. A module's output is printed whole when it finishes, never interleaved, and
 the run fails if any module fails. The slowest modules start first so the longest one is not
-left running alone at the end. The four largest modules run as two shards each (every other test
-of the module, in its own process and OUT directory), so no one module sets the wall time.
+left running alone at the end. The larger modules run as shards (every n-th test of the module,
+each in its own process and OUT directory; SHARDS), so no one module sets the wall time.
 
 `--part I/N` runs one machine's share when the suite is spread over N CI jobs: the shards are
 dealt out by their rough cost, longest first, each to the part with the least so far, so the N
-parts take about the same time; test_contract is one of the items, so a part needs nothing else.
+parts take about the same time; test_contract's shards are items like any other, so a part needs nothing else.
 Every item lands in exactly one part.
 
 `--first ITEM[,ITEM]` starts some modules before the rest (#680). An item is a test module
@@ -43,13 +43,15 @@ sys.path.insert(0, str(HERE))
 
 import test_all  # noqa: E402
 
-# Seconds each module took on a 4-core GitHub Linux runner (3.0.0, summed over its shards): the order
-# to start them in, and the weights --part balances.
-ROUGH_SECONDS = {"test_picture": 1480, "test_orchestration": 960, "test_delivery": 660, "test_editing": 600,
-                 "test_analysis": 570, "test_cut_copy": 330, "test_audio": 300, "test_contract": 230,
-                 "test_asr": 70, "test_accel": 10, "test_guards": 190, "test_benchmarks": 60}
-SHARDS = {"test_picture": 4, "test_orchestration": 3, "test_delivery": 2, "test_analysis": 2, "test_editing": 2,
-          "test_cut_copy": 2}
+# Seconds each module took on a 4-core GitHub Linux runner, summed over its shards, four at a time
+# (CI run 50287120349, 2026-12-18): the order to start them in, and the weights --part balances.
+# The 3.0.0 figures had test_contract at 230 s against 1438 s measured, so its part took 32 minutes
+# while the other two took 15 and 18.
+ROUGH_SECONDS = {"test_picture": 2225, "test_orchestration": 2143, "test_editing": 1857, "test_contract": 1438,
+                 "test_delivery": 1370, "test_audio": 1202, "test_analysis": 963, "test_guards": 671,
+                 "test_cut_copy": 494, "test_asr": 54, "test_benchmarks": 43, "test_accel": 19}
+SHARDS = {"test_picture": 4, "test_orchestration": 3, "test_contract": 3, "test_delivery": 2, "test_analysis": 2,
+          "test_editing": 2, "test_cut_copy": 2, "test_audio": 2, "test_guards": 2}
 
 
 def split_parts(work: "list", n: int) -> "list":
