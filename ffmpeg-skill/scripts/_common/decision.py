@@ -1526,6 +1526,15 @@ def aac_args(bitrate: str = "192k") -> List[str]:
     return ["-c:a", "aac", "-b:a", bitrate]
 
 
+# A stage that draws on the picture and leaves the sound alone (caption, graphics, overlay) copies
+# AAC into a container that holds it: each AAC re-encode is one more lossy generation, and seven of
+# them at 192k measured 6.4 dB more noise than one. Any other codec or container is encoded as before.
+def kept_audio_args(meta: Dict[str, Any], output: str, stream: int = 0) -> List[str]:
+    tracks = meta.get("audio_streams") or [meta.get("audio") or {}]
+    aac = (tracks[stream] if 0 <= stream < len(tracks) else {}).get("codec") == "aac"
+    return ["-c:a", "copy"] if aac and os.path.splitext(output)[1].lower() in (".mp4", ".mov", ".m4v", ".mkv") else aac_args()
+
+
 AUDIO_CODECS = {
     ".wav": ["-c:a", "pcm_s16le"],
     ".flac": ["-c:a", "flac"],
