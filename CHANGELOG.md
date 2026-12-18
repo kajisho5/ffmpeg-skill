@@ -6,6 +6,15 @@
 
 (nothing yet)
 
+## 4.40.29
+
+_Automated release: version and notes generated from pull requests merged since 4.40.28._
+
+### Changed
+
+- README: the `tools/list` size table is measured again on 4.40.25 (81.4 kB default, 200.2 kB full, 27.4 kB for the five-tool list). It adds `render,probe,look,check` (17.6 kB), the smallest list for an agent that edits through a project file.
+- Measure the MCP tools/list sizes again and name the smallest list (#915)
+
 ## 4.40.28
 
 _Automated release: version and notes generated from pull requests merged since 4.40.27._
