@@ -6,6 +6,15 @@
 
 (nothing yet)
 
+## 4.40.35
+
+_Automated release: version and notes generated from pull requests merged since 4.40.34._
+
+### Changed
+
+- `caption.py`, `graphics.py` and `overlay.py` copy AAC sound into an MP4, MOV or MKV output instead of encoding it again, since they draw on the picture and leave the sound alone. A render no longer adds one AAC generation per drawing stage (seven at 192k measured 6.4 dB more noise than one). Other codecs are encoded to AAC as before.
+- Copy AAC sound in the stages that only draw on the picture (#913)
+
 ## 4.40.34
 
 _Automated release: version and notes generated from pull requests merged since 4.40.33._
