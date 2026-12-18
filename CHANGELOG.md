@@ -6,6 +6,15 @@
 
 (nothing yet)
 
+## 4.40.31
+
+_Automated release: version and notes generated from pull requests merged since 4.40.30._
+
+### Changed
+
+- Code: `atempo_chain` (a copy each in `fit.py` and `speedramp.py`) and `even` (one each in `insert.py`, `proxy.py` and `sequence.py`) now live once in `_common/decision.py`. No behaviour changes; shipped code is 22 lines shorter.
+- Keep atempo_chain and even once, in decision.py (#916)
+
 ## 4.40.30
 
 _Automated release: version and notes generated from pull requests merged since 4.40.29._
