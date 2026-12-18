@@ -29,13 +29,9 @@ import sys
 
 from _common import still_input_args, fps_value, rate_text  # noqa: E402
 from _common import add_common, apply_common, default_output, die, emit, ffmpeg_base, info, probe, run, video_args, X264_PRESETS, time_arg, fmt_secs
+from _common.decision import even
 from _common.emit import note
 from _common.probe import display_size, square_pixels, square_pixels_note
-
-
-def even(n: float) -> int:
-    v = int(round(n))
-    return v if v % 2 == 0 else v + 1
 
 
 def main() -> int:
