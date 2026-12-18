@@ -2422,6 +2422,11 @@ class OrchestrationTests(MediaFixtures):
             inner.write_text(json.dumps({"glob": "*.mp4", "steps": [["silence.py", "{in}", "--list"]]}), encoding="utf-8")
             run(["batch.py", str(folder / "sub"), "--recipe", str(inner), "--work", "pipe:w"], cwd=away, expect_fail=True)
             self.assertEqual(sorted(p.name for p in away.iterdir()), ["b.mp4", "plan.json"])
+            # what stands before a ".." is created on the way, and a side file named like a stream is a file
+            run(["batch.py", str(folder / "sub"), "--recipe", str(inner), "--work", str(away / "new" / ".." / ".." / "in" / "sub" / "w")],
+                expect_fail=True)
+            run(["silence.py", "{in}", "--timemap", "pipe:x.json", "-o", "{out}"], cwd=away, expect_fail=True)
+            self.assertEqual(sorted(p.name for p in away.iterdir()), ["b.mp4", "plan.json"])
             if (folder / "link").is_symlink():  # ".." after a symlink leaves through the link's target, not its name
                 run(["batch.py", str(folder / "sub"), "--recipe", str(inner), "--work", "link/../made"], expect_fail=True)
                 self.assertFalse((base / "top" / "made").exists())

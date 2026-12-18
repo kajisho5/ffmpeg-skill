@@ -10,7 +10,10 @@
   record of a plan `render.py` refuses is not written beside a plan outside them. A side file
   named `-` is checked as the file of that name in the working directory, which is what gets
   written (under `FFMPEG_SKILL_ROOTS` too), and so is a `--work` or `--cache` directory named
-  like a stream (`pipe:w`) for `batch.py` and `render.py`. A recipe's `suffix` and `ext` are parts of the
+  like a stream (`pipe:w`) for `batch.py` and `render.py`. Only `-`, the null device and `pipe:` with
+  a number are streams to the directory guards; `pipe:x.json` is a file. A written path with `..`
+  is held to the allowed directories at each point before a `..` and in its lexical form too, so
+  `link/../x` and `missing/../../x` cannot create a directory, a lock or a log outside them. A recipe's `suffix` and `ext` are parts of the
   delivered file's name and are refused with a path separator: `"suffix": "/../../x"` had the
   result delivered outside `output_dir`. A recipe that wrote a side file elsewhere on purpose
   names a path under `output_dir` instead (GHSA-vp73-3mwv-x47j, reported by kasparovabi).

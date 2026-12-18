@@ -1304,15 +1304,27 @@ def outside_roots(path: Any, what: str = "input", entries: "Optional[List[str]]"
         if not raw.strip():
             return None
         entries = [e for e in raw.split(os.pathsep) if e.strip()]
-    if p in ("-", os.devnull) or p.startswith("pipe:"):
+    if p in ("-", os.devnull) or re.fullmatch(r"pipe:\d*", p):  # ffmpeg's streams; "pipe:w" and "pipe:x.json" are files
         return None
     import tempfile
     roots = [os.path.normcase(os.path.realpath(e)) for e in entries if os.path.isabs(e)]
-    real = os.path.normcase(os.path.realpath(p))
     allowed = roots + [os.path.normcase(os.path.realpath(tempfile.gettempdir()))]
-    if any(_under(real, r) for r in allowed + ([os.path.normcase(os.path.realpath(_TEMPLATES))] if what == "input" else [])):
-        return None
-    return real, roots, entries
+    if what == "input":
+        allowed.append(os.path.normcase(os.path.realpath(_TEMPLATES)))
+    names = [p]
+    if what == "output":
+        # a written path with "..": what stands before each ".." is created on the way (mkdir -p)
+        # and its lexical form is where a lock or a log beside it goes, so each is held to the
+        # roots as well as the place the whole path resolves to
+        full = os.path.join(os.getcwd(), p).replace(os.altsep or os.sep, os.sep)
+        parts = full.split(os.sep)
+        if ".." in parts:
+            names += [os.sep.join(parts[:i]) or os.sep for i, part in enumerate(parts) if part == ".."] + [os.path.abspath(full)]
+    for name in names:
+        real = os.path.normcase(os.path.realpath(name))
+        if not any(_under(real, r) for r in allowed):
+            return real, roots, entries
+    return None
 
 
 def as_file(path: Any) -> str:
