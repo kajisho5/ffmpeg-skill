@@ -2450,6 +2450,29 @@ class OrchestrationTests(MediaFixtures):
             shutil.copy(self.src, folder / "a.mp4")
             run(["silence.py", "{in}", "--edl", "{in}.edl", "-o", "{out}"])
 
+    def test_an_audit_log_named_through_a_symlink_is_not_written_outside_the_roots(self):
+        """#924 review: render.py checked --audit-log link/../audit.jsonl where it resolves through
+        the link (inside FFMPEG_SKILL_ROOTS) and wrote it at the lexical path, outside them. A
+        written path with ".." is now held to the roots in both readings."""
+        base = OUT / "audit_link"
+        shutil.rmtree(base, ignore_errors=True)
+        safe, outside = base / "safe", base / "outside"
+        (safe / "deep").mkdir(parents=True)
+        outside.mkdir()
+        try:
+            os.symlink(safe / "deep", outside / "link")
+        except (OSError, AttributeError):
+            self.skipTest("no symlink rights")
+        (safe / "plan.json").write_text(json.dumps({"plan_version": 999}), encoding="utf-8")
+        tmp = base / "tmp"
+        tmp.mkdir()
+        env = dict(os.environ, FFMPEG_SKILL_ROOTS=str(safe), TMPDIR=str(tmp), TEMP=str(tmp), TMP=str(tmp))
+        proc = sh(sys.executable, SCRIPTS / "render.py", safe / "plan.json", "--audit-log", "link/../audit.jsonl", "--json",
+                  env=env, cwd=outside, expect_fail=True)
+        self.assertEqual(json.loads(proc.stdout)["error"].get("reason"), "path_outside_roots")
+        self.assertEqual([p.name for p in outside.iterdir()], ["link"])
+        self.assertEqual(sorted(p.name for p in safe.iterdir()), ["deep", "plan.json"])
+
     def test_batch_refuses_a_fixed_ext_recipe_that_collapses_two_sources_to_one_output(self):
         """final_path() falls back to each source's OWN extension by default, so files that only
         differ by extension don't collide -- but a recipe with a fixed "ext" (e.g. converting a
