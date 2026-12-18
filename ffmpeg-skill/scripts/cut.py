@@ -1065,7 +1065,7 @@ def cut_one(src: str, start: float, end: float, dst: str, reencode: bool, crf: i
             info("stream copy failed, falling back to re-encode")
             return cut_one(src, start, end, dst, True, crf, preset, tolerance, meta, reasons + ["copy_failed"], edit_list_ok)
         die(f"ffmpeg failed:\n{proc.stderr.strip()}", kind="ffmpeg", **ffmpeg_failure_extra(proc.stderr))
-    out_meta = probe(dst) if not reencode and not STATE.dry_run and copy_t is None else None
+    out_meta = probe(dst, role="output") if not reencode and not STATE.dry_run and copy_t is None else None
     if out_meta is not None:
         # #367: a copy from MPEG-TS whose window holds no video keyframe writes no video at all
         # (the TS demuxer does not seek back to one, as the MP4 demuxer does), and ffmpeg exits 0

@@ -76,7 +76,7 @@ def main() -> int:
     cmd += ["-map", "0:v:0"] + (["-map", "0:a:0", "-c:a", "aac", "-b:a", "96k"] if has_audio else ["-an"])
     dropped_streams = run_keeping_subtitles(cmd, output)
 
-    result = probe(output)
+    result = probe(output, role="output")
     v = result["video"]
     info(f"wrote {output} ({fmt_secs(result['duration'])}, {v['width']}x{v['height']}, {v['codec']}, crf {args.crf})")
     emit(output, dropped_non_av_streams=dropped_streams)
