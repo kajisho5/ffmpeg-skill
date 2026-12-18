@@ -339,6 +339,40 @@ class ProbeInputPreservationTests(unittest.TestCase):
                 self.assertEqual(source.read_bytes(), original)
 
 
+class OutputProbeRoleTests(unittest.TestCase):
+    """proxy.py read its own output back with probe(output), as an input: the output then counted
+    as a second picture and sound source, and emit() leaves the dropped-track, HDR10 and bit-depth
+    reports out when a run has two (found porting proxy to Rust). A file a tool wrote is probed
+    with role="output"."""
+
+    def test_no_tool_probes_a_file_it_wrote_as_an_input(self):
+        import ast
+        written = {"output", "out", "dst", "final", "result_path"}
+        found = []
+        for path in sorted(SCRIPTS.glob("*.py")):
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if not (isinstance(node, ast.Call) and getattr(node.func, "id", None) == "probe" and node.args):
+                    continue
+                arg = node.args[0]
+                name = arg.id if isinstance(arg, ast.Name) else arg.attr if isinstance(arg, ast.Attribute) else None
+                if name in written and not any(k.arg == "role" for k in node.keywords):
+                    found.append(f"{path.name}:{node.lineno} probe({ast.unparse(arg)})")
+        self.assertEqual(found, [])
+
+    def test_proxy_says_a_second_audio_track_it_leaves_out(self):
+        require_ffmpeg_or_skip("ffmpeg", "ffprobe")
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "two.mp4"
+            subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=25:d=1",
+                            "-f", "lavfi", "-i", "sine=d=1", "-f", "lavfi", "-i", "sine=f=880:d=1", "-map", "0", "-map", "1",
+                            "-map", "2", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac",
+                            "-shortest", str(src)], check=True)
+            doc = json.loads(tool("proxy", src, "-o", Path(tmp) / "p.mp4", "--json").stdout)
+            self.assertEqual(doc["status"], "completed")
+            codes = [w["code"] for w in (doc.get("diagnostics") or {}).get("warnings", [])]
+            self.assertIn("audio_tracks_dropped", codes)
+
+
 class ContractTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
