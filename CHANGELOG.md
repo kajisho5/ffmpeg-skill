@@ -6,6 +6,15 @@
 
 (nothing yet)
 
+## 4.40.24
+
+_Automated release: version and notes generated from pull requests merged since 4.40.23._
+
+### Changed
+
+- `.gitignore` ignores `.env` files (keeping `.env.example`), `*.pem`, `*.key` and `id_rsa*`, so a key file left beside the checkout is not committed by accident.
+- Ignore secret files in .gitignore (#908)
+
 ## 4.40.23
 
 _Automated release: version and notes generated from pull requests merged since 4.40.22._
