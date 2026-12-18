@@ -2384,7 +2384,7 @@ class OrchestrationTests(MediaFixtures):
         def run(step, **kw):
             recipe.write_text(json.dumps({"glob": "*.mp4", "steps": [step]}), encoding="utf-8")
             return sh(sys.executable, SCRIPTS / "batch.py", folder, "--recipe", recipe, "--fast", "--force", "--json",
-                      env=env, cwd=folder, **kw)
+                      env=env, cwd=kw.pop("cwd", folder), **kw)
 
         outside = base / "top" / "outside.edl"
         steps = [["silence.py", "{in}", "--edl", "../outside.edl", "-o", "{out}"],
@@ -2408,6 +2408,25 @@ class OrchestrationTests(MediaFixtures):
         (away / "plan.json").write_text(json.dumps({"plan_version": 999}), encoding="utf-8")
         run(["render.py", str(away / "plan.json")], expect_fail=True)
         self.assertEqual(sorted(p.name for p in away.iterdir()), ["b.mp4", "plan.json"])
+        # a nested batch's step stays inside the inner batch too, not anywhere in the outer one
+        (folder / "sub").mkdir()
+        shutil.copy(self.src, folder / "sub" / "c.mp4")
+        inner.write_text(json.dumps({"glob": "*.mp4", "steps": [["silence.py", "{in}", "--list", "--edl", str(folder / "stray.edl")]]}),
+                         encoding="utf-8")
+        run(["batch.py", str(folder / "sub"), "--recipe", str(inner)], expect_fail=True)
+        self.assertFalse((folder / "stray.edl").exists())
+        # a side file named "-" is a file of that name in the working directory, not stdout
+        row = json.loads(run(["silence.py", "{in}", "--list", "--edl", "-"], cwd=away, expect_fail=True).stdout)["results"][0]
+        self.assertEqual(row["error"].get("reason"), "output_outside_batch")
+        self.assertFalse((away / "-").exists())
+        # "suffix" and "ext" are parts of the delivered name: a separator in one named another directory
+        for key, value in (("suffix", "/../../../escaped"), ("ext", "mp4/../../../escaped.mp4")):
+            (folder / "out" / "a").mkdir(parents=True, exist_ok=True)
+            recipe.write_text(json.dumps({"glob": "*.mp4", key: value, "steps": [
+                ["cut.py", "{in}", "--start", "0", "--end", "1", "-o", "{out}"], ["silence.py", "{in}", "--list"]]}), encoding="utf-8")
+            proc = sh(sys.executable, SCRIPTS / "batch.py", folder, "--recipe", recipe, "--fast", "--force", env=env, cwd=folder, expect_fail=True)
+            self.assertIn("path separator", proc.stderr, key)
+            self.assertEqual([p.name for p in (base / "top").iterdir() if p.is_file()], [], key)
         run(["silence.py", "{in}", "--edl", "{in}.edl", "-o", "{out}"])
         self.assertTrue((folder / "a.mp4.edl").is_file())
         if os.pathsep == ":":  # a directory name that holds the list separator is still one directory

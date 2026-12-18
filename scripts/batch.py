@@ -336,8 +336,8 @@ def run_step(argv: List[str], per_call: "Optional[float]" = None,
     cmd = [str(HERE / script)] + with_flags(argv[1:], child_args() + (["--json"] if "--json" not in argv[1:] else []))
     log("  → " + " ".join(os.path.basename(c) if i < 1 else c for i, c in enumerate(cmd)))
     env = dict(os.environ, **({OWNED_ENV: str(owned)} if owned else {}))
-    if _WRITE_ROOTS:  # given to the step only, never set in this process; a nested batch keeps the outer batch's
-        env.setdefault(WRITE_ROOTS_ENV, json.dumps(_WRITE_ROOTS))
+    if _WRITE_ROOTS:  # given to the step only, never set in this process; a nested batch adds its own to the outer batch's
+        env[WRITE_ROOTS_ENV] = json.dumps(json.loads(os.environ.get(WRITE_ROOTS_ENV) or "[]") + [_WRITE_ROOTS])
     proc = run_tool(cmd, per_call=per_call, env=env)
     try:
         doc = json.loads(proc.stdout)
@@ -411,6 +411,12 @@ def check_recipe_types(recipe: Dict[str, Any]) -> None:
         value = recipe.get(key)
         if value is not None and not isinstance(value, str):
             die(f'recipe "{key}" must be a string, got {type(value).__name__} {value!r:.60}', kind="input")
+    for key in ("suffix", "ext"):
+        # a part of the delivered file's name: with a separator it named another directory, and
+        # deliver() moved the result there, outside output_dir (GHSA-vp73-3mwv-x47j review)
+        if any(c in (recipe.get(key) or "") for c in ("/", "\\", "\0")):
+            die(f'recipe "{key}" {recipe[key]!r} is a part of the output file name, not a path: it cannot hold a '
+                'path separator -- set "output_dir" to choose the folder', kind="input")
     glob = recipe.get("glob")
     if glob and (os.path.isabs(glob) or glob.startswith(("/", "\\"))):
         die(f'recipe "glob" {glob!r} is an absolute path: it matches names inside the batch folder, e.g. "*.mp4" '

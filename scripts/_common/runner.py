@@ -1284,7 +1284,7 @@ def _refuse_url_media(cmd: Sequence[str]) -> None:
 
 
 ROOTS_ENV = "FFMPEG_SKILL_ROOTS"
-WRITE_ROOTS_ENV = "_FFMPEG_SKILL_WRITE_ROOTS"  # batch.py gives it to its recipe steps: the batch's own directories, a JSON list
+WRITE_ROOTS_ENV = "_FFMPEG_SKILL_WRITE_ROOTS"  # batch.py gives it to its recipe steps: JSON, one list of directories per batch (outer first)
 _TEMPLATES = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "templates")
 
 
@@ -1292,19 +1292,21 @@ def _under(real: str, root: str) -> bool:
     return real == root or real.startswith(root.rstrip(os.sep) + os.sep)
 
 
-def outside_roots(path: Any, what: str = "input", env: str = ROOTS_ENV) -> "Optional[Tuple[str, List[str], List[str]]]":
+def outside_roots(path: Any, what: str = "input", entries: "Optional[List[str]]" = None) -> "Optional[Tuple[str, List[str], List[str]]]":
     """With FFMPEG_SKILL_ROOTS set (os.pathsep-separated absolute directories), (resolved path,
     roots, entries) for a path that does not resolve (symlinks followed) under one of them (#572),
     else None. The system temp directory, where the tools write their intermediates and pass them
     between processes, is always allowed, and so is reading the skill's own templates. An entry
-    that is not absolute allows nothing."""
-    raw = os.environ.get(env, "")
+    that is not absolute allows nothing. `entries` given: those directories instead of the variable's."""
     p = str(path)
-    if not raw.strip() or p in ("-", os.devnull) or p.startswith("pipe:"):
+    if entries is None:
+        raw = os.environ.get(ROOTS_ENV, "")
+        if not raw.strip():
+            return None
+        entries = [e for e in raw.split(os.pathsep) if e.strip()]
+    if p in ("-", os.devnull) or p.startswith("pipe:"):
         return None
     import tempfile
-    # the batch's list is JSON: a directory name may hold os.pathsep, and a split one names another directory
-    entries = [e for e in (json.loads(raw) if env == WRITE_ROOTS_ENV else raw.split(os.pathsep)) if e.strip()]
     roots = [os.path.normcase(os.path.realpath(e)) for e in entries if os.path.isabs(e)]
     real = os.path.normcase(os.path.realpath(p))
     allowed = roots + [os.path.normcase(os.path.realpath(tempfile.gettempdir()))]
@@ -1313,12 +1315,23 @@ def outside_roots(path: Any, what: str = "input", env: str = ROOTS_ENV) -> "Opti
     return real, roots, entries
 
 
+def outside_batch(path: Any) -> "Optional[Tuple[str, List[str], List[str]]]":
+    """outside_roots() for an output, against the directories of every batch.py this process runs
+    under: a nested batch's step stays inside the inner batch and inside the outer one. The first
+    batch the path is outside of, else None."""
+    for group in json.loads(os.environ.get(WRITE_ROOTS_ENV) or "[]"):
+        hit = outside_roots(path, "output", group)
+        if hit:
+            return hit
+    return None
+
+
 def refuse_outside_roots(path: Any, what: str = "input") -> None:
     """outside_roots(), refused: kind input, error.reason path_outside_roots."""
     hit, p = outside_roots(path, what), str(path)
     # a recipe is untrusted JSON: a batch.py step writes inside the batch's own directories (input
     # folder, output, work) or the system temp directory, symlinks followed (GHSA-vp73-3mwv-x47j)
-    batch = outside_roots(path, what, WRITE_ROOTS_ENV) if what == "output" else None
+    batch = outside_batch(path) if what == "output" else None
     if batch:
         refuse("input", "output_outside_batch",
                f"output {p!r} resolves to {batch[0]!r}, outside the batch's own directories ({os.pathsep.join(batch[1])}); "
@@ -2323,6 +2336,10 @@ def guard_sidecar(path: str, *inputs: str, siblings: Sequence[str] = ()) -> None
                    f"{path!r} is also another file this run writes ({other!r}); give each its own path",
                    output=path, other=other)
     _check_output_path([path])
+    if path != os.devnull:
+        # "-" and "pipe:1" are ffmpeg's stdout only as ffmpeg's output: here they are a file of
+        # that name in the working directory, so the directory guards read them as one
+        refuse_outside_roots(os.path.abspath(path), "output")
     refuse_output_is_input(path, *[p for p in inputs if p])
     refuse_existing_outputs([path])
 
