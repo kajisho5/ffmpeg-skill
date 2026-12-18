@@ -2422,6 +2422,9 @@ class OrchestrationTests(MediaFixtures):
             inner.write_text(json.dumps({"glob": "*.mp4", "steps": [["silence.py", "{in}", "--list"]]}), encoding="utf-8")
             run(["batch.py", str(folder / "sub"), "--recipe", str(inner), "--work", "pipe:w"], cwd=away, expect_fail=True)
             self.assertEqual(sorted(p.name for p in away.iterdir()), ["b.mp4", "plan.json"])
+            if (folder / "link").is_symlink():  # ".." after a symlink leaves through the link's target, not its name
+                run(["batch.py", str(folder / "sub"), "--recipe", str(inner), "--work", "link/../made"], expect_fail=True)
+                self.assertFalse((base / "top" / "made").exists())
         # a side file named "-" is a file of that name in the working directory, not stdout
         row = json.loads(run(["silence.py", "{in}", "--list", "--edl", "-"], cwd=away, expect_fail=True).stdout)["results"][0]
         self.assertEqual(row["error"].get("reason"), "output_outside_batch")

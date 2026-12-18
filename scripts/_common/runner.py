@@ -1315,6 +1315,13 @@ def outside_roots(path: Any, what: str = "input", entries: "Optional[List[str]]"
     return real, roots, entries
 
 
+def as_file(path: Any) -> str:
+    """A file or directory this process writes itself, named so the directory guards read it as
+    one: "-" and "pipe:x" are ffmpeg's streams only as ffmpeg's arguments. Joined to the working
+    directory and not normalised, so ".." after a symlink still resolves through the link."""
+    return os.path.join(os.getcwd(), str(path))
+
+
 def outside_batch(path: Any) -> "Optional[Tuple[str, List[str], List[str]]]":
     """outside_roots() for an output, against the directories of every batch.py this process runs
     under: a nested batch's step stays inside the inner batch and inside the outer one. The first
@@ -2339,7 +2346,7 @@ def guard_sidecar(path: str, *inputs: str, siblings: Sequence[str] = ()) -> None
     if path != os.devnull:
         # "-" and "pipe:1" are ffmpeg's stdout only as ffmpeg's output: here they are a file of
         # that name in the working directory, so the directory guards read them as one
-        refuse_outside_roots(os.path.abspath(path), "output")
+        refuse_outside_roots(as_file(path), "output")
     refuse_output_is_input(path, *[p for p in inputs if p])
     refuse_existing_outputs([path])
 
