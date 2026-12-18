@@ -1315,9 +1315,12 @@ def outside_roots(path: Any, what: str = "input", entries: "Optional[List[str]]"
     if what == "output":
         # a written path with "..": what stands before each ".." is created on the way (mkdir -p)
         # and its lexical form is where a lock or a log beside it goes, so each is held to the
-        # roots as well as the place the whole path resolves to
+        # roots as well as the place the whole path resolves to. The folder the name itself is in
+        # is held too: the lock, the staging file and the final rename go there, so a name that is a
+        # link into the roots is replaced by a file where the link stands
         full = os.path.join(os.getcwd(), p).replace(os.altsep or os.sep, os.sep)
         parts = full.split(os.sep)
+        names.append(os.path.dirname(full) or os.sep)
         if ".." in parts:
             names += [os.sep.join(parts[:i]) or os.sep for i, part in enumerate(parts) if part == ".."] + [os.path.abspath(full)]
     for name in names:

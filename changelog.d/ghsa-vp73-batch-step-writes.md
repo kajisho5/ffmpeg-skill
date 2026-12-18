@@ -13,7 +13,11 @@
   like a stream (`pipe:w`) for `batch.py` and `render.py`. Only `-`, the null device and `pipe:` with
   a number are streams to the directory guards; `pipe:x.json` is a file. A written path with `..`
   is held to the allowed directories at each point before a `..` and in its lexical form too, so
-  `link/../x` and `missing/../../x` cannot create a directory, a lock or a log outside them. A recipe's `suffix` and `ext` are parts of the
+  `link/../x` and `missing/../../x` cannot create a directory, a lock or a log outside them; with
+  `FFMPEG_SKILL_ROOTS` set, an output given as `../x` from a working directory outside the roots
+  is refused even where it ends inside them (give it as an absolute path). The folder an output's
+  name is in is held to them as well: a name that was a link outside them pointing in had its
+  lock and staging file made beside it, and was replaced by the written file there. A recipe's `suffix` and `ext` are parts of the
   delivered file's name and are refused with a path separator: `"suffix": "/../../x"` had the
   result delivered outside `output_dir`. A recipe that wrote a side file elsewhere on purpose
   names a path under `output_dir` instead (GHSA-vp73-3mwv-x47j, reported by kasparovabi).

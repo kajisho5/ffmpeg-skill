@@ -2401,6 +2401,22 @@ class OrchestrationTests(MediaFixtures):
             row = json.loads(run(step, expect_fail=True).stdout)["results"][0]
             self.assertEqual((row["error"].get("kind"), row["error"].get("reason")), ("input", "output_outside_batch"), step)
             self.assertEqual([p.name for p in (base / "top").iterdir() if p.is_file()] + [p.name for p in away.iterdir()], [], step)
+        if (folder / "link").is_symlink():
+            # an output whose name is a link outside the batch, pointing in (CodeRabbit on #924): the
+            # lock, the staging file and the rename go beside the name, so the link was replaced by
+            # the written file where it stands; the folder the name is in is held to the batch too
+            (folder / "kept.mp4").write_bytes(b"kept")
+            (away / "note.edl").symlink_to(folder / "kept.edl")
+            (away / "cut.mp4").symlink_to(folder / "kept.mp4")
+            for step in (["silence.py", "{in}", "--edl", str(away / "note.edl"), "--overwrite", "-o", "{out}"],
+                         ["cut.py", "{in}", "--start", "0", "--end", "1", "--overwrite", "-o", str(away / "cut.mp4")]):
+                row = json.loads(run(step, expect_fail=True).stdout)["results"][0]
+                self.assertEqual(row["error"].get("reason"), "output_outside_batch", step)
+                self.assertEqual(sorted((p.name, p.is_symlink()) for p in away.iterdir()), [("cut.mp4", True), ("note.edl", True)], step)
+            self.assertEqual((folder / "kept.mp4").read_bytes(), b"kept")
+            for name in ("note.edl", "cut.mp4"):
+                (away / name).unlink()
+            (folder / "kept.mp4").unlink()
         # a nested batch keeps the outer batch's directories: its own input folder is not one of them
         shutil.copy(self.src, away / "b.mp4")
         inner = base / "inner.json"
