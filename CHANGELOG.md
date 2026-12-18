@@ -6,6 +6,15 @@
 
 (nothing yet)
 
+## 4.40.37
+
+_Automated release: version and notes generated from pull requests merged since 4.40.36._
+
+### Changed
+
+- `render.py`: a template render whose captions draw emoji from PNG assets now renders in one encode (`render_path: fused`) instead of falling back to the staged path (`captions_not_one_picture_chain`). The emoji land on the same pixels as in the staged render.
+- Read captions with emoji PNGs into the one-pass render (#925)
+
 ## 4.40.36
 
 _Automated release: version and notes generated from pull requests merged since 4.40.35._
