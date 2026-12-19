@@ -761,6 +761,41 @@ class NumericGuard(unittest.TestCase):
         self.assertGreater(tried, 10)
         self.assertEqual(named, {})
 
+    def test_no_tool_ends_in_a_traceback_on_an_edge_value(self):
+        """A value past what a tool computed with ended in a Python traceback and no document: loop
+        --crossfade 1e308 (an infinite frame count), caption --fps 0.0001 (a modulo by zero), an empty
+        caption --offset, fit --fps 0.0001 (a TimelineError). Every option that takes a value, number
+        or time, of every tool in the sweep's table is given 1e308, 0.0001, an empty string and '²' (a
+        digit int() cannot read) in a dry run under --json. Any traceback fails, and so does the
+        document runner's excepthook prints for it (kind internal): each value is refused or taken."""
+        import concurrent.futures
+        sys.path.insert(0, str(ROOT / "scripts"))
+        import _contract
+        clip = str(ROOT / "demos" / "footage" / "veo_sea.mp4")
+        crashed, calls = {}, []
+        with tempfile.TemporaryDirectory() as tmp:
+            facts = sweep.facts_for(clip, tmp)
+            for tool, (base, ext) in sweep.TABLE.items():
+                if " " in tool or tool == "verify":  # verify.py has no dry run
+                    continue
+                for a in _contract._capture_parser(ROOT / "scripts" / f"{tool}.py")._actions:
+                    flag = next((o for o in a.option_strings if o.startswith("--")), None)
+                    if flag and a.nargs != 0 and not a.choices and flag not in ("--output", "--plan", "--timeout") and flag not in base:
+                        calls += [(tool, base, ext, flag, value) for value in ("1e308", "0.0001", "", "\u00b2")]
+
+            def call(n, tool, base, ext, flag, value):
+                out = ["-o", str(Path(tmp) / f"tb{n}{ext}")] if ext else []
+                proc = subprocess.run([sys.executable, str(ROOT / "scripts" / f"{tool}.py"), clip, *[x.format(**facts) for x in base],
+                                       f"{flag}={value}", *out, "--dry-run", "--json", "--overwrite"], capture_output=True, text=True,
+                                      encoding="utf-8", errors="replace", timeout=120, stdin=subprocess.DEVNULL)
+                if "Traceback (most recent call last)" in proc.stderr or '"kind": "internal"' in proc.stdout:
+                    crashed[f"{tool} {flag}={value!r}"] = proc.stderr.strip().splitlines()[-1][:160]
+
+            self.assertGreater(len(calls), 400)
+            with concurrent.futures.ThreadPoolExecutor(4) as pool:
+                list(pool.map(lambda job: call(*job), [(n, *c) for n, c in enumerate(calls)]))
+        self.assertEqual(crashed, {})
+
 
 _OUTPUT_FLAGS = {"-o", "--output", "--out", "--output-dir", "--out-dir", "--outdir"}
 _WRITE_METHODS = {"write_text", "write_bytes", "mkdir", "touch", "symlink_to", "hardlink_to"}

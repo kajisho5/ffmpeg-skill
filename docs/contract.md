@@ -1296,7 +1296,7 @@ before, and, when `--json` was given, on stdout:
 
 ```json
 {"status": "failed", "exit_code": 1,
- "error": {"kind": "input | ffmpeg | output | missing_tool | timeout | verification | interrupted", "message": "...",
+ "error": {"kind": "input | ffmpeg | output | missing_tool | timeout | verification | interrupted | internal", "message": "...",
            "code": "INPUT_INVALID | DEPENDENCY_MISSING | FFMPEG_EXECUTION_FAILED | OUTPUT_INVALID | TIMEOUT | VERIFICATION_FAILED | INTERRUPTED | INTERNAL_ERROR",
            "retryable": false,
            "hint": "optional: what to change", "reason": "optional, on a refusal: a code from error_reasons",
@@ -1309,7 +1309,9 @@ stderr lines of ffmpeg, the verification that failed); an optional `error.hint` 
 flag change that would make a retry meaningful (never a diagnosis of the media); `commands` lists what was planned
 or run so the caller can retry or report without re-deriving the command (a line that names a file
 the tool wrote for the run and removed when it exited, such as a concat list, is a record of it); `kind: ffmpeg`
-failures add `ffmpeg_returncode` (ffmpeg's own exit code; the process exits 1). `code` is a
+failures add `ffmpeg_returncode` (ffmpeg's own exit code; the process exits 1). `kind: internal`
+is a defect in the tool, an exception it did not catch: the message names the exception and the
+files the run wrote and left on disk, the traceback is on stderr, and the process exits 1. `code` is a
 purely additive, statically-mapped relabelling of `kind` (never a new distinction `kind`
 doesn't already make) for a caller that wants a stable enum instead of matching `kind`
 strings. `retryable` is currently always `false`: none of the kinds are distinguishable

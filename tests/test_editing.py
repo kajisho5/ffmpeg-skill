@@ -6010,7 +6010,8 @@ class StillAsClipTests(unittest.TestCase):
         """#531: a still has no length, and a tool that computes with one was refused as kind
         output (cut, look --at past its one frame: nothing written), quoted a length of 0.000 or a
         speed of 0.00x (fit, freeze, speedramp, loop), failed inside ffmpeg (metadata --chapters: a
-        chapter that ends before it starts), or wrote one frame as verified (fit --method trim). Each is now a kind input refusal naming the still; the ones that
+        chapter that ends before it starts), or wrote one frame as verified (fit --method trim); broll's
+        A-roll ended in a traceback. Each is now a kind input refusal naming the still; the ones that
         take a time name insert.py, and look says --at 0 shows it, as a clip past its end is
         refused. --compare checked neither picture's length."""
         chapters = self.dir / "chapters.txt"
@@ -6025,6 +6026,8 @@ class StillAsClipTests(unittest.TestCase):
             "freeze": ("freeze.py", "--at", "0.4", "--hold", "0.5"),
             "speedramp": ("speedramp.py", "--segment", "0-1:2.0"),
             "loop": ("loop.py", "--times", "2"),
+            # a still A-roll was cut to -t 0.000: a file with no stream, and a traceback on it
+            "broll A-roll": ("broll.py", "--insert", self.a, "--at", "0", "--duration", "1"),
         }
         for still in self.stills:
             for name, (tool, *flags) in refused.items():

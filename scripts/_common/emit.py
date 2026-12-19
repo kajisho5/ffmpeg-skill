@@ -136,6 +136,19 @@ def die(msg: str, code: int = 1, kind: str = "input", *, ctx: "Optional[Context]
     sys.exit(code)
 
 
+def internal_error(exc_type: Any, exc: BaseException, tb: Any) -> None:
+    """sys.excepthook from add_common(): an exception no tool caught ends the run in die() too, kind
+    internal, so a --json caller gets a failure document instead of a traceback and an empty stdout.
+    The traceback still goes to stderr, for a report; the files the run left on disk are named."""
+    sys.__excepthook__(exc_type, exc, tb)
+    if not issubclass(exc_type, Exception):
+        return
+    from _common.runner import kept_deliverables, written_on_disk
+    left = sorted({*written_on_disk(), *kept_deliverables()})
+    die(f"internal error (a defect in this tool, its traceback is on stderr): {exc_type.__name__}: {exc}; "
+        + (f"written by this run and left on disk: {', '.join(left)}" if left else "nothing was written"), kind="internal")
+
+
 def _report_dropped_audio_tracks(meta: Dict[str, Any], ctx: "Context") -> None:
     """The tools write one audio track: a source with several must say how many did not come
     along (#397, every tool, not only cut.py). Only when the output kept sound at all: a tool told

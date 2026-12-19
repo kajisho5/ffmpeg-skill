@@ -1194,8 +1194,10 @@ def main() -> int:
             if step["ok"] or step["measured"] is None:
                 break
             # #842: what the resampler back from 4x added comes off the limit inside the oversampled stage
-            inner = float(re.search(r"alimiter=limit=([\d.]+)", limiter)[1]) / db_to_linear(step["measured"] - ceiling + 0.05)
-            lowered = re.sub(r"alimiter=limit=[\d.]+", f"alimiter=limit={max(inner, 0.0625):.6f}", limiter, 1)
+            # without --limit-ceiling the filter states no limit= and runs at alimiter's own 1 (0 dB)
+            now = re.search(r"alimiter=(?:limit=([\d.]+))?", limiter)
+            inner = float(now[1] or 1.0) / db_to_linear(step["measured"] - ceiling + 0.05)
+            lowered = limiter.replace(now[0], f"alimiter=limit={max(inner, 0.0625):.6f}" + ("" if now[1] else ":"), 1)
             cmd[at], limiter = cmd[at].replace(limiter, lowered), lowered
             info(f"true peak {step['measured']:g} dBTP over the {ceiling:g} ceiling: pass {passes} with the 4x limit at {20 * math.log10(max(inner, 0.0625)):.2f} dB")
             dropped_streams = write()

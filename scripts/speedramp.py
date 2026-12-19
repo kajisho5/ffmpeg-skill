@@ -77,6 +77,8 @@ def main() -> int:
             die(f"--speed takes one FACTOR, got {args.speed!r}; several spans are --segment START-END:FACTOR, repeated")
         a, b = time_arg(args.start or "0", "--start"), time_arg(args.end, "--end") if args.end else dur
         segments = [parse_segment(f"{x!r}-{y!r}:{f}") for x, y, f in ((0.0, a, "1"), (a, b, args.speed), (b, dur, "1")) if y - x > 1e-3 or f != "1"]
+        if not segments:  # --speed 1 over a clip of no length (a dry run's pending input): nothing is left to ramp
+            die(f"--speed {args.speed} from {a:g} to {b:g} leaves no span of the clip (0..{dur:.3f}) to ramp")
     if abs(segments[0][0] - 0.0) > 0.01:
         die(f"segments must start at 0, first segment starts at {segments[0][0]:g}")
     if abs(segments[-1][1] - dur) > 0.5:

@@ -1196,6 +1196,23 @@ class AudioTests(MediaFixtures):
         self.assertTrue(doc["verified"])
         self.assertIn("aresample=192000:filter_size=128:cutoff=0.995,alimiter=", doc["commands"][0])
 
+    def test_true_peak_limiter_runs_its_second_pass_without_a_ceiling(self):
+        """Without --limit-ceiling the limiter states no limit= (alimiter's own 1, 0 dB), and the second
+        pass, which lowers that limit, read it with a pattern that did not match: a TypeError traceback,
+        nothing on stdout, and the first pass's file left on disk. Full-scale white noise overshoots
+        0 dBTP after the first pass; the second starts from 1 and holds the 0 dBTP ceiling."""
+        src, out = OUT / "tp_noise.wav", OUT / "tp_noise_out.wav"
+        sh("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "anoisesrc=a=1:c=white:seed=7:d=2",
+           "-ac", "2", "-c:a", "pcm_s16le", src)
+        proc = script("audio.py", src, "--limit", "--limit-mode", "true-peak", "-o", out, "--json")
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertIn("pass 2", proc.stderr, "fixture: the first pass overshoots the ceiling")
+        doc = json.loads(proc.stdout)
+        step = next(s for s in doc["verification"] if s["step"] == "true_peak")
+        self.assertEqual((doc["status"], step["expected"], step["ok"]), ("completed", 0.0, True), step)
+        self.assertTrue(any("alimiter=limit=" in c for c in doc["commands"]), "the second pass states the limit it lowered")
+        self.assertLessEqual(self._true_peak(out), 0.1)
+
     def test_true_peak_limiter_on_dynamic_material_keeps_its_loudness(self):
         """#806 (2): a quiet bed with sparse 12 kHz bursts (crest factor over 15 dB, the limiter acting on
         under 1 % of the samples) limited to -1 dBTP: true peak at the ceiling, integrated loudness within 0.5 LU.

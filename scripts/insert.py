@@ -54,6 +54,8 @@ def main() -> int:
     target = time_arg(args.duration, "--duration", args.fps)
     if target <= 0:
         die("--duration must be > 0")
+    if f"{target:.3f}" == "0.000":  # the -t below: 0.000 wrote a file with no stream at all
+        die(f"--duration {args.duration} is 0.000 s to the millisecond, which holds no frame; one frame at {args.fps:g} fps is {1 / args.fps:.3f} s")
     if args.zoom_amount <= 1.0:
         die(f"--zoom-amount must be > 1.0, got {args.zoom_amount}")
     if args.pan and not args.zoom:
