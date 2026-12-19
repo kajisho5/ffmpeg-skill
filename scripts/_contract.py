@@ -343,12 +343,13 @@ class _Captured(Exception):
 
 def _capture_parser(script: Path) -> argparse.ArgumentParser:
     """Import the script and run main() until parse_args() to get its live parser."""
-    original = argparse.ArgumentParser.parse_args
+    original = argparse.ArgumentParser.parse_args, argparse.ArgumentParser.parse_intermixed_args
 
     def fake_parse(self: argparse.ArgumentParser, *a: Any, **k: Any) -> Any:
         raise _Captured(self)
 
-    argparse.ArgumentParser.parse_args = fake_parse  # type: ignore[assignment]
+    # a tool with a list of inputs parses them intermixed with its options (runner.add_common)
+    argparse.ArgumentParser.parse_args = argparse.ArgumentParser.parse_intermixed_args = fake_parse  # type: ignore[assignment]
     sys_argv = sys.argv
     try:
         sys.argv = [str(script)]
@@ -360,7 +361,7 @@ def _capture_parser(script: Path) -> argparse.ArgumentParser:
     except _Captured as cap:
         return cap.parser
     finally:
-        argparse.ArgumentParser.parse_args = original  # type: ignore[assignment]
+        argparse.ArgumentParser.parse_args, argparse.ArgumentParser.parse_intermixed_args = original  # type: ignore[assignment]
         sys.argv = sys_argv
     raise RuntimeError(f"{script.name}: main() returned before parse_args()")
 

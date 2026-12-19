@@ -639,6 +639,12 @@ def add_common(ap: "argparse.ArgumentParser", codec: bool = True) -> None:
         usage_error(message + _teach(ap, message))
 
     ap.error = error  # type: ignore[method-assign]
+    if any(a.nargs in ("*", "+") for a in ap._actions if not a.option_strings):
+        # a list of files with an option between them: `sync a b --json c` refused c while `a --json b c` ran.
+        # Not after `--`, which Python 3.11's intermixed parse drops (`probe --json -- -report` lost its input)
+        # (looked up on the class at each call: the contract's parser capture replaces both there)
+        ap.parse_args = lambda args=None, namespace=None: (type(ap).parse_args if "--" in (sys.argv[1:] if args is None else args)  # type: ignore[method-assign]
+                                                           else type(ap).parse_intermixed_args)(ap, args, namespace)
     STATE.parser = ap
     start_usage_record()
     g = ap.add_argument_group("agent options")
@@ -748,11 +754,15 @@ def apply_common(args: "argparse.Namespace") -> None:
     # is the range it takes, a negative needs a help that names one, and nothing but a sample count is past a million
     for a in getattr(getattr(STATE, "parser", None), "_actions", ()):
         v, text = getattr(args, a.dest, None), (a.help or "") + getattr(a.type, "range", "")  # a shared type states its own
+        typed = next((o for o in a.option_strings if o in [x.split('=')[0] for x in sys.argv[1:]]), a.option_strings[0] if a.option_strings else "")
+        # an option typed with nothing in it (`--end ""`, an unset shell variable) read as not given: a help names what empty means
+        if typed and v != a.default and "empty" not in text and any(isinstance(x, str) and not x.strip() for x in (v if isinstance(v, list) else [v])):
+            die(f"{typed} is empty; give it a value, or leave the option out", hint=text.replace("%%", "%") or None)
         span = re.search(r"(-?\d+(?:\.\d+)?)\.\.(-?\d+(?:\.\d+)?)|> 0\b", text)
         if (a.type in (int, float) or getattr(a.type, "json_type", None) == "number") and isinstance(v, (int, float)) and v != a.default and a.dest not in ("timeout", "length_samples") and (
                 (not 0 < v <= 1e6 if span[0] == "> 0" else not float(span[1]) <= v <= float(span[2])) if span
                 else abs(v) > 1e6 or (v < 0 and not re.search(r"-\d|dB|degree|stops", text))):
-            die(f"{next((o for o in a.option_strings if o in [x.split('=')[0] for x in sys.argv[1:]]), a.option_strings[0])} {v:g} is outside what this option takes" + (f", {span[0]}" if span else ""), hint=text.replace("%%", "%") or None)
+            die(f"{typed} {v:g} is outside what this option takes" + (f", {span[0]}" if span else ""), hint=text.replace("%%", "%") or None)
     STATE.encode_policy = _apply_encode_policy(args)
     if STATE.fast and getattr(args, "preset", None) in X264_PRESETS:
         args.preset = "veryfast"
