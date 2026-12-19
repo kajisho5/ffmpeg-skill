@@ -36,7 +36,7 @@ from typing import Any, Dict, List, Optional
 from _common import STATE, add_common, apply_common, child_args, die, emit, info, run_tool, MEDIA_EXT as _MEDIA_EXT
 from _common.runner import (with_flags, ENCODE_ENV, HW_FORCED_ENV, OWNED_ENV, WRITE_ROOTS_ENV, _OutputLock, as_file, add_hw_orchestrator_args, copy_to_sibling, env_hw, read_json,
                             owned_identity, stop_children)
-from _common.emit import absorb_stage_hw, audit, note, record_skip, shown, steps_encoder_report, warn
+from _common.emit import absorb_stage_hw, audit, json_text, note, record_skip, shown, steps_encoder_report, warn
 from _common.decision import NO_DEFAULT_ENCODE_EXT, brand_asset_files, rebase_project_paths
 from _common.runner import parse_json, refuse_outside_roots, _STOPPING
 
@@ -531,7 +531,7 @@ def owned_config(src: Path, work: Path, i: int) -> Path:
     with _OWN_LOCK:
         replaceable = dict(_OWN_OUTPUTS.get(str(src), {}))
     cfg = work / f"owned{i}.json"
-    cfg.write_text(json.dumps({"replaceable": replaceable, "report": str(report)}), encoding="utf-8")
+    cfg.write_text(json_text({"replaceable": replaceable, "report": str(report)}), encoding="utf-8")
     return cfg
 
 
@@ -638,7 +638,7 @@ def process(src: Path, recipe: Dict[str, Any], outdir: Path, work: Path,
         proj["clips"][idx]["src"] = str(src.resolve())
         proj["output"] = str(final.resolve())
         pj = work / "project.json"
-        pj.write_text(json.dumps(proj, indent=2), encoding="utf-8")
+        pj.write_text(json_text(proj, indent=2), encoding="utf-8")
         owned_cfg = owned(0)
         if not STATE.dry_run:
             # the render writes the final path itself: a stop while it runs reports a file it left
@@ -1072,7 +1072,7 @@ def main() -> int:
                 # renames are atomic on POSIX and os.replace() is atomic on Windows too, so a
                 # reader only ever sees the old complete file or the new complete file.
                 tmp = cache_path.parent / f"{cache_path.name}.tmp{os.getpid()}.{threading.get_ident()}"
-                tmp.write_text(json.dumps(cache, indent=2), encoding="utf-8")
+                tmp.write_text(json_text(cache, indent=2), encoding="utf-8")
                 os.replace(tmp, cache_path)
 
         # ONE list, indexed by each file's position in the sorted `files`. A cached hit goes

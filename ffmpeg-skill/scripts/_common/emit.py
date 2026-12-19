@@ -77,6 +77,10 @@ def typed_spellings(text: "Optional[str]") -> "Optional[str]":
     for a in getattr(getattr(STATE, "parser", None), "_actions", ()) if text else ():
         longs = [o for o in a.option_strings if o.startswith("--")]
         for typed in [o for o in longs if o in argv][:1 if len(longs) > 1 else 0]:
+            # argparse names an argument by all its spellings (`--angle/--degrees`): that list is the one typed, not
+            # `--degrees/--degrees` (straighten.py --degrees nan --json)
+            every = "|".join(re.escape(o) for o in sorted(a.option_strings, key=len, reverse=True))
+            text = re.sub(rf"(?<![\w-])(?:{every})(?:/(?:{every}))+(?![\w-])", typed, text)
             text = re.sub(r"(?<![\w-])(" + "|".join(re.escape(o) for o in longs if o != typed) + r")(?![\w-])", typed, text)
     return text
 
@@ -409,7 +413,7 @@ def audit(event: str, details: Dict[str, Any], *, default_path: Optional[str] = 
                 os.close(fd)
                 raise
         with os.fdopen(fd, "a", encoding="utf-8") as f:
-            f.write(json.dumps(json_safe(rec), ensure_ascii=False, sort_keys=True) + "\n")
+            f.write(json_text(json_safe(rec), sort_keys=True) + "\n")
     except OSError as exc:
         warn(f"could not append the {event} record to the audit log {path} ({exc}); the run is unaffected",
              "audit_log_unwritable", ctx=ctx, path=path, event=event, error=str(exc))
@@ -482,7 +486,7 @@ def _usage_at_exit() -> None:
                "ffmpeg_major": (runner._FFMPEG_VERSION or (0, 0))[0] or None}
         os.makedirs(os.path.dirname(real), mode=0o700, exist_ok=True)
         with os.fdopen(os.open(real, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600), "a", encoding="utf-8") as f:  # the user's own, as its directory
-            f.write(json.dumps(rec, sort_keys=True) + "\n")
+            f.write(json_text(rec, sort_keys=True) + "\n")
     except Exception as exc:  # the record never fails the run it describes
         sys.stderr.write(f"usage record: not appended to {shown(path)} ({shown(exc)}); the run is unaffected\n")
 
@@ -491,8 +495,16 @@ def info(msg: str, ctx: "Optional[Context]" = None) -> None:
     # under --dry-run nothing is written; do not let scripts claim otherwise
     ctx = ctx or STATE
     if msg.startswith("wrote ") and ctx.dry_run:
-        msg = "[dry-run] would write " + msg[len("wrote "):]
+        # a tool's summary reads the file it wrote; a dry run's is probe()'s unmeasured stub (0 s, 0x0, 0 fps, no
+        # codec), which is not printed as if measured: `would write o.mp4 (0.000s, 0x0, None/None, correct)` (#77).
+        # Only a group that ends the line or a clause: `clip (None).mp4`, a name, is left as it is
+        msg = "[dry-run] would write " + re.sub(r" \(\)(?=,|$)", "", re.sub(r"\(([^()]*)\)(?=,|$)", lambda m: "(" + ", ".join(
+            p for p in m[1].split(", ") if not _STUB_READING.fullmatch(p)) + ")", msg[len("wrote "):]))
     sys.stderr.write(f"{msg}\n")
+
+
+# what a summary prints from the dry-run stub: a duration, size, rate, codec, colour tag or audio format never read
+_STUB_READING = re.compile(r"(?:\w+=)?(?:0\.000s|0x0|0(?:\.0+)?fps|None(?:/None)*|audio None 0ch 0Hz|0 chapters)")
 
 
 # The atexit plan hook takes no arguments, so emit()/die() record the Context they were given
@@ -1409,7 +1421,7 @@ def write_plan(path: str, output: Optional[str], extra: Dict[str, Any], ctx: "Op
         doc["timing"] = extra["timing"]
     from _common.runner import write_sidecar  # here: runner imports this module
     try:  # the caller's path, rechecked and written as every side file is (#743's sweep)
-        write_sidecar(path, json.dumps(doc, indent=2, ensure_ascii=False) + "\n")
+        write_sidecar(path, json_text(doc, indent=2) + "\n")
     except OSError as exc:
         die(f"cannot write plan {path}: {exc}", kind="output")
     ctx.plan_written = True
@@ -1430,8 +1442,16 @@ def json_safe(obj: Any) -> Any:
     return obj
 
 
+def json_text(obj: Any, **how: Any) -> str:
+    """JSON as every file and line this skill writes it: a Japanese file name reads as written, as in the result
+    document, not as \\u escapes (multicam.py --write-project wrote `\\u30af` where the result had the letter). A lone
+    surrogate (a POSIX name that is not UTF-8) is still escaped, so the text encodes and reads back as the same name.
+    test_guards.EscapingGuard fails on a json.dumps that is written anywhere else."""
+    return re.sub("[\ud800-\udfff]", lambda m: f"\\u{ord(m[0]):04x}", json.dumps(obj, ensure_ascii=False, **how))
+
+
 def print_json(obj: Any) -> None:
-    sys.stdout.write(json.dumps(json_safe(obj), indent=2, ensure_ascii=False, allow_nan=False) + "\n")
+    sys.stdout.write(json_text(json_safe(obj), indent=2, allow_nan=False) + "\n")
 
 
 # Deferred for the same reason as runner's import of this module: probe needs die() from here, and

@@ -17,7 +17,6 @@ Examples:
 """
 import argparse
 import contextlib
-import json
 import math
 import os
 import sys
@@ -28,7 +27,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from _common import (filler_spans, FILLER_WORDS, FILLER_AMBIGUOUS, FILLER_DISCOURSE_MARKERS,
                      FILLER_PAD, read_text_or_die)
 from _common import asr as _asr
-from _common.emit import warn
+from _common.emit import json_text, warn
 from _common.words import _words_from_words_file
 from _common.runner import parse_json, replace_checked, same_file
 from _common import guard_sidecar, write_sidecar, refuse_existing_outputs, refuse_unwritten_output, refuse_output_is_input, _check_output_path
@@ -283,7 +282,7 @@ def write_time_map(path: str, tm: Dict[str, Any]) -> None:
         rows += [f"removed,{r['source_start']:.3f},{r['source_end']:.3f},{r['output_time']:.3f},{r['output_time']:.3f}" for r in tm["removed"]]
         text = "\n".join(rows) + "\n"
     else:
-        text = json.dumps(tm, indent=2) + "\n"
+        text = json_text(tm, indent=2) + "\n"
     # staged and swapped in, so a full disk or an interrupted write leaves the previous map whole;
     # the staging name is short and unique, so it neither outgrows the name limit nor truncates a
     # sibling that happens to exist
@@ -720,12 +719,6 @@ def main() -> int:
         # the cut is encoded: a .wma name is refused before the detection pass (#517)
         refuse_unwritten_output(media_out)
 
-    if not math.isfinite(args.margin) or args.margin < 0:
-        # nan made inside_margin() drop every silence and re-encode the whole file unchanged
-        die(f"--margin must be a finite number of seconds, 0 or more (got {args.margin:g})", kind="input")
-    if args.min_silence < 0:
-        # A52: a negative length reached silencedetect, which refused it (kind ffmpeg)
-        die(f"--min-silence must be 0 or more seconds, got {args.min_silence:g}", kind="input")
     for flag, value in (("--margin-lead", args.margin_lead), ("--margin-tail", args.margin_tail)):
         if value is not None and (not math.isfinite(value) or value < 0):
             die(f"{flag} must be a finite number of seconds, 0 or more (got {value:g})", kind="input")
@@ -746,10 +739,6 @@ def main() -> int:
         sentence_words(args)  # refuses: no transcript to read a sentence end from
     sentence_min = args.min_silence if args.sentence_min_silence is None else args.sentence_min_silence
     sentence_tail = tail if args.sentence_margin_tail is None else args.sentence_margin_tail
-    if args.filler_pad < 0:
-        die("--filler-pad cannot be negative: a negative pad turns each word's span inside out "
-            "(end before start) and the span is then silently dropped, so nothing is removed",
-            kind="input")
     if args.max_cuts < 1:
         die("--max-cuts must be at least 1", kind="input")
     asr = bool(args.transcribe) and (args.filler or by_sentence) and not args.words

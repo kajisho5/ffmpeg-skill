@@ -293,11 +293,6 @@ def main() -> int:
         die("--auto-chapters proposes the markers; it excludes --chapters FILE and --clear-chapters")
     if args.min_chapter <= 0:
         die(f"--min-chapter must be > 0, got {args.min_chapter:g}")
-    if args.max_chapters < 0:
-        die(f"--max-chapters must be >= 0 (0 = no cap), got {args.max_chapters}")
-    if args.silence_min < 0:
-        # A185: a negative length reached silencedetect, which refused it (kind ffmpeg)
-        die(f"--silence-min must be 0 or more seconds, got {args.silence_min:g}")
     if args.chapter and not args.chapters:
         # the same list --chapters reads, written beside nothing: a temporary file removed at exit
         import atexit

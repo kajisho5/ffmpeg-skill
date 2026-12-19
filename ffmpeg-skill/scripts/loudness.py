@@ -26,7 +26,7 @@ LUFS_TOLERANCE = 1.0  # LU: a normalised file within this of the requested -I is
 from _common.bands import measure as band_levels
 from _common.decision import time_arg
 from _common.probe import PROBED_AUDIO, probed_maps, sound_clock, shorter_than_a_loudness_block
-from _common.emit import own_length, refuse
+from _common.emit import json_text, own_length, refuse
 from _common.runner import ffmpeg_failure_extra
 from _common.decision import KEEP_TOP_BAND, LOSSLESS_AUDIO_EXT, PAD_SOUND_FROM_ZERO, late_sound_lead
 from _common import STATE, add_common, apply_common, emit, AUDIO_CODECS, refuse_unwritten_output, audio_codec_for, default_output, die, ffmpeg_base, info, probe, require_tool, run, run_analysis, run_keeping_subtitles, dry_run_input_pending
@@ -346,7 +346,7 @@ def main() -> int:
                 f"{'' if flag.startswith('--bands') or flag == '--per-channel' else ' or --stereo-width'}; this run does not take it")
     start, end = (time_arg(args.start, "--start") if args.start else 0.0), (time_arg(args.end, "--end") if args.end else None)
     if end is not None and end <= start:  # a negative is time_arg's refusal
-        die(f"--end must be after --start (got {start:g} s and {end if end is None else format(end, 'g')} s)")
+        die(f"--end must be after --start and after 0 (got --start {start:g} s and --end {end:g} s)")
     extra = band_levels(args.input, args.bands, args.stereo_width, args.per_channel, start, end, meta) if asked and not dry_run_input_pending(args.input) else {}
     out_ext = os.path.splitext(args.output or default_output(args.input, "loudnorm"))[1].lower()
     if not args.measure_only:
@@ -369,7 +369,7 @@ def main() -> int:
             if STATE.json:
                 emit(None, measured=measured, **extra)
             else:
-                print(json.dumps({**measured, **extra}, indent=2))
+                print(json_text({**measured, **extra}, indent=2))
             return 0
         refuse("input", "audio_too_short",
                f"input audio peaks at {stats.get('input_tp')} dBTP but is shorter than one 400 ms loudness block, so it has "
@@ -380,7 +380,7 @@ def main() -> int:
             if STATE.json:
                 emit(None, measured={"silent": True, "input_i": "-inf"}, **extra)
             else:
-                print(json.dumps({"silent": True, "input_i": "-inf", **extra}, indent=2))
+                print(json_text({"silent": True, "input_i": "-inf", **extra}, indent=2))
             return 0
         die("input audio is silent; loudness normalisation is meaningless (use audio.py --replace to add a track)")
     info(f"measured: {float(stats['input_i']):.1f} LUFS, TP {float(stats['input_tp']):.1f} dBTP, LRA {float(stats['input_lra']):.1f} LU")
@@ -389,7 +389,7 @@ def main() -> int:
         if STATE.json:
             emit(None, measured=measured, **extra)  # the contract's document shape (status, commands), not a bare dict
         else:
-            print(json.dumps({**measured, **extra}, indent=2))
+            print(json_text({**measured, **extra}, indent=2))
         return 0
 
     output = args.output or default_output(args.input, "loudnorm")

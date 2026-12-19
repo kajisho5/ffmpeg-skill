@@ -1423,12 +1423,6 @@ def main() -> int:
     if args.min_size is not None and args.min_size > args.size:
         die(f"--min-size {args.min_size} is larger than --size {args.size}: the floor cannot be "
             "above the size it is a floor for", kind="input")
-    if args.min_duration < 0:
-        die("--min-duration cannot be negative")
-    if args.gap < 0:
-        # A72: each auto-timed cue started before the one above it ended, and the first start
-        # below 0 was clamped: the cues overlapped on screen
-        die(f"--gap must be 0 or more seconds, got {args.gap:g}")
 
     meta = None
     if args.input:

@@ -15,10 +15,10 @@ Examples:
 points a stream copy can start at, and where cut.py --smart's re-encode around a cut ends.
 """
 import argparse
-import json
 import math
 import sys
 
+from _common.emit import json_text
 from _common import STATE, add_common, refuse_unread, analyze_levels, apply_common, die, keyframe_times, print_json, probe, time_arg
 
 
@@ -105,7 +105,7 @@ def main() -> int:
             elif cur is None and not STATE.json:
                 print("")
             else:
-                print(json.dumps(cur, ensure_ascii=False))
+                print(json_text(cur))
         return 0
 
     if args.compact:

@@ -222,8 +222,6 @@ def main() -> int:
     refuse_unread(ap, args, [(d, args.beats, "with --beats") for d in ("beat_step", "min_confidence", "beat_range")]
                   + [("no_timecode", args.sheet, "with --sheet"), ("rank_by", args.highlights, "with --highlights N")]
                   + [(d, args.highlights, "with --highlights N") for d in ("edl", "target", "max_scene")])  # A145
-    if args.highlights < 0:
-        die(f"--highlights must be 0 or more (the number of ranges to propose), got {args.highlights}")
     if args.target is not None and args.target <= 0:
         die(f"--target must be more than 0 seconds, got {args.target:g}")
     if args.max_scene <= 0:

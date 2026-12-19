@@ -402,8 +402,6 @@ def crop_rect(args, w: int, h: int, x: "Optional[int]", y: "Optional[int]", suff
     with its own option names, #683). x/y None: the box is centred. Width and height must be even
     (4:2:0 chroma) and the box inside the frame: refused, never rounded. An odd x/y is taken as
     given (exact=1), not moved to the chroma grid."""
-    if (x or 0) < 0 or (y or 0) < 0:
-        die(f"--x/--y must be >= 0, got x={x} y={y}")
     if w <= 0 or h <= 0:
         die(f"--width/--height must be > 0, got width={w} height={h}")
     if w % 2 or h % 2:

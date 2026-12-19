@@ -35,7 +35,7 @@ from typing import Dict, List
 from _common.runner import fail_if_classified, refuse_output_is_input
 from _common import STATE, video_args, add_common, apply_common, emit, aac_args, audio_codec_for, default_output, die, ffmpeg_base, info, probe, run, decode_pcm_mono, rms_envelope
 from _common.emit import record_skip, warn
-from _common.decision import KEEP_TOP_BAND, seek_margin, frame_rate, grid_at_or_after, length_output_t, silence_filter, stream_starts
+from _common.decision import KEEP_TOP_BAND, number, seek_margin, frame_rate, grid_at_or_after, length_output_t, silence_filter, stream_starts
 from _common.probe import sound_clock
 from _common.timeline import output_timecode_args
 from _common.runner import default_selection_maps
@@ -390,7 +390,7 @@ def main() -> int:
         if args.replace_audio:
             # -copyts is global, so it kept the reference's own start too: a .ts reference at
             # 1.467 s wrote its picture there beside a sound at 0; -itsoffset puts it back on 0
-            cmd = ffmpeg_base() + (["-itsoffset", f"{-(probe(args.reference).get('start_time') or 0.0):.6f}"] if second_clock else []) + ["-i", args.reference]
+            cmd = ffmpeg_base() + (["-itsoffset", number(-(probe(args.reference).get('start_time') or 0.0), ".6f")] if second_clock else []) + ["-i", args.reference]
             if head_trim > 0:
                 cmd += ["-ss", f"{head_trim:.4f}"]
             cmd += (["-copyts"] if second_clock else []) + ["-i", args.second, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy"]
