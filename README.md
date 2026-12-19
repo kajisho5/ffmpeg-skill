@@ -510,6 +510,20 @@ Without the other 29, an agent writes raw ffmpeg for those jobs, and a mistake t
 
 Every command a tool records as run is in its `--json` `commands` (`batch.py` lists none of its steps' commands, and a measurement pass is listed only where the tool records it), shell-quoted so it can be pasted and run again, except a line that names a file the tool wrote for the run and removed when it exited (such as a concat list, an ffmetadata file, a drawtext text file, a two-pass log or a stage's intermediate), and `--dry-run` on a writing tool prints the commands without writing the output (some dry runs still run a measurement, and `verify.py` ignores `--dry-run`: see below). In the 100-prompt agent eval (1.17.0, [Tested on real footage](#tested-on-real-footage)) the agent made no raw ffmpeg calls and reported no false successes.
 
+### Are the 41 tools fixed commands?
+
+No. Each tool takes typed flags (times, sizes, `--codec`, `--quality`, a platform, a caption style) and builds its ffmpeg command from those flags and from a probe of the input: its size, frame rate, colour tags and audio layout. The same flags on two clips can therefore give two different commands. The agent picks the tool and the flags for each request. Raw ffmpeg arguments are not accepted (see [above](#can-i-pass-raw-ffmpeg-arguments-or-a-filter_complex)).
+
+### Can I run the same edit on the next clip?
+
+Yes, by keeping what you ran and changing the input. A tool does not save a reusable preset by itself.
+
+- **One tool:** run it again with the same flags and the new input. It builds the commands again for that clip, so a different size, frame rate or audio layout is handled.
+- **A whole edit:** keep its `project.json` and change the clip paths, then run `render.py` (with `--dry-run` first to read the planned commands).
+- **A folder of clips:** `batch.py` applies a step recipe or a project to every file, with a cache.
+- **The commands themselves:** `--dry-run` prints them and `--json` lists them in `commands`, with the exceptions named above. They were built for the first clip's size, frame rate and length, so pasting them onto a different clip can give a wrong result where rerunning the tool would not.
+- **`--plan FILE`** saves a dry run for later, but it is tied to its inputs: `render.py FILE` refuses it once an input's fingerprint changed. It is for running the same edit on the same files later, not on the next clip.
+
 ### What does `verified` check, and what can it not tell me?
 
 `verified` covers what can be measured from the file. Each tool measures its output again: the probe (the file opens, its duration, codecs, size and frame rate) and the tool's own promise. For example, loudness and true peak after `loudness.py` or `export.py`, the length against the asked one, and for `cut.py`, `join.py` and `export.py` the stream count, where picture and sound end, and whether both ends of every stream decode. `check.py` grades a file against a platform's limits. A value that cannot be read fails its step as `not_measured`; it does not pass.
