@@ -251,6 +251,14 @@ def fmt_secs(value: Optional[float]) -> str:
     return "?s" if value is None else f"{value:.3f}s"
 
 
+def number(value: float, spec: str = "g") -> str:
+    """`value` as an option's text with no negative zero: -0.0, or a negative that rounds to 0 at this precision, is
+    written 0 (color.py's `gm=-0` for no tint, sync.py's `-itsoffset -0.000000` for a reference that starts at 0).
+    test_guards.TextGuard reads every planned command for one."""
+    text = format(value, spec)
+    return format(0.0, spec) if text.startswith("-") and not re.search(r"[1-9]", text.split("e")[0]) else text
+
+
 def ntsc_rate(fps: float) -> float:
     """`fps` as the rate it is a rounding of: 23.976, 29.97, 47.952, 59.94 and 119.88 (what
     probe() reports, and what a caller types after `@`) are N * 1000 / 1001. Any other rate is

@@ -26,14 +26,13 @@ Examples:
   python3 multicam.py camA.mp4 camB.mp4 --auto 8 -o edit.mp4              # alternate cameras every 8 s
 """
 import argparse
-import json
 import math
 import os
 import sys
 from typing import Dict, List, Optional, Tuple
 
 from _common import guard_sidecar, write_sidecar, mix_color_chains, video_args, aac_args, add_common, apply_common, default_output, die, emit, ffmpeg_base, info, time_arg, probe, run, X264_PRESETS, fmt_secs, decode_pcm_mono, rms_envelope, STATE, fps_value
-from _common.emit import note, record_fallback, record_skip, warn
+from _common.emit import json_text, note, record_fallback, record_skip, warn
 from _common.decision import KEEP_TOP_BAND, av_trim, conform_output_t, conform_to_length, rebase_project_paths
 from _common.probe import display_size, square_pixels, square_pixels_note
 from _common.emit import input_length
@@ -396,7 +395,7 @@ def main() -> int:
         info(f"wrote {args.edl}")
     if args.write_project:
         if not STATE.dry_run:
-            write_sidecar(args.write_project, json.dumps(project, indent=2) + "\n")
+            write_sidecar(args.write_project, json_text(project, indent=2) + "\n")
         info(f"wrote {args.write_project}")
     r = probe(output, role="output")
     info(f"wrote {output} ({fmt_secs(r['duration'])}, {len(filled)} cuts, audio from input {a})")

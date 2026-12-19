@@ -551,8 +551,6 @@ def main() -> int:
         spec["tp"] = args.tp
     if args.max_mb is not None:
         spec["max_bytes"] = int(args.max_mb * 1024 * 1024)
-    if args.levels_window < 0:
-        die(f"--levels-window {args.levels_window:g}: a window is 0 (the whole clip only) or a number of seconds")
     if not 0 <= args.levels_tolerance <= 100:
         die(f"--levels-tolerance {args.levels_tolerance:g} is outside 0..100 (percent of a frame's samples)")
 

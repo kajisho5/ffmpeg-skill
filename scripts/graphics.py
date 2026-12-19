@@ -212,8 +212,6 @@ def main(force_route: Optional[str] = None) -> int:
     # zone (scripts/_platforms.py), which is what keeps a sticker off TikTok's like column.
     m_top = m_bottom = m_left = m_right = margin
     if args.margin is not None:
-        if args.margin < 0:
-            die(f"--margin must be >= 0, got {args.margin}")
         m_top = m_bottom = m_left = m_right = margin = args.margin
     elif args.platform:
         px = safe_margins_px(args.platform, W, H)

@@ -66,8 +66,6 @@ def main() -> int:
         args.x, args.y, args.width, args.height = (int(n) for n in re.split("[:,x]", args.rect))
     if None in (args.x, args.y, args.width, args.height):
         die("give the rectangle as --rect X:Y:W:H (four whole numbers) or as --x --y --width --height")
-    if args.x < 0 or args.y < 0:
-        die(f"--x/--y must be >= 0, got x={args.x} y={args.y}")
     if args.width <= 0 or args.height <= 0:
         die(f"--width/--height must be > 0, got width={args.width} height={args.height}")
     if args.width % 2 or args.height % 2:

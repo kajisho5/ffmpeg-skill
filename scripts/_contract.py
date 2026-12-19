@@ -2495,13 +2495,14 @@ def main() -> int:
             wanted.append(name)
     if wanted and args.command == "doctor":
         ap.error("--tool selects from the contract; doctor --json lists every tool under `tools`")
+    from _common.emit import json_text as _json_text
     if args.usage and args.command != "doctor":
         ap.error("--usage is a doctor option: doctor --usage")
     if args.usage:
         from _common.emit import usage_log_path
         if usage_log_path():
             print(f"usage record: {usage_log_path()} (delete the file to remove it)", file=sys.stderr)
-        print(json.dumps(usage_summary(), indent=2, sort_keys=True))
+        print(_json_text(usage_summary(), indent=2, sort_keys=True))
         return 0
     if args.command == "doctor":
         d = doctor()
@@ -2514,7 +2515,7 @@ def main() -> int:
             if line:
                 print(line, file=sys.stderr)
         if args.json:
-            print(json.dumps(d, indent=2, sort_keys=True))
+            print(_json_text(d, indent=2, sort_keys=True))
         else:
             print(f"ffmpeg-skill {d['version']} (this installed copy; re-run `npx ffmpeg-skill` to refresh it -- copies are not updated automatically)")
             print(f"python {d['python']}; ffmpeg {d['ffmpeg'] or 'MISSING'}; ffprobe {d['ffprobe'] or 'MISSING'}")
@@ -2560,7 +2561,7 @@ def main() -> int:
         # in the order asked; `provides` and `capability_map` stay whole (a few KB): they map ids
         # to tools across the skill, which one tool's entry does not change (#467 A220)
         doc["tools"] = sorted((t for t in doc["tools"] if t["name"] in wanted), key=lambda t: wanted.index(t["name"]))
-    print(json.dumps(doc, indent=2, sort_keys=True, ensure_ascii=False))
+    print(_json_text(doc, indent=2, sort_keys=True))
     return 0
 
 

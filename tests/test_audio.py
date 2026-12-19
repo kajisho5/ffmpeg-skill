@@ -3182,9 +3182,10 @@ class BandLevelTests(unittest.TestCase):
         for args, why in ((("--bands", "octave"), "--measure-only"), (("--measure-only", "--per-channel"), "--bands"),
                           (("--measure-only", "--start", "1"), "--bands or --stereo-width"),
                           (("--measure-only", "--stereo-width", "--start", "2", "--end", "1"), "after --start"),
-                          (("--measure-only", "--stereo-width", "--start=-1"), "neither before 0")):
+                          (("--measure-only", "--stereo-width", "--start=-1"), "--start must not be before 0, got -1 s")):
             proc = script("loudness.py", sine, *args, "--json", expect_fail=True)
             self.assertIn(why, json.loads(proc.stdout)["error"]["message"], args)
+            self.assertNotIn("None", json.loads(proc.stdout)["error"]["message"], args)  # an --end not given was printed "None s"
 
 
 class AudioTracksTests(unittest.TestCase):

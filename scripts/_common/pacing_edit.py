@@ -13,7 +13,7 @@ from pathlib import Path
 from _common import STATE, die, guard_sidecar, print_json
 from _common.pacing import decoded_pcm, envelope, extract, number, pauses, read_profile
 from _common.runner import register_plan_input, run, run_analysis
-from _common.emit import write_plan
+from _common.emit import json_text, write_plan
 
 
 def frames(path):
@@ -402,7 +402,7 @@ def _cli(args, checking, stack):
             with tempfile.TemporaryDirectory(dir=Path(dest).resolve().parent) as tmp:
                 staged = str(Path(tmp)/("master" + extension))
                 if args.extract_profile:
-                    Path(staged).write_text(json.dumps(report["profile"], allow_nan=False, indent=2)+"\n", encoding="utf-8")
+                    Path(staged).write_text(json_text(report["profile"], allow_nan=False, indent=2)+"\n", encoding="utf-8")
                 else:
                     staged = str(Path(tmp)/"master.mkv")
                     render(args.input, staged, plan, rate, channels, pcm, profile, tmp)

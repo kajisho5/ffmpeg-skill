@@ -5592,6 +5592,10 @@ sys.exit(fit.main())
         proc = tool("export", self.src, "--preset", "youtube", "--crf", "99", "--json", "-o", self.out("e.mp4"), check=False)
         doc = json.loads(proc.stdout)
         self.assertIn("--crf must be between 0 and 51", doc["error"]["message"])
+        # the preset names the encoder: a prores, dnxhr or vp9 one is not on the x264/x265 scale the message used to name
+        for preset in ("prores", "dnxhr-sq", "vp9-alpha"):
+            proc = tool("export", self.src, "--preset", preset, "--crf", "99", "--json", "--dry-run", "-o", self.out(f"e_{preset}.mov"), check=False)
+            self.assertNotIn("x264", json.loads(proc.stdout)["error"]["message"], preset)
         for name, spec in self.tools.items():
             preset = spec["input_schema"]["properties"].get("preset")
             if preset and name != "export":

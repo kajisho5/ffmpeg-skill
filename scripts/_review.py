@@ -33,6 +33,7 @@ sys.path.insert(0, str(HERE))
 from _common.runner import found_exe, guard_input_protocols  # noqa: E402
 from _common.decision import parse_time, picture_seek  # noqa: E402
 from _common.asr import parse_srt  # noqa: E402
+from _common.emit import json_text  # noqa: E402
 from _platforms import PLATFORMS  # noqa: E402
 
 
@@ -251,7 +252,7 @@ def main(argv=None) -> int:
             "run": f"python3 {shlex.quote(str(HERE / 'render.py'))} {shlex.quote(str(proj_path))} --overwrite --json"}
     # the page is the template with this one document in it, as a script's own value (the page never
     # reads its data back out of the DOM); no "<" of the data reaches the HTML parser
-    page = (HERE / "_review.html").read_text(encoding="utf-8").replace("/*DATA*/", json.dumps(data, ensure_ascii=False).replace("<", "\\u003c"), 1)
+    page = (HERE / "_review.html").read_text(encoding="utf-8").replace("/*DATA*/", json_text(data).replace("<", "\\u003c"), 1)
     write_new(folder / "index.html", page)
     print(folder / "index.html")
     return 0

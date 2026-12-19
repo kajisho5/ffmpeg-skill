@@ -100,7 +100,7 @@ def _stage_command(cmd: List[str], ctx: "Context") -> List[str]:
     if spec.get("recipe"):
         if not ctx.dry_run:
             flush_drawtext_textfiles(cmd)  # the one-pass export reads them (in render's work directory)
-        sys.stdout.write(json.dumps({"status": "recipe", "command": list(cmd), "notes": ctx.notes, "diagnostics": {
+        sys.stdout.write(json_text({"status": "recipe", "command": list(cmd), "notes": ctx.notes, "diagnostics": {
             "warnings": ctx.warnings, "fallbacks": ctx.fallbacks, "skipped": ctx.skipped}, **ctx.recipe_extra}) + "\n")
         sys.exit(0)
     cmd = list(cmd)
@@ -620,6 +620,17 @@ def _parses(ap: "argparse.ArgumentParser", words: List[str]) -> bool:
 _OTHER_WORDS = {"strong": "high", "heavy": "high", "max": "high", "weak": "low", "light": "low", "mild": "low", "mid": "medium", "normal": "medium", "moderate": "medium"}
 
 
+def taken_range(a: "argparse.Action") -> "Tuple[float, float, Optional[str]]":
+    """(low, high, the range as the help states it) apply_common lets a numeric option take: the help's (or its
+    shared type's) a..b, "> 0" (low excluded, up to a million), else up to a million either side when the help names
+    a negative (-N, dB, degrees, stops) and from 0 when it does not. test_guards reads it for the checks it makes dead."""
+    text = (a.help or "") + getattr(a.type, "range", "")  # a shared type states its own
+    span = re.search(r"(-?\d+(?:\.\d+)?)\.\.(-?\d+(?:\.\d+)?)|> 0\b", text)
+    if span:
+        return (0.0, 1e6, span[0]) if span[0] == "> 0" else (float(span[1]), float(span[2]), span[0])
+    return (-1e6 if re.search(r"-\d|dB|degree|stops", text) else 0.0), 1e6, None
+
+
 def add_common(ap: "argparse.ArgumentParser", codec: bool = True) -> None:
     """Add the flags every script shares. `codec=False` is for a tool that re-encodes but whose
     preset decides the encoder (export.py): it must not advertise --codec/--quality in its schema."""
@@ -747,12 +758,11 @@ def apply_common(args: "argparse.Namespace") -> None:
     # one step for every number a tool takes (#645): the range its help states as a..b or "> 0" (#749)
     # is the range it takes, a negative needs a help that names one, and nothing but a sample count is past a million
     for a in getattr(getattr(STATE, "parser", None), "_actions", ()):
-        v, text = getattr(args, a.dest, None), (a.help or "") + getattr(a.type, "range", "")  # a shared type states its own
-        span = re.search(r"(-?\d+(?:\.\d+)?)\.\.(-?\d+(?:\.\d+)?)|> 0\b", text)
+        v, (low, high, stated) = getattr(args, a.dest, None), taken_range(a)
         if (a.type in (int, float) or getattr(a.type, "json_type", None) == "number") and isinstance(v, (int, float)) and v != a.default and a.dest not in ("timeout", "length_samples") and (
-                (not 0 < v <= 1e6 if span[0] == "> 0" else not float(span[1]) <= v <= float(span[2])) if span
-                else abs(v) > 1e6 or (v < 0 and not re.search(r"-\d|dB|degree|stops", text))):
-            die(f"{next((o for o in a.option_strings if o in [x.split('=')[0] for x in sys.argv[1:]]), a.option_strings[0])} {v:g} is outside what this option takes" + (f", {span[0]}" if span else ""), hint=text.replace("%%", "%") or None)
+                not (low < v if stated == "> 0" else low <= v) or v > high):
+            die(f"{next((o for o in a.option_strings if o in [x.split('=')[0] for x in sys.argv[1:]]), a.option_strings[0])} {v:g} is outside what this option takes" + (f", {stated}" if stated else ""),
+                hint=((a.help or "") + getattr(a.type, "range", "")).replace("%%", "%") or None)
     STATE.encode_policy = _apply_encode_policy(args)
     if STATE.fast and getattr(args, "preset", None) in X264_PRESETS:
         args.preset = "veryfast"
@@ -795,7 +805,9 @@ def apply_common(args: "argparse.Namespace") -> None:
     crf = getattr(args, "crf", None)  # export.py's own --crf (its preset chooses the encoder)
     top = 63 if STATE.codec == "av1" else 51
     if crf is not None and not 0 <= int(crf) <= top:
-        die(f"--crf must be between 0 and {top} ({'SVT-AV1' if STATE.codec == 'av1' else 'x264/x265'} scale; 18 is visually lossless), got {crf}")
+        # only export.py's own --crf gets here (--quality is checked above), and its preset, not --codec, names the
+        # encoder: the message named x264/x265 for prores, dnxhr and vp9-alpha too, so it names none
+        die(f"--crf must be between 0 and {top}, got {crf}")
     install_signal_handlers()
 
 
@@ -4463,4 +4475,4 @@ def read_json(path: "os.PathLike[str] | str") -> Any:
 # emit needs runner's Context/STATE/ERROR_CODE, so the two form a cycle that has to be cut
 # somewhere: by the time this line runs every name emit reads from runner above is defined, and
 # every name runner reads from emit is only ever read inside a function body, never at import.
-from _common.emit import _plan_at_exit, audit, die, hw_report, info, record_fallback, record_skip, refuse, start_usage_record, USAGE, warn  # noqa: E402
+from _common.emit import _plan_at_exit, audit, die, hw_report, info, json_text, record_fallback, record_skip, refuse, start_usage_record, USAGE, warn  # noqa: E402

@@ -54,9 +54,6 @@ def main() -> int:
     cs = args.chroma_spatial if args.chroma_spatial is not None else cs
     lt = args.luma_temporal if args.luma_temporal is not None else lt
     ct = args.chroma_temporal if args.chroma_temporal is not None else ct
-    for name, val in (("--luma-spatial", ls), ("--chroma-spatial", cs), ("--luma-temporal", lt), ("--chroma-temporal", ct)):
-        if val < 0:
-            die(f"{name} must be >= 0, got {val:g}")
 
     meta = probe(args.input)
     if not meta.get("video"):

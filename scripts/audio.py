@@ -39,7 +39,7 @@ from _common.runner import JsonTooDeep, absent_word, path_denied, read_json, ref
 from _common import STATE, add_common, refuse_unread, dry_run_input_pending, require_tool, apply_common, audio_codec_for, db_to_linear, default_output, die, emit, ffmpeg_base, info, is_audio_output, measured_level_dbfs, probe, run, run_keeping_subtitles, fmt_secs
 from _common.emit import file_origin, own_length, refuse, stream_end, warn
 from _common import eq as parametric_eq
-from _common.decision import KEEP_TOP_BAND, LOSSLESS_AUDIO_EXT, PAD_SOUND_FROM_ZERO, atempo_chain_with_lead, conform_filter, conform_to_length, late_sound_lead, stream_starts
+from _common.decision import KEEP_TOP_BAND, LOSSLESS_AUDIO_EXT, number, PAD_SOUND_FROM_ZERO, atempo_chain_with_lead, conform_filter, conform_to_length, late_sound_lead, stream_starts
 
 # --downmix: ITU-R BS.775 fold-down, renormalised by pan's '<' (see main()).
 DOWNMIX_PAN = "pan=stereo|FL<FL+0.707*FC+0.707*BL+0.707*SL|FR<FR+0.707*FC+0.707*BR+0.707*SR"
@@ -109,7 +109,7 @@ def duck_graph(threshold_db: float, amount_db: float, attack: float, release: fl
             f"[sc]{DUCK_KEY_DC}[key]",
             f"[mwet][key]sidechaingate=threshold={db_to_linear(threshold_db):.6g}:ratio={DUCK_GATE_RATIO:g}:range=0:knee=1"
             f":attack={attack:g}:release={release:g}[mspeech]",
-            f"[mspeech]volume={-cut:.6g}[mcut]",
+            f"[mspeech]volume={number(-cut, '.6g')}[mcut]",
             "[mdry][mcut]amix=inputs=2:duration=first:normalize=0[ducked]"]
 
 
@@ -675,9 +675,9 @@ def main() -> int:
     music.add_argument("--duck", action="store_true", help="auto-duck the music by --duck-amount dB while the main track has speech (a sidechain gate keyed by it)")
     music.add_argument("--duck-amount", type=float, default=12.0, help="how many dB the music is lowered under speech, 0..60 (default 12)")
     music.add_argument("--duck-threshold", type=float, default=DUCK_THRESHOLD_DB,
-                       help="sidechain threshold in dBFS: the main track is heard as speech above this (default -26.02, the 0.05 linear used since 1.4)")
-    music.add_argument("--duck-attack", type=float, default=20.0, help="ms the bed takes to duck once speech starts (default 20)")
-    music.add_argument("--duck-release", type=float, default=400.0, help="ms the bed takes to come back up after speech (default 400)")
+                       help="sidechain threshold in dBFS, -60..0: the main track is heard as speech above this (default -26.02, 0.05 linear)")
+    music.add_argument("--duck-attack", type=float, default=20.0, help="ms the bed takes to duck once speech starts, 0.01..2000 (default 20)")
+    music.add_argument("--duck-release", type=float, default=400.0, help="ms the bed takes to come back up after speech, 0.01..9000 (default 400)")
     music.add_argument("--effects", help="a third track (sound effects/atmos) mixed in at --effects-volume; never ducked")
     music.add_argument("--effects-start", type=float, default=0.0, metavar="SECONDS",
                        help="start the effects at SECONDS on the output timeline, 0..100000 seconds; must be within the main sound (default 0)")
@@ -783,16 +783,6 @@ def main() -> int:
     if args.duck and not args.music:
         die("--duck ducks the music bed under the main track, but no --music was given; add --music FILE")
     # afftdn's nf accepts -80..-20 only; 10..19.99 used to pass here and then fail inside ffmpeg.
-    for flag, value in (("--fade-in", args.fade_in), ("--fade-out", args.fade_out), ("--music-fade-out", args.music_fade_out)):
-        if value < 0:  # a negative length reached afade, which refused it (kind ffmpeg)
-            die(f"{flag} must be 0 or more seconds, got {value:g}")
-
-    for flag, value, lo, hi in (("--duck-amount", args.duck_amount, 0.0, 60.0),
-                                ("--duck-threshold", args.duck_threshold, -60.0, 0.0),
-                                ("--duck-attack", args.duck_attack, 0.01, 2000.0),
-                                ("--duck-release", args.duck_release, 0.01, 9000.0)):
-        if not (lo <= value <= hi):
-            die(f"{flag} {value:g} is outside {lo:g}..{hi:g}")
 
     target = args.gain_envelope_target or "main"
     if (args.gain_envelope or args.gain_point) and (args.tempo is not None or (target != "main" and not getattr(args, target))):
@@ -867,8 +857,6 @@ def main() -> int:
     in_channels = main_track_channels(args, meta)
     keep_video = has_video and not audio_out
     if args.tempo is not None:
-        if not (TEMPO_RANGE[0] <= args.tempo <= TEMPO_RANGE[1]):
-            die(f"--tempo must be {TEMPO_RANGE[0]:g}..{TEMPO_RANGE[1]:g}, got {args.tempo:g}")
         if keep_video and not args.replace:
             die("--tempo changes the length of the input's own sound, and its picture is stream-copied, so the two "
                 "would drift apart; write an audio output (-o NAME.wav), or retime both with fit.py --method speed",
@@ -882,8 +870,6 @@ def main() -> int:
     if args.sample_rate is not None and not (SAMPLE_RATE_RANGE[0] <= args.sample_rate <= SAMPLE_RATE_RANGE[1]):
         die(f"--sample-rate must be {SAMPLE_RATE_RANGE[0]}..{SAMPLE_RATE_RANGE[1]} Hz, got {args.sample_rate}")
     if args.channel is not None:
-        if args.channel < 0:
-            die(f"--channel is a 0-based channel index, got {args.channel}")
         if args.downmix:
             die("--channel and --downmix contradict each other: --channel keeps one channel, --downmix folds them all to stereo")
         if in_channels and args.channel >= in_channels:

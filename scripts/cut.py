@@ -1866,8 +1866,6 @@ def main() -> int:
             args.accurate = True
             forced.append("vfr" if measured == "vfr" else "vfr_inconclusive")
 
-    if not math.isfinite(args.declick_ms) or args.declick_ms < 0:
-        die(f"--declick-ms must be a finite number of ms, 0 or more, got {args.declick_ms:g}")
     joins = bool(args.segments or args.remove or args.word_segments)
     refuse_unread(ap, args, [(d, args.snap == "beats", "with --snap beats") for d in ("snap_source", "snap_tolerance", "min_confidence")]
                   + [(d, joins, "where pieces are joined (--segments, --remove, --word-segments)") for d in ("declick_ms", "no_declick")])
