@@ -39,8 +39,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("input")
     ap.add_argument("-o", "--output", help="output file (default: <name>_stab.<ext>)")
-    ap.add_argument("--strength", "--shakiness", dest="shakiness", type=int, default=5, help="the amount of shake to correct, the strength: 1 (barely shaky) .. 10 (very shaky), default 5")
-    ap.add_argument("--smoothing", type=int, default=15, help="frames of camera-path smoothing on each side, default 15")
+    ap.add_argument("--strength", "--shakiness", dest="shakiness", type=int, default=5, help="amount of shake to correct: 1..10, barely to very shaky (default 5)")
+    ap.add_argument("--smoothing", type=int, default=15, help="frames of camera-path smoothing on each side, 0..1000 (default 15)")
     ap.add_argument("--zoom", type=float, default=0.0, help="percent to zoom in to hide stabilization edges, 0..100 (default 0)")
     ap.add_argument("--crop", choices=["keep", "black"], default="keep", help="edges --zoom doesn't crop away: keep (stretch border pixels, default) or black (fill solid black)")
     ap.add_argument("--tripod", action="store_true", help="lock the frame fully still against a single reference frame instead of smoothing the camera's motion")
@@ -50,10 +50,6 @@ def main() -> int:
     args = ap.parse_args()
     apply_common(args)
 
-    if not 1 <= args.shakiness <= 10:
-        die(f"--shakiness must be 1..10, got {args.shakiness}")
-    if not 0 <= args.smoothing <= 1000:
-        die(f"--smoothing must be 0..1000, got {args.smoothing}")
 
     meta = probe(args.input)
     if not meta.get("video"):

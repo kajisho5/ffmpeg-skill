@@ -3202,6 +3202,7 @@ class BandLevelTests(unittest.TestCase):
                           (("--measure-only", "--stereo-width", "--start=-1"), "--start '-1' is negative")):
             proc = script("loudness.py", sine, *args, "--json", expect_fail=True)
             self.assertIn(why, json.loads(proc.stdout)["error"]["message"], args)
+            self.assertNotIn("None", json.loads(proc.stdout)["error"]["message"], args)  # an --end not given was printed "None s"
 
 
 class AudioTracksTests(unittest.TestCase):

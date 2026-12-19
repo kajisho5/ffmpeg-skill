@@ -19,12 +19,12 @@
     "not_measured": {
       "test": "test_guards.NotMeasuredGuard.test_a_dry_run_reports_nothing_about_an_output_it_did_not_write",
       "also": "test_guards.SweepGuards.test_no_record_judges_a_file_it_does_not_name",
-      "how": "a dry run of every tool reports no probe, wrote, verified or output measurement; no record with file: null carries a true/false about that file"
+      "how": "a dry run of every tool reports no probe, wrote, verified or output measurement; no record with file: null carries a true/false about that file; and its `would write` line on stderr prints none of the dry-run stub's readings (0.000s, 0x0, None, 0 fps, 0 chapters)"
     },
     "surface": {
       "test": "test_guards.SweepGuards.test_what_a_caller_sees_first_is_right_on_every_tool",
       "also": "test_contract.StumbleLedgerTests.test_every_option_has_help_text",
-      "how": "the picture is stream 0 of every output that has one, and a result that wrote media starts with status and wrote"
+      "how": "the picture is stream 0 of every output that has one, and a result that wrote media starts with status and wrote; a refusal names an option the way the caller typed it, once, also argparse's own refusal of nan under --json (NumericGuard.test_a_refusal_names_an_option_the_way_the_caller_typed_it)"
     },
     "automation": {
       "test": "test_guards.SweepGuards.test_every_tool_answers_while_its_stdin_stays_open",
@@ -48,12 +48,20 @@
     "numeric": {
       "test": "test_guards.NumericGuard.test_no_tool_takes_a_number_outside_the_range_its_help_states",
       "also": "test_contract.StumbleLedgerTests.test_a_number_outside_what_its_option_takes_is_refused_on_every_tool",
-      "how": "every numeric option of every tool in tests/sweep.py's table is given, in a dry run, the value just past each end of the range its help states (a..b, or 0 for > 0) and 1000000000; one that is not refused by runner.apply_common (or by argparse's choices) fails. An option whose help states no range is held only to the million cap and the negative rule, so a value with no meaning of its own is refused by writing its range in the help. Beside it in NumericGuard: every string option of every tool in the table is given \"\" (refused by apply_common unless its help says what empty means), every flag read through time_arg() is given -1, and the tools swept by hand (join, grid, broll, background, insert, multicam, sync) get the same edge values for their numeric options; test_no_tool_ends_in_a_traceback_on_an_edge_value gives every option that takes a value, number or time, 1e308, 0.0001, an empty string and a non-ASCII digit, and fails on any traceback or kind internal document (the one emit.internal_error, the excepthook add_common() installs, prints for an exception no tool caught)"
+      "how": "every numeric option of every tool in tests/sweep.py's table is given, in a dry run, the value just past each end of the range its help states (a..b, or 0 for > 0) and 1000000000; one that is not refused by runner.apply_common (or by argparse's choices) fails. An option whose help states no range is held only to the million cap and the negative rule, so a value with no meaning of its own is refused by writing its range in the help. Beside it in NumericGuard: every string option of every tool in the table is given \"\" (refused by apply_common unless its help says what empty means), every flag read through time_arg() is given -1, and the tools swept by hand (join, grid, broll, background, insert, multicam, sync) get the same edge values for their numeric options; test_no_tool_ends_in_a_traceback_on_an_edge_value gives every option that takes a value, number or time, 1e308, 0.0001, an empty string and a non-ASCII digit, and fails on any traceback or kind internal document (the one emit.internal_error, the excepthook add_common() installs, prints for an exception no tool caught). Every comparison of a parsed numeric option with a constant, in every tool, is read against runner.taken_range(), the range the shared step takes: a check that only refuses values the step already refused is dead and fails NumericGuard.test_no_tool_checks_a_bound_the_shared_step_has_already_refused"
     },
     "test": {
       "test": "test_guards.TestClassGuard.test_no_test_writes_a_fixed_name_into_a_shared_directory",
       "also": "test_guards.TestClassGuard.test_no_grader_fills_a_slot_with_a_word_that_contains_its_stem",
       "how": "every tests/test_*.py is parsed: a test method or setUp that writes a name it wrote down (to write_text, mkdir, open for writing, shutil's destination, the value after -o, an ffmpeg call's output) into SHARED_OUT, tests/out, $OUT, the system temp directory or a module-level directory made from one of them (or from OUT at import, #685's DIR = OUT / name) fails; every evals/ grader that reads expect decides its slots with run._slot_hit and no slot alternative is tested with `in` by hand, and for every slot of every corpus the stem in prose, in a longer word or file, in another case or a longer flag fills nothing in _slot_hit, run.score or grade_runs_25.grade. It does not see a shared path reached through a helper, a class attribute or a project file's relative name, a write by a call it does not know as one, or setUpClass's shared fixtures; and #659's form, an outcome asserted without the condition the fixture's outcome rests on, is not mechanical: it is a question in the code review's list instead (`.claude/skills/code-review/references/reviewer-findings.md`, question 12), and #786 is closed"
+    },
+    "escaping": {
+      "test": "test_guards.EscapingGuard.test_every_json_a_tool_writes_goes_through_json_text",
+      "how": "every file under scripts/ is parsed: a json.dumps whose text is printed, written (write, write_text, write_sidecar) or kept in a name to be written is refused; emit.json_text() writes non-ASCII as itself, as the result document does, and escapes only a lone surrogate so a name that is not UTF-8 still reads back"
+    },
+    "text_presentation": {
+      "test": "test_guards.TextGuard.test_no_command_plans_a_value_of_negative_zero",
+      "how": "every writing tool of tests/sweep.py's table, sync.py --replace-audio on a reference that starts at 0 and audio.py --duck-amount 0 are run with --dry-run; an option value of -0 or -0.000000 in a planned command fails (decision.number() writes them). Text drawn into the picture (#696, #877) is pinned by its own tests, not by this guard"
     }
   }
 }

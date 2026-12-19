@@ -40,7 +40,7 @@ from _common.color import is_rgb, rgb_to_bt709_filter
 from _common.alpha import (add_alpha_args, audio_line, check_alpha_args, decoder_args_for, default_ext, finish_chain,
                            matrix_label, report as alpha_report, rgb_line, rgb_to_bt709_line, source_alpha, tag_args,
                            unpremultiply_leg, video_line, wide_merge_leg)
-from _common.decision import keeps_source_tags
+from _common.decision import keeps_source_tags, number
 from _common.color import bt2020_sdr_to_bt709_chain, hdr_to_sdr_chain, is_bt2020_sdr  # noqa: E402,F401
 
 # the curves of FFmpeg's CPU `tonemap` filter (every version from 5.1 to 9). bt2390 was listed
@@ -134,13 +134,14 @@ def correction_chain(args: argparse.Namespace, out_fmt: str = "yuv420p", matrix:
         die(f"--levels-out-black {out_black} must be less than --levels-out-white {out_white}")
 
     gm, rm, bm = -tint, tint / 2.0, tint / 2.0
-    rgb = [f"exposure=exposure={exposure:g}"]
+    rgb = [f"exposure=exposure={number(exposure)}"]
     if temperature != CORRECTION["temperature"][0]:
         # colortemperature at 6500 K is not the identity it is documented as here: it multiplies by
         # its own approximation of that white point, which tinted grey 808080 to 7E7E7B (#410), so
         # "unchanged" adds no term at all
         rgb.append(f"colortemperature=temperature={temperature:g}")
-    rgb.append(f"colorbalance=rs={lift:g}:gs={lift:g}:bs={lift:g}:rm={rm:g}:gm={gm:g}:bm={bm:g}:rh={gain:g}:gh={gain:g}:bh={gain:g}")
+    rgb.append("colorbalance=" + ":".join(f"{k}={number(v)}" for k, v in (("rs", lift), ("gs", lift), ("bs", lift), ("rm", rm), ("gm", gm),
+                                                                         ("bm", bm), ("rh", gain), ("gh", gain), ("bh", gain))))
     terms = [_rgb_stage(rgb, out_fmt, matrix, rgb_in), f"eq=contrast={contrast:g}:saturation={saturation:g}:gamma={gamma:g}"]
     rgb2 = []
     if (in_black, in_white, out_black, out_white) != (0, 255, 0, 255):
@@ -509,8 +510,6 @@ def main() -> int:
     # them as an ffmpeg failure (kind ffmpeg, as if the build were at fault)
     if args.peak <= 0:
         die(f"--peak must be more than 0 nits, got {args.peak:g}")
-    if args.desat < 0:
-        die(f"--desat must be 0 or more, got {args.desat:g}")
 
     meta = probe(args.input)
     if not meta.get("video"):
@@ -620,8 +619,6 @@ def main() -> int:
             die(f"LUT {absent_word(args.lut)}: {args.lut}")
         refuse_outside_roots(args.lut)  # read by lut3d inside the graph, not as an -i (#572)
         refuse_bad_cube(args.lut)
-        if not (0.0 <= args.lut_strength <= 1.0):
-            die(f"--lut-strength {args.lut_strength:g} is outside 0..1")
         lut = f"lut3d=file={escape_filter_path(args.lut)}:interp=tetrahedral"
         to_rgb, to_yuv = lut_legs(meta, out_fmt)
         if args.lut_strength == 0.0:

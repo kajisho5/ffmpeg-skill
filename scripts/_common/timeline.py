@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from _common.decision import MissingFpsError, aspect_ratio, frame_size, frame_window, layer_defaults, parse_time, stream_starts
-from _common.emit import warn
+from _common.emit import json_text, warn
 from _common.probe import display_size
 
 FORMATS = {".edl": "edl", ".fcpxml": "fcpxml", ".xml": "xmeml", ".otio": "otio"}
@@ -1061,7 +1061,7 @@ def to_otio(tl: Dict[str, Any]) -> str:
     doc = {"OTIO_SCHEMA": "Timeline.1", "name": tl["name"], "metadata": {}, "global_start_time": _rt(0, rate),
            "tracks": {"OTIO_SCHEMA": "Stack.1", "name": "tracks", "metadata": {}, "enabled": True,
                       "source_range": None, "effects": [], "markers": markers, "children": tracks}}
-    return json.dumps(doc, indent=2, ensure_ascii=False) + "\n"
+    return json_text(doc, indent=2) + "\n"
 
 
 WRITERS = {"edl": to_edl, "fcpxml": to_fcpxml, "xmeml": to_xmeml, "otio": to_otio}

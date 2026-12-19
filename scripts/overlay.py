@@ -462,10 +462,6 @@ def main() -> int:
         die(f"--scale must be a positive width in px, got {args.scale}")
     if args.scale_percent is not None and args.scale_percent <= 0:
         die(f"--scale-percent must be more than 0, got {args.scale_percent:g}")
-    if args.fade < 0:
-        die(f"--fade must be 0 or more seconds, got {args.fade:g}")
-    if args.border < 0:
-        die(f"--border must be 0 or more px, got {args.border}")
     if args.chromakey and not args.video:
         die("--chromakey needs --video")
     if args.chromakey:

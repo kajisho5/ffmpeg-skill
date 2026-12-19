@@ -80,7 +80,7 @@ from _platforms import PLATFORMS, TP_TOLERANCE_DB, caption_defaults, resolve as 
 from loudness import LUFS_TOLERANCE
 from _common import AUDIO_CODECS, guard_sidecar, write_sidecar, STATE, add_common, aspect_ratio, display_size, frame_size, brand_caption_style, load_brand, apply_common, child_args, die, emit as _emit, info, option_args, probe, require_tool, run, run_tool, place_output, refuse_output_is_input, refuse_unwritten_output, _check_existing_output, fingerprint, PLAN_VERSION, ffmpeg_version, X264_PRESETS
 from _common.runner import refuse_outside_roots, as_file, absent_word, path_denied, ENCODE_ENV, HW_ENV, HW_FORCED_ENV, add_hw_orchestrator_args, child_exit_code, found_exe, kept_clause, kept_deliverables, mark_delivered, owned_identity, read_json, refuse_missing_components_first, remember_written, with_flags, kept_output, unwatch_destination, watch_destination, STAGE_ENV
-from _common.emit import absorb_stage, audit, is_output_shape_flag, record_fallback, record_skip, refuse, stderr_records, warn
+from _common.emit import absorb_stage, audit, json_text, is_output_shape_flag, record_fallback, record_skip, refuse, stderr_records, warn
 from _common.decision import brand_asset_files, rebase_project_paths
 from _common.probe import AUDIO_MEDIA_EXT
 import subprocess
@@ -1162,7 +1162,7 @@ def cache_store(stage: str, key: str, produced: str, seconds: float, doc: Any = 
     art = Path(cdir) / f"{key}{Path(produced).suffix or '.bin'}"
     try:
         shutil.copy2(produced, art)
-        Path(cdir, f"{key}.json").write_text(json.dumps({
+        Path(cdir, f"{key}.json").write_text(json_text({
             "stage": stage, "ffmpeg": CACHE.get("ffmpeg"), "skill": SKILL_VERSION,
             "created": time.time(), "size": art.stat().st_size, "seconds": round(seconds, 2),
             "artifact": art.name, "result": _stage_result(doc)}, indent=2), encoding="utf-8")
@@ -1611,7 +1611,7 @@ def _record_own_stage_file(dest: Optional[str]) -> None:
     if ident:
         _OWN_STAGES["files"][real] = ident
         try:
-            Path(_OWN_STAGES["manifest"]).write_text(json.dumps({"files": _OWN_STAGES["files"]}, indent=1), encoding="utf-8")
+            Path(_OWN_STAGES["manifest"]).write_text(json_text({"files": _OWN_STAGES["files"]}, indent=1), encoding="utf-8")
         except OSError:
             pass
 
@@ -2186,7 +2186,7 @@ def main() -> int:
         return 0
     if args.init:
         guard_sidecar(args.init)
-        write_sidecar(args.init, json.dumps(TEMPLATE, indent=2) + "\n")
+        write_sidecar(args.init, json_text(TEMPLATE, indent=2) + "\n")
         info(f"wrote {args.init}; edit clips/src and run: render.py {args.init}")
         # the path alone, or under --json the document every other mode prints (A102)
         emit(args.init, stages=[], check=None)
@@ -2248,7 +2248,7 @@ def main() -> int:
         guard_sidecar(args.write_project, args.project, *[str(where / s) for s in srcs],
                       *project_input_files(proj, lambda p: p if os.path.isabs(str(p)) else str(where / str(p))))
         try:
-            write_sidecar(args.write_project, json.dumps(proj, indent=2) + "\n")
+            write_sidecar(args.write_project, json_text(proj, indent=2) + "\n")
         except OSError as exc:
             die(f"cannot write {args.write_project}: {exc}", kind="output")
         info(f"wrote {args.write_project}; edit it and run: render.py {args.write_project}")
