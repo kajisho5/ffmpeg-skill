@@ -152,6 +152,7 @@ ERROR_CODE = {
     "timeout": "TIMEOUT",
     "verification": "VERIFICATION_FAILED",
     "interrupted": "INTERRUPTED",
+    "internal": "INTERNAL_ERROR",
 }
 
 
@@ -639,6 +640,7 @@ def add_common(ap: "argparse.ArgumentParser", codec: bool = True) -> None:
         usage_error(message + _teach(ap, message))
 
     ap.error = error  # type: ignore[method-assign]
+    sys.excepthook = internal_error  # an uncaught exception ends in a failure document (kind internal)
     if any(a.nargs in ("*", "+") for a in ap._actions if not a.option_strings):
         # a list of files with an option between them: `sync a b --json c` refused c while `a --json b c` ran.
         # Not after `--`, which Python 3.11's intermixed parse drops (`probe --json -- -report` lost its input)
@@ -831,7 +833,7 @@ def _apply_encode_policy(args: "argparse.Namespace") -> Dict[str, Any]:
             policy["locked"] = True
         elif key in ("codec", "preset") and value in (CODECS if key == "codec" else X264_PRESETS):
             policy[key] = value
-        elif key == "quality" and value.isdigit():
+        elif key == "quality" and value.isascii() and value.isdigit():  # "²" is a digit int() cannot read
             policy[key] = int(value)
         elif key == "hw" and value in _ON + _OFF:
             policy[key] = value in _ON
@@ -4473,4 +4475,4 @@ def read_json(path: "os.PathLike[str] | str") -> Any:
 # emit needs runner's Context/STATE/ERROR_CODE, so the two form a cycle that has to be cut
 # somewhere: by the time this line runs every name emit reads from runner above is defined, and
 # every name runner reads from emit is only ever read inside a function body, never at import.
-from _common.emit import _plan_at_exit, audit, die, hw_report, info, record_fallback, record_skip, refuse, start_usage_record, USAGE, warn  # noqa: E402
+from _common.emit import _plan_at_exit, audit, die, hw_report, info, internal_error, record_fallback, record_skip, refuse, start_usage_record, USAGE, warn  # noqa: E402

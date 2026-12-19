@@ -409,7 +409,7 @@ def parse_allow_silent(value: Optional[str], n: int) -> List[int]:
     out = []
     for tok in value.split(","):
         tok = tok.strip()
-        if not tok.isdigit() or not 1 <= int(tok) <= n:
+        if not (tok.isascii() and tok.isdigit()) or not 1 <= int(tok) <= n:  # "²" is a digit int() cannot read
             die(f"--allow-silent takes input numbers 1..{n} separated by commas, got {tok!r}")
         out.append(int(tok) - 1)
     return out

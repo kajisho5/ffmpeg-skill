@@ -214,7 +214,8 @@ def rate_text(fps: float) -> str:
 
 
 fps_value.json_type = "number"  # type: ignore[attr-defined]  # the contract's schema type, as for type=float
-fps_value.range = " (> 0)"  # type: ignore[attr-defined]  # runner's range step refuses 0 and below for every tool
+# runner's range step refuses 0 and below for every tool, and a rate timeline.exact_rate() reads as 0/1 (0.0001 was a TimelineError)
+fps_value.range = " (0.0005..1000000)"  # type: ignore[attr-defined]
 
 
 def _on_windows() -> bool:
@@ -337,6 +338,8 @@ def time_arg(value: str, flag: str, fps: Optional[float] = None,
         die(f"{flag} {value!r}: {e} (use seconds, mm:ss, hh:mm:ss.ms, or hh:mm:ss:ff at the source's fps or with an explicit @fps suffix)")
     if seconds < 0:  # a point or a length is not before the start; an offset reads its sign first (signed_time_arg)
         die(f"{flag} {value!r} is negative: a time or a length here is 0 or more")
+    if abs(seconds) > 2 ** 53 / 1000:  # 1e308 s overflowed a frame count; #805 keeps --end 1e9 as the sound's end
+        die(f"{flag} {value!r} is past {2 ** 53 // 1000} s, where a time is no longer held to the millisecond")
     _remember_smpte_hint(value, flag, fps, seconds, source)
     return seconds
 
@@ -386,7 +389,7 @@ def signed_time_arg(value: str, flag: str, fps: Optional[float] = None) -> float
     `--offset -00:00:02`, `--offset -1.5` and `--offset 0:02` all mean what they read as."""
     text = (value or "").strip()
     sign = 1.0
-    if text[:1] in "+-":
+    if text[:1] in ("+", "-"):  # "" is in "+-": an empty --offset was an IndexError
         sign = -1.0 if text[0] == "-" else 1.0
         text = text[1:].strip()
     if not text:
@@ -409,7 +412,7 @@ def fmt_smpte_time(seconds: float, fps: float) -> str:
     -- 29.97/59.94 need drop-frame counting to stay wall-clock accurate, which this does not do)."""
     if seconds < 0:
         seconds = 0.0
-    whole_fps = int(round(fps))
+    whole_fps = max(1, int(round(fps)))  # caption.py --fps 0.4 was a modulo by zero
     # the frames are counted at the rate parse_time() reads the same text at (29.97 as
     # 30000/1001): at 29.97 itself 06:00:00:00 came back as 05:59:59:29
     total_frames = int(round(seconds * ntsc_rate(fps)))
