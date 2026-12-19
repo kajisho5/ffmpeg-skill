@@ -368,7 +368,7 @@ npx ffmpeg-skill contract --json --tool cut # `tools` の下の 1 ツール分�
 
 ツールの一覧の隣に、文書はトップレベルの `deprecated` の一覧を持ちます（1.10 から）。次のメジャーで消すもの、いつからか、代わりのもの、それがどの面にあるか。3.0.0 では空です。2.x の 2 つの項目、Python 3.9 と FFmpeg 5.x は、2.0 で消したものと一緒に `removed` に移り、`docs/contract.md` の「What 2.0 changed」と「What 3.0 changed」はそこから書かれています。
 
-`contract_version`（2.0）はスキルのバージョンとは別なので、使う側は形を固定し、出どころとしてバージョンを読めます。文書はほかに、呼び出しの対応（構造化された引数 → argv）、成功と失敗の JSON の形（`{"status": "failed", "error": {"kind": "input | ffmpeg | output | missing_tool | timeout | verification | interrupted", "message": …}}`。断るときは安定したコードの `error.reason`、たとえば `output_exists` や `plan_inputs_changed` と、その裏付けの事実の `error.details` を足します。実行が自分で決めた警告、代替、飛ばした手順は `diagnostics` にあります）、そしてどのツールもシェルを動かさず、名指ししたスクリプト、`ffmpeg`、`ffprobe` 以外は実行しないことを記述します。フィールドごとの説明: [docs/contract.md](docs/contract.md)。
+`contract_version`（2.0）はスキルのバージョンとは別なので、使う側は形を固定し、出どころとしてバージョンを読めます。文書はほかに、呼び出しの対応（構造化された引数 → argv）、成功と失敗の JSON の形（`{"status": "failed", "error": {"kind": "input | ffmpeg | output | missing_tool | timeout | verification | interrupted | internal", "message": …}}`。断るときは安定したコードの `error.reason`、たとえば `output_exists` や `plan_inputs_changed` と、その裏付けの事実の `error.details` を足します。実行が自分で決めた警告、代替、飛ばした手順は `diagnostics` にあります）、そしてどのツールもシェルを動かさず、名指ししたスクリプト、`ffmpeg`、`ffprobe` 以外は実行しないことを記述します。フィールドごとの説明: [docs/contract.md](docs/contract.md)。
 
 <a id="mcp"></a>
 

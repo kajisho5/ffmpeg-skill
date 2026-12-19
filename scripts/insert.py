@@ -39,8 +39,8 @@ def main() -> int:
     ap.add_argument("input", help="still image (PNG/JPG/...)")
     ap.add_argument("-o", "--output", help="output file (default: <name>_insert.mp4)")
     ap.add_argument("--duration", required=True, help="clip duration (seconds or mm:ss)")
-    ap.add_argument("--width", type=int, help="output width in px; with --height also given, both are used directly (a size or resolution WxH is --width W --height H)")
-    ap.add_argument("--height", type=int, help="output height in px; with --width also given, both are used directly")
+    ap.add_argument("--width", type=int, help="output width in px, > 0; with --height also given, both are used directly (a size or resolution WxH is --width W --height H)")
+    ap.add_argument("--height", type=int, help="output height in px, > 0; with --width also given, both are used directly")
     ap.add_argument("--fps", type=fps_value, default=30.0, help="output frame rate (default 30)")
     ap.add_argument("--zoom", choices=["in", "out"], help="Ken Burns: slow linear zoom in or out across the clip")
     ap.add_argument("--zoom-amount", type=float, default=1.3, help="end (zoom in) or start (zoom out) zoom factor, > 1.0 (default 1.3)")
@@ -54,6 +54,8 @@ def main() -> int:
     target = time_arg(args.duration, "--duration", args.fps)
     if target <= 0:
         die("--duration must be > 0")
+    if f"{target:.3f}" == "0.000":  # the -t below: 0.000 wrote a file with no stream at all
+        die(f"--duration {args.duration} is 0.000 s to the millisecond, which holds no frame; one frame at {args.fps:g} fps is {1 / args.fps:.3f} s")
     if args.zoom_amount <= 1.0:
         die(f"--zoom-amount must be > 1.0, got {args.zoom_amount}")
     if args.pan and not args.zoom:
@@ -62,7 +64,8 @@ def main() -> int:
     meta = probe(args.input)
     if not meta.get("video"):
         die("input has no image/video stream")
-    if (meta.get("duration") or 0) > 0.5 or meta.get("audio"):
+    # a dry run's pending input (an earlier stage's output) is the probe stub: no length, sound or size to judge
+    if not meta.get("dry_run") and ((meta.get("duration") or 0) > 0.5 or meta.get("audio")):
         die(f"{args.input} is a video, not a still image; insert.py animates a still (Ken Burns). "
             f"For a clip use broll.py (cutaway) or cut.py/join.py")
     # the displayed picture: ffmpeg turns an EXIF-rotated still upright on decode (probe reads
@@ -70,7 +73,9 @@ def main() -> int:
     sw, sh = display_size(meta["video"])
     if square_pixels(meta["video"]):
         note(square_pixels_note(meta["video"]))
-    ratio = sw / sh
+    ratio = sw / sh if sh else 1.0
+    if not sh:
+        note(f"{args.input} does not exist yet, so the planned frame is a placeholder: a real run sizes it from that still")
 
     if args.width and args.height:
         out_w, out_h = even(args.width), even(args.height)

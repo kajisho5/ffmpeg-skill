@@ -345,9 +345,7 @@ def main() -> int:
             die(f"{flag} belongs to {'--measure-only' if flag.startswith('--bands') else '--bands'}"
                 f"{'' if flag.startswith('--bands') or flag == '--per-channel' else ' or --stereo-width'}; this run does not take it")
     start, end = (time_arg(args.start, "--start") if args.start else 0.0), (time_arg(args.end, "--end") if args.end else None)
-    if start < 0:
-        die(f"--start must not be before 0, got {start:g} s")
-    if end is not None and end <= start:
+    if end is not None and end <= start:  # a negative is time_arg's refusal
         die(f"--end must be after --start and after 0 (got --start {start:g} s and --end {end:g} s)")
     extra = band_levels(args.input, args.bands, args.stereo_width, args.per_channel, start, end, meta) if asked and not dry_run_input_pending(args.input) else {}
     out_ext = os.path.splitext(args.output or default_output(args.input, "loudnorm"))[1].lower()

@@ -152,6 +152,7 @@ ERROR_CODE = {
     "timeout": "TIMEOUT",
     "verification": "VERIFICATION_FAILED",
     "interrupted": "INTERRUPTED",
+    "internal": "INTERNAL_ERROR",
 }
 
 
@@ -650,6 +651,13 @@ def add_common(ap: "argparse.ArgumentParser", codec: bool = True) -> None:
         usage_error(message + _teach(ap, message))
 
     ap.error = error  # type: ignore[method-assign]
+    sys.excepthook = internal_error  # an uncaught exception ends in a failure document (kind internal)
+    if any(a.nargs in ("*", "+") for a in ap._actions if not a.option_strings):
+        # a list of files with an option between them: `sync a b --json c` refused c while `a --json b c` ran.
+        # Not after `--`, which Python 3.11's intermixed parse drops (`probe --json -- -report` lost its input)
+        # (looked up on the class at each call: the contract's parser capture replaces both there)
+        ap.parse_args = lambda args=None, namespace=None: (type(ap).parse_args if "--" in (sys.argv[1:] if args is None else args)  # type: ignore[method-assign]
+                                                           else type(ap).parse_intermixed_args)(ap, args, namespace)
     STATE.parser = ap
     start_usage_record()
     g = ap.add_argument_group("agent options")
@@ -758,11 +766,14 @@ def apply_common(args: "argparse.Namespace") -> None:
     # one step for every number a tool takes (#645): the range its help states as a..b or "> 0" (#749)
     # is the range it takes, a negative needs a help that names one, and nothing but a sample count is past a million
     for a in getattr(getattr(STATE, "parser", None), "_actions", ()):
-        v, (low, high, stated) = getattr(args, a.dest, None), taken_range(a)
+        v, (low, high, stated), text = getattr(args, a.dest, None), taken_range(a), (a.help or "") + getattr(a.type, "range", "")  # a shared type states its own
+        typed = next((o for o in a.option_strings if o in [x.split('=')[0] for x in sys.argv[1:]]), a.option_strings[0] if a.option_strings else "")
+        # an option typed with nothing in it (`--end ""`, an unset shell variable) read as not given: a help names what empty means
+        if typed and v != a.default and "empty" not in text and any(isinstance(x, str) and not x.strip() for x in (v if isinstance(v, list) else [v])):
+            die(f"{typed} is empty; give it a value, or leave the option out", hint=text.replace("%%", "%") or None)
         if (a.type in (int, float) or getattr(a.type, "json_type", None) == "number") and isinstance(v, (int, float)) and v != a.default and a.dest not in ("timeout", "length_samples") and (
                 not (low < v if stated == "> 0" else low <= v) or v > high):
-            die(f"{next((o for o in a.option_strings if o in [x.split('=')[0] for x in sys.argv[1:]]), a.option_strings[0])} {v:g} is outside what this option takes" + (f", {stated}" if stated else ""),
-                hint=((a.help or "") + getattr(a.type, "range", "")).replace("%%", "%") or None)
+            die(f"{typed} {v:g} is outside what this option takes" + (f", {stated}" if stated else ""), hint=text.replace("%%", "%") or None)
     STATE.encode_policy = _apply_encode_policy(args)
     if STATE.fast and getattr(args, "preset", None) in X264_PRESETS:
         args.preset = "veryfast"
@@ -833,7 +844,7 @@ def _apply_encode_policy(args: "argparse.Namespace") -> Dict[str, Any]:
             policy["locked"] = True
         elif key in ("codec", "preset") and value in (CODECS if key == "codec" else X264_PRESETS):
             policy[key] = value
-        elif key == "quality" and value.isdigit():
+        elif key == "quality" and value.isascii() and value.isdigit():  # "²" is a digit int() cannot read
             policy[key] = int(value)
         elif key == "hw" and value in _ON + _OFF:
             policy[key] = value in _ON
@@ -4475,4 +4486,4 @@ def read_json(path: "os.PathLike[str] | str") -> Any:
 # emit needs runner's Context/STATE/ERROR_CODE, so the two form a cycle that has to be cut
 # somewhere: by the time this line runs every name emit reads from runner above is defined, and
 # every name runner reads from emit is only ever read inside a function body, never at import.
-from _common.emit import _plan_at_exit, audit, die, hw_report, info, json_text, record_fallback, record_skip, refuse, start_usage_record, USAGE, warn  # noqa: E402
+from _common.emit import _plan_at_exit, audit, die, hw_report, info, internal_error, json_text, record_fallback, record_skip, refuse, start_usage_record, USAGE, warn  # noqa: E402

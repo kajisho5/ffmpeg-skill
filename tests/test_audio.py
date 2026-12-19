@@ -1196,6 +1196,23 @@ class AudioTests(MediaFixtures):
         self.assertTrue(doc["verified"])
         self.assertIn("aresample=192000:filter_size=128:cutoff=0.995,alimiter=", doc["commands"][0])
 
+    def test_true_peak_limiter_runs_its_second_pass_without_a_ceiling(self):
+        """Without --limit-ceiling the limiter states no limit= (alimiter's own 1, 0 dB), and the second
+        pass, which lowers that limit, read it with a pattern that did not match: a TypeError traceback,
+        nothing on stdout, and the first pass's file left on disk. Full-scale white noise overshoots
+        0 dBTP after the first pass; the second starts from 1 and holds the 0 dBTP ceiling."""
+        src, out = OUT / "tp_noise.wav", OUT / "tp_noise_out.wav"
+        sh("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "anoisesrc=a=1:c=white:seed=7:d=2",
+           "-ac", "2", "-c:a", "pcm_s16le", src)
+        proc = script("audio.py", src, "--limit", "--limit-mode", "true-peak", "-o", out, "--json")
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertIn("pass 2", proc.stderr, "fixture: the first pass overshoots the ceiling")
+        doc = json.loads(proc.stdout)
+        step = next(s for s in doc["verification"] if s["step"] == "true_peak")
+        self.assertEqual((doc["status"], step["expected"], step["ok"]), ("completed", 0.0, True), step)
+        self.assertTrue(any("alimiter=limit=" in c for c in doc["commands"]), "the second pass states the limit it lowered")
+        self.assertLessEqual(self._true_peak(out), 0.1)
+
     def test_true_peak_limiter_on_dynamic_material_keeps_its_loudness(self):
         """#806 (2): a quiet bed with sparse 12 kHz bursts (crest factor over 15 dB, the limiter acting on
         under 1 % of the samples) limited to -1 dBTP: true peak at the ceiling, integrated loudness within 0.5 LU.
@@ -3182,7 +3199,7 @@ class BandLevelTests(unittest.TestCase):
         for args, why in ((("--bands", "octave"), "--measure-only"), (("--measure-only", "--per-channel"), "--bands"),
                           (("--measure-only", "--start", "1"), "--bands or --stereo-width"),
                           (("--measure-only", "--stereo-width", "--start", "2", "--end", "1"), "after --start"),
-                          (("--measure-only", "--stereo-width", "--start=-1"), "--start must not be before 0, got -1 s")):
+                          (("--measure-only", "--stereo-width", "--start=-1"), "--start '-1' is negative")):
             proc = script("loudness.py", sine, *args, "--json", expect_fail=True)
             self.assertIn(why, json.loads(proc.stdout)["error"]["message"], args)
             self.assertNotIn("None", json.loads(proc.stdout)["error"]["message"], args)  # an --end not given was printed "None s"
@@ -3551,12 +3568,15 @@ class EqualizerTests(unittest.TestCase):
         cases = [(("--eq", "peak:1000:+3", "--eq-max-gain", "2.5"), "eq_over_max_gain"), (("--eq", "lowshelf:100:-4", "--eq-max-gain", "3"), "eq_over_max_gain"),
                  (("--eq", "knee:1000:+3"), "eq_band_invalid"), (("--eq", "peak:1000"), "eq_band_invalid"), (("--eq", "highpass:100:+3"), "eq_band_invalid"),
                  (("--eq", "peak:1000:+3:order=2"), "eq_band_invalid"), (("--eq", "highpass:100:order=3"), "eq_band_invalid"), (("--eq", "highpass:100:order=1:q=1"), "eq_band_invalid"),
-                 (("--eq", "peak:1000:nan"), "eq_band_invalid"), (("--eq", "peak:1000:+3:width=2"), "eq_band_invalid"), (("--eq", ""), "eq_band_invalid"),
+                 (("--eq", "peak:1000:nan"), "eq_band_invalid"), (("--eq", "peak:1000:+3:width=2"), "eq_band_invalid"), (("--eq", " ,"), "eq_band_invalid"),
                  (("--eq", "peak:1000:+3", "--eq-file", self.dir / "any.json"), "eq_flags"), (("--eq-max-gain", "3"), "eq_flags"),
                  ]
         for flags, reason in cases:
             with self.subTest(flags=flags):
                 self.refused(*flags, reason=reason)
+        # an empty --eq is refused by the shared step every option's empty value meets (4.40.40)
+        proc = script("audio.py", self.tone(440), "--eq", "", "-o", self.dir / "refused.wav", "--json", "--dry-run", expect_fail=True)
+        self.assertIn("--eq is empty", json.loads(proc.stdout)["error"]["message"])
         # a file an earlier dry-run stage will write is not there yet: only the real run refuses its absence
         self.refused("--eq-file", self.dir / "missing.json", reason="eq_file_invalid", dry_run=False)
         self.refused("--eq-file", self.dir, reason="eq_file_invalid")

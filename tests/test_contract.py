@@ -3214,7 +3214,7 @@ sys.exit(fit.main())
         # in the listing; the full profile had 50 bytes of room, the default 250)
         profiles = (
             ({}, 12, 81_400),  # +100 for audio.py --track-name/--track-lang without --track (#829, 81361 measured on 4.40.2); +300 for audio.py --music-start and --effects-start (#816, 81291 measured on 4.39.2); +300 for the words a first-try round put in audio.py's and loudness.py's one-line descriptions and in the help of --end, --crop-path, --gain-envelope and --gain-point (80927 measured), +1100 for audio.py --gain-envelope, --gain-point, --gain-interpolation and --gain-envelope-target (#808, 79207 measured), +100 for #804 and #809 together (79516 measured), +700 for audio.py --eq, --eq-file and --eq-max-gain (#804, 78856 measured), +600 for audio.py --pan, --pan-law, --music-pan and --effects-pan (#809, 78758 measured), +400 for fit.py --crop-path and --crop-path-interp (#803, 77153 measured), +100 for #805 and #806 together (77707 measured), +600 for loudness.py --bands, --stereo-width, --per-channel, --start and --end (#805, 77394 measured), +300 for audio.py --limit-mode (#806, 77075 measured), +200 for render.py --staged (#357, 76750 measured), +500 for render.py --preview, cut.py --audition and --audition-seconds (#581 part 2, 76569 measured), +150 for check.py --expect-audio-changed (#442), +650 for cut.py --words and its five options (#449), +200 for check.py --expect-removed (#442, 162 bytes), +500 for fit.py --zoom and its three options (#647, 74913 measured), +300 for silence.py --audition and --audition-seconds (#581, 75214 measured), +300 for render.py --compare-project (#442 phase 4), +200 for fit.py --rect (#683, 75745 measured), +200 for check.py --change-grid (#442, 75926 measured), +100 for caption.py's cue ended with the picture (#776, 76016 measured)
-            ({"FFMPEG_SKILL_MCP_FULL": "1"}, 41, 200_200),  # +100 for the same #829 (200155 measured on 4.40.2); +200 for audio.py --music-start and --effects-start (#816, 200085 measured on 4.39.2); +300 for the same first-try words (199717 measured), +1200 for audio.py --gain-envelope and its three options (#808, 197997 measured), +800 for audio.py --eq, --eq-file and --eq-max-gain (#804, 197646 measured), +700 for audio.py --pan, --pan-law, --music-pan and --effects-pan (#809, 197548 measured), +400 for fit.py --crop-path and --crop-path-interp (#803, 195943 measured), +600 for loudness.py --bands and its four options (#805, 196184 measured), +300 for audio.py --limit-mode (#806, 195865 measured), +400 for speedramp.py --speed, --start and --end (#676, 195184 measured), +300 for scenes.py --find, --words and --nth (#692, 195092 measured), +100 for join.py --transition none by default (#681, 194826 measured), +100 for render.py --staged (#357, 194781 measured), +200 for render.py --preview and cut.py --audition (#581 part 2, 194600 measured), +500 more for color.py --source-alpha-mode (#453), +200 for check.py --expect-removed (#442), +400 for fit.py --zoom (#647, 196549 measured), +300 for silence.py --audition (#581, 196850 measured), +300 for render.py --compare-project (#442 phase 4); 41 tools, crop an alias not listed (#683, 194151 measured), +100 for main at 4.20.2 (194215 measured), +100 for check.py --change-grid (#442, 194412 measured)
+            ({"FFMPEG_SKILL_MCP_FULL": "1"}, 41, 200_300),  # +100 for #931 and #932 merged with #933 (200215 measured); +100 for the same #829 (200155 measured on 4.40.2); +200 for audio.py --music-start and --effects-start (#816, 200085 measured on 4.39.2); +300 for the same first-try words (199717 measured), +1200 for audio.py --gain-envelope and its three options (#808, 197997 measured), +800 for audio.py --eq, --eq-file and --eq-max-gain (#804, 197646 measured), +700 for audio.py --pan, --pan-law, --music-pan and --effects-pan (#809, 197548 measured), +400 for fit.py --crop-path and --crop-path-interp (#803, 195943 measured), +600 for loudness.py --bands and its four options (#805, 196184 measured), +300 for audio.py --limit-mode (#806, 195865 measured), +400 for speedramp.py --speed, --start and --end (#676, 195184 measured), +300 for scenes.py --find, --words and --nth (#692, 195092 measured), +100 for join.py --transition none by default (#681, 194826 measured), +100 for render.py --staged (#357, 194781 measured), +200 for render.py --preview and cut.py --audition (#581 part 2, 194600 measured), +500 more for color.py --source-alpha-mode (#453), +200 for check.py --expect-removed (#442), +400 for fit.py --zoom (#647, 196549 measured), +300 for silence.py --audition (#581, 196850 measured), +300 for render.py --compare-project (#442 phase 4); 41 tools, crop an alias not listed (#683, 194151 measured), +100 for main at 4.20.2 (194215 measured), +100 for check.py --change-grid (#442, 194412 measured)
             ({"FFMPEG_SKILL_MCP_TOOLS": "probe,cut,fit,export,check"}, 5, 27_400),  # +400 for fit.py --crop-path and --crop-path-interp (#803, 27326 measured), +300 for cut.py --audition and --audition-seconds (#581 part 2, 26943 measured), +600 for the same and check.py --expect-audio-changed (#442, #449), +200 for --expect-removed (#442), +500 for fit.py --zoom (#647, 26194 measured), +200 for fit.py --rect (#683, 26404 measured), +100 for check.py --change-grid (#442, 26616 measured)
         )
         for env, count, limit in profiles:
@@ -9515,6 +9515,40 @@ class SilentFallbackTests(unittest.TestCase):
         doc = json.loads(tool("loudness", missing, "-o", self.tmp / "ln.mp4", "--dry-run", "--json").stdout)
         self.assertEqual([s["code"] for s in doc["diagnostics"]["skipped"]], ["measurement_input_pending"])
 
+    def test_cropdetect_and_insert_plan_on_an_input_an_earlier_stage_writes(self):
+        """cropdetect.py --dry-run decoded an input that does not exist yet and failed as kind
+        ffmpeg, and insert.py refused it as "a video, not a still image" (the probe stub has a sound
+        entry), where scenes.py and check.py skip the measurement and record the skip. A real run
+        still refuses the missing file."""
+        for name, args in (("cropdetect", [self.tmp / "not_yet.mp4", "--motion-centre"]),
+                           ("insert", [self.tmp / "not_yet.png", "--duration", "2", "-o", self.tmp / "ins.mp4"])):
+            with self.subTest(tool=name):
+                proc = tool(name, *args, "--dry-run", "--json", check=False)
+                doc = json.loads(proc.stdout)
+                self.assertEqual(doc["status"], "completed", doc.get("error"))
+                if name == "cropdetect":
+                    self.assertEqual([s["code"] for s in doc["diagnostics"]["skipped"]], ["measurement_input_pending"])
+                    self.assertIsNone(doc["crop"])
+                else:
+                    self.assertTrue(any("placeholder" in n for n in doc["notes"]), doc["notes"])
+                real = json.loads(tool(name, *args, "--json", check=False).stdout)
+                self.assertIn("not found", real["error"]["message"])
+
+    def test_an_option_between_two_inputs_does_not_end_the_list(self):
+        """`sync.py a b --json c` refused c as an unrecognized argument while `a --json b c` ran,
+        and join, multicam and probe refused both: argparse ends a positional list at the first
+        option. A tool that takes a list of inputs reads them around its options."""
+        clip = self.media()
+        for name, extra in (("sync", []), ("join", ["-o", self.tmp / "j.mp4", "--overwrite"]),
+                            ("multicam", ["--auto", "1", "-o", self.tmp / "m.mp4", "--overwrite"]), ("probe", [])):
+            for order in ([clip, clip, "--json", clip], [clip, "--json", clip, clip]):
+                with self.subTest(tool=name, order=order.index("--json")):
+                    proc = tool(name, *order, *extra, "--dry-run", check=False)
+                    self.assertEqual(proc.returncode, 0, proc.stderr[-300:])
+                    doc = json.loads(proc.stdout)
+                    if name == "probe":
+                        self.assertEqual(len(doc), 3)
+
     def test_an_unreadable_encoder_list_is_named_not_taken_for_a_missing_encoder(self):
         """ffmpeg_encoders()/ffmpeg_bsfs() turned a list that could not be read into an empty set,
         and --codec av1/prores then refused with "this build has neither", --hw's note with "this
@@ -13596,8 +13630,7 @@ class FlagValueTests(unittest.TestCase):
         for label, name, argv in (("--timeout 0", "cut", cut + ["--timeout", "0", "-o", "edge.mp4"]),
                                   ("caption --gap 0", "caption", [clip, "--text", "cues.txt", "--gap", "0", "-o", "edge.mp4"]),
                                   ("graphics --from 0", "graphics", [clip, "--template", "countdown", "--from", "0", "-o", "edge.mp4"]),
-                                  ("loudness -I -5 --tp 0 --lra 1", "loudness", [clip, "-I=-5", "--tp", "0", "--lra", "1", "-o", "edge.mp4"]),
-                                  ("fit --aspect 0:9", "fit", [clip, "--aspect", "0:9", "--width", "64", "-o", "edge.mp4"])):
+                                  ("loudness -I -5 --tp 0 --lra 1", "loudness", [clip, "-I=-5", "--tp", "0", "--lra", "1", "-o", "edge.mp4"])):
             with self.subTest(label):
                 doc = json.loads(tool(name, *argv, "--dry-run", "--json", cwd=self.work).stdout)
                 self.assertEqual(doc["status"], "completed", label)
@@ -13654,6 +13687,58 @@ class FlagValueTests(unittest.TestCase):
                                   "--json", env=env).stdout)
             self.assertEqual([(x["code"], x["value"], x["timeout"]) for x in doc["diagnostics"]["warnings"]],
                              [("timeout_env_invalid", value, 0.0)])
+
+    def test_a_value_that_ended_in_a_traceback_is_refused_as_an_input(self):
+        """Values found while porting the tools (and their siblings from a sweep of every option)
+        that ended in a Python traceback with nothing on stdout: an infinite frame count from a
+        time of 1e308 s, past where a float holds a millisecond (loop, pad, caption --offset), an empty --offset, a rate no timeline states
+        (fit --fps 0.0001), a --fps that rounds to no whole frame (caption's SMPTE count), a digit
+        int() cannot read ('²'), a 0:N aspect divided by, --speed 1 over a clip of no length, and an
+        insert of 0.000 s that wrote a file with no stream. Each is a kind input refusal now."""
+        clip, still = str(self.clip), str(self.still)
+        (self.work / "path.json").write_text(json.dumps({"width": 50, "height": 90, "points": [{"t": 0, "x": 0, "y": 0}]}), encoding="utf-8")
+        cases = [
+            ("loop --crossfade 1e308", "loop", [clip, "--times", "2", "--crossfade", "1e308", "--dry-run"], ("--crossfade", "held to the millisecond")),
+            ("pad --start 1e308", "pad", [clip, "--end", "0.5", "--start", "1e308", "--dry-run"], ("--start", "held to the millisecond")),
+            ("caption --offset 1e308", "caption", [clip, "--text", "cues.txt", "--offset", "1e308", "--dry-run"], ("--offset", "held to the millisecond")),
+            ("caption --offset ''", "caption", [clip, "--text", "cues.txt", "--offset=", "--dry-run"], ("--offset", "is empty")),  # refused by apply_common since #931
+            ("fit --fps 0.0001", "fit", [clip, "--width", "80", "--fps", "0.0001", "--dry-run"], ("--fps 0.0001 is outside",)),
+            ("join --allow-silent ²", "join", [clip, "media/a.mp4", "--allow-silent", "\u00b2", "-o", "j.mp4", "--dry-run"], ("--allow-silent",)),
+            ("fit --aspect 0:9 --crop-path", "fit", [clip, "--aspect", "0:9", "--fit", "crop", "--crop-path", "path.json", "-o", "f.mp4", "--dry-run"],
+             ("bad aspect '0:9'",)),  # decision.whole_numbers refuses it since #931
+            ("speedramp --speed 1, no length", "speedramp", ["pending.mp4", "--speed", "1", "--dry-run"], ("--speed 1", "no span")),
+            ("insert --duration 0.0001", "insert", [still, "--duration", "0.0001", "-o", "ins.mp4"], ("--duration 0.0001", "no frame")),
+        ]
+        for label, name, argv, expect in cases:
+            with self.subTest(label):
+                self.refused(label, name, argv, expect, wrote=("ins.mp4",))
+        # caption counts a SMPTE range at the whole rate: 0.4 fps rounds to none, and it divided by it
+        proc = tool("caption", clip, "--text", "cues.txt", "--fps", "0.4", "-o", "c.mp4", "--dry-run", "--json", check=False, cwd=self.work)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertEqual(json.loads(proc.stdout)["status"], "completed")
+        # the same digit in the house encoder settings
+        env = dict(os.environ, FFMPEG_SKILL_ENCODE="quality=\u00b2")
+        proc = tool("cut", clip, "--start", "0", "--end", "1", "-o", "c.mp4", "--dry-run", "--json", check=False, env=env, cwd=self.work)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertEqual(json.loads(proc.stdout)["error"].get("reason"), "encode_policy")
+
+    def test_an_exception_no_tool_caught_ends_in_a_failure_document(self):
+        """The shared end of the class above: whatever a tool still does not catch is printed as a
+        failure document, kind internal (code INTERNAL_ERROR), exit 1, with the traceback kept on
+        stderr and the files the run wrote and left named, instead of a traceback and empty stdout."""
+        left = self.work / "left.txt"
+        left.unlink(missing_ok=True)
+        code = ("import argparse, sys; sys.path.insert(0, sys.argv[1]); from _common import STATE, add_common, apply_common\n"
+                "ap = argparse.ArgumentParser(); add_common(ap); apply_common(ap.parse_args(['--json']))\n"
+                "open(sys.argv[2], 'w').write('x'); STATE.written.add(sys.argv[2]); 1 / 0\n")
+        proc = sh(sys.executable, "-c", code, SCRIPTS, left, check=False)
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("Traceback (most recent call last)", proc.stderr)
+        doc = json.loads(proc.stdout)
+        self.assertEqual((doc["status"], doc["error"]["kind"], doc["error"]["code"]), ("failed", "internal", "INTERNAL_ERROR"))
+        self.assertIn("ZeroDivisionError", doc["error"]["message"])
+        self.assertIn(f"left on disk: {left}", doc["error"]["message"])
+        self.assertIn("internal", json.loads(tool("_contract", "--json", "--static").stdout)["json_output"]["error_kinds"])
 
     def test_a_flag_the_chosen_mode_does_not_read_is_refused(self):
         clip, wav = str(self.clip), str(self.wav)

@@ -67,7 +67,7 @@ from _common.decision import PAD_SOUND_FROM_ZERO, seek_margin, delivered_rate, f
 from _common.timeline import output_timecode_args
 from _common.emit import refuse, refuse_still
 from _common.words import parse_word_ranges, plan_word_ranges, read_word_list
-from _common.decision import UNWRITTEN_AUDIO_EXT
+from _common.decision import UNWRITTEN_AUDIO_EXT, signed_time_arg
 from _common import guard_sidecar, refuse_unwritten_output, refuse_unread
 from _common import warn, record_fallback, refuse_existing_outputs, sibling_temp, source_codec_video_args, STATE, add_common, apply_common, audio_codec_for, emit, aac_args, cfr_args, cfr_filter, graph_with_cfr, default_output, die, ffmpeg_base, info, is_audio_output, time_arg, probe, run, X264_PRESETS, keyframes_near, concat_list_line, place_output, refuse_output_is_input, fmt_secs, measure_frame_timing, dry_run_input_pending
 
@@ -136,9 +136,7 @@ def parse_segments(spec: str, fps=None, clamp: bool = False) -> List[Tuple[float
         if "-" not in raw:
             die(f"segment '{raw}' must look like START-END (e.g. 0:05-0:12)")
         a, b = raw.rsplit("-", 1)
-        start, end = _t(a, fps), _t(b, fps)
-        if start < 0 and not clamp:
-            die(f"segment '{raw}': start must be >= 0")
+        start, end = (signed_time_arg(a, "--remove", fps) if clamp else _t(a, fps)), _t(b, fps)
         if end <= start:
             die(f"segment '{raw}': end must be after start")
         segs.append((start, end))
@@ -1731,14 +1729,10 @@ def main() -> int:
         segments = parse_segments(args.segments, fps)
     else:
         start = _t(args.start or "0", fps, "--start")
-        if start < 0:
-            die(f"--start must not be negative, got {args.start!r}")
         if args.end and args.duration:
             die("use --end or --duration, not both")
         if args.end:
             end = _t(args.end, fps, "--end")
-            if end < 0:
-                die(f"--end must not be negative, got {args.end!r}")
         elif args.duration:
             end = start + _t(args.duration, fps, "--duration")
         else:

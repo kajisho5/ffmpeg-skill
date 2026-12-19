@@ -40,7 +40,7 @@ from _common import STATE, script_font_for_text, drawtext_clean, drawtext_line_m
 from _common.emit import note, warn
 from _common.placement import measure_placement
 from _common.color import is_rgb
-from _common.decision import kept_audio_args, layer_defaults, length_output_t, window_expr, windowed_overlay_x
+from _common.decision import whole_numbers, kept_audio_args, layer_defaults, length_output_t, window_expr, windowed_overlay_x
 from _common.alpha import (add_alpha_args, audio_line, check_alpha_args, decoder_args_for, default_ext, finish_chain,
                            has_alpha_plane, report as alpha_report, source_alpha, source_format, tag_args, video_line)
 from _common.probe import display_size, refuse_not_a_still, square_pixels, square_pixels_note
@@ -72,11 +72,7 @@ def position_exprs(pos: str, margin: int, text_mode: bool, margins: Optional[dic
     if pos in POS:
         x, y = (e.format(**m) for e in POS[pos])
     else:
-        try:
-            xs, ys = pos.split(",")
-            xv, yv = int(xs), int(ys)
-        except ValueError:
-            die(f"bad --position '{pos}': use X,Y in pixels or one of {', '.join(POS)}")
+        xv, yv = whole_numbers(pos, ",", 2, signed=True) or die(f"bad --position '{pos}': use X,Y in pixels or one of {', '.join(POS)}")
         x = f"W-w{xv}" if xv < 0 else str(xv)
         y = f"H-h{yv}" if yv < 0 else str(yv)
     if text_mode:

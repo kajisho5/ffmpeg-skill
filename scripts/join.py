@@ -409,7 +409,7 @@ def parse_allow_silent(value: Optional[str], n: int) -> List[int]:
     out = []
     for tok in value.split(","):
         tok = tok.strip()
-        if not tok.isdigit() or not 1 <= int(tok) <= n:
+        if not (tok.isascii() and tok.isdigit()) or not 1 <= int(tok) <= n:  # "²" is a digit int() cannot read
             die(f"--allow-silent takes input numbers 1..{n} separated by commas, got {tok!r}")
         out.append(int(tok) - 1)
     return out
@@ -700,8 +700,8 @@ def main() -> int:
     ap.add_argument("-o", "--output", help="output file (default: <first>_joined.mp4)")
     ap.add_argument("--transition", choices=TRANSITIONS, default="none", help="transition between clips (default none: end to end; a crossfade is fade)")
     ap.add_argument("--duration", type=float, help="transition length in seconds (default 0.5; ignored with --transition none)")
-    ap.add_argument("--width", type=int, help="output width (default: first clip); a size or resolution WxH is --width W --height H")
-    ap.add_argument("--height", type=int, help="output height (default: first clip)")
+    ap.add_argument("--width", type=int, help="output width, > 0 (default: first clip); a size or resolution WxH is --width W --height H")
+    ap.add_argument("--height", type=int, help="output height, > 0 (default: first clip)")
     ap.add_argument("--fps", type=fps_value, help="output frame rate (default: first clip)")
     ap.add_argument("--fit", choices=["pad", "crop"], default="pad", help="how clips of another aspect reach the frame (default pad)")
     ap.add_argument("--copy", action="store_true",
@@ -718,7 +718,7 @@ def main() -> int:
     ap.set_defaults(crf=18)  # --quality's default (the --crf alias was removed in 2.0)
     ap.add_argument("--preset", default="medium", choices=X264_PRESETS, help="x264 preset")
     aud = ap.add_argument_group("audio-only inputs")
-    aud.add_argument("--sample-rate", type=int, help="output sample rate in Hz (default: first clip's)")
+    aud.add_argument("--sample-rate", type=int, help="output sample rate in Hz, > 0 (default: first clip's)")
     aud.add_argument("--channels", type=int, choices=[1, 2, 6, 8], help="output channel count (default: the widest clip)")
     add_common(ap)
     args = ap.parse_args()
