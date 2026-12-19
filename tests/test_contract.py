@@ -13697,11 +13697,11 @@ class FlagValueTests(unittest.TestCase):
             ("loop --crossfade 1e308", "loop", [clip, "--times", "2", "--crossfade", "1e308", "--dry-run"], ("--crossfade", "held to the millisecond")),
             ("pad --start 1e308", "pad", [clip, "--end", "0.5", "--start", "1e308", "--dry-run"], ("--start", "held to the millisecond")),
             ("caption --offset 1e308", "caption", [clip, "--text", "cues.txt", "--offset", "1e308", "--dry-run"], ("--offset", "held to the millisecond")),
-            ("caption --offset ''", "caption", [clip, "--text", "cues.txt", "--offset=", "--dry-run"], ("--offset", "not a time")),
+            ("caption --offset ''", "caption", [clip, "--text", "cues.txt", "--offset=", "--dry-run"], ("--offset", "is empty")),  # refused by apply_common since #931
             ("fit --fps 0.0001", "fit", [clip, "--width", "80", "--fps", "0.0001", "--dry-run"], ("--fps 0.0001 is outside",)),
             ("join --allow-silent ²", "join", [clip, "media/a.mp4", "--allow-silent", "\u00b2", "-o", "j.mp4", "--dry-run"], ("--allow-silent",)),
             ("fit --aspect 0:9 --crop-path", "fit", [clip, "--aspect", "0:9", "--fit", "crop", "--crop-path", "path.json", "-o", "f.mp4", "--dry-run"],
-             ("0:9", "zero ratio")),
+             ("bad aspect '0:9'",)),  # decision.whole_numbers refuses it since #931
             ("speedramp --speed 1, no length", "speedramp", ["pending.mp4", "--speed", "1", "--dry-run"], ("--speed 1", "no span")),
             ("insert --duration 0.0001", "insert", [still, "--duration", "0.0001", "-o", "ins.mp4"], ("--duration 0.0001", "no frame")),
         ]

@@ -609,9 +609,8 @@ def main() -> int:
         die(f"--crop-y must be 0..1, got {args.crop_y}")
     validate_color(args.pad_color, "--pad-color")
     if args.crop_path:
-        if args.fit != "crop" or not args.aspect or not parse_aspect(args.aspect):  # 0:9 is no shape (a ZeroDivisionError)
-            die("--crop-path moves the window of --fit crop for an --aspect: give --fit crop and --aspect (the window's shape)"
-                + (f"; --aspect {args.aspect} is a zero ratio, which has no shape" if args.aspect and args.fit == "crop" else ""))
+        if args.fit != "crop" or not args.aspect:
+            die("--crop-path moves the window of --fit crop for an --aspect: give --fit crop and --aspect (the window's shape)")
         # one window position per frame time: a retime or a trim moves the clock the points are on, a
         # rotation changes the frame their x/y are in, an anchor or a zoom is another window (#803)
         clash = anchors_given + [f"--{k}" for k, on in (("rect", args.rect), ("duration", args.duration), ("zoom", args.zoom),
