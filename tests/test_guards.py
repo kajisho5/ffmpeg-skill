@@ -703,6 +703,125 @@ class NumericGuard(unittest.TestCase):
                             taken[f"{tool} {flag}={value}"] = next((l for l in proc.stderr.splitlines() if l.startswith("error:")), "ran")[:160]
         self.assertEqual(taken, {})
 
+    def _dry(self, tool, *args):
+        return subprocess.run([sys.executable, str(ROOT / "scripts" / f"{tool}.py"), *map(str, args), "--dry-run", "--overwrite"],
+                              capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180)
+
+    def test_no_tool_reads_an_empty_value_as_not_given(self):
+        """`speedramp --end ""` ran to the clip's end, `multicam --switch ""` fell through to
+        --auto and `caption --srt ""` burnt nothing: a value typed with nothing in it (an unset
+        shell variable) was read as the option left out, on 70 options of 21 tools. Every string
+        option of every tool in the sweep's table is given "" in a dry run, and the shared step
+        refuses it unless the option's help says what empty means (metadata's tags clear)."""
+        clip = str(ROOT / "demos" / "footage" / "veo_sea.mp4")
+        doc = json.loads(subprocess.run([sys.executable, str(ROOT / "scripts" / "_contract.py"), "--json", "--static"],
+                                        capture_output=True, text=True, encoding="utf-8", check=True).stdout)
+        strings = {t["name"]: {s["cli"][0]: s.get("description", "") for s in t["input_schema"]["properties"].values()
+                               if isinstance(s.get("cli"), list) and not s.get("common") and "enum" not in s and s["cli"][0] not in ("-o", "--output")
+                               and "string" in (s.get("type"), (s.get("items") or {}).get("type"))} for t in doc["tools"]}
+        taken, tried = {}, 0
+        with tempfile.TemporaryDirectory() as tmp:
+            facts = sweep.facts_for(clip, tmp)
+            calls = [(entry.split()[0], [a.format(**facts) for a in base], ext) for entry, (base, ext) in sweep.TABLE.items() if " " not in entry]
+            calls += [("multicam", [clip, "--auto", "1"], ".mp4"), ("speedramp", ["--speed", "2"], ".mp4")]
+            for tool, base, ext in calls:
+                for flag, text in strings[tool].items():
+                    if "empty" in text or (tool == "speedramp" and flag == "--segment"):
+                        continue
+                    args = [a for i, a in enumerate(base) if flag not in (a, base[i - 1] if i else None)]
+                    proc = self._dry(tool, clip, *args, f"{flag}=", *(["-o", Path(tmp) / f"empty{ext}"] if ext else []))
+                    tried += 1
+                    if proc.returncode == 0 or f"{flag} is empty" not in proc.stderr and "error: argument" not in proc.stderr:
+                        taken[f"{tool} {flag}=''"] = (proc.stderr.strip().splitlines() or ["ran"])[-1][:160]
+        self.assertGreater(tried, 100)
+        self.assertEqual(taken, {})
+
+    def test_no_tool_takes_a_negative_time(self):
+        """`look --at -1` wrote a frame stamped -1:59:59.000 as <stem>_-1.000s.png, and
+        `graphics --start -1`, `overlay --start/--end -1` and `look --compare-at -1` were planned:
+        the time grammar takes a sign, and only some tools checked it themselves. time_arg() refuses
+        it for every flag read through it (an offset that may be negative reads its sign first,
+        signed_time_arg). Each such flag, found in the scripts' source, is given -1 on every tool of
+        the sweep's table that reads it; `cut --remove` may still start a range before 0."""
+        clip = str(ROOT / "demos" / "footage" / "veo_sea.mp4")
+        read = re.compile(r'(?:time_arg|\b_t)\((?:args\.\w+(?:\[i\])?(?: or "0")?|t|comparison|per\([^()]*\)), *(?:[\w\[\]"\.() ]+, *)?"(--[a-z-]+)"')
+        flags = {p.stem: sorted(set(read.findall(p.read_text(encoding="utf-8")))) for p in (ROOT / "scripts").glob("*.py")}
+        self.assertTrue({"--at", "--compare-at"} <= set(flags["look"]) and {"--start", "--end"} <= set(flags["overlay"]), flags)
+        needs = {("look", "--compare-at"): ["--compare", clip], ("loudness", "--start"): ["--measure-only", "--stereo-width"],
+                 ("loudness", "--end"): ["--measure-only", "--stereo-width"]}
+        instead = {("cut", "--duration"): "--end", ("loop", "--duration"): "--times"}  # the base's option this one replaces
+        taken = {}
+        with tempfile.TemporaryDirectory() as tmp:
+            facts = sweep.facts_for(clip, tmp)
+            for tool, (base, ext) in sweep.TABLE.items():
+                for flag in flags.get(tool, ()):
+                    args = ["--speed", "2"] if tool == "speedramp" else [a.format(**facts) for a in base]
+                    gone = {flag, instead.get((tool, flag), flag)}
+                    args = [a for i, a in enumerate(args) if not gone & {a, args[i - 1] if i else None}] + needs.get((tool, flag), [])
+                    proc = self._dry(tool, clip, *args, f"{flag}=-1", *(["-o", Path(tmp) / f"neg{ext}"] if ext else []))
+                    if f"{flag} '-1' is negative" not in proc.stderr:
+                        taken[f"{tool} {flag}=-1"] = (proc.stderr.strip().splitlines() or ["ran"])[-1][:160]
+            proc = self._dry("cut", clip, "--remove=-1-1", "-o", Path(tmp) / "remove.mp4")
+            self.assertEqual(proc.returncode, 0, proc.stderr[-300:])
+        self.assertEqual(taken, {})
+
+    def test_the_tools_swept_by_hand_take_no_number_outside_their_help(self):
+        """The guard above covers the sweep's table; the tools that need a second file were never
+        given an edge value, and read 0 as the option left out: `insert --width 0` sized the frame
+        from the still, `join --width/--height/--sample-rate 0` took the first clip's, `multicam
+        --auto 0` answered "give --switch or --auto", and `multicam --max-offset 0` reported an
+        offset it never searched for (sync refused it, A190). Each numeric option of each of them is
+        given the value past each end of its help's range, 0 for "> 0", and 1000000000."""
+        clip, still = ROOT / "demos" / "footage" / "veo_sea.mp4", ROOT / "demos" / "footage" / "slide_en_1.png"
+        calls = {"join": [clip, clip], "grid": [clip, clip, "--cols", "2", "--rows", "1"],
+                 "broll": [clip, "--insert", clip, "--at", "1", "--duration", "1"],
+                 "background": ["--width", "320", "--height", "240", "--duration", "1"], "insert": [still, "--duration", "1"],
+                 "multicam": [clip, clip, "--auto", "1"], "sync": [clip, clip]}
+        doc = json.loads(subprocess.run([sys.executable, str(ROOT / "scripts" / "_contract.py"), "--json", "--static"],
+                                        capture_output=True, text=True, encoding="utf-8", check=True).stdout)
+        taken, tried = {}, set()
+        with tempfile.TemporaryDirectory() as tmp:
+            for t in (t for t in doc["tools"] if t["name"] in calls):
+                for s in t["input_schema"]["properties"].values():
+                    if s.get("type") not in ("integer", "number") or s.get("common") or not isinstance(s.get("cli"), list) or s["cli"][0] in ("--quality", "--crf"):
+                        continue
+                    flag, text = s["cli"][0], s.get("description", "")
+                    span = re.search(r"(-?\d+(?:\.\d+)?)\.\.(-?\d+(?:\.\d+)?)|> 0\b", text)
+                    base = [a for i, a in enumerate(calls[t["name"]]) if flag not in (a, calls[t["name"]][i - 1] if i else None)]
+                    for value in ["1000000000"] + (["0"] if span and span[0] == "> 0" else [f"{float(span[1]) - 1:g}", f"{float(span[2]) + 1:g}"] if span else []):
+                        proc = self._dry(t["name"], *base, f"{flag}={value}", *([] if t["name"] == "sync" else ["-o", Path(tmp) / "edge.mp4"]))
+                        tried.add(f"{t['name']} {flag}={value}")
+                        if f"{flag} {float(value):g} is outside what this option takes" not in proc.stderr and "invalid choice" not in proc.stderr:
+                            taken[f"{t['name']} {flag}={value}"] = (proc.stderr.strip().splitlines() or ["ran"])[-1][:160]
+        self.assertLessEqual({"insert --width=0", "join --sample-rate=0", "multicam --auto=0", "multicam --max-offset=0"}, tried)
+        self.assertEqual(taken, {})
+
+    def test_a_value_read_as_another_is_refused(self):
+        """Python's own number syntax and a name that stood for "not given": `look --tiles 1_0x1`
+        was a 10x1 sheet, `fit --aspect 0:9 --width 200` a 200x200 frame (not "no aspect"),
+        `+16:9` an aspect, `overlay --position 1_0,10` a position, `check --expect-changed
+        0-1@0,0,1_0,10` a rectangle; `fit --rect ... --duration crop` passed because any option
+        holding the word crop counted as unset; and `speedramp --end 0.00001` rebuilt its span
+        as `0.0-1e-05:2`, which the segment grammar then could not read."""
+        clip = ROOT / "demos" / "footage" / "veo_sea.mp4"
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "v.mp4"
+            for tool, args, said in (("look", ["--tiles", "1_0x1", "-o", Path(tmp) / "s.png"], "--tiles must look like 4x3"),
+                                     ("look", ["--tiles", "+2x2", "-o", Path(tmp) / "s.png"], "--tiles must look like 4x3"),
+                                     ("fit", ["--aspect", "0:9", "--width", "200", "-o", out], "bad aspect '0:9'"),
+                                     ("fit", ["--aspect", "+16:9", "-o", out], "bad aspect '+16:9'"),
+                                     ("overlay", ["--text", "x", "--position", "1_0,10", "-o", out], "bad --position '1_0,10'"),
+                                     ("check", ["--compare", clip, "--expect-changed", "0-1@0,0,1_0,10"], "the rectangle is X,Y,W,H"),
+                                     ("fit", ["--rect", "100:100", "--duration", "crop", "-o", out], "run --duration as a second fit.py step"),
+                                     ("speedramp", ["--speed", "2", "--end", "0.00001", "-o", out], "holds no frame")):
+                with self.subTest(tool=tool, args=args):
+                    proc = self._dry(tool, clip, *args)
+                    self.assertNotEqual(proc.returncode, 0, proc.stderr[-300:])
+                    self.assertIn(said, proc.stderr)
+            for tool, args in (("look", ["--tiles", "2x2", "-o", Path(tmp) / "s.png"]), ("fit", ["--aspect", "16:9", "-o", out]),
+                               ("overlay", ["--text", "x", "--position", "10,-20", "-o", out]), ("fit", ["--rect", "100:100", "--fit", "crop", "-o", out])):
+                self.assertEqual(self._dry(tool, clip, *args).returncode, 0, (tool, args))
+
     def test_a_range_a_shared_type_states_is_refused_on_every_tool_that_takes_it(self):
         """--fps is one type (decision.fps_value) in fifteen tools; fourteen refused 0 by hand and
         caption.py read it as unset. The type states its range (`fps_value.range`) and runner's

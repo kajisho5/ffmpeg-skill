@@ -20,7 +20,7 @@ from typing import List, Optional
 
 from _platforms import PLATFORMS, PLATFORM_CHOICES, resolve as resolve_platform
 from _common import still_input_args  # noqa: E402
-from _common.decision import picture_seek  # noqa: E402
+from _common.decision import picture_seek, whole_numbers  # noqa: E402
 from _common import STATE, require_tool, add_common, apply_common, default_font_file, die, emit, escape_drawtext, ffmpeg_base, info, probe, run, run_analysis, time_arg
 from _common import drawtext_fontfile  # noqa: E402
 from _common import ffmpeg_filters, filter_missing_hint  # noqa: E402
@@ -403,10 +403,7 @@ def main() -> int:
             run(cmd)
             outputs.append(out)
     else:
-        try:
-            cols, rows = (int(x) for x in args.tiles.lower().split("x"))
-        except ValueError:
-            die("--tiles must look like 4x3")
+        cols, rows = whole_numbers(args.tiles.lower(), "x", 2) or die(f"--tiles must look like 4x3, got {args.tiles}")
         if cols < 1 or rows < 1:
             # A21: 0 columns or rows divided the length by zero (a traceback, no JSON) and a
             # negative count reached ffmpeg's tile filter (kind ffmpeg)

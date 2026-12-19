@@ -87,27 +87,25 @@ def add_pad_fill_args(parser: "argparse.ArgumentParser") -> None:
     parser.add_argument("--pad-blur", type=int, default=20, help="blur radius in pixels for --pad-fill blur, > 0 (default 20)")
 
 
+def whole_numbers(text: Any, sep: str, count: int, signed: bool = False) -> Optional[List[int]]:
+    """`count` whole numbers written plainly and split by `sep` (16:9, 4x3, -20,10), or None.
+    int() alone also takes a sign, spaces and underscores: `--tiles 1_0x1` was a 10x1 sheet."""
+    parts = str(text).split(sep)
+    if len(parts) != count or not all(re.fullmatch(r"-?\d+" if signed else r"\d+", p) for p in parts):
+        return None
+    return [int(p) for p in parts]
+
+
 def aspect_ratio(value: Any) -> Optional[Fraction]:
     """An aspect written W:H as an exact ratio, or None. fit.py --aspect and --export-timeline's
     sequence frame read an aspect through this one function, so the export refuses `16/9` and
     `2.39:1` where the render hands them to fit.py, which refuses them too (the timeline once
     took them and wrote a sequence for a project whose render then failed in fit.py). Each side
-    is read with int(), as fit.py read it in 2.2.1, so a patch release refuses nothing fit.py
-    took: `+16:9` and `1_6:9` still parse, and `0:9` is a zero ratio, which frame_size() treats
-    as no aspect (2.2.1 kept the source frame). render.py's frame_from_preset() keeps 2.2.1's
-    looser match: it only picks the export preset's size."""
-    parts = str(value).split(":")
-    if len(parts) != 2:
-        return None
-    try:
-        w, h = int(parts[0]), int(parts[1])
-        ratio = Fraction(w, h)
-    except (ValueError, ZeroDivisionError):
-        return None
-    # a negative side (`-16:9`, `16:-9`) is no aspect anyone means: frame_size() made a negative
-    # frame of it, which fit.py's pad refused inside ffmpeg (kind ffmpeg) and the timeline wrote.
-    # Each side is looked at, not the ratio: `-16:-9` is a positive fraction
-    return None if w < 0 or h < 0 else ratio
+    is a plain whole number above 0: `0:9` sized a 200x200 frame for --width 200, not the source's
+    aspect, and a sign or an underscore is no aspect anyone writes. render.py's
+    frame_from_preset() keeps 2.2.1's looser match: it only picks the export preset's size."""
+    sides = whole_numbers(value, ":", 2)
+    return Fraction(*sides) if sides and all(sides) else None
 
 
 def _even(n: float) -> int:
@@ -338,6 +336,8 @@ def time_arg(value: str, flag: str, fps: Optional[float] = None,
         die(f"{flag} {value!r}: {e}")
     except ValueError as e:
         die(f"{flag} {value!r}: {e} (use seconds, mm:ss, hh:mm:ss.ms, or hh:mm:ss:ff at the source's fps or with an explicit @fps suffix)")
+    if seconds < 0:  # a point or a length is not before the start; an offset reads its sign first (signed_time_arg)
+        die(f"{flag} {value!r} is negative: a time or a length here is 0 or more")
     if abs(seconds) > 2 ** 53 / 1000:  # 1e308 s overflowed a frame count; #805 keeps --end 1e9 as the sound's end
         die(f"{flag} {value!r} is past {2 ** 53 // 1000} s, where a time is no longer held to the millisecond")
     _remember_smpte_hint(value, flag, fps, seconds, source)

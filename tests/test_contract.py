@@ -9511,6 +9511,40 @@ class SilentFallbackTests(unittest.TestCase):
         doc = json.loads(tool("loudness", missing, "-o", self.tmp / "ln.mp4", "--dry-run", "--json").stdout)
         self.assertEqual([s["code"] for s in doc["diagnostics"]["skipped"]], ["measurement_input_pending"])
 
+    def test_cropdetect_and_insert_plan_on_an_input_an_earlier_stage_writes(self):
+        """cropdetect.py --dry-run decoded an input that does not exist yet and failed as kind
+        ffmpeg, and insert.py refused it as "a video, not a still image" (the probe stub has a sound
+        entry), where scenes.py and check.py skip the measurement and record the skip. A real run
+        still refuses the missing file."""
+        for name, args in (("cropdetect", [self.tmp / "not_yet.mp4", "--motion-centre"]),
+                           ("insert", [self.tmp / "not_yet.png", "--duration", "2", "-o", self.tmp / "ins.mp4"])):
+            with self.subTest(tool=name):
+                proc = tool(name, *args, "--dry-run", "--json", check=False)
+                doc = json.loads(proc.stdout)
+                self.assertEqual(doc["status"], "completed", doc.get("error"))
+                if name == "cropdetect":
+                    self.assertEqual([s["code"] for s in doc["diagnostics"]["skipped"]], ["measurement_input_pending"])
+                    self.assertIsNone(doc["crop"])
+                else:
+                    self.assertTrue(any("placeholder" in n for n in doc["notes"]), doc["notes"])
+                real = json.loads(tool(name, *args, "--json", check=False).stdout)
+                self.assertIn("not found", real["error"]["message"])
+
+    def test_an_option_between_two_inputs_does_not_end_the_list(self):
+        """`sync.py a b --json c` refused c as an unrecognized argument while `a --json b c` ran,
+        and join, multicam and probe refused both: argparse ends a positional list at the first
+        option. A tool that takes a list of inputs reads them around its options."""
+        clip = self.media()
+        for name, extra in (("sync", []), ("join", ["-o", self.tmp / "j.mp4", "--overwrite"]),
+                            ("multicam", ["--auto", "1", "-o", self.tmp / "m.mp4", "--overwrite"]), ("probe", [])):
+            for order in ([clip, clip, "--json", clip], [clip, "--json", clip, clip]):
+                with self.subTest(tool=name, order=order.index("--json")):
+                    proc = tool(name, *order, *extra, "--dry-run", check=False)
+                    self.assertEqual(proc.returncode, 0, proc.stderr[-300:])
+                    doc = json.loads(proc.stdout)
+                    if name == "probe":
+                        self.assertEqual(len(doc), 3)
+
     def test_an_unreadable_encoder_list_is_named_not_taken_for_a_missing_encoder(self):
         """ffmpeg_encoders()/ffmpeg_bsfs() turned a list that could not be read into an empty set,
         and --codec av1/prores then refused with "this build has neither", --hw's note with "this
@@ -13592,8 +13626,7 @@ class FlagValueTests(unittest.TestCase):
         for label, name, argv in (("--timeout 0", "cut", cut + ["--timeout", "0", "-o", "edge.mp4"]),
                                   ("caption --gap 0", "caption", [clip, "--text", "cues.txt", "--gap", "0", "-o", "edge.mp4"]),
                                   ("graphics --from 0", "graphics", [clip, "--template", "countdown", "--from", "0", "-o", "edge.mp4"]),
-                                  ("loudness -I -5 --tp 0 --lra 1", "loudness", [clip, "-I=-5", "--tp", "0", "--lra", "1", "-o", "edge.mp4"]),
-                                  ("fit --aspect 0:9", "fit", [clip, "--aspect", "0:9", "--width", "64", "-o", "edge.mp4"])):
+                                  ("loudness -I -5 --tp 0 --lra 1", "loudness", [clip, "-I=-5", "--tp", "0", "--lra", "1", "-o", "edge.mp4"])):
             with self.subTest(label):
                 doc = json.loads(tool(name, *argv, "--dry-run", "--json", cwd=self.work).stdout)
                 self.assertEqual(doc["status"], "completed", label)

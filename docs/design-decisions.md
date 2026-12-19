@@ -1174,10 +1174,11 @@ not a new file format this tool would have to maintain.
   function fit.py sizes its output with: one side and an aspect give the other, so
   `{aspect 16:9, width 1920}` is 1920x1080 over any source (2.1.0-2.2.1 took the height from
   the source: 1920x2160 over 4K). The aspect is read with `aspect_ratio()`, which fit.py now
-  reads `--aspect` with too: two sides split at `:`, each read with `int()` as fit.py read them
-  in 2.2.1 (`+16:9` and `1_6:9` parse, `0:9` is a zero ratio that sizes as no aspect). So the
-  export refuses `16/9` where the render hands it to fit.py, which refuses it too, and fit.py
-  refuses nothing it took in 2.2.1. The sequence takes the project's `fit` object first and the
+  reads `--aspect` with too: two sides split at `:`, each a plain whole number above 0 (after
+  4.40.40; 2.2.1's `int()` took `+16:9` and `1_6:9`, and `0:9` sized a 200x200 frame for
+  `--width 200`, not the source's aspect: "Python's number syntax is not a value", in
+  `design-decisions.d/2026-12-19-a-value-is-what-it-says.md`). So the export refuses `16/9`
+  where the render hands it to fit.py, which refuses it too. The sequence takes the project's `fit` object first and the
   frame only where it has none, as the render's fit stage does: for one clip since #506 (in the
   "After 3.8.14" section below), for any number of clips since #526 ("After 3.9.3", the last
   section), so a frame aspect fit.py would refuse is no longer read where `fit.aspect` replaces
@@ -4277,8 +4278,7 @@ Tests: `SmartCutTests` in `tests/test_cut_copy.py`.
 - **A numeric flag's range is checked in the tool that owns the flag, with `die()` in prose.**
   There is no shared range table: the bound is the filter's or the layout's, and the message
   names it (`-I/--lufs must be -70..-5 LUFS (loudnorm's range), got 5`). Values that still mean
-  something are kept: `fit.py --aspect 0:9` is "no aspect" (decided under 2.1.0, above),
-  `graphics.py --from 0` counts down from 0, `silence.py --min-silence 0` and `caption.py --gap 0`
+  something are kept: `graphics.py --from 0` counts down from 0, `silence.py --min-silence 0` and `caption.py --gap 0`
   run. Not range-checked here, and left as found: `silence.py --threshold` and `scenes.py
   --threshold/--ratio/--min-scene` with any sign, `overlay.py --margin` below 0, `sync.py
   --step-ms/--fine-ms` of 0 or less, `metadata.py --scene-threshold` outside 0..100.
