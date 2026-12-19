@@ -76,7 +76,7 @@ def main() -> int:
         if not re.fullmatch(r"\d+(\.\d*)?|\.\d+", args.speed):
             die(f"--speed takes one FACTOR, got {args.speed!r}; several spans are --segment START-END:FACTOR, repeated")
         a, b = time_arg(args.start or "0", "--start"), time_arg(args.end, "--end") if args.end else dur
-        segments = [parse_segment(f"{x!r}-{y!r}:{f}") for x, y, f in ((0.0, a, "1"), (a, b, args.speed), (b, dur, "1")) if y - x > 1e-3 or f != "1"]
+        segments = [parse_segment(f"{x:.9f}-{y:.9f}:{f}") for x, y, f in ((0.0, a, "1"), (a, b, args.speed), (b, dur, "1")) if y - x > 1e-3 or f != "1"]
     if abs(segments[0][0] - 0.0) > 0.01:
         die(f"segments must start at 0, first segment starts at {segments[0][0]:g}")
     if abs(segments[-1][1] - dur) > 0.5:

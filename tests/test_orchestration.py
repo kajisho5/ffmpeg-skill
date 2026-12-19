@@ -4655,9 +4655,10 @@ class TimelineExportTests(unittest.TestCase):
     def test_the_export_and_fit_py_read_one_aspect_grammar(self):
         """The render hands frame.aspect to fit.py --aspect, so the export refuses what fit.py
         refuses: it once read "16/9" and "2.39:1" and wrote a sequence for a project whose render
-        then failed with fit.py's "bad aspect"."""
+        then failed with fit.py's "bad aspect". `0:9` and `+16:9` are refused by both since
+        4.40.40 (a 200x200 frame for 0:9 with --width 200 was no "no aspect")."""
         tl_mod = self._tl()
-        for aspect in ("16:9", "4:5", "16/9", "2.39:1", "0:9", "wide"):
+        for aspect in ("16:9", "4:5", "16/9", "2.39:1", "0:9", "+16:9", "wide"):
             with self.subTest(aspect=aspect):
                 fit = subprocess.run([sys.executable, str(SCRIPTS / "fit.py"), str(self.dir / "a.mp4"), "--aspect", aspect,
                                       "--dry-run", "-o", str(self.dir / "aspect.mp4")],
@@ -4669,8 +4670,7 @@ class TimelineExportTests(unittest.TestCase):
                 except tl_mod.TimelineError:
                     exported = False
                 self.assertEqual(exported, fit.returncode == 0, fit.stderr[-300:])
-                # 0:9 is a zero ratio -- no aspect, as fit.py ran it in 2.2.1 -- in both
-                self.assertEqual(exported, aspect in ("16:9", "4:5", "0:9"))
+                self.assertEqual(exported, aspect in ("16:9", "4:5"))
         # ...but only an aspect the render hands to fit.py: when the project's own fit.aspect
         # replaces it, the render completes (sized by frame_from_preset()'s 2.2.1 match) and the
         # export writes that frame instead of refusing a project 2.2.1 exported
