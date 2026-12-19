@@ -296,12 +296,12 @@ def main() -> int:
                          "confidence, drift_ppm}]}, and --replace-audio/--trim-second refuse: "
                          "each writes ONE synced output and there is more than one source")
     ap.add_argument("-o", "--output", help="output file when writing a synced result (one-source runs only)")
-    ap.add_argument("--max-offset", type=float, default=30.0, help="largest offset to search in seconds (default 30)")
-    ap.add_argument("--analyze-seconds", type=float, default=120.0, help="how much audio to analyse from each file (default 120)")
+    ap.add_argument("--max-offset", type=float, default=30.0, help="largest offset searched in seconds, > 0 (default 30)")
+    ap.add_argument("--analyze-seconds", type=float, default=120.0, help="seconds of audio read per file, > 0 (default 120, at most 900)")
     ap.add_argument("--step-ms", type=float, default=20.0, help="coarse envelope resolution in ms for the FFT search (default 20)")
     ap.add_argument("--fine-ms", type=float, default=1.0, help="fine resolution in ms for the refinement pass, 0 to skip (default 1)")
     ap.add_argument("--fix-drift", action="store_true", help="also measure the offset near the END and correct clock drift by resampling the second file")
-    ap.add_argument("--drift-window", type=float, default=60.0, help="seconds of audio analysed at each end for drift (default 60)")
+    ap.add_argument("--drift-window", type=float, default=60.0, help="seconds read at each end for drift, > 0 (default 60)")
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--replace-audio", action="store_true", help="write reference video with the second file's audio, aligned")
     mode.add_argument("--trim-second", action="store_true", help="write the second file shifted so it lines up with the reference")
@@ -309,12 +309,8 @@ def main() -> int:
     add_common(ap)
     args = ap.parse_args()
     apply_common(args)
-    # A190: with a search range of 0 or below no lag is tried, and the run reported an offset
-    # (0.012 s at confidence 0) for a correlation it never made
-    if args.max_offset <= 0:
-        die(f"--max-offset must be more than 0 seconds (the largest offset searched), got {args.max_offset:g}")
-    if args.analyze_seconds <= 0:
-        die(f"--analyze-seconds must be more than 0 seconds, got {args.analyze_seconds:g}")
+    # A190: with a search range of 0 no lag is tried, and the run reported an offset (0.012 s at
+    # confidence 0) for a correlation it never made: --max-offset and --analyze-seconds state "> 0"
     if args.analyze_seconds > 900:
         die(f"--analyze-seconds {args.analyze_seconds:g}: the window is decoded into memory; 900 s is the ceiling")
     args.sources = [args.second] + list(args.more_sources)

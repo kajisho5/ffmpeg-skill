@@ -33,7 +33,7 @@ import sys
 from collections import Counter
 from typing import Dict, List, Optional, Tuple
 
-from _common import add_common, apply_common, die, emit, info, print_json, probe, require_tool, run_analysis, decode_gray_frames
+from _common import dry_run_input_pending, add_common, apply_common, die, emit, info, print_json, probe, require_tool, run_analysis, decode_gray_frames
 from _common.probe import seek_args
 from _common.emit import note, warn
 from _common.probe import PROBED_VIDEO, display_size, square_pixels, square_pixels_note
@@ -177,7 +177,8 @@ def main() -> int:
     # nothing is black) where 0.999 reads as nearly everything. The top of the range is written
     # as the top code of the source's bit depth (255 for 8 bits, 1023 for 10).
     limit = args.limit if args.limit < 1 else float((1 << int(meta["video"].get("bit_depth") or 8)) - 1)
-    rects = detect(args.input, args.seconds, args.samples, limit, args.round_to, duration, failed,
+    pending = dry_run_input_pending(args.input)  # an earlier stage's output a dry run did not write: measured by the real run
+    rects = [] if pending else detect(args.input, args.seconds, args.samples, limit, args.round_to, duration, failed,
                    square_pixels(meta["video"]), (sw, sh))
     # windows_failed: a window ffmpeg could not decode was skipped without a word, so a
     # crop measured on one window of five read as well-founded as one measured on all five
@@ -189,7 +190,7 @@ def main() -> int:
              failed=len(failed), windows=args.samples, starts=[f["start"] for f in failed])
     if not rects:
         result["crop"] = None
-        info("no crop bars detected (cropdetect produced no readings -- try --limit higher, or the source may already be full-frame)")
+        pending or info("no crop bars detected (cropdetect produced no readings -- try --limit higher, or the source may already be full-frame)")
     else:
         w, h, x, y = Counter(rects).most_common(1)[0][0]
         result["crop"] = {"width": w, "height": h, "x": x, "y": y}
@@ -200,7 +201,7 @@ def main() -> int:
             info(f"detected crop={w}:{h}:{x}:{y} (source {sw}x{sh}, confidence {result['confidence']:.0%}) -- "
                  f"fit.py {args.input} --rect {w}:{h}:{x}:{y}")
 
-    if args.motion_centre:
+    if args.motion_centre and not pending:
         centre = motion_centre(args.input, args.seconds, args.samples, duration, sw, sh)
         result["motion_centre"] = centre
         info(f"--motion-centre: {len(centre)} measured points")

@@ -37,8 +37,6 @@ def main() -> int:
 
     args.start = time_arg(args.start, "--start")
     args.end = time_arg(args.end, "--end")
-    if args.start < 0 or args.end < 0:
-        die(f"--start/--end must be >= 0, got start={args.start:g} end={args.end:g}")
     if args.start == 0 and args.end == 0:
         die("--start and/or --end must be > 0 (nothing to pad)")
     validate_color(args.color, "--color")
