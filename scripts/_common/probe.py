@@ -381,6 +381,8 @@ def probe(path: str, role: str = "input", *, required: bool = True, advise_deint
     audio = audios[audio_stream] if 0 <= audio_stream < len(audios) else None
     subs = [s for s in streams if s.get("codec_type") == "subtitle"]
     data_stream_count = sum(1 for s in streams if s.get("codec_type") in ("data", "attachment"))
+    if role == "output" and not (video or audios) and os.path.splitext(path)[1].lower() in MEDIA_EXT:
+        _output_failed(path, "no video or audio stream")  # verify_output()'s rule, before a tool's own line reads the probe
 
     duration = _to_float(fmt.get("duration"))
     if duration is None and video:

@@ -27,7 +27,7 @@ from _common.decision import (av_trim, conform_output_t, conform_to_length, fram
 from _common import STATE, add_common, aac_args, apply_common, cfr_args, cfr_at_input, as_limited, default_output, die, draws_chroma, drawn_chain, emit, ffmpeg_base, info, time_arg, mix_color_chains, overlay_format, probe, run, validate_color, video_args, X264_PRESETS, fmt_secs
 from _common.emit import note, record_fallback
 from _common.probe import display_size, is_still_input, square_pixels, square_pixels_note, still_loop_args
-from _common.emit import input_length
+from _common.emit import input_length, refuse_still
 
 
 MIX_RATE = 48000  # every layer of a b/mix sound is resampled to it before the mix
@@ -63,6 +63,7 @@ def main() -> int:
     meta_a = probe(args.input)
     if not meta_a.get("video"):
         die("A-roll has no video stream")
+    refuse_still(meta_a, args.input, "the output is as long as the A-roll, and a still has no length")  # -t 0.000 wrote no stream
     dur_a = input_length(meta_a)
     # the cutaway is scaled onto the frame ffmpeg has already rotated, not the stored one, and
     # onto a non-square-pixel A-roll squared at its display aspect (#411)

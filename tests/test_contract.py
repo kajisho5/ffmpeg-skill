@@ -13684,6 +13684,58 @@ class FlagValueTests(unittest.TestCase):
             self.assertEqual([(x["code"], x["value"], x["timeout"]) for x in doc["diagnostics"]["warnings"]],
                              [("timeout_env_invalid", value, 0.0)])
 
+    def test_a_value_that_ended_in_a_traceback_is_refused_as_an_input(self):
+        """Values found while porting the tools (and their siblings from a sweep of every option)
+        that ended in a Python traceback with nothing on stdout: an infinite frame count from a
+        time of 1e308 s, past where a float holds a millisecond (loop, pad, caption --offset), an empty --offset, a rate no timeline states
+        (fit --fps 0.0001), a --fps that rounds to no whole frame (caption's SMPTE count), a digit
+        int() cannot read ('²'), a 0:N aspect divided by, --speed 1 over a clip of no length, and an
+        insert of 0.000 s that wrote a file with no stream. Each is a kind input refusal now."""
+        clip, still = str(self.clip), str(self.still)
+        (self.work / "path.json").write_text(json.dumps({"width": 50, "height": 90, "points": [{"t": 0, "x": 0, "y": 0}]}), encoding="utf-8")
+        cases = [
+            ("loop --crossfade 1e308", "loop", [clip, "--times", "2", "--crossfade", "1e308", "--dry-run"], ("--crossfade", "held to the millisecond")),
+            ("pad --start 1e308", "pad", [clip, "--end", "0.5", "--start", "1e308", "--dry-run"], ("--start", "held to the millisecond")),
+            ("caption --offset 1e308", "caption", [clip, "--text", "cues.txt", "--offset", "1e308", "--dry-run"], ("--offset", "held to the millisecond")),
+            ("caption --offset ''", "caption", [clip, "--text", "cues.txt", "--offset=", "--dry-run"], ("--offset", "is empty")),  # refused by apply_common since #931
+            ("fit --fps 0.0001", "fit", [clip, "--width", "80", "--fps", "0.0001", "--dry-run"], ("--fps 0.0001 is outside",)),
+            ("join --allow-silent ²", "join", [clip, "media/a.mp4", "--allow-silent", "\u00b2", "-o", "j.mp4", "--dry-run"], ("--allow-silent",)),
+            ("fit --aspect 0:9 --crop-path", "fit", [clip, "--aspect", "0:9", "--fit", "crop", "--crop-path", "path.json", "-o", "f.mp4", "--dry-run"],
+             ("bad aspect '0:9'",)),  # decision.whole_numbers refuses it since #931
+            ("speedramp --speed 1, no length", "speedramp", ["pending.mp4", "--speed", "1", "--dry-run"], ("--speed 1", "no span")),
+            ("insert --duration 0.0001", "insert", [still, "--duration", "0.0001", "-o", "ins.mp4"], ("--duration 0.0001", "no frame")),
+        ]
+        for label, name, argv, expect in cases:
+            with self.subTest(label):
+                self.refused(label, name, argv, expect, wrote=("ins.mp4",))
+        # caption counts a SMPTE range at the whole rate: 0.4 fps rounds to none, and it divided by it
+        proc = tool("caption", clip, "--text", "cues.txt", "--fps", "0.4", "-o", "c.mp4", "--dry-run", "--json", check=False, cwd=self.work)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertEqual(json.loads(proc.stdout)["status"], "completed")
+        # the same digit in the house encoder settings
+        env = dict(os.environ, FFMPEG_SKILL_ENCODE="quality=\u00b2")
+        proc = tool("cut", clip, "--start", "0", "--end", "1", "-o", "c.mp4", "--dry-run", "--json", check=False, env=env, cwd=self.work)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertEqual(json.loads(proc.stdout)["error"].get("reason"), "encode_policy")
+
+    def test_an_exception_no_tool_caught_ends_in_a_failure_document(self):
+        """The shared end of the class above: whatever a tool still does not catch is printed as a
+        failure document, kind internal (code INTERNAL_ERROR), exit 1, with the traceback kept on
+        stderr and the files the run wrote and left named, instead of a traceback and empty stdout."""
+        left = self.work / "left.txt"
+        left.unlink(missing_ok=True)
+        code = ("import argparse, sys; sys.path.insert(0, sys.argv[1]); from _common import STATE, add_common, apply_common\n"
+                "ap = argparse.ArgumentParser(); add_common(ap); apply_common(ap.parse_args(['--json']))\n"
+                "open(sys.argv[2], 'w').write('x'); STATE.written.add(sys.argv[2]); 1 / 0\n")
+        proc = sh(sys.executable, "-c", code, SCRIPTS, left, check=False)
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("Traceback (most recent call last)", proc.stderr)
+        doc = json.loads(proc.stdout)
+        self.assertEqual((doc["status"], doc["error"]["kind"], doc["error"]["code"]), ("failed", "internal", "INTERNAL_ERROR"))
+        self.assertIn("ZeroDivisionError", doc["error"]["message"])
+        self.assertIn(f"left on disk: {left}", doc["error"]["message"])
+        self.assertIn("internal", json.loads(tool("_contract", "--json", "--static").stdout)["json_output"]["error_kinds"])
+
     def test_a_flag_the_chosen_mode_does_not_read_is_refused(self):
         clip, wav = str(self.clip), str(self.wav)
         pack = [clip, "--template", "tiktok,x", "-o", "pack.mp4", "--dry-run"]
