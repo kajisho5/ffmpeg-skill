@@ -120,6 +120,25 @@ def enlarge_args(meta: Optional[Dict[str, Any]], w: Optional[int], h: Optional[i
     return ["-sws_flags", "lanczos"] if w and h and all(d := display_size((meta or {}).get("video"))) and (w > d[0] or h > d[1]) else []
 
 
+# The canvas fit.py --aspect alone delivers (#860): the platform-standard frame for the
+# aspects people ask for by name, so the one-flag vertical is a deliverable 1080x1920 and
+# not a frame fitted inside the source's short side (1280x720 made 9:16 was 406x720).
+DEFAULT_CANVAS = {Fraction(9, 16): (1080, 1920), Fraction(16, 9): (1920, 1080),
+                  Fraction(1, 1): (1080, 1080), Fraction(4, 5): (1080, 1350)}
+
+
+def default_canvas(ratio: Fraction, src_w: int, src_h: int) -> Tuple[int, int]:
+    """The frame for --aspect with no --width/--height: DEFAULT_CANVAS for a named aspect,
+    else a canvas whose long side is the source's long side, the other side from the aspect.
+    Every side even."""
+    if ratio in DEFAULT_CANVAS:
+        return DEFAULT_CANVAS[ratio]
+    long_side = max(src_w, src_h)
+    if ratio >= 1:
+        return _even(long_side), _even(long_side / ratio)
+    return _even(long_side * ratio), _even(long_side)
+
+
 def frame_size(ratio: Optional[Fraction], width: Optional[int], height: Optional[int],
                src_w: int, src_h: int) -> Tuple[int, int]:
     """The frame fit.py sizes for --aspect `ratio` (None: the source's own) and --width/--height,

@@ -84,7 +84,7 @@ from _common.decision import (
     BEAT_Z_FLOOR, BEAT_Z_SPAN,
     _onset_strength, _pick_onsets, _autocorrelation_peak, _grid_score,
     brand_states_font, cfr_args, cfr_at_input, cfr_filter, graph_with_cfr, with_cfr, concat_list_line, db_to_linear, default_output, encoder_args, escape_filter_path,
-    fmt_secs, fmt_smpte_time, fps_value, rate_text, fmt_srt_time, frame_size, is_audio_output, load_brand, MissingFpsError, TimeFieldError, pad_filters, parse_time,
+    fmt_secs, fmt_smpte_time, fps_value, rate_text, fmt_srt_time, frame_size, default_canvas, is_audio_output, load_brand, MissingFpsError, TimeFieldError, pad_filters, parse_time,
     signed_time_arg, source_codec_video_args, drawn_chain, draws_chroma, label_chain, layer_base_chain, matrix_chain, mix_color_chains, overlay_format, range_chain, rgb_chain_to_bt709, SVT_PRESET, time_arg, video_args, x264_args, _x264_raw
 )
 from _common.asr import (
