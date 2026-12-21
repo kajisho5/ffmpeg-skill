@@ -182,8 +182,9 @@ cost of a second full decode. That is why `loudness.py` has no speech-gate flag.
 ### Captions, fonts and text order
 Captions burned before a crop/resize land off-frame: frame changes first, then
 text. Captions burned at an intermediate size and then upscaled by `export.py`
-come out soft (a 1280x720 source fit to 9:16 is 406x720 until export scales it to
-1080x1920) — fit to the delivery size first
+come out soft (a 1280x720 source fit to 9:16 at an explicit `--width 406` is
+406x722 until export scales it to 1080x1920; `--aspect 9:16` alone already
+delivers 1080x1920) — fit to the delivery size first
 (`fit.py --width 1080 --height 1920`), then caption, then export.
 
 A source that already has burned-in subtitles keeps them through a reframe. They are pixels,
