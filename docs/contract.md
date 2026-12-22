@@ -637,9 +637,12 @@ Ordinary projects still enable content checks with their own `check.content` set
 
 A `fit.py --aspect` result with no width or height delivers the aspect's
 standard canvas (9:16 1080×1920, 16:9 1920×1080, 1:1 1080×1080, 4:5
-1080×1350; any other aspect keeps the source's long side), and a delivered
-frame smaller than the source frame carries a `frame_smaller_than_source`
-warning naming `--width`/`--height` as the override (#860). The Reels preset
+1080×1350; any other aspect keeps the source's long side). That canvas
+smaller than the source frame carries a `frame_smaller_than_source` warning
+naming `--width`/`--height` as the override; an explicit width or height is
+the size asked for and is not warned about (#860). The same rule sizes
+render.py's fit stage and the sequence frame `--export-timeline` writes, so
+the rendered file and the exported sequence agree. The Reels preset
 delivers 1080×1920. When a platform export returns
 `loudness`, `loudness.normalized` records whether export ran the correction pass,
 and `loudness.ok` records whether the delivered audio meets the target. An unreadable or

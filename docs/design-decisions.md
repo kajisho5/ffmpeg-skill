@@ -6940,13 +6940,12 @@ is pixels on `overlay.py` and a factor on `proxy.py`).
   `test_mcp_answers_a_tool_call_while_the_client_keeps_its_pipe_open` (tests/test_contract.py).
 ## After 4.3.4 — a small frame is said, and an enlargement is Lanczos (owner's request)
 
-- **`fit.py --aspect` alone still keeps the source's size.** That is the earlier decision (a 9:16
-  from 1920x1080 once came out 1920x3414, enlarged 3x unasked) and it stands: a 1280x720 clip made
-  9:16 is 406x720. What was missing is the next sentence. When `--aspect` alone made the frame
-  smaller than the source and narrower than the usual delivery frame of its shape (1080 wide for
-  portrait and square, 1920 for landscape), a note names the frame written and the `--width` that
-  gives the usual one, with the factor it enlarges by. The default is not changed: it would change
-  the size of every such result in 4.x.
+- **`fit.py --aspect` alone kept the source's size** (superseded after 4.40.43, #860: see
+  design-decisions.d/2026-12-22-860-an-aspect-alone-delivers-the-standard-canvas.md). That was
+  the earlier decision (a 9:16 from 1920x1080 once came out 1920x3414, enlarged 3x unasked):
+  a 1280x720 clip made 9:16 was 406x720, and a note named the frame written and the `--width`
+  that gives the usual delivery frame. Repeated reports that the small frame was a surprise
+  reversed it in 4.x: an aspect alone now delivers the aspect's standard canvas.
 - **A frame larger than the picture is enlarged with Lanczos** (`-sws_flags lanczos`) in `fit.py`
   and `export.py`, in place of swscale's default bicubic. Added only where the frame is larger than
   the displayed picture on either side, so every other command is the one it was. It does not
