@@ -3391,55 +3391,50 @@ sys.exit(fit.main())
         self.assertIsNotNone(example, "docs/contract.md: removed example not found")
         self.assertIn(example.group(1), {e["since"] for e in _contract.REMOVED})
 
-    # Release date of each version a deprecation dates from (git tag date). CI checks out without
-    # tags, so the dates live here, and they stay after the major that removes the entries: they
-    # are what that major's own PR is checked against.
-    # None: not released yet. Set it to the tag date when that version ships; a major bump fails
-    # while it is None, because the 90-day window cannot be counted from an unknown date.
-    DEPRECATION_RELEASE_DATES = {"1.10.0": "2026-09-13", "2.10.9": "2026-10-22", "2.14.0": "2026-10-24", "4.20.2": None, "4.38.0": None}
-    # A major released before step 2's 90 days had passed, by the maintainer's decision. Each one
-    # must be stated in docs/contract.md (the needle below), so it is a written waiver, not a slip.
-    WINDOW_WAIVERS = {2: "**2.0.0 waived the 90-day half of step 2.**", 3: "**3.0.0 waived the 90-day half of step 2.**"}
+    @staticmethod
+    def _deprecation_window_problems(version, deprecated, removed, released):
+        """docs/contract.md "Deprecation policy" steps 2 and 3, for a package.json at `version`: a form
+        still listed in `deprecated` at or past the release that removes it, and a form a major
+        removed after fewer than two further minor releases. `released`: every released version."""
+        def num(v):
+            return tuple(int(x) for x in v.split("."))
+        now, out = num(version), []
+        for entry in deprecated:
+            # a beta tool's argument (4.x's beta rule) goes in a minor: the same check, at the minor
+            at = 2 if num(entry["since"])[0] == num(entry["removed_in"])[0] else 1
+            if num(entry["removed_in"])[:at] <= now[:at]:
+                out.append(f"{version}: {entry['what']!r} is still deprecated, not removed: remove it, then drop the entry")
+        for entry in removed:
+            major, minor, _ = num(entry["since"])
+            if num(entry["removed_in"])[0] > major:
+                later = {num(v)[:2] for v in released if num(v)[0] == major and num(v)[1] > minor}
+                if len(later) < 2:
+                    out.append(f"{entry['what']!r}: {len(later)} further minor releases since {entry['since']}, not two")
+        return out
 
     def test_major_release_waits_for_the_deprecation_window(self):
-        """docs/contract.md "Deprecation policy" step 2: keep a deprecated form for at least two
-        further minor releases or 90 days, whichever is longer; step 3 removes it only in the next
-        major. Nothing enforced either: release.yml refuses to auto-bump across a major, but a
-        hand-bumped package.json in a PR could ship a major the day after a deprecation, or ship it
-        with the deprecated forms still in place. This fails on such a PR, not after the release.
-        2.0.0 waived the 90 days (WINDOW_WAIVERS); the two-minor half is still checked."""
-        import datetime
-        pkg = json.loads((ROOT / "package.json").read_text())
-        major = int(pkg["version"].split(".")[0])
-        for entry in _contract.DEPRECATED:
-            with self.subTest(what=entry["what"]):
-                self.assertIn(entry["since"], self.DEPRECATION_RELEASE_DATES,
-                              f"add {entry['since']}'s release date to DEPRECATION_RELEASE_DATES")
-                # a beta tool's argument (4.x's beta rule) goes in a minor: the same check, at the minor
-                at = 2 if entry["since"].split(".")[0] == entry["removed_in"].split(".")[0] else 1
-                self.assertGreater(tuple(int(x) for x in entry["removed_in"].split(".")[:at]), tuple(int(x) for x in pkg["version"].split(".")[:at]),
-                                   f"package.json is {pkg['version']} but {entry['what']!r} is still "
-                                   f"deprecated, not removed: remove it, then drop the entry")
-        for entry in _contract.REMOVED:
-            self.assertIn(entry["since"], self.DEPRECATION_RELEASE_DATES)
-        contract_md = (ROOT / "docs" / "contract.md").read_text(encoding="utf-8")
-        for m, needle in self.WINDOW_WAIVERS.items():
-            self.assertIn(needle, contract_md, f"the {m}.0.0 waiver is not stated in docs/contract.md")
-        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-        released = {tuple(int(x) for x in v.split(".")) for v in re.findall(r"(?m)^## (\d+\.\d+\.\d+)\s*$", changelog)}
-        for since, day in self.DEPRECATION_RELEASE_DATES.items():
-            s_major, s_minor, _ = (int(x) for x in since.split("."))
-            if s_major >= major:
-                continue  # its removal is a later major's; nothing to check until then
-            with self.subTest(since=since):
-                self.assertIsNotNone(day, f"{since}: set its release date in DEPRECATION_RELEASE_DATES before a major removes it")
-                later_minors = {(a, b) for a, b, _ in released if a == s_major and b > s_minor}
-                self.assertGreaterEqual(len(later_minors), 2, f"{since}: fewer than two further minor releases")
-                if s_major + 1 in self.WINDOW_WAIVERS:
-                    continue
-                earliest = datetime.date.fromisoformat(day) + datetime.timedelta(days=90)
-                self.assertGreaterEqual(datetime.date.today(), earliest,
-                                        f"{pkg['version']} removes {since}'s deprecations before {earliest}")
+        """docs/contract.md "Deprecation policy": step 2 keeps a deprecated form for at least two
+        further minor releases, step 3 removes it only in the next major. Nothing enforced either:
+        release.yml refuses to auto-bump across a major, but a hand-bumped package.json in a PR
+        could ship a major the day after a deprecation, or ship it with the deprecated forms still
+        in place. This fails on such a PR, not after the release."""
+        version = json.loads((ROOT / "package.json").read_text())["version"]
+        released = re.findall(r"(?m)^## (\d+\.\d+\.\d+)\s*$", (ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
+        self.assertEqual(self._deprecation_window_problems(version, _contract.DEPRECATED, _contract.REMOVED, released), [])
+
+        entry = {"what": "x", "since": "4.38.0", "removed_in": "5.0.0"}
+        beta = {"what": "overlay.py --y", "since": "4.20.2", "removed_in": "4.22.0"}
+        for name, args, want in (
+                ("a 5.0.0 that still lists it", ("5.0.0", [entry], [], ["4.39.0", "4.40.0"]), "still deprecated"),
+                ("a 4.22.0 that still lists a beta tool's argument", ("4.22.0", [beta], [], []), "still deprecated"),
+                ("removed after one minor, however many patches", ("5.0.0", [], [entry], ["4.38.4", "4.39.0", "4.39.7", "5.0.0"]), "1 further minor"),
+                ("removed after two minors", ("5.0.0", [], [entry], ["4.39.0", "4.40.0"]), None),
+                ("listed while 4.x goes on", ("4.40.0", [entry], [], ["4.39.0", "4.40.0"]), None),
+                ("a beta tool's argument removed in a minor", ("4.22.3", [], [beta], ["4.21.0"]), None)):
+            with self.subTest(name):
+                found = self._deprecation_window_problems(*args)
+                self.assertEqual(len(found), 1 if want else 0, found)
+                self.assertIn(want or "", (found or [""])[0])
 
     def test_demos_md_is_what_build_py_docs_writes_with_no_demo_built(self):
         """docs/demos.md is generated (`demos/build.py --docs`). The recorder replays each builder

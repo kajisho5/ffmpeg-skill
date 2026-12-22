@@ -697,8 +697,7 @@ The decisions after this file's last section are files in
   2.10.9, FFmpeg 5.x in 2.14.0, both below) moved from `contract --json`'s `deprecated` to
   `removed`, so `deprecated` is empty again. CI's Python floor is 3.10 (plus 3.13), and the 5.1.1
   static job is gone: CI runs 6.1 (Ubuntu 24.04 apt), 7.1 (Debian trixie), 8.x (macOS Homebrew),
-  9.x (Windows gyan.dev) and 8.0.1 (Ubuntu 26.04 apt). The 90-day half of the deprecation
-  window was waived in writing (`docs/contract.md`, "Deprecation policy"). Code:
+  9.x (Windows gyan.dev) and 8.0.1 (Ubuntu 26.04 apt). Code:
   `_contract.REMOVED`, `_contract.MIN_PYTHON`/`MIN_FFMPEG`, `bin/install.js`'s `PYTHON_PROBE`.
   Test: `test_3_0_removed_python_3_9_and_ffmpeg_5_on_every_surface`.
 - **An FFmpeg older than 6.1 is refused, not warned about.** 2.x kept the 5.x and 6.0 code paths

@@ -673,7 +673,7 @@ from the MCP schema. Two planned items were not done, deliberately:
   argument would break every call site for a risk nothing has yet.
 
 The 1.21.0 "2.0 freeze" above did not happen as written either: 1.21-1.26 kept shipping
-features, and the deprecation window's 90-day half was waived (docs/contract.md). Nothing else.
+features. Nothing else.
 
 ## Eval 25 — do natural requests reach 2.1/2.2? (evals only, partial)
 

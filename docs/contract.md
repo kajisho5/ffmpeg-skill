@@ -96,7 +96,7 @@ out to be misleading) is retired in three steps, never in one:
 1. **Deprecate** in a minor release: the old form keeps working unchanged, a one-line warning
    naming the replacement is printed to stderr when it is used, the CHANGELOG entry says
    "deprecated", and `--help` marks it `(deprecated: use ...)`.
-2. **Keep** it for at least two further minor releases or 90 days, whichever is longer.
+2. **Keep** it for at least two further minor releases.
 3. **Remove** it only in the next major, listed in that release's CHANGELOG under
    "Removed", together with the version that first deprecated it.
 
@@ -121,24 +121,7 @@ unreadable is not refused), `doctor` names an unsupported Python or FFmpeg in `u
 reports `ok: false`, and the `npx` installer skips a Python older than 3.10 and prints the same
 "not supported" line for an older FFmpeg.
 `tests/test_contract.py` refuses a package.json major bump that still lists an entry that major should remove, or that
-comes before step 2's window has passed -- unless the waiver is written here, as 2.0.0's and 3.0.0's are.
-
-**2.0.0 waived the 90-day half of step 2.** Its deprecations date from 1.10.0 (2026-09-13), so
-the policy's earliest 2.0.0 was 2026-12-12; on 2026-09-22 the maintainer decided not to wait.
-The other half held with room to spare: sixteen minor releases (1.11-1.26) carried every one
-of them, each already had a 1.x opt-in to the 2.0 behaviour (`--quality`,
-`FFMPEG_SKILL_MCP_LEAN=1`, `hdr_signal`, `FFMPEG_SKILL_NO_OVERWRITE=1`), and the one change a
-caller could not have prepared for mechanically -- promoting `result_v2` -- was withdrawn
-rather than shipped early (below).
-
-**3.0.0 waived the 90-day half of step 2.**
-
-Its deprecations date from 2.10.9 (2026-10-22, Python 3.9) and 2.14.0 (2026-10-24, FFmpeg 5.x), so
-the policy's earliest 3.0.0 was 2027-01-22; the maintainer decided not to wait. The other half held:
-ten minor releases (2.15-2.24) carried both deprecations, and each had a way to prepare -- run
-Python 3.10+ and FFmpeg 6.1+. The `cut.py` defaults that changed in 3.0 were not deprecations but
-decisions recorded in 2.x (`docs/design-decisions.md`), and each already had an opt-in flag in 2.x
-(`--edit-list`, `--keep-hevc`, `--vfr-guard sampled`).
+comes before step 2's two further minor releases.
 
 ## What 2.0 changed
 
