@@ -31,6 +31,100 @@ from _common import default_font_file, detect_script, escape_filter_path, font_f
 class PictureTests(MediaFixtures):
     """Caption, overlay, graphics, color, redact, deinterlace, denoise, stabilize, background and grid, plus fonts, emoji, shaping and caption wrap."""
 
+    def test_plain_thai_captions_keep_stacked_marks_on_both_input_paths(self):
+        """Plain and animated captions should draw the same stacked Thai marks mid-cue."""
+        if font_for_script("th") is None:
+            self.skipTest("no Thai font available")
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            folder = Path(tmp)
+            source = tiny_clip(folder / "black.mp4", "color=black:s=640x360:r=25", seconds=3)
+            text = "ที่ ปี่ ชี้ ที่นี่"
+            cues, srt = folder / "cues.txt", folder / "cues.srt"
+            cues.write_text(f"0-2.8 {text}\n", encoding="utf-8")
+            srt.write_text(f"1\n00:00:00,000 --> 00:00:02,800\n{text}\n", encoding="utf-8")
+            common = ("--lang", "th", "--size", "44", "--outline", "0", "--shadow", "0", "--quality", "0", "--fast")
+            reference, ass = folder / "reference.mp4", folder / "reference.ass"
+            script("caption.py", source, "--srt", srt, "--animate", "fade", "--write-ass", ass, "-o", reference, *common)
+            def mask(video):
+                pixels = subprocess.run(["ffmpeg", "-v", "error", "-ss", "1", "-i", str(video),
+                                         "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"],
+                                        capture_output=True, check=True).stdout
+                return bytes(p > 96 for p in pixels)
+            expected = mask(reference)
+            self.assertGreater(sum(expected), 100)
+            # A font/build without a visible distinction cannot prove this regression.
+            pixels = subprocess.run(["ffmpeg", "-v", "error", "-ss", "1", "-i", str(source), "-vf",
+                                     f"ass=filename={escape_filter_path(str(ass))}:shaping=simple",
+                                     "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"],
+                                    capture_output=True, check=True).stdout
+            simple = bytes(p > 96 for p in pixels)
+            simple_overlap = sum(a and b for a, b in zip(simple, expected)) / sum(a or b for a, b in zip(simple, expected))
+            if simple_overlap > 0.95:
+                self.skipTest("this font or libass cannot distinguish simple from complex Thai shaping")
+            for flag, content in (("--srt", srt), ("--text", cues)):
+                with self.subTest(source=flag):
+                    out = folder / f"plain-{flag[2:]}.mp4"
+                    script("caption.py", source, flag, content, "-o", out, *common)
+                    actual = mask(out)
+                    intersection = sum(a and b for a, b in zip(actual, expected))
+                    union = sum(a or b for a, b in zip(actual, expected))
+                    self.assertGreater(intersection / union, 0.95, "stacked marks differ from the shaped ASS reference")
+
+    def test_mixed_caption_text_uses_a_shaper_in_the_plan_without_writing_files(self):
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            folder = Path(tmp)
+            source = tiny_clip(folder / "black.mp4", "color=black:s=640x360:r=25", seconds=1)
+            for text, shaped in (("Latin only", False), ("日本語日本語日本語 ที่", True)):
+                with self.subTest(text=text):
+                    srt, out = folder / "cues.srt", folder / "out.mp4"
+                    srt.write_text(f"1\n00:00:00,000 --> 00:00:00,800\n{text}\n", encoding="utf-8")
+                    proc = script("caption.py", source, "--srt", srt, "--font", "DejaVu Sans",
+                                  "--dry-run", "--json", "-o", out)
+                    commands = " ".join(json.loads(proc.stdout)["commands"])
+                    self.assertEqual("shaping=complex" in commands, shaped)
+                    self.assertFalse(out.exists())
+                    self.assertFalse(out.with_suffix(".ass").exists())
+
+    def test_missing_ass_filter_refuses_complex_caption_before_writing_the_sidecar(self):
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            folder = Path(tmp)
+            source = tiny_clip(folder / "black.mp4", "color=black:s=640x360:r=25", seconds=1)
+            srt, out = folder / "cues.srt", folder / "out.mp4"
+            srt.write_text("1\n00:00:00,000 --> 00:00:00,800\nที่\n", encoding="utf-8")
+            # Patch only the capability answer in a child process; the real caption path and file guards run.
+            program = '''import sys
+from unittest.mock import patch
+sys.path.insert(0, sys.argv.pop(1))
+import caption
+def missing(name, why):
+    if name == "ass": raise RuntimeError("ass filter missing")
+with patch.object(caption, "require_filter", missing):
+    try: caption.main()
+    except RuntimeError as e:
+        if str(e) != "ass filter missing": raise
+    else: raise AssertionError("missing filter was not checked")
+'''
+            cmd = [sys.executable, "-c", program, str(SCRIPTS), str(source), "--srt", str(srt),
+                   "--font", "DejaVu Sans", "-o", str(out)]
+            proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertFalse(out.exists())
+            self.assertFalse(out.with_suffix(".ass").exists())
+
+    def test_transcription_plan_uses_language_or_names_the_unknown_shaping(self):
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            folder = Path(tmp)
+            source = tiny_clip(folder / "speech.mp4", "color=black:s=320x180:r=10", seconds=1, audio=True)
+            for lang, shaped in (("th", True), ("en", False)):
+                with self.subTest(lang=lang):
+                    out = folder / f"{lang}.mp4"
+                    proc = script("caption.py", source, "--transcribe", "--lang", lang, "--dry-run", "--json", "-o", out)
+                    doc = json.loads(proc.stdout)
+                    self.assertEqual("shaping=complex" in " ".join(doc["commands"]), shaped)
+                    if not shaped:
+                        self.assertIn("after transcription", " ".join(doc.get("notes", [])))
+                    self.assertFalse(out.exists())
+
     def test_rtl_caption_keeps_punctuation_and_karaoke_in_reading_order(self):
         from _common import script_font_status
 

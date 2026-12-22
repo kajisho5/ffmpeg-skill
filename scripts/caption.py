@@ -2029,8 +2029,12 @@ def main() -> int:
     # the PNG route and --emoji none both change the drawn text, so they need the generated ASS
     force_ass = bool(emoji_plan and (emoji_plan.get("overlays") or emoji_plan.get("mode") == "none"))
     braces = not args.ass and any(SRT_HIDDEN_BRACES_RE.search(t) for _s, _e, t in src_cues)
+    complex_script = (any(char_script(ch) in SHAPING_SCRIPTS for ch in sample) or
+                      bool(args.transcribe and (args.language or "").lower().replace("_", "-").split("-")[0] in SHAPING_SCRIPTS))
+    if args.transcribe and STATE.dry_run and not complex_script:
+        side_notes.append("the burn filter can change after transcription if the words need complex shaping")
     if (not args.ass and not force_ass and args.animate == "none" and not args.karaoke
-            and (braces or _script in SHAPING_SCRIPTS)):
+            and (braces or complex_script)):
         # A68 (#457): ffmpeg's SRT reader hands `{curly}` to libass as an override block, which
         # draws nothing of it, while the generated ASS draws the braces and their text; the cues
         # go the generated-ASS way, so the burned words are the words given.
@@ -2056,6 +2060,7 @@ def main() -> int:
             args._word_timings = shift_words(whisper_word_timings(
                 args.srt if args.srt and not (args.text or args.transcribe) else srt_path), args.offset)
         ass_path = args.write_ass or os.path.splitext(output)[0] + ".ass"
+        require_filter("ass", "burning captions")
         claim([(ass_path, "ASS")])
         w, h = display_size(meta["video"])
         if not STATE.dry_run:  # the generated ASS is an artifact of this run: a plan writes nothing
@@ -2136,7 +2141,7 @@ def main() -> int:
     # parse time ("No option name near ...") instead of saying "No such filter" (#393)
     if args.ass:
         # 877: ask for complex shaping explicitly instead of trusting libass's auto choice
-        vf = f"ass=filename={escape_filter_path(args.ass)}" + (":shaping=complex" if _script in SHAPING_SCRIPTS else "")
+        vf = f"ass=filename={escape_filter_path(args.ass)}" + (":shaping=complex" if complex_script else "")
         if args.fonts_dir:
             vf += f":fontsdir={escape_filter_path(args.fonts_dir)}"
     else:
