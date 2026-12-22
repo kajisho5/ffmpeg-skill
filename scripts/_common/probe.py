@@ -128,7 +128,10 @@ def rms_envelope(samples: Sequence[float], step: int, *, full_blocks_only: bool 
 # outputs it writes (AUDIO_CODECS / is_audio_output() -- no .wma there: an output named so is
 # refused, decision.UNWRITTEN_AUDIO_EXT)
 AUDIO_MEDIA_EXT = {".wav", ".flac", ".mp3", ".m4a", ".aac", ".ogg", ".opus", ".aif", ".aiff", ".caf", ".mka", ".wma"}
-MEDIA_EXT = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi", ".ts", ".mts", ".m2ts", ".mxf", ".3gp", ".wmv", ".gif",
+# A written file named outside this list is taken for an .srt or .json and never probed, and a folder
+# walk (batch.py, verify.py) passes it by: every container the runner knows by name is in it.
+MEDIA_EXT = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi", ".ts", ".mts", ".m2ts", ".m2t", ".mxf", ".3gp", ".3g2", ".wmv", ".asf",
+             ".mpg", ".mpeg", ".vob", ".flv", ".f4v", ".ogv", ".nut", ".dv", ".y4m", ".gif",
              ".png", ".jpg", ".jpeg", ".webp"} | AUDIO_MEDIA_EXT
 
 
@@ -1053,10 +1056,11 @@ def analyze_levels(path: str, seconds: float = 20.0) -> Dict[str, Any]:
         v = vals.get(k) or [0.0]
         return sum(v) / len(v)
     ymin, ymax, yavg, sat = min(vals.get("YMIN") or [0]), max(vals.get("YMAX") or [255]), mean("YAVG"), mean("SATAVG")
-    # signalstats reports in the source bit depth; normalise everything to an 8-bit scale
-    scale = 1.0
-    if ymax > 255 or yavg > 255:
-        scale = 1 / 4.0 if ymax <= 1023 else (1 / 16.0 if ymax <= 4095 else 1 / 256.0)  # 10 / 12 / 16-bit
+    # signalstats reports in the planes' own depth (at most 16: a float picture is read as 16-bit);
+    # normalise everything to an 8-bit scale. The depth is the pixel format's, not guessed from the
+    # values: a dark 10-bit picture stays under code 255 and read as a flat Log one
+    pix_fmt = ((probe(path, "inspect", required=False) or {}).get("video") or {}).get("pix_fmt")
+    scale = 1.0 / (1 << (min(max(component_depth(pix_fmt), 8), 16) - 8))
     ymin, ymax, yavg, sat = ymin * scale, ymax * scale, yavg * scale, sat * scale
     # 5th/95th percentile of per-frame lows/highs is more robust than the absolute min/max
     lows = sorted(x * scale for x in (vals.get("YLOW") or vals.get("YMIN") or [0]))

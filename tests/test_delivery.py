@@ -1162,7 +1162,27 @@ raise SystemExit(export.main())
         self.assertIn("--preset copy", json.loads(proc.stdout)["error"]["message"])
 
     def test_export_list(self):
-        self.assertIn("youtube", script("export.py", "--list").stdout)
+        table = script("export.py", "--list").stdout
+        self.assertIn("youtube", table)
+        # under --json it is one document, with the table's lines (it printed the bare table)
+        doc = json.loads(script("export.py", "--list", "--json").stdout)
+        self.assertEqual((doc["status"], doc["output"], doc["notes"]), ("completed", None, table.splitlines()))
+
+    def test_an_srt_written_without_a_video_is_a_result_document(self):
+        """caption.py --text ... --write-srt with no input printed the bare path under --json, so an
+        MCP call had no result and a saved plan of it, which render.py runs with --json, failed."""
+        cues, srt, plan = OUT / "only_srt.txt", OUT / "only_srt.srt", OUT / "only_srt_plan.json"
+        cues.write_text("0:00-0:02 Hello\n0:02-0:04 there\n", encoding="utf-8")
+        for p in (srt, plan):
+            p.unlink(missing_ok=True)
+        call = ("caption.py", "--text", cues, "--write-srt", srt)
+        script(*call, "--plan", plan)
+        self.assertFalse(srt.exists())
+        self.assertEqual(json.loads(script("render.py", plan, "--json").stdout)["status"], "completed")
+        doc = json.loads(script(*call, "--overwrite", "--json").stdout)
+        self.assertEqual((doc["status"], doc["output"], doc["verified"], doc["unverified"]), ("completed", str(srt), True, []))
+        self.assertEqual(doc["caption"]["dropped"], 0)
+        self.assertEqual(script(*call, "--overwrite").stdout.strip(), str(srt))
 
     def test_export_copy_is_a_real_stream_copy(self):
         """`--preset copy`: same bytes as a source→same-container remux would produce, not a re-encode — verified by

@@ -1,0 +1,9 @@
+### Fixed
+
+- `probe.py --analyze` and `color.py --correct`'s `measurements` scale the levels by the picture's bit depth: a dark 10-bit clip read four times too bright and as a Log profile.
+- `silence.py --profile -o out.mp4` writes the format an ordinary cut of the source gets: H.264 4:2:0 tagged BT.709, or HEVC Main10 with the source's tags for an HDR source. It kept 4:4:4 as 4:4:4 and made PQ an untagged 10-bit H.264. `commands` lists that encode too. An MP4 an earlier version wrote from a 4:4:4, 4:2:2, RGB, HDR or BT.601 source no longer passes `verify.py --profile`: make it again. An odd-sized source is refused for `.mp4` (`.mkv` still works).
+- A written `.mpg`, `.vob`, `.flv`, `.ogv`, `.nut`, `.asf`, `.3g2` and the like is probed and decoded before the result says `verified: true`. `batch.py` and `verify.py` now pick such files up from a folder they passed over before, and `batch.py` notes the files a stated `glob` matches that it leaves out. A `.flv` copy that keeps B-frame H.264 now says `verified: false`, as an `.avi` one does: a reader that seeks to its start decodes no picture.
+- An HDR re-encode at `--quality` 50 or 51 records `crf_clamped` without `--codec hevc` too, and the help says that an HDR HEVC line runs at `--quality` + 2.
+- Every container check finds the `ffprobe` on PATH, never one in the working folder, as the other commands do; so do the pacing commands.
+- `--json-brief` starts with `status`, `wrote` and `hint`, as `--json` does.
+- With `--json`, a command line argparse refuses (an unknown option, a wrong choice, a value of the wrong type) prints the failure document on stdout, `exit_code` 2, with the answer in `error.hint`; the usage text and the `try:` line stay on stderr. An MCP call gets it as `structuredContent`. `export.py --list` and `caption.py --text ... --write-srt` without a video print a result document under `--json`, not the bare table or path.

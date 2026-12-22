@@ -11,6 +11,7 @@ import os
 import platform
 import argparse
 import contextlib
+import io
 import re
 import shutil
 import subprocess
@@ -641,14 +642,19 @@ def add_common(ap: "argparse.ArgumentParser", codec: bool = True) -> None:
     usage_error = ap.error
 
     def error(message: str) -> None:
-        # a --json caller gets a failure document for this refusal, as for every other bad value a
-        # tool checks itself (export.py --max-mb nan answered with one before this was shared);
-        # anything else argparse rejects stays its usage error
-        if "is not a finite number" in message and {"--json", "--json-brief"} & set(sys.argv[1:]):
-            STATE.json = True
+        # a --json caller gets a failure document for whatever argparse refuses, as for every bad value
+        # a tool checks itself. A number that is not finite is one of those (exit 1); anything else
+        # stays argparse's usage error: exit 2, its usage text and `try:` line on stderr, the answer in hint
+        as_json = bool({"--json", "--json-brief"} & set(sys.argv[1:]))
+        STATE.json = STATE.json or as_json
+        if as_json and "is not a finite number" in message:
             die(message.replace("argument ", "", 1))
+        taught = _teach(ap, message)
+        if as_json:
+            with contextlib.suppress(SystemExit), contextlib.redirect_stderr(io.StringIO()):  # argparse says it there, below
+                die(message.replace("argument ", "", 1), code=2, hint=taught.strip() or None)
         USAGE["end"] = ("usage", None)  # argparse's own refusal (exit 2), for the usage record
-        usage_error(message + _teach(ap, message))
+        usage_error(message + taught)
 
     ap.error = error  # type: ignore[method-assign]
     sys.excepthook = internal_error  # an uncaught exception ends in a failure document (kind internal)
@@ -681,7 +687,7 @@ def add_common(ap: "argparse.ArgumentParser", codec: bool = True) -> None:
         g.add_argument("--codec", choices=CODECS, default=None,
                        help="video encoder for the re-encode: h264 (x264, the default for SDR), hevc (x265, the default for HDR), av1 (SVT-AV1 or libaom), prores (422 HQ, needs a .mov/.mkv output); HDR sources keep their colour on hevc/av1/prores")
         g.add_argument("--quality", type=int, default=ap._defaults["crf"], metavar="N",
-                       help="encoder quality on the CRF scale (default %(default)s; lower = better; 18 visually lossless for x264/x265, up to 63 for av1); ignored by prores")
+                       help="encoder quality, CRF scale (default %(default)s; lower = better; 18 visually lossless; av1 up to 63; HDR hevc runs at N+2); ignored by prores")
     if (codec and "crf" in ap._defaults) or not codec:
         _add_hw_flags(g, "encode on the GPU (Apple Silicon: VideoToolbox; elsewhere NVENC, SDR h264/hevc): several times faster, "
                          "larger files at the same quality; falls back to the CPU encoder, reported, where it cannot apply"
@@ -1667,12 +1673,9 @@ def _copies_wma_only(cmd: Sequence[str]) -> bool:
             if STATE.dry_run and path in parts and os.path.splitext(path)[1].lower() == os.path.splitext(cmd[-1])[1].lower():
                 continue
             return False
-        probe_cmd = [shutil.which("ffprobe") or "ffprobe", "-v", "error", "-show_entries",
-                     "stream=codec_type,codec_name:stream_disposition=attached_pic", "-of", "json", file_arg(path)]
-        probe_cmd = guard_input_protocols(probe_cmd)
         try:
-            proc = subprocess.run(probe_cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                                  timeout=_probe_limit())
+            proc = _ffprobe("-v", "error", "-show_entries", "stream=codec_type,codec_name:stream_disposition=attached_pic",
+                            "-of", "json", file_arg(path))
             streams = json.loads(proc.stdout or "{}").get("streams") or []
         except (subprocess.TimeoutExpired, OSError, ValueError):
             return False
@@ -1749,15 +1752,12 @@ def _an_input_has(cmd: Sequence[str], kind: str) -> bool:
     for path in paths:
         if not os.path.isfile(path):
             return True
-        probe_cmd = [shutil.which("ffprobe") or "ffprobe", "-v", "error", "-select_streams", kind,
-                     "-show_entries", "stream=index", "-of", "csv=p=0", *input_format_args(path), file_arg(path)]
-        probe_cmd = guard_input_protocols(probe_cmd)
-        limit = _probe_limit()  # PROBE_TIMEOUT, or --timeout when that is lower; never unlimited (--timeout 0)
         try:
-            proc = subprocess.run(probe_cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=limit)
+            proc = _ffprobe("-v", "error", "-select_streams", kind, "-show_entries", "stream=index", "-of", "csv=p=0",
+                            *input_format_args(path), file_arg(path))
         except subprocess.TimeoutExpired:
             # a stalled read is reported as what it is, not turned into "the stream is there"
-            die(f"ffprobe did not finish reading {path} within {limit:g} s and was killed; nothing was written",
+            die(f"ffprobe did not finish reading {path} within {_probe_limit():g} s and was killed; nothing was written",
                 code=124, kind="timeout", output=cmd[-1])
         except OSError:
             return True
@@ -1772,10 +1772,8 @@ def _copies_reordered_video(cmd: Sequence[str]) -> bool:
     it (#754). A copy from the output's own container keeps what it had; a failed read is no."""
     for path in shape_of(cmd).inputs:
         if os.path.isfile(path) and _CONTAINER_ENCODERS.get(os.path.splitext(path)[1].lower()) is not _CONTAINER_ENCODERS[os.path.splitext(cmd[-1])[1].lower()]:
-            probe_cmd = guard_input_protocols([shutil.which("ffprobe") or "ffprobe", "-v", "error", "-select_streams", "V:0",
-                                               "-show_entries", "stream=has_b_frames", "-of", "csv=p=0", file_arg(path)])
             try:
-                proc = subprocess.run(probe_cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=_probe_limit())
+                proc = _ffprobe("-v", "error", "-select_streams", "V:0", "-show_entries", "stream=has_b_frames", "-of", "csv=p=0", file_arg(path))
                 if proc.stdout.strip() not in ("", "0"):
                     return True
             except (subprocess.TimeoutExpired, OSError):

@@ -165,7 +165,7 @@ cut.py INPUT --segments A-B,C-D [--audition DIR [--audition-seconds 2]]   # also
 Times accept `12.5`, `1:30`, `00:01:30.250`. Default is `-c copy` (snaps to
 keyframes, instant, lossless); if the snapped result deviates more than
 `--tolerance` (0.5 s) from the request, that segment is re-encoded automatically
-(CRF 18: x264, or x265 Main10 with the source's own tags for an HDR or BT.2020 source;
+(CRF 18: x264, or x265 Main10 at CRF 20, always `--quality` + 2, with the source's own tags for an HDR or BT.2020 source;
 an SDR HEVC source (not BT.2020: that keeps its Main10 line and colour tags) stays HEVC as x265 8-bit BT.709, on VideoToolbox or NVENC under `--hw`,
 by default since 3.0.0 (`--keep-hevc`; `--no-keep-hevc` uses x264 as 2.x did);
 `--codec` overrides all of them). `--accurate` always re-encodes; `--tolerance -1` never does for a keyframe snap
@@ -1715,7 +1715,8 @@ unless the recipe sets `ext` -- except a `.webm` source, whose output is `.mp4`
 (the steps re-encode to H.264/AAC, which WebM cannot hold; a recipe that keeps
 WebM sets `"ext": "webm"`). `glob` matches names without regard to case on every
 platform (`"*.mp4"` finds `GOPR0001.MP4`; the letters inside a `[...]` class keep
-theirs), and a glob that matches nothing is a note. A cache skips files already
+theirs), and a glob that matches nothing is a note, as are the files a stated glob matches that are left
+out because their extension is no video or sound one. A cache skips files already
 done with the same recipe: an item's key is its source's `file_key()` (name,
 size, mtime in nanoseconds, first and last MiB), the recipe, the GPU setting,
 the files the steps name (a path built from the first step's `{in}`, such as
@@ -2069,7 +2070,7 @@ caption.py INPUT --srt FILE[:LANG] | --ass FILE | --text CUES.txt [--write-srt O
            [--bold] [--box] [--position bottom|top|center|top-left|...] [--margin N]
            [--animate none|fade|pop|slide] [--karaoke [--highlight-color RRGGBB]] [--write-ass OUT.ass]
            [--emoji auto|color|png|mono|none] [--emoji-assets DIR] [--emoji-scale 1.0] [--emoji-max 60] [-o OUT]
-caption.py --text CUES.txt --write-srt OUT.srt        # generate the SRT only
+caption.py --text CUES.txt --write-srt OUT.srt        # generate the SRT only (--json: a result with `output` the SRT)
 ```
 
 A burned caption's `placement` is the union of its cues' boxes (rendered at the middle of each, at most 12 cues and always the longest), `touches_edge` included: a caption that runs off the frame reaches left and right (#547). `legibility` stays in `unverified`.
@@ -2838,7 +2839,7 @@ without `--measure-only` and a window without `--bands` or `--stereo-width`.
 export.py INPUT --preset youtube|youtube4k|reels|tiktok|shorts|linkedin|facebook|x|youtube-hdr|youtube-av1|prores|dnxhr-lb|dnxhr-sq|dnxhr-hq|dnxhr-hqx|dnxhr-444|prores4444|prores4444xq|qtrle|vp9-alpha|hap-alpha|png-sequence|key-fill|h265|gif|copy
                 [--fit pad|crop] [--no-scale] [--allow-long] [--crf N | --max-mb MB] [--normalize | --no-normalize] [-o OUT]
 export.py INPUT --preset copy --repair [-o OUT]
-export.py --list
+export.py --list                                        # the presets, one per line; under --json the same lines in `notes`
 ```
 A still picture is refused (`kind: input`) by every preset: a delivery has a length, and
 `insert.py` makes a clip of it.

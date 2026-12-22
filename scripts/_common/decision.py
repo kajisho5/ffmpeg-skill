@@ -1349,7 +1349,7 @@ def video_args(meta: Optional[Dict[str, Any]], crf: int = 18, preset: str = "med
         return encoder_args(STATE.codec, crf, preset, meta) + fix
     if not v.get("bt2020_or_hdr"):
         return x264_args(crf, preset) + fix
-    return _maybe_hw("hevc", crf, meta, True, _x265_hdr_default(v, crf, preset)) + fix
+    return encoder_args("hevc", crf, preset, meta) + fix
 
 
 def line_matrix_filter(meta: Optional[Dict[str, Any]]) -> Optional[str]:
@@ -1522,15 +1522,6 @@ def source_codec_video_args(meta: Optional[Dict[str, Any]], crf: int = 18, prese
     if keep_hevc and not STATE.codec and v.get("codec") == "hevc" and not v.get("bt2020_or_hdr"):
         return encoder_args("hevc", crf, preset, meta) + bt709_matrix_args(meta)
     return video_args(meta, crf, preset)
-
-
-def _x265_hdr_default(v: Dict[str, Any], crf: int, preset: str) -> List[str]:
-    cs = hdr_line_matrix(v)
-    prim = v.get("color_primaries") or "bt2020"
-    trc = source_transfer(v)
-    x265 = f"log-level=error:colorprim={prim}:transfer={trc}:colormatrix={cs}:range=limited:hdr10-opt=1{hdr10_x265_params(v)}" if trc == "smpte2084" else f"log-level=error:colorprim={prim}:transfer={trc}:colormatrix={cs}"
-    return ["-c:v", "libx265", "-preset", preset, "-crf", str(min(51, crf + 2)), "-pix_fmt", "yuv420p10le", "-tag:v", "hvc1",
-            "-x265-params", x265, "-colorspace", cs, "-color_primaries", prim, "-color_trc", trc, "-movflags", "+faststart"]
 
 
 def aac_args(bitrate: str = "192k") -> List[str]:

@@ -344,7 +344,10 @@ class SweepGuards(unittest.TestCase):
     def test_what_a_caller_sees_first_is_right_on_every_tool(self):
         """surface (#470 stream order, #558 help text, #620's first line): the picture is the first
         stream of every output that has one, and a result that wrote media starts with status
-        and wrote. Help text on every option is test_every_option_has_help_text."""
+        and wrote, in its --json-brief form too (the form SKILL.md names, where wrote came after the
+        command count). Help text on every option is test_every_option_has_help_text."""
+        sys.path.insert(0, str(ROOT / "scripts"))
+        from _common.emit import _brief
         wrong = {}
         for name, r in self.completed().items():
             doc, out = r["doc"], r["out"]
@@ -356,6 +359,8 @@ class SweepGuards(unittest.TestCase):
                 wrong[name] = f"stream order {kinds}"
             if doc.get("probe") and os.path.splitext(out)[1] not in (".png", ".jpg", ".gif") and list(doc)[:2] != ["status", "wrote"]:
                 wrong[name] = f"first keys {list(doc)[:3]}"
+            elif doc.get("wrote") and list(_brief(dict(doc, hint="x"), doc["probe"]))[:3] != ["status", "wrote", "hint"]:
+                wrong[name] = f"first keys of the brief form {list(_brief(doc, doc['probe']))[:3]}"
         self.assertEqual(wrong, {})
 
     def test_no_record_judges_a_file_it_does_not_name(self):
@@ -1227,6 +1232,46 @@ def _hand_rolled_slot_tests(tree) -> "list[int]":
                             and any(isinstance(s, ast.Name) and s.id == g.target.id for s in ast.walk(n.left)):
                         lines.append(n.lineno)
     return sorted(set(lines))
+
+
+class DocumentGuard(unittest.TestCase):
+    """surface: under --json a run prints one document on stdout, whatever it does. Every option
+    argparse refuses ended with an empty stdout, and export.py --list and caption.py without a
+    video printed plain text."""
+
+    def test_every_tool_answers_a_usage_error_with_a_document_under_json(self):
+        wrong = {}
+        for path in sorted((ROOT / "scripts").glob("[a-z]*.py")):
+            for flag in ("--json", "--json-brief"):
+                proc = subprocess.run([sys.executable, str(path), "in.mp4", "--no-such-option", flag], capture_output=True, text=True,
+                                      encoding="utf-8", errors="replace", timeout=120)
+                try:
+                    doc = json.loads(proc.stdout)
+                    got = (proc.returncode, doc["status"], doc["exit_code"], doc["error"]["kind"], "--no-such-option" in doc["error"].get("hint", ""),
+                           "usage:" in proc.stderr, "--no-such-option is not an option" in proc.stderr)
+                except (ValueError, KeyError) as exc:
+                    got = f"{type(exc).__name__}: {proc.stdout[:80]!r}"
+                if got != (2, "failed", 2, "input", True, True, True):
+                    wrong[f"{path.stem} {flag}"] = got
+        self.assertEqual(wrong, {})
+        plain = subprocess.run([sys.executable, str(ROOT / "scripts" / "cut.py"), "in.mp4", "--no-such-option"], capture_output=True, text=True)
+        self.assertEqual((plain.returncode, plain.stdout), (2, ""), "without --json it is argparse's usage error alone")
+
+    def test_no_tool_prints_its_own_text_under_json(self):
+        """The calls that end before a file is made or a measurement taken: each prints a document."""
+        with tempfile.TemporaryDirectory() as tmp:
+            cues = Path(tmp) / "c.txt"
+            cues.write_text("0:00-0:01 Hi\n", encoding="utf-8")
+            clip = str(ROOT / "demos" / "footage" / "veo_sea.mp4")
+            calls = (["export", "--list"], ["render", "--list-templates"], ["render", "--init", str(Path(tmp) / "p.json")],
+                     ["caption", "--text", str(cues), "--write-srt", str(Path(tmp) / "c.srt")], ["silence", clip, "--list"],
+                     ["loudness", clip, "--measure-only"], ["scenes", clip], ["cropdetect", clip], ["check", clip, "--platform", "youtube"])
+            for argv in calls:
+                for flag in ("--json", "--json-brief"):
+                    with self.subTest(call=argv[:2], flag=flag):
+                        proc = subprocess.run([sys.executable, str(ROOT / "scripts" / f"{argv[0]}.py"), *argv[1:], flag, "--overwrite"],
+                                              capture_output=True, text=True, encoding="utf-8", timeout=300)
+                        self.assertIsInstance(json.loads(proc.stdout), dict)
 
 
 class EscapingGuard(unittest.TestCase):

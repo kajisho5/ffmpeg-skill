@@ -365,7 +365,8 @@ stored it measured them; its summary line says the two apart (#540).
 marked `common`. They are resolved in one place
 (`_common.encoder_args()`): hevc keeps an HDR source Main10 with its tags and writes 8-bit
 BT.709 for SDR; av1 is SVT-AV1 with libaom as the fallback; prores is 422 HQ and needs a
-`.mov`/`.mkv` output; h264 refuses an HDR source (`kind: input`). `--quality` is the CRF scale;
+`.mov`/`.mkv` output; h264 refuses an HDR source (`kind: input`). `--quality` is the CRF scale, and an HDR
+source's HEVC line runs at that value + 2 (`encode.crf` states it, 51 at most);
 its default is the tool's own (18, `proxy.py` 30). 1.x also accepted `--crf` as an alias; 2.0
 removed it (`export.py` keeps its own `--crf`). Without `--codec` the encoder is what it always was (x264 for SDR, x265
 Main10 for HDR), so the flags add no behaviour to a caller that does not pass them.
@@ -908,7 +909,7 @@ this way as that step's failure (`kind: verification`), as it does any step's.
 
 ## JSON output
 
-`wrote` is the document's first line after `status` when a media file was written: its length, `(ASKED N s: M s
+`wrote` is the document's first line after `status`, under `--json-brief` too, when a media file was written: its length, `(ASKED N s: M s
 longer|shorter)` when that misses `expected_duration` by more than 40 ms, the frame and rate, and
 whether it holds picture and sound. It restates measured fields for a reader of the top of the
 document; a program reads `probe` and `duration_error_ms`.
@@ -1291,7 +1292,8 @@ the file must exist, be non-empty and give ffprobe at least one stream. A tool t
 ffmpeg successfully but has no usable artifact fails with `kind: output` (a 0-byte file is
 removed so a later step cannot mistake it for a result).
 
-Failure (non-zero exit; 127 when ffmpeg/ffprobe is missing): the message on stderr as
+Failure (non-zero exit; 127 when ffmpeg/ffprobe is missing, 2 for a command line argparse
+refuses, whose usage text and `try:` line stay on stderr): the message on stderr as
 before, and, when `--json` was given, on stdout:
 
 ```json
@@ -1655,10 +1657,14 @@ one-third/two-thirds padding split. Editing does not normalize gain or introduce
 The edit accepts one video and one audio stream. Times are relative to the first picture.
 Common nonzero timestamps are rebased; earlier audio is trimmed and later audio padded on
 that clock. Verification stages FFV1 + 32-bit PCM in Matroska. Request `.mkv` to keep that
-master or `.mp4` for H.264/AAC delivery. Before publication the MP4 is checked for codecs,
+master or `.mp4` for delivery, in the format an ordinary cut of the source gets: H.264 4:2:0 tagged
+BT.709, or HEVC Main10 with the source's own tags for an HDR source, and AAC, at x264's own default
+rate (CRF 23; HDR 25) on the CPU encoder. Before publication the MP4 is checked for codecs, pixel format,
 dimensions, frame count and presentation times, channel count, sample rate and A/V duration.
 Standalone MP4 verification reconstructs the master and compares decoded content with a
-fresh delivery encode; use the same FFmpeg build and encoder for this check.
+fresh delivery encode; use the same FFmpeg build and encoder for this check. An MP4 that 4.40.43 or
+earlier wrote from a 4:4:4, 4:2:2, RGB, HDR or BT.601 source kept that format and does not match: make it again.
+An odd-sized source has no 4:2:0 MP4: make it even first, or write the `.mkv` master.
 Measurements use temporary disk for decoded PCM.
 Picture cuts snap inside detected silence on actual presentation timestamps, including VFR.
 Short speech islands are kept. `merge_gap_below_ms` suppresses a neighboring removal when a

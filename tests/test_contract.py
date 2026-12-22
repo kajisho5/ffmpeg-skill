@@ -1716,16 +1716,16 @@ class ContractTests(unittest.TestCase):
         self.assertNotIn("`libx264` も `libx265` も", ja_gpu, "the exception is per codec, not both missing")
         for needle in ("コーデックごとに決まります", "`libx264`（または `libx265`）", "`h264_videotoolbox`（または `hevc_videotoolbox`）"):
             self.assertIn(needle, ja_gpu)
-        # pacing MP4 delivery/verification requests libx264 directly (not VideoToolbox fallback);
+        # pacing MP4 delivery/verification requests the CPU encoder directly (not VideoToolbox fallback);
         # tool names are built here so docs assertions do not skew run_parallel.covering_modules()
         pacing_src = (SCRIPTS / "_common" / "pacing_edit.py").read_text(encoding="utf-8")
-        self.assertIn('"-c:v", "libx264"', pacing_src)
+        self.assertIn('_cpu_encoder_args("hevc" if hdr else "h264"', pacing_src)
         pacing_tools = ("pacing `.mp4`", f"`{'silence'}.py --profile`", f"`{'verify'}.py --profile`")
         for text in (gpu, requirements):
-            for needle in (*pacing_tools, "request `libx264` directly"):
+            for needle in (*pacing_tools, "request `libx264` directly (`libx265` for an HDR source)"):
                 self.assertIn(needle, text)
         for text in (ja_gpu, ja_requirements):
-            for needle in (*pacing_tools, "`libx264` を直接求めます"):
+            for needle in (*pacing_tools, "`libx264`（HDR のソースでは `libx265`）を直接求めます"):
                 self.assertIn(needle, text)
         # the GPU opt-in claim is scoped to video encoding: optional speech engines (other than faster-whisper) may use a GPU automatically
         asr_src = (SCRIPTS / "_common" / "asr.py").read_text(encoding="utf-8")
@@ -3208,6 +3208,15 @@ sys.exit(fit.main())
             self.assertEqual(proc.returncode, 2)
             self.assertIn("FFMPEG_SKILL_MCP_TOOLS", proc.stderr)
             self.assertNotIn("Traceback", proc.stderr)
+
+    def test_mcp_answers_a_usage_error_with_the_failure_document(self):
+        """An option the tool has not reached an MCP client as prose alone: argparse's refusal printed
+        nothing on stdout, so the result had no structuredContent."""
+        got = mcp_server.call_tool("cut", {"argv": [str(self.src), "--nope"]})
+        self.assertTrue(got["isError"])
+        self.assertEqual((got["structuredContent"]["status"], got["structuredContent"]["exit_code"], got["structuredContent"]["error"]["kind"]),
+                         ("failed", 2, "input"))
+        self.assertIn("usage:", mcp_server.call_tool("probe", {"argv": ["--help"]})["content"][0]["text"].lower())
 
     def test_mcp_advertisement_payload_stays_within_documented_budgets(self):
         # 2026-11-22 (#420, the owner's request): +500 each for audio.py's three --track options (about 505 bytes
@@ -6445,6 +6454,23 @@ sys.exit(fit.main())
         warning = doc["diagnostics"]["warnings"][0]
         self.assertEqual((warning["code"], warning["paths"]), ("plan_unbound_inputs", [str(pending)]))
 
+    def test_no_source_line_looks_ffmpeg_up_past_the_shared_lookup(self):
+        """runner.safe_which() finds the ffmpeg and ffprobe on PATH, never one in the working folder. Three
+        container checks looked it up with shutil.which() and the pacing modules ran the bare name.
+        A command starts with require_tool(), found_exe() or ffmpeg_exe(); shutil.which() is
+        called by safe_which() alone."""
+        import ast
+        found = []
+        for path in sorted((ROOT / "scripts").rglob("*.py")):
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                head = [getattr(e, "value", None) for e in node.elts[:2]] if isinstance(node, ast.List) else []
+                if len(head) == 2 and head[0] in ("ffmpeg", "ffprobe") and str(head[1]).startswith("-"):
+                    found.append(f"{path.name}:{node.lineno} runs the bare name {head[0]}")
+                if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "which"
+                        and getattr(node.func.value, "id", "") == "shutil" and path.name != "asr.py"):  # asr's is a SafeShutil handed in
+                    found.append(f"{path.name}:{node.lineno} calls shutil.which()")
+        self.assertEqual(found, [])
+
     def test_a_program_in_the_working_directory_is_never_run_in_place_of_ffmpeg(self):
         """On Windows, shutil.which() and a bare name given to subprocess look in the current
         directory before PATH, so an ffmpeg.exe sitting in a folder the skill is run from would
@@ -6492,8 +6518,12 @@ sys.exit(fit.main())
         env = dict(os.environ, PATH=os.pathsep.join([".", real]))
         src = shutil.copy(self.src, trap / "in.mp4")
         for args in (["probe", "in.mp4", "--json"], ["fit", "in.mp4", "--aspect", "9:16", "-o", "out.mp4"],
-                     ["overlay", "in.mp4", "--text", "hi", "-o", "out2.mp4"]):
-            tool(*args, env=env, cwd=trap)
+                     ["overlay", "in.mp4", "--text", "hi", "-o", "out2.mp4"],
+                     # the container checks ask ffprobe what an input holds before they refuse or let through
+                     ["export", "in.mp4", "--preset", "copy", "-o", "out.mpg", "--dry-run"], ["fit", "in.mp4", "--aspect", "1:1", "-o", "x.avi", "--dry-run"],
+                     ["loudness", "in.mp4", "-o", "x.avi", "--dry-run"], ["cut", "in.mp4", "--start", "0", "--end", "1", "-o", "x.wma", "--dry-run"],
+                     ["silence", "in.mp4", "--profile", "youtube-talk", "--dry-run"], ["silence", "in.mp4", "--extract-profile"]):
+            tool(*args, env=env, cwd=trap, check=args[-1] not in ("--dry-run", "--extract-profile"))
         # both transcription entry points look every engine up (and launch it) by full path
         for args in (["caption", "in.mp4", "--transcribe", "-o", "out3.mp4"],
                      ["silence", "in.mp4", "--filler", "--transcribe", "-o", "out4.mp4"]):
@@ -9605,6 +9635,20 @@ class SilentFallbackTests(unittest.TestCase):
         _common.STATE.warnings.clear()
         decision._cpu_encoder_args("hevc", 20, "medium", hdr)
         self.assertEqual(self.codes("warnings"), [], "an unclamped CRF records nothing")
+        # the line an HDR source gets without --codec is the same line, clamp and record included: a
+        # second copy of it capped 51 + 2 in silence
+        saved = _common.STATE.codec
+        try:
+            lines = {}
+            for codec in (None, "hevc"):
+                _common.STATE.codec = codec
+                _common.STATE.warnings.clear()
+                lines[codec] = (_common.video_args(hdr, 51, "medium"), self.codes("warnings"))
+        finally:
+            _common.STATE.codec = saved
+        self.assertEqual(lines[None], lines["hevc"])
+        self.assertEqual(lines[None][1], ["crf_clamped"])
+        self.assertIn("N+2", _contract._capture_parser(SCRIPTS / "fit.py")._option_string_actions["--quality"].help)
 
     def test_run_keeping_subtitles_records_the_first_attempts_error(self):
         """A stream the container cannot hold made the first attempt fail; the retry without it
@@ -13914,6 +13958,32 @@ class Audit467Tests(unittest.TestCase):
         self.assertEqual(list(samples), [v / 32768.0 for v in struct.unpack("<6h", raw[:12])])
         # what the callers do with it: slices, len, truthiness, the envelope
         self.assertEqual(_common.rms_envelope(samples, 3), _common.rms_envelope(list(samples), 3))
+
+    def test_every_container_the_runner_names_is_probed_and_walked(self):
+        """A written .mpg, .vob, .flv or .ogv was taken for a text file (verified: true, probe null), and
+        batch.py and verify.py passed such a file by without a word: the extension list did not
+        hold them, while the runner's own muxer tables did."""
+        runner = sys.modules["_common.runner"]
+        text, stills = {".srt", ".ass", ".vtt"}, {".bmp", ".tif", ".tiff"}
+        self.assertEqual((runner._COMMON_OUTPUT_EXT | set(runner._CONTAINER_ENCODERS)) - text - stills - _common.MEDIA_EXT, set())
+        self.assertLessEqual({".vob", ".ogv", ".f4v", ".m2t", ".3g2", ".dv"}, _common.MEDIA_EXT)
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "in"
+            folder.mkdir()
+            for ext in (".mpg", ".vob"):
+                ffmpeg("-f", "lavfi", "-i", "testsrc2=s=160x120:r=25:d=1", "-f", "lavfi", "-i", "sine=d=1", "-c:v", "mpeg2video", "-c:a", "mp2", folder / f"a{ext}")
+                doc = json.loads(tool("export", folder / f"a{ext}", "--preset", "copy", "-o", Path(tmp) / f"copy{ext}", "--json").stdout)
+                self.assertTrue(doc["verified"], doc["verification"])
+                self.assertEqual((doc["probe"]["video"]["codec"], doc["verification"][0]["step"]), ("mpeg2video", "probe"))
+            (folder / "notes.txt").write_text("x", encoding="utf-8")
+            import verify
+            self.assertEqual(sorted(p.name for p in verify.collect([str(folder)])), ["a.mpg", "a.vob"])
+            for glob, said in (("*", True), ("*.mpg", False), (None, False)):
+                recipe = Path(tmp) / "r.json"
+                recipe.write_text(json.dumps(dict({"steps": [["probe.py", "{in}"]], "output_dir": str(Path(tmp) / "o")}, **({"glob": glob} if glob else {}))), encoding="utf-8")
+                doc = json.loads(tool("batch", folder, "--recipe", recipe, "--json").stdout)
+                self.assertEqual([Path(r["file"]).name for r in doc["results"]], ["a.mpg"] if glob == "*.mpg" else ["a.mpg", "a.vob"])
+                self.assertEqual(any("notes.txt" in n for n in doc.get("notes") or []), said, (glob, doc.get("notes")))
 
     def test_verify_walks_every_media_extension_the_skill_reads(self):
         """A218: verify.py kept a list of its own, so a folder walk skipped .ts, .3gp, .wmv, .gif,

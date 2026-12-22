@@ -677,8 +677,11 @@ def main() -> int:
         args.preset = resolve_platform(args.preset)
 
     if args.list:
-        for name, p in PRESETS.items():
-            print(f"{name:10s} {p['desc']}")
+        rows = [f"{name:10s} {p['desc']}" for name, p in PRESETS.items()]
+        if STATE.json:  # one document, as render.py --list-templates (#93's audit: it printed the table)
+            emit(None, notes=rows)
+        else:
+            print("\n".join(rows))
         return 0
     if not args.input or not args.preset:
         die("input and --preset are required (or use --list)")

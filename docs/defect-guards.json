@@ -5,7 +5,7 @@
     "paths": {
       "test": "test_contract.ContractTests.test_a_media_output_with_no_extension_is_refused_before_ffmpeg",
       "also": "test_contract.CorpusCoverageTests.test_fetch_promotes_a_verified_download_over_an_existing_cache",
-      "how": "the contract test enumerates every single-input media-writing tool from sweep.TABLE and rejects extensionless output names before execution, in addition to its real-run refusal check; FlagValueTests.test_an_output_ffmpeg_would_split_into_files_it_names_is_refused checks generated output names and preservation of existing siblings; CorpusCoverageTests checks fresh, truncated and forced cache promotion on real files, including Windows replacement semantics and preservation of an existing cache when the download fails its pin"
+      "how": "the contract test enumerates every single-input media-writing tool from sweep.TABLE and rejects extensionless output names before execution, in addition to its real-run refusal check; FlagValueTests.test_an_output_ffmpeg_would_split_into_files_it_names_is_refused checks generated output names and preservation of existing siblings; CorpusCoverageTests checks fresh, truncated and forced cache promotion on real files, including Windows replacement semantics and preservation of an existing cache when the download fails its pin; test_contract.ContractTests.test_no_source_line_looks_ffmpeg_up_past_the_shared_lookup reads every source for a command that starts with the bare name ffmpeg or ffprobe, or a shutil.which() outside runner.safe_which()"
     },
     "time": {
       "test": "test_guards.TimeGuard.test_no_tool_leaves_chapters_at_the_source_times",
@@ -14,7 +14,7 @@
     },
     "claim": {
       "test": "test_guards.SweepGuards.test_a_result_never_says_less_than_the_output_lost",
-      "how": "every tool and the multi-input ones run on a 16:9, 5.1, chaptered, subtitled clip; fewer channels, or a frame that keeps or fills less than half of the picture, with no warning or source_carry entry saying it, fails"
+      "how": "every tool and the multi-input ones run on a 16:9, 5.1, chaptered, subtitled clip; fewer channels, or a frame that keeps or fills less than half of the picture, with no warning or source_carry entry saying it, fails; every container the runner names is in probe.MEDIA_EXT, so no written media file is called verified without being probed (test_contract, test_every_container_the_runner_names_is_probed_and_walked)"
     },
     "not_measured": {
       "test": "test_guards.NotMeasuredGuard.test_a_dry_run_reports_nothing_about_an_output_it_did_not_write",
@@ -24,7 +24,7 @@
     "surface": {
       "test": "test_guards.SweepGuards.test_what_a_caller_sees_first_is_right_on_every_tool",
       "also": "test_contract.StumbleLedgerTests.test_every_option_has_help_text",
-      "how": "the picture is stream 0 of every output that has one, and a result that wrote media starts with status and wrote; a refusal names an option the way the caller typed it, once, also argparse's own refusal of nan under --json (NumericGuard.test_a_refusal_names_an_option_the_way_the_caller_typed_it)"
+      "how": "the picture is stream 0 of every output that has one, and a result that wrote media starts with status and wrote; a refusal names an option the way the caller typed it, once, also argparse's own refusal of nan under --json (NumericGuard.test_a_refusal_names_an_option_the_way_the_caller_typed_it); the --json-brief form of every such result starts with status, wrote and hint too; and under --json every tool answers an option it does not have, and every call that makes no file or only lists, with one document on stdout (DocumentGuard)"
     },
     "automation": {
       "test": "test_guards.SweepGuards.test_every_tool_answers_while_its_stdin_stays_open",
@@ -34,7 +34,7 @@
     "color": {
       "test": "test_guards.ColorGuard.test_no_output_mixes_sdr_and_hdr_colour_tags",
       "also": "test_picture.HdrRgbSourceTests.test_an_hdr_rgb_source_on_a_bt709_line_is_converted_with_the_bt709_matrix",
-      "how": "every tool that writes video, and export's youtube and prores presets, grid and join by hand, run on an HDR RGB source; an output whose matrix, primaries and transfer mix SDR and HDR names fails. The matrix the pixels were made with (#559's form) is pinned by the HdrRgbSourceTests pixel readback, not by this guard"
+      "how": "every tool that writes video, and export's youtube and prores presets, grid and join by hand, run on an HDR RGB source; an output whose matrix, primaries and transfer mix SDR and HDR names fails. The matrix the pixels were made with (#559's form) is pinned by the HdrRgbSourceTests pixel readback, not by this guard; a pacing MP4 (silence.py --profile) is compared with an ordinary cut of the same source, codec, pixel format and tags (test_analysis.PacingTests.test_mp4_delivery_is_the_line_an_ordinary_cut_gets)"
     },
     "capability": {
       "test": "test_guards.CapabilityGuard.test_every_output_container_is_refused_or_reads_back_after_a_seek",
@@ -43,7 +43,7 @@
     "ignored_flag": {
       "test": "test_guards.IgnoredFlagGuard.test_every_declared_option_of_every_tool_is_read",
       "also": "test_contract.StumbleLedgerTests.test_a_shortened_shared_option_is_refused_and_a_tools_own_is_kept",
-      "how": "every tool's parser is read against its code: an option no tool or shared module reads by name fails (cut --keep-hevc is kept on purpose and listed). A flag that one mode of a tool ignores while another mode reads it is caught by test_no_tool_takes_an_option_this_call_does_not_read beside it: every option of every tool in the sweep's table is given one value away from its default in a dry run, and one whose plan does not change fails unless tests/unread_options.py READ_AT_RUN names where it is read instead"
+      "how": "every tool's parser is read against its code: an option no tool or shared module reads by name fails (cut --keep-hevc is kept on purpose and listed). A flag that one mode of a tool ignores while another mode reads it is caught by test_no_tool_takes_an_option_this_call_does_not_read beside it: every option of every tool in the sweep's table is given one value away from its default in a dry run, and one whose plan does not change fails unless tests/unread_options.py READ_AT_RUN names where it is read instead. A value typed at its own default is what was typed (runner.given_options): test_no_tool_reads_a_value_typed_at_its_default_as_left_out refuses a comparison with the parser default anywhere in scripts/ and tries it on overlay.py with a brand"
     },
     "numeric": {
       "test": "test_guards.NumericGuard.test_no_tool_takes_a_number_outside_the_range_its_help_states",

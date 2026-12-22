@@ -3134,6 +3134,22 @@ class NotMeasuredAnalysisTests(unittest.TestCase):
         self.assertIs(levels["looks_like_log"], False)
         self.assertNotIn("reason", levels)
 
+    def test_picture_levels_are_the_same_at_every_bit_depth(self):
+        # the scale is the pixel format's depth: a dark deep picture never passes code 255, and was
+        # reported unscaled (4 times too bright at 10 bits) and as a flat Log picture
+        for name, picture in (("dark", "testsrc2=s=160x90:r=10:d=1,format=yuv444p,lutyuv=y=16+(val-16)*0.1:u=128+(val-128)*0.1:v=128+(val-128)*0.1"),
+                              ("black", "color=black:s=160x90:r=10:d=1"), ("bars", "testsrc2=s=160x90:r=10:d=1")):
+            with self.subTest(picture=name):
+                levels = {}
+                for fmt in ("yuv422p", "yuv422p10le", "yuv422p12le", "gbrp10le", "gbrp16le"):
+                    clip = self.dir / f"levels_{name}_{fmt}.mkv"
+                    sh("ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", picture, "-pix_fmt", fmt, "-c:v", "ffv1", clip)
+                    self.assertEqual(probe(str(clip))["video"]["pix_fmt"], fmt)
+                    levels[fmt] = json.loads(script("probe.py", clip, "--analyze").stdout)["levels"]
+                    self.assertIs(levels[fmt]["looks_like_log"], False, fmt)
+                    for key in ("y_avg", "y_max", "y_low_p5"):
+                        self.assertAlmostEqual(levels[fmt][key], levels["yuv422p"][key], delta=2.0, msg=f"{fmt} {key}")
+
 
 class PacingTests(unittest.TestCase):
     """Run the public CLI with measured picture timestamps and original PCM."""
@@ -3207,6 +3223,35 @@ class PacingTests(unittest.TestCase):
             self.assertTrue(gate["checks"]["delivery_audio_content"])
             self.assertTrue(gate["checks"]["delivery_picture_content"])
             self.assertTrue(gate["checks"]["delivery_sync"])
+
+    def test_mp4_delivery_is_the_line_an_ordinary_cut_gets(self):
+        """--profile -o out.mp4 encoded with a bare `-c:v libx264`: 4:4:4 stayed 4:4:4 and a PQ source became
+        10-bit H.264, untagged, both verified, and commands named only the lossless step."""
+        encoders = subprocess.run(["ffmpeg", "-hide_banner", "-encoders"], capture_output=True, text=True).stdout
+        cases = {"444": ["-pix_fmt", "yuv444p", "-c:v", "ffv1"]}
+        if "libx265" in encoders:
+            cases["pq"] = ["-pix_fmt", "yuv420p10le", "-c:v", "libx265", "-color_primaries", "bt2020", "-color_trc", "smpte2084", "-colorspace", "bt2020nc",
+                           "-x265-params", "log-level=error:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc"]
+        keys = ("codec", "profile", "pix_fmt", "color_space", "color_transfer", "color_primaries")
+        for name, line in cases.items():
+            with self.subTest(source=name):
+                source = self.root/f"line-{name}.mkv"
+                subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=96x64:rate=30:duration=3", "-f", "lavfi", "-i",
+                                "aevalsrc='if(between(t,0.8,2.2),0,0.16*sin(2*PI*440*t))':s=48000:d=3", *line, "-c:a", "pcm_s16le", str(source)], check=True)
+                paced, plain = self.root/f"paced-{name}.mp4", self.root/f"plain-{name}.mp4"
+                report = self.call("silence", source, "--profile", "youtube-talk", "-o", paced)
+                self.call("silence", source, "-o", plain)
+                a, b = probe(str(paced))["video"], probe(str(plain))["video"]
+                self.assertEqual({k: a.get(k) for k in keys}, {k: b.get(k) for k in keys})
+                self.assertEqual([x for c in report["commands"] for x in ("ffv1", "libx264", "libx265") if x in c], ["ffv1", "libx265" if name == "pq" else "libx264"])
+                gate = self.call("verify", paced, "--source", source, "--profile", "youtube-talk")
+                self.assertTrue(gate["checks"]["delivery_codecs"] and gate["checks"]["delivery_picture_content"])
+        odd = self.root/"line-odd.mkv"
+        subprocess.run(["ffmpeg", "-v", "error", "-i", str(self.root/"line-444.mkv"), "-vf", "crop=95:63:0:0:exact=1", "-c:v", "ffv1", "-c:a", "copy", str(odd)], check=True)
+        refused = self.call("silence", odd, "--profile", "youtube-talk", "-o", self.root/"odd.mp4", ok=False)
+        self.assertEqual(refused["error"]["kind"], "input")
+        self.assertIn("odd dimensions", refused["error"]["message"])
+        self.call("silence", odd, "--profile", "youtube-talk", "-o", self.root/"odd.mkv")
 
     def test_cfr_vfr_protection_and_independent_wrong_master(self):
         for rate,vfr in [("30",False), ("30000/1001",True)]:

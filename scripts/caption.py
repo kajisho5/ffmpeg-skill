@@ -1709,7 +1709,7 @@ def main() -> int:
         tc_range = f", {fmt_smpte_time(cues[0][0], fps_for_tc)}-{fmt_smpte_time(cues[-1][1], fps_for_tc)} @ {fps_for_tc:g}fps" if fps_for_tc else ""
         info(f"wrote {srt_path} ({len(cues)} cues{tc_range})")
         if not args.input:
-            print(srt_path)
+            emit(srt_path, caption=dict(caption_stats), unverified=[])  # the cues were not drawn on anything
             return 0
 
     if not args.input:
