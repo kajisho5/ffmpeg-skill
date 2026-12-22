@@ -30,6 +30,8 @@ Claude Code、Cursor、Codex など MCP クライアントが、手元の FFmpeg
   <a href="https://github.com/sponsors/kajisho5"><img src="https://img.shields.io/badge/sponsor-%E2%9D%A4-ea4aaa?logo=githubsponsors" alt="スポンサー"></a>
 </p>
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-kajisho5-ffmpeg-skill-bd036b29/badge.svg)](https://www.tensorblock.co/mcp/servers/github-kajisho5-ffmpeg-skill-bd036b29)
+
 <p align="center">
   <a href="https://kajisho5.github.io/ffmpeg-skill/?lang=ja"><img src="brand/og.png" width="720" alt="ffmpeg-skill v4: 編集し、測り、届ける。ローカルの FFmpeg ツール 41 個、うち 12 個が安定版。作業はエージェントが行います。final.mp4 の測定結果のカード: 59.98 秒、1080x1920、30 fps、-14.0 LUFS、確認済み。"></a>
 </p>
