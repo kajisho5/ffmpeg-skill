@@ -147,11 +147,15 @@ class AudioTests(MediaFixtures):
             source = Path(tmp) / "tone.wav"
             sh("ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=f=440:d=3", source)
             for flags, name in ((("--fps", "60"), "--fps"), (("--silence-threshold", "-30"), "--silence-threshold"),
-                                (("--quality", "10"), "--quality"), (("--fast",), "--fast")):
+                                (("--quality", "10"), "--quality"), (("--fast",), "--fast"),
+                                (("--platform", "tiktok"), "--platform"), (("--style", "spectrum"), "--style")):
                 proc = script("waveform.py", source, "--at", "1", *flags, "-o", Path(tmp) / "w.png", "--json",
                               expect_fail=True)
                 self.assertIn(f"{name} only applies to the video output", json.loads(proc.stdout)["error"]["message"])
                 self.assertFalse((Path(tmp) / "w.png").exists())
+            both = json.loads(script("waveform.py", source, "--at", "1", "--platform", "tiktok", "--title", "Hi", "-o", Path(tmp) / "w.png",
+                                     "--json", expect_fail=True).stdout)["error"]["message"]
+            self.assertIn("--title, --platform only apply to the video output", both)
             done = json.loads(script("waveform.py", source, "--at", "1", "--color", "red", "-o", Path(tmp) / "w.png",
                                      "--json").stdout)
             self.assertEqual(done["status"], "completed", done)

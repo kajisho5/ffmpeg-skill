@@ -58,10 +58,11 @@ WAVEFORM_VIDEO_ONLY = {"fps", "silence_threshold", "preset", "image_fit", "posit
 
 
 def _waveform_stills(args, meta: dict, rate: int) -> int:
-    if (args.style != "waveform" or args.image or args.srt or args.text or args.title
-            or args.platform or args.background != "black" or args.waveform_mode != "line"
-            or args.on_silent != "warn"):
-        die("--at draws waveform PNGs; use the default waveform style and background, without audiogram or silence-check options")
+    given = [flag for flag, on in (("--style", args.style != "waveform"), ("--image", args.image), ("--srt", args.srt), ("--text", args.text),
+                                   ("--title", args.title), ("--platform", args.platform), ("--background", args.background != "black"),
+                                   ("--waveform-mode", args.waveform_mode != "line"), ("--on-silent", args.on_silent != "warn")) if on]
+    if given:
+        die(f"--at draws waveform PNGs; {', '.join(given)} only appl{'ies' if len(given) == 1 else 'y'} to the video output")
     if not 0 < args.window <= 30 or not math.isfinite(args.window):
         die("--window must be a positive number of seconds up to 30")
     if args.width < 240 or args.height < 64:
@@ -247,7 +248,7 @@ def main() -> int:
                       and not (a.dest == "fps" and args.platform)]  # and --platform the rate: refused by its own name
         if video_only:
             die(f"--at draws waveform PNGs; {', '.join(a.option_strings[-1] for a in video_only)} "
-                "only applies to the video output")
+                f"only appl{'ies' if len(video_only) == 1 else 'y'} to the video output")
         args.window = 2.0 if args.window is None else args.window
         return _waveform_stills(args, meta, audio_streams[args.audio_stream].get("sample_rate") or 0)
     if args.window is not None:
