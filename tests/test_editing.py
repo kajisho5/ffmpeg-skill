@@ -510,6 +510,10 @@ class EditingTests(MediaFixtures):
             self.assertEqual(default_canvas(Fraction(n, d), 1280, 720), canvas, aspect)
             self.assertEqual(frame_size(Fraction(n, d), None, None, 1280, 720), canvas, aspect)
         self.assertEqual(frame_size(None, None, None, 1280, 720), (1280, 720), "no aspect: the source's frame")
+        # no aspect and one odd side: the other side follows the evened side, as before #860
+        self.assertEqual(frame_size(None, None, 11, 1280, 720), (22, 12))
+        self.assertEqual(frame_size(None, 11, None, 1280, 720), (12, 8))
+        self.assertEqual(frame_size(None, None, None, 161, 91), (164, 92), "odd source: even canvas, as before")
         out = OUT / "fit_aspect_only_tall.mp4"
         doc = json.loads(script("fit.py", self.src, "--aspect", "9:16", "--fast", "--json",
                                 "--overwrite", "-o", out).stdout)
@@ -4761,7 +4765,7 @@ class EditingTests(MediaFixtures):
            "-t", "1", "-c:v", "libx264", "-preset", "ultrafast", src)
         plan = json.loads(script("fit.py", src, "--aspect", "9:16", "--fit", "crop", "--dry-run", "--json").stdout)
         self.assertEqual({k: plan["crop"][k] for k in ("x", "y", "width", "height", "source_width", "source_height")},
-                         {"x": 656, "y": 0, "width": 608, "height": 1080, "source_width": 1920, "source_height": 1080})
+                         {"x": 656, "y": 0, "width": 607, "height": 1080, "source_width": 1920, "source_height": 1080})
         out = OUT / "fit_crop_window_out.mp4"
         doc = json.loads(script("fit.py", src, "--aspect", "9:16", "--width", "1080", "--fit", "crop", "--crop-x", "0.25",
                                 "-o", out, "--json").stdout)
