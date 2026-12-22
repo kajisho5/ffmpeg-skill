@@ -90,7 +90,7 @@ applicable rule against the tree:
   a script is half shipped; extend the generator, never hand-duplicate a schema.
 - **Every surface, or it is not shipped.** A `feat` updates `README.md` (tool
   table, contract table, gotchas), `SKILL.md`, `references/scripts.md`,
-  `docs/contract.md` and `CHANGELOG.md`. See `references/surfaces.md`.
+  `docs/contract.md` and a `changelog.d/` fragment. See `references/surfaces.md`.
 - **`SKILL.md` stays under 16,000 bytes and 180 lines** — enforced by
   `test_skill_md_stays_under_its_byte_budget` and
   `test_skill_md_stays_within_the_agent_reading_budget`, not a convention. Adding a

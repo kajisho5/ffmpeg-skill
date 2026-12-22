@@ -211,7 +211,7 @@ Wording:
 
 ## Note for this repository (ffmpeg-skill)
 
-The tool count (42 today) and the per-category tool tables in README.md and
+The tool count and the per-category tool tables in README.md and
 SKILL.md are exactly this kind of restated surface — the count drifted more
 than once when a tool was added and only the code was updated.
 `tests/test_contract.py`'s `test_mcp_tools_match_contract` and
