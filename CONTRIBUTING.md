@@ -176,15 +176,14 @@ would have caught the original bug isn't done yet.
 
 ## Releasing
 
-A merge to `main` is released by `.github/workflows/release.yml`, the version number included. A PR
-does not touch `package.json` or the version in `docs/contract.md`.
+A merge to `main` that changes what a user gets is released by `.github/workflows/release.yml`, the
+version number included. A PR does not touch `package.json` or the version in `docs/contract.md`.
 
-- **The version.** `.github/scripts/resolve_version.py` takes it from the merged PRs' labels; its
-  docstring holds the rules, and two tests pin them (`test_release_version_resolver_rules`,
-  `test_release_version_resolver_does_not_depend_on_a_pr_title`). `release-drafter.yml` labels a PR
-  when it is opened, from its title and changed files (`Fix ...` is `fix`, `feat ...` is `feature`,
-  docs and `.github/` changes are `chore`); add a label only to override that.
-- **A major is never chosen automatically.** No label gives one, and the workflow refuses to cross a
+- **The version comes from what the merge changed.** Only CI, tests or documents: no release. A new
+  name in the contract (a tool, an option, a result key) or an `### Added` fragment in `changelog.d/`:
+  a minor. Anything else: a patch. A label a person sets on the PR (`patch`, `minor`, `chore`, ...)
+  still counts. The rules in full are in the docstring of `.github/scripts/resolve_version.py`.
+- **A major is never chosen automatically.** The workflow refuses to cross a
   major. A major is a hand bump of `package.json` in a PR, which may also write its own
   `CHANGELOG.md` section; the automation fills in only what nobody wrote.
 - **The bump commit** moves `package.json`, `.claude-plugin/plugin.json`, `docs/contract.md` and the
