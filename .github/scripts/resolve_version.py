@@ -8,8 +8,8 @@ never say "nothing to release": release-drafter's `exclude-labels` only hides PR
 notes, the version resolver still applies `default: patch`, so a merge of nothing but chore
 PRs resolved to last+patch and 1.0.4 was published for a workflow-only change (2026-09-11).
 
-Rules (same label vocabulary as .github/release-drafter.yml, so the autolabeler and a human
-reading the PR see the same thing):
+Rules (a label is set by a person or by Dependabot; the job that set them from the title, and the
+draft release it kept, were removed on 2026-12-22):
 
   dependencies (Dependabot)          -> not releasable, whatever else it carries: Dependabot
                                         labels its own semver-major bumps of an *action* `major`
@@ -19,7 +19,10 @@ reading the PR see the same thing):
   minor / feature / enhancement      -> minor
   patch / fix / bug                  -> patch
   only chore / ci / docs / dependencies (or any other label) -> not releasable
-  no label at all                    -> patch (a PR nobody labelled still ships)
+  no label at all                    -> patch, unless every path it changed is outside what a user
+                                        gets (NOT_SHIPPED): then not releasable. This is the usual
+                                        case: the label job had not started since 2026-12-02, and
+                                        CI-only merges were reaching npm as patches
 
 The labels are not the only evidence (3.13.2, 2026-11-19): the autolabeler reads a PR's title,
 and four PRs titled without a fix/feat prefix carried only `chore` (every PR touches a .md), so a
@@ -28,8 +31,9 @@ a floor under the labels:
 
   a commit that changes shipped code (SHIPPED_CODE, not a .md) -> at least patch, unless it is a
                                         Dependabot PR or the release's own bump commit
-  the contract gained a tool, a flag or a result field since the last tag -> minor, when
-                                        anything is released at all
+  the contract gained a tool, a flag or a result field since the last tag, or a changelog
+  fragment waiting in changelog.d/ has an "### Added" section -> minor, when anything is released
+                                        at all (three features went out as patches without labels)
 
 A PR with `chore` AND `fix` is a fix. A commit on main that came from no PR is treated as
 patch unless its subject starts with chore/ci/docs/build (the autolabeler's own title rules).
@@ -61,12 +65,38 @@ PR_NUMBER = re.compile(r"\(#(\d+)\)\s*$")
 # What `npm publish` ships and a user runs (package.json "files"), less the documents: a change
 # under one of these is a change to the product whatever the PR was titled or labelled.
 SHIPPED_CODE = ("scripts/", "mcp/", "bin/", "templates/")
+# Paths no user of the npm package or the plugin gets, and the documents that never made a release
+# of their own (README.md and docs/contract.md are in the package and go out with the next change).
+# Anything not named here counts as shipped, so a new folder releases until it is listed.
+NOT_SHIPPED = ("tests/", ".github/", ".claude/", ".clusterfuzzlite/", "docs/", "changelog.d/", "evals/", "benchmarks/",
+               "demos/", "examples/", "fuzz/", "site/", "brand/", "assets/", "README.md", "README.ja.md", "CHANGELOG.md",
+               "CONTRIBUTING.md", "CODE_OF_CONDUCT.md", "PRIVACY.md", "SECURITY.md", "AGENTS.md", ".gitignore",
+               ".npmignore", ".snyk")
+ADDED_SECTION = re.compile(r"^### Added\s*$", re.M)
 RELEASE_COMMIT = re.compile(r"^chore\(release\): bump version to ")
 
 
 def changes_shipped_code(paths: Iterable[str]) -> bool:
     """True when one of a commit's changed paths is shipped code (not a document under it)."""
     return any(p.startswith(SHIPPED_CODE) and not p.lower().endswith(".md") for p in paths)
+
+
+def ships_nothing(paths: Iterable[str]) -> bool:
+    """True when a commit changed only paths a user never gets. An empty list is unknown, not nothing."""
+    paths = list(paths)
+    return bool(paths) and all(p.startswith(NOT_SHIPPED) for p in paths)
+
+
+def added_fragments(root: str) -> List[str]:
+    """The changelog fragments waiting for this release that announce something added."""
+    folder = os.path.join(root, "changelog.d")
+    names = sorted(n for n in (os.listdir(folder) if os.path.isdir(folder) else []) if n.endswith(".md") and n != "README.md")
+    found = []
+    for name in names:
+        with open(os.path.join(folder, name), encoding="utf-8") as fh:
+            if ADDED_SECTION.search(fh.read()):
+                found.append(name)
+    return found
 
 
 def contract_surface(doc: Dict[str, object]) -> set:
@@ -116,6 +146,7 @@ def resolve(last_version: str, subjects: List[str],
             pr_for_sha: Optional[Callable[[str], Optional[int]]] = None,
             paths_for: Optional[Callable[[str], List[str]]] = None,
             contract_added: Optional[List[Tuple[str, str, str]]] = None,
+            added_notes: Optional[List[str]] = None,
             ) -> Tuple[Optional[str], List[Dict[str, object]]]:
     """Return (next_version or None, per-commit decisions).
 
@@ -127,6 +158,7 @@ def resolve(last_version: str, subjects: List[str],
     paths_for: SHA -> the paths that commit changed; a commit the labels call not releasable is a
     patch when it changed shipped code (`floor: "shipped_code"` in its decision).
     contract_added: contract_additions() over the range; non-empty turns a release into a minor.
+    added_notes: added_fragments(); non-empty does the same.
     """
     decisions: List[Dict[str, object]] = []
     bumps: List[str] = []
@@ -138,6 +170,8 @@ def resolve(last_version: str, subjects: List[str],
         if number is not None:
             labels = labels_for(number)
             bump = bump_for_labels(labels)
+            if not labels and shas and paths_for and ships_nothing(paths_for(shas[i])):
+                bump = None
             decisions.append({"subject": subject, "pr": number, "labels": sorted(labels), "bump": bump})
             exempt = "dependencies" in {l.lower() for l in labels}
         else:
@@ -159,7 +193,7 @@ def resolve(last_version: str, subjects: List[str],
     while len(parts) < 3:
         parts.append(0)
     major, minor, patch = parts[:3]
-    if "minor" in bumps or contract_added:
+    if "minor" in bumps or contract_added or added_notes:
         return f"{major}.{minor + 1}.0", decisions
     return f"{major}.{minor}.{patch + 1}", decisions
 
@@ -240,8 +274,11 @@ def main() -> int:
     subjects = [p[1] for p in pairs]
     shas = [p[0] for p in pairs]
     added = contract_additions(_contract_at(f"v{last}"), _contract_at(None)) if last != "0.0.0" else []
+    notes = added_fragments(os.getcwd())
     version, decisions = resolve(last, subjects, _gh_labels(repo), shas, _gh_pr_for_sha(repo),
-                                 _git_paths, added)
+                                 _git_paths, added, notes)
+    if notes:
+        print(f"  changelog.d announces something added: {', '.join(notes)}")
     if added:
         print(f"  contract gained {len(added)} name(s) since v{last}: "
               + ", ".join(f"{kind} {tool} {name}".strip() for kind, tool, name in added[:8])

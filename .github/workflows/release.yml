@@ -7,10 +7,10 @@ name: release
 #
 #   - If package.json's version still matches the latest release tag (the
 #     normal case -- nobody touched it in the merged PR), this job resolves the
-#     next version from the labels on every PR merged since that tag
-#     (.github/scripts/resolve_version.py: minor/feature/enhancement -> minor,
-#     patch/fix/bug -> patch, unlabeled -> patch, chore/ci/docs/dependencies
-#     only -> nothing to release, major -> refused), bumps
+#     next version from every PR merged since that tag
+#     (.github/scripts/resolve_version.py: its labels where it has any, the paths
+#     it changed where it has none, a new contract name or an "### Added"
+#     changelog fragment -> minor, major -> refused), bumps
 #     package.json, .claude-plugin/plugin.json and docs/contract.md to that version, writes a CHANGELOG.md
 #     section listing those merged PRs, and pushes that bump commit to main
 #     itself before continuing -- see "Auto-bump" below.
@@ -42,7 +42,8 @@ name: release
 # looping: it never starts a second run of this workflow, this same run just
 # continues on past it with the new version.
 #
-# main is protected by a ruleset (PR required, 8 status checks) that the
+# main is protected by a ruleset (a PR is required; no status check is, so
+# whoever merges waits for green CI: nothing here does) that the
 # built-in GITHUB_TOKEN cannot bypass (GitHub Actions is not an accepted
 # bypass actor; #137). The bump commit is therefore pushed with the
 # RELEASE_PUSH_TOKEN secret when it exists: a fine-grained PAT of a repository
@@ -115,15 +116,14 @@ jobs:
             echo "needs_auto_bump=false" >> "$GITHUB_OUTPUT"
           fi
 
-      # Decides the next version from the labels of every PR merged since the last vX.Y.Z tag
-      # (.github/scripts/resolve_version.py: the same label vocabulary as release-drafter.yml's
-      # autolabeler; chore/ci/docs/dependencies-only PRs are not releasable; an empty result
+      # Decides the next version from every PR merged since the last vX.Y.Z tag
+      # (.github/scripts/resolve_version.py: a PR's labels, or its changed paths without any; an empty result
       # means "nothing to release" and every remaining step is skipped). This used to be a
       # release-drafter call with `dry-run: true` -- an input that action does not have, so it
       # silently ran live, and it could never answer "nothing" (its `exclude-labels` hides PRs
       # from the notes but `default: patch` still bumps), which published 1.0.4 for a
       # workflow-only merge. Reads labels through `gh api`, never PR text.
-      - name: Resolve the next version from merged PR labels
+      - name: Resolve the next version from the merged PRs
         id: drafter
         if: steps.setup.outputs.needs_auto_bump == 'true'
         env:

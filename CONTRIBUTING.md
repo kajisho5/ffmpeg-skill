@@ -148,12 +148,12 @@ would have caught the original bug isn't done yet.
   document or an HTML file: add it to `INSPECTION` in `demos/build.py` instead and
   it gets a command and a sentence in the gallery's Inspection section.
 - **Releases are automatic.** `release.yml` runs on every push to `main`, takes the next version from
-  the merged PRs' labels (`.github/scripts/resolve_version.py`), and does the bump, the tag, the
+  what the merged PRs changed (`.github/scripts/resolve_version.py`), and does the bump, the tag, the
   GitHub release and the npm publish. A PR never bumps a version, except a major, which is a hand
   bump; nobody tags or runs `npm publish` by hand.
 - A release PR moves `docs/roadmap.md`'s "the released version today is ..." line in the **same
   PR as the version bump**, so the roadmap never describes a version that is already out as
-  planned. A label-driven release (release.yml's auto-bump) moves only the version number and
+  planned. An automatic release (release.yml's auto-bump) moves only the version number and
   keeps the hand-written prose, marked with the version it describes
   (`.github/scripts/bump_roadmap_md.py`); the next hand-written release PR replaces the sentence.
   The same bump moves both `version` fields in `server.json` (`.github/scripts/bump_server_json.py`).
