@@ -813,12 +813,6 @@ def apply_common(args: "argparse.Namespace") -> None:
         if os.path.splitext(str(out))[1].lower() not in (".mov", ".mkv"):
             die(f"--codec prores needs a .mov (or .mkv) output; {os.path.basename(str(out))} cannot hold ProRes",
                 hint="give -o NAME.mov")
-    crf = getattr(args, "crf", None)  # export.py's own --crf (its preset chooses the encoder)
-    top = 63 if STATE.codec == "av1" else 51
-    if crf is not None and not 0 <= int(crf) <= top:
-        # only export.py's own --crf gets here (--quality is checked above), and its preset, not --codec, names the
-        # encoder: the message named x264/x265 for prores, dnxhr and vp9-alpha too, so it names none
-        die(f"--crf must be between 0 and {top}, got {crf}")
     install_signal_handlers()
 
 
@@ -2364,8 +2358,9 @@ def _odd_dimension_retry(cmd: List[str], stderr: str) -> Optional[List[str]]:
     """An odd-sized source (641x359 screen captures, some 4:4:4 masters) fails every yuv420p
     encode with "width/height not divisible by 2" (sweep F8, 15 tools). Return the same command
     with an even-dimension scale appended to its -vf chain (or a new -vf when the command had
-    none); None when the failure is something else or the graph is a -filter_complex the
-    caller has to fix itself.
+    none); in a -filter_complex, put on each read of the first input's picture, the source the
+    tools' graphs keep the size of; None when the failure is something else or the graph never
+    names that picture.
 
     Appended, not prepended: what the encoder refuses is the frame the chain hands it, and a
     chain can make an even frame odd again (squaring non-square pixels to 636x1401, a conversion
@@ -2373,9 +2368,16 @@ def _odd_dimension_retry(cmd: List[str], stderr: str) -> Optional[List[str]]:
     odd-sized clip retried and failed the same way (#438)."""
     if "not divisible by 2" not in stderr or EVEN_SCALE in cmd or any(EVEN_SCALE in a for a in cmd):
         return None
-    if "-filter_complex" in cmd:
-        return None
     new = list(cmd)
+    if "-filter_complex" in new:
+        i = new.index("-filter_complex") + 1
+        reads = re.findall(r"\[0:[vV](?::0)?\]", new[i])
+        if not reads:
+            return None
+        n = iter(range(len(reads)))
+        new[i] = "".join(f"{r}{EVEN_SCALE}[even{k}];" for k, r in enumerate(reads)) + re.sub(
+            r"\[0:[vV](?::0)?\]", lambda _m: f"[even{next(n)}]", new[i])
+        return new
     if "-vf" in new:
         i = new.index("-vf") + 1
         new[i] = new[i] + "," + EVEN_SCALE
@@ -3035,6 +3037,12 @@ def stream_copy_output(ctx: Context, output: str) -> bool:
 # that names a coder keeps it. `version` is for the test: the build on PATH otherwise.
 def pin_aac_coder(cmd: Sequence[str], version: "Optional[Tuple[int, int]]" = None) -> List[str]:
     return [x for i, a in enumerate(cmd) for x in ([a, "-aac_coder", "fast"] if a == "aac" and i and "-aac_coder" not in cmd and (version or ffmpeg_version()) >= (9, 1) and re.fullmatch(r"-(c|codec):a(:\d+)?|-acodec", cmd[i - 1]) else [a])]
+
+
+def record_planned(cmd: Sequence[str]) -> None:
+    """A dry run's command a tool cannot hand to run() (its output folder is not made): recorded with
+    the input rewrites run() applies (-protocol_whitelist, ./-names), not as the tool spelled it."""
+    STATE.commands.append(_cmdline(guard_input_names(cmd)))
 
 
 def run(cmd: Sequence[str], *, quiet: bool = False, check: bool = True, ctx: "Optional[Context]" = None) -> subprocess.CompletedProcess:

@@ -40,7 +40,7 @@ from pathlib import Path
 
 from _platforms import PLATFORMS, PLATFORM_CHOICES, resolve as resolve_platform
 from _common.probe import SILENT_PEAK_DBFS, refuse_not_a_still, sound_clock, square_pixels, square_pixels_note
-from _common import still_input_args, fps_value  # noqa: E402
+from _common import still_input_args, fps_value, rate_text  # noqa: E402
 from _common import (add_common, apply_common, refuse_unread, aac_args, color_hex, default_output, die, draws_chroma, emit, ffmpeg_base,
                      info, load_brand, pad_filters, probe, rgb_chain_to_bt709, run, STATE, validate_color, video_args, X264_PRESETS,
                      fmt_secs, child_args, run_tool, measured_level_dbfs, sibling_temp)
@@ -243,7 +243,8 @@ def main() -> int:
         # honour is refused, docs/design-decisions.md)
         video_only = [a for a in ap._actions if a.option_strings and a.dest in WAVEFORM_VIDEO_ONLY
                       and getattr(args, a.dest) != a.default
-                      and not (a.dest == "preset" and args.fast)]  # --fast sets the preset itself
+                      and not (a.dest == "preset" and args.fast)  # --fast sets the preset itself
+                      and not (a.dest == "fps" and args.platform)]  # and --platform the rate: refused by its own name
         if video_only:
             die(f"--at draws waveform PNGs; {', '.join(a.option_strings[-1] for a in video_only)} "
                 "only applies to the video output")
@@ -291,10 +292,10 @@ def main() -> int:
                  "bottom": args.height - vis_h, "strip": args.height - vis_h}[pos]
 
     if args.style == "waveform":
-        vf = (f"showwaves=s={args.width}x{vis_h}:mode={args.waveform_mode}:rate={args.fps:g}:"
+        vf = (f"showwaves=s={args.width}x{vis_h}:mode={args.waveform_mode}:rate={rate_text(args.fps)}:"
               f"split_channels={1 if args.split_channels else 0}:colors={args.color}")
     else:
-        vf = f"showspectrum=s={args.width}x{vis_h}:mode={'separate' if args.split_channels else 'combined'}:fps={args.fps:g}"
+        vf = f"showspectrum=s={args.width}x{vis_h}:mode={'separate' if args.split_channels else 'combined'}:fps={rate_text(args.fps)}"
     if args.image:
         # One filter_complex, one encode: the still gets a timeline with -loop 1, is scaled to the
         # frame by --image-fit, and the visualisation is overlaid on it at --opacity.
@@ -321,7 +322,7 @@ def main() -> int:
         # showwaves/showspectrum paint the visualization on a transparent-black canvas; composite
         # it over an explicit solid background instead of assuming that canvas already matches
         # --background.
-        bg, vis = f"color=c={args.background}:s={args.width}x{args.height}:r={args.fps:g}", vf
+        bg, vis = f"color=c={args.background}:s={args.width}x{args.height}:r={rate_text(args.fps)}", vf
         if draws_chroma([args.background] + (args.color.split("|") if args.style == "waveform" else []), None):
             # the background and the RGBA waves are converted to the BT.709 the output is tagged
             # with (the encoder line's own RGB-to-YUV step used BT.601); the spectrum is YUV of its
@@ -342,7 +343,7 @@ def main() -> int:
         # -framerate before -loop: a looped still defaults to 25 fps, and overlay takes its rate
         # from the FIRST input -- so without this the file came out 25 fps however loud --fps or
         # --platform said otherwise (the colour-plate path never had the bug: `color=` carries r=).
-        cmd += ["-framerate", f"{args.fps:g}", "-loop", "1", *still_input_args(args.image), "-i", args.image]
+        cmd += ["-framerate", rate_text(args.fps), "-loop", "1", *still_input_args(args.image), "-i", args.image]
     cmd += ["-filter_complex", vf]
     if args.image:
         cmd += ["-map", "[v]"]

@@ -425,6 +425,38 @@ def mixed_tags(v: dict):
     return tags if set(tags.values()) & _SDR and set(tags.values()) & _HDR else None
 
 
+class OddFrameGuard(unittest.TestCase):
+    """An odd-sized frame: the runner's even-scale retry reached a -vf only, so freeze, graphics, loop, overlay,
+    redact, reverse (with sound), silence and speedramp refused a 4:4:4 clip of 65x49 that the -vf tools retry to
+    even, and multicam fitted every camera to the odd frame and failed in ffmpeg."""
+
+    def test_no_tool_refuses_an_odd_frame_a_vf_tool_retries(self):
+        import concurrent.futures
+        with tempfile.TemporaryDirectory() as tmp:
+            src = str(Path(tmp) / "odd.mkv")
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=64x48:r=10:d=2", "-f", "lavfi", "-i", "sine=d=2",
+                            "-vf", "scale=65:49", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv444p", "-c:a", "aac", "-shortest", src], check=True)
+            facts = sweep.facts_for(src, tmp)
+            calls = {t: [t.split()[0], src, *[a.format(**facts) for a in args], *(["-o", str(Path(tmp) / f"o_{n}{ext}")] if ext else [])]
+                     for n, (t, (args, ext)) in enumerate(sweep.TABLE.items())}
+            calls["multicam"] = ["multicam", src, src, "--switch", "0-1:0,1-2:1", "-o", str(Path(tmp) / "o_mc.mp4")]
+
+            def go(argv):
+                proc = subprocess.run([sys.executable, str(ROOT / "scripts" / f"{argv[0]}.py"), *argv[1:], "--overwrite", "--json"],
+                                      capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
+                try:
+                    error = json.loads(proc.stdout[proc.stdout.find("{"):]).get("error") or {}
+                except ValueError:
+                    return proc.stderr[-200:]  # no document at all: a crash
+                bad = error.get("kind") in ("ffmpeg", "internal") or "odd dimensions" in str(error.get("message"))
+                return str(error.get("message"))[:200] if bad else None
+            with concurrent.futures.ThreadPoolExecutor(os.cpu_count() or 2) as pool:
+                outs = {t: pool.submit(go, argv) for t, argv in calls.items()}
+                refused = {t: f.result() for t, f in outs.items() if f.result()}
+        self.maxDiff = None
+        self.assertEqual(refused, {})
+
+
 class ColorGuard(unittest.TestCase):
     """The color class (#559, #711): an output's tags claim a colour its pixels or its other tags do not
     have. Every tool that writes video, and the BT.709 presets and the mixing tools by hand, run on an
@@ -521,6 +553,24 @@ class NotMeasuredGuard(unittest.TestCase):
             if wrong:
                 claimed[tool] = wrong
         self.assertEqual(claimed, {})
+
+
+class DryRunCommandTests(unittest.TestCase):
+    """export.py --preset png-sequence recorded its dry run's command by hand, without the -protocol_whitelist file
+    (and ./-name) rewrites run() applies, so the plan was not the command a real run starts. A command a tool cannot
+    hand to run() goes through runner.record_planned(), and no tool appends _cmdline() to the commands itself."""
+
+    def test_a_dry_run_records_the_command_run_would_start(self):
+        by_hand = [f"{p.name}:{n}" for p in sorted((ROOT / "scripts").rglob("*.py")) if p.name != "runner.py"
+                   for n, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1) if re.search(r"commands\.append\(_cmdline\(", line)]
+        self.assertEqual(by_hand, [])
+        with tempfile.TemporaryDirectory() as tmp:
+            clip = Path(tmp) / "a.mov"
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=64x48:r=10:d=1,format=rgba,geq=r='r(X,Y)':g='g(X,Y)':"
+                            "b='b(X,Y)':a='X*4'", "-c:v", "qtrle", str(clip)], check=True)
+            proc = subprocess.run([sys.executable, str(ROOT / "scripts" / "export.py"), str(clip), "--preset", "png-sequence",
+                                   "-o", str(Path(tmp) / "seq"), "--dry-run", "--json"], capture_output=True, text=True, timeout=60)
+            self.assertIn("-protocol_whitelist file -i", json.loads(proc.stdout)["commands"][0])
 
 
 class TextGuard(unittest.TestCase):
@@ -728,6 +778,62 @@ class IgnoredFlagGuard(unittest.TestCase):
         self.assertEqual(json.loads(proc.stdout)["error"]["kind"], "input", proc.stdout[-300:])
         self.assertIn("only read with --lut", proc.stdout)
 
+    def test_export_reads_crf_on_every_preset_or_refuses_it(self):
+        """--crf was dropped by every preset whose line has no CRF (prores, dnxhr, qtrle, copy, gif, ...), its 52..63
+        refused for vp9-alpha and youtube-av1 whose encoders count to 63, and youtube-hdr's line lost x265's HDR +2
+        to the raw value. One table decides now: every preset either writes the value (its encoder's scale, the HDR
+        offset kept) and refuses one past the scale's top, or refuses --crf by name."""
+        import concurrent.futures
+        sys.path.insert(0, str(ROOT / "scripts"))
+        import export
+        with tempfile.TemporaryDirectory() as tmp:
+            clips = {"plain": ("testsrc2=s=64x48:r=10:d=1", ["-c:v", "libx264", "-pix_fmt", "yuv420p"], "mp4"),
+                     "alpha": ("testsrc2=s=64x48:r=10:d=1,format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='X*4'", ["-c:v", "qtrle"], "mov"),
+                     "hdr": ("testsrc2=s=64x48:r=10:d=1", ["-c:v", "libx265", "-pix_fmt", "yuv420p10le", "-color_primaries", "bt2020",
+                                                           "-color_trc", "smpte2084", "-colorspace", "bt2020nc", "-x265-params",
+                                                           "log-level=error:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc"], "mp4")}
+            for name, (src, enc, ext) in clips.items():
+                subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", src, *enc, str(Path(tmp) / f"{name}.{ext}")], check=True)
+
+            def dry(preset, crf):
+                p = export.PRESETS[preset]
+                clip = "hdr.mp4" if p.get("hdr_only") else "alpha.mov" if p.get("alpha") else "plain.mp4"
+                out = str(Path(tmp) / (f"o_{preset}_{crf}" + ("" if p.get("sequence") else f".{p['ext'] or 'mp4'}")))
+                proc = subprocess.run([sys.executable, str(ROOT / "scripts" / "export.py"), str(Path(tmp) / clip), "--preset", preset,
+                                       "--crf", str(crf), "-o", out, "--dry-run", "--json"], capture_output=True, text=True, timeout=120)
+                return proc.returncode, proc.stdout + proc.stderr
+            wrong = []
+            with concurrent.futures.ThreadPoolExecutor(os.cpu_count() or 2) as pool:
+                runs = {(n, c): pool.submit(dry, n, c) for n in export.PRESETS for c in (40, 51, 52, 63, 64)}
+                for n, p in export.PRESETS.items():
+                    top = 63 if p.get("codec") == "av1" or "libvpx-vp9" in p["video"] else 51
+                    takes = bool(p.get("codec")) or "-crf" in p["video"]
+                    for c in (40, 51, 52, 63, 64):
+                        code, text = runs[(n, c)].result()
+                        if '"missing_tool"' in text or "MISSING_TOOL" in text:
+                            continue
+                        if not takes:
+                            ok = code != 0 and "--crf was given, and it is only read with a preset" in text
+                        elif c > top:
+                            ok = code != 0 and f"--crf must be between 0 and {top} " in text
+                        else:
+                            ok = code == 0 and f"-crf {min(51, c + 2) if p.get('hdr_only') else c} " in text
+                        if not ok:
+                            wrong.append(f"{n} --crf {c}: {text.strip().splitlines()[-1][:120] if text.strip() else code}")
+        self.assertEqual(wrong, [])
+
+    def test_grid_refuses_label_options_without_a_label(self):
+        """grid.py --label none took --font, --font-size and --font-color and drew nothing with them, and still looked
+        the font up (fc-match) for a label it never drew."""
+        with tempfile.TemporaryDirectory() as tmp:
+            clip = Path(tmp) / "c.mp4"
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=64x48:r=10:d=1", "-pix_fmt", "yuv420p", str(clip)], check=True)
+            for flag in ("--font=Foo", "--font-size=20", "--font-color=red"):
+                proc = subprocess.run([sys.executable, str(ROOT / "scripts" / "grid.py"), str(clip), str(clip), "--cols", "2", "--rows", "1",
+                                       "--label", "none", flag, "-o", str(Path(tmp) / "g.mp4"), "--dry-run"], capture_output=True, text=True, timeout=60)
+                self.assertNotEqual(proc.returncode, 0, flag)
+                self.assertIn("only read with --label auto", proc.stderr, flag)
+
 
 class NumericGuard(unittest.TestCase):
     """numeric (#749, #645, #630): a number an option cannot take was taken and read as another
@@ -759,6 +865,29 @@ class NumericGuard(unittest.TestCase):
                         if proc.returncode == 0 or not (f"{flag} {float(value):g} is outside what this option takes" in proc.stderr or "invalid choice" in proc.stderr):
                             taken[f"{tool} {flag}={value}"] = next((l for l in proc.stderr.splitlines() if l.startswith("error:")), "ran")[:160]
         self.assertEqual(taken, {})
+
+    def test_a_rational_fps_reaches_every_filter_exactly(self):
+        """#840 made rate_text() the one writer of a rate, and waveform.py (showwaves rate=, showspectrum fps=, the
+        colour plate's r=, the still's -framerate), fit.py's minterpolate and multicam.py's fps= still wrote --fps
+        30000/1001 with :g, as 29.97, which lavfi reads back as 2997/100. No tool formats --fps with :g outside a
+        message, and the three write the rational."""
+        msg = re.compile(r"\b(info|note|warn|die|refuse|record_\w+|notes\.append|ValueError)\(")
+        found = [f"{p.name}:{n}" for p in sorted((ROOT / "scripts").glob("*.py"))
+                 for n, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1)
+                 if re.search(r"\{(rate|args\.fps|fps)\b[^{}]*:g\}", line) and "args.fps" in line and not msg.search(line)]
+        self.assertEqual(found, [], "a --fps written with :g: use rate_text()")
+        with tempfile.TemporaryDirectory() as tmp:
+            clip = Path(tmp) / "c.mp4"
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=64x48:r=10:d=1", "-f", "lavfi", "-i", "sine=d=1",
+                            "-pix_fmt", "yuv420p", "-shortest", str(clip)], check=True)
+            still = Path(tmp) / "s.png"
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=64x48", "-frames:v", "1", str(still)], check=True)
+            for argv in (["waveform", clip], ["waveform", clip, "--style", "spectrum"], ["waveform", clip, "--image", still],
+                         ["fit", clip, "--duration", "2", "--method", "speed", "--smooth", "interpolate"], ["multicam", clip, clip, "--switch", "0-0.5:0,0.5-1:1"]):
+                proc = self._dry(*argv, "--fps", "30000/1001", "-o", Path(tmp) / "o.mp4", "--json")
+                cmds = " ".join(json.loads(proc.stdout)["commands"])
+                self.assertNotIn("29.97", cmds, argv[1:])
+                self.assertIn("30000/1001", cmds, argv[1:])
 
     def _dry(self, tool, *args):
         return subprocess.run([sys.executable, str(ROOT / "scripts" / f"{tool}.py"), *map(str, args), "--dry-run", "--overwrite"],

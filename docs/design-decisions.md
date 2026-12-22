@@ -2990,8 +2990,9 @@ and a late sound padded with silence (`aresample=async=1:first_pts=0`), through 
   size. Tests: `test_contact_sheet_stamps_count_from_the_file_start_on_mpeg_ts`,
   `test_scenes_sheet_picks_each_scene_start_by_time_on_vfr`, `test_compare_keeps_each_pictures_aspect`.
 - **broll.py scales an odd-sized A-roll to even up front** (`odd_dimensions_scaled_even`, the
-  runner's code): the runner's even-scale retry reaches a `-vf` only, and broll's
-  `filter_complex` failed unclassified. Test:
+  runner's code): the runner's even-scale retry reached a `-vf` only, and broll's
+  `filter_complex` failed unclassified. The retry now also scales the first input's
+  picture in a `filter_complex`; broll keeps its own scale, which B is fitted to as well. Test:
   `test_broll_scales_an_odd_sized_a_roll_to_even_and_records_it`.
 - **Wrapping measures width; height is said, not fitted** (#416 review). `overlay.py --text` and
   `graphics.py --template title` wrap to the width and do not shrink the font to the height: a
