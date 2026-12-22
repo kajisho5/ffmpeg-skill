@@ -117,8 +117,7 @@ jobs:
           fi
 
       # Decides the next version from every PR merged since the last vX.Y.Z tag
-      # (.github/scripts/resolve_version.py: the same label vocabulary as release-drafter.yml's
-      # autolabeler, and the changed paths of a PR without labels; an empty result
+      # (.github/scripts/resolve_version.py: a PR's labels, or its changed paths without any; an empty result
       # means "nothing to release" and every remaining step is skipped). This used to be a
       # release-drafter call with `dry-run: true` -- an input that action does not have, so it
       # silently ran live, and it could never answer "nothing" (its `exclude-labels` hides PRs

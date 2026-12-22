@@ -8,8 +8,8 @@ never say "nothing to release": release-drafter's `exclude-labels` only hides PR
 notes, the version resolver still applies `default: patch`, so a merge of nothing but chore
 PRs resolved to last+patch and 1.0.4 was published for a workflow-only change (2026-09-11).
 
-Rules (same label vocabulary as .github/release-drafter.yml, so the autolabeler and a human
-reading the PR see the same thing):
+Rules (a label is set by a person or by Dependabot; the job that set them from the title, and the
+draft release it kept, were removed on 2026-12-22):
 
   dependencies (Dependabot)          -> not releasable, whatever else it carries: Dependabot
                                         labels its own semver-major bumps of an *action* `major`
@@ -20,9 +20,9 @@ reading the PR see the same thing):
   patch / fix / bug                  -> patch
   only chore / ci / docs / dependencies (or any other label) -> not releasable
   no label at all                    -> patch, unless every path it changed is outside what a user
-                                        gets (NOT_SHIPPED): then not releasable. The autolabeler
-                                        has not started since 2026-12-02, so this is the usual case,
-                                        and CI-only merges were reaching npm as patches
+                                        gets (NOT_SHIPPED): then not releasable. This is the usual
+                                        case: the label job had not started since 2026-12-02, and
+                                        CI-only merges were reaching npm as patches
 
 The labels are not the only evidence (3.13.2, 2026-11-19): the autolabeler reads a PR's title,
 and four PRs titled without a fix/feat prefix carried only `chore` (every PR touches a .md), so a
