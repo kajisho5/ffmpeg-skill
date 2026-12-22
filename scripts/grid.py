@@ -228,7 +228,7 @@ def main() -> int:
     v = result["video"]
     info(f"wrote {output} ({fmt_secs(result['duration'])}, {v['width']}x{v['height']}, {args.cols}x{args.rows} grid, "
          f"{n} clips, {'padded to longest' if args.pad else 'stopped at shortest'})")
-    emit(output, cols=args.cols, rows=args.rows, clips=n, **({"font_used": font_used} if args.label == "auto" else {}))
+    emit(output, cols=args.cols, rows=args.rows, clips=n, picture_from=args.inputs, **({"font_used": font_used} if args.label == "auto" else {}))
     return 0
 
 

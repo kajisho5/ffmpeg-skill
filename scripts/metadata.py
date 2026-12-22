@@ -98,36 +98,37 @@ def refuse_uncopyable_streams(streams: List[Dict[str, Any]], src: str, output: s
              "with export.py --preset copy, which converts a text subtitle track and says which streams it left out")
 
 
-def parse_chapters(path: str, duration: float) -> List[Dict[str, Any]]:
-    """`TIME TITLE` per line -> [{"start", "end", "title"}], validated: ascending starts, every
-    start inside the file, the last chapter running to the file's end."""
-    text = read_text_or_die(path, "--chapters")
+def parse_chapters(path: Optional[str], given: Optional[List[str]], duration: float) -> List[Dict[str, Any]]:
+    """`TIME TITLE` per line of `path`, or each --chapter TIME=TITLE of `given` -> [{"start", "end", "title"}], validated:
+    ascending starts, every start inside the file, the last chapter running to the file's end."""
+    if path:  # not splitlines(): a title may hold U+2028
+        lines = [(f"{path}:{n}", raw.strip()) for n, raw in enumerate(read_text_or_die(path, "--chapters").split("\n"), start=1)]
+        lines = [(where, line) for where, line in lines if line and not line.startswith("#")]
+    else:
+        lines = [(f"--chapter {c}", c.replace("=", " ", 1).strip() or "=") for c in given or []]
     entries: List[Dict[str, Any]] = []
-    for n, raw in enumerate(text.split("\n"), start=1):  # not splitlines(): a title may hold U+2028
-        line = raw.strip()
-        if not line or line.startswith("#"):
-            continue
+    for where, line in lines:
         parts = line.split(None, 1)
         vtt_header = not entries and line.upper().startswith("WEBVTT")
         if vtt_header or (len(parts) > 1 and parts[1].startswith("-->")):
             # a WebVTT header or an SRT/WebVTT timing line: read as chapters, its cue numbers and
             # times became chapter starts and the run failed on their order, never naming the file (#404)
             what = "a WebVTT header" if vtt_header else "a subtitle timing line"
-            die(f"{path}:{n}: `{line[:60]}` is {what}, so this is an SRT/WebVTT subtitle file, "
+            die(f"{where}: `{line[:60]}` is {what}, so this is an SRT/WebVTT subtitle file, "
                 "not a chapter list (one chapter per line: `0:00 Intro`)", kind="input")
         # chapter files carry no fps, so hh:mm:ss:ff needs its @fps suffix; time_arg() says so
-        start = time_arg(parts[0], f"{path}:{n}")
+        start = time_arg(parts[0], where)
         # `0:00 - Intro` (the form YouTube descriptions use): the separator is not part of the title
         title = re.sub(r"^[-\u2013\u2014|:]\s+", "", parts[1].strip()) if len(parts) > 1 else ""
         title = title or f"Chapter {len(entries) + 1}"
         if "\x00" in title:
             # FFmpeg ends a metadata value at NUL: "A\x00B" was written as "A", verified (the
             # sibling of A260 in render.py's inline chapters)
-            die(f"{path}:{n}: the chapter title holds a NUL character, which a chapter title cannot carry; remove it")
+            die(f"{where}: the chapter title holds a NUL character, which a chapter title cannot carry; remove it")
         if entries and start <= entries[-1]["start"]:
-            die(f"{path}:{n}: chapter at {start:g}s does not come after the previous one at {entries[-1]['start']:g}s")
+            die(f"{where}: chapter at {start:g}s does not come after the previous one at {entries[-1]['start']:g}s")
         if duration and start >= duration:
-            die(f"{path}:{n}: chapter at {start:g}s starts at or after the end of the file ({duration:.3f}s)")
+            die(f"{where}: chapter at {start:g}s starts at or after the end of the file ({duration:.3f}s)")
         entries.append({"start": start, "title": title})
     if not entries:
         die(f"{path}: no chapters found (one per line: `0:00 Intro`)")
@@ -224,7 +225,9 @@ def write_proposal(args, chapters: List[Dict[str, Any]]) -> Dict[str, Any]:
     """--chapters-out / --description-out, the two side files a caller edits and feeds back."""
     files: Dict[str, Any] = {"chapters": None, "description": None}
     if args.chapters_out:
-        body = "\n".join(f"{fmt_chapter_time(c['at'])} {c['title']}" for c in chapters) + "\n"
+        # to the millisecond, as the markers are written: --chapters reads this file back, and a whole second put a marker up to 1 s early
+        at = [round(c["at"] * 1000) for c in chapters]
+        body = "\n".join(f"{fmt_chapter_time(ms // 1000)}{f'.{ms % 1000:03d}' if ms % 1000 else ''} {c['title']}" for ms, c in zip(at, chapters)) + "\n"
         if STATE.dry_run:
             info(f"[dry-run] would write {args.chapters_out} ({len(chapters)} chapters)")
         else:
@@ -287,21 +290,14 @@ def main() -> int:
     refuse_unread(ap, args, [(d, auto, "with --auto-chapters") for d in ("chapters_out", "description_out", "detect_from", "min_chapter", "max_chapters")]
                   + [(d, auto and src != "scenes", "with --auto-chapters --from silence or both") for d in ("silence_threshold", "silence_min")]
                   + [("scene_threshold", auto and src != "silence", "with --auto-chapters --from scenes or both")])
-    if args.chapters and args.clear_chapters:
-        die("--chapters and --clear-chapters exclude each other")
-    if args.auto_chapters and (args.chapters or args.clear_chapters):
-        die("--auto-chapters proposes the markers; it excludes --chapters FILE and --clear-chapters")
+    ways = [flag for flag, given in (("--chapters", args.chapters), ("--chapter", args.chapter), ("--auto-chapters", args.auto_chapters),
+                                     ("--clear-chapters", args.clear_chapters)) if given]
+    if len(ways) > 1:
+        die(f"{' and '.join(ways)} exclude each other: each says which chapters the output gets, so give one")
     if args.min_chapter <= 0:
         die(f"--min-chapter must be > 0, got {args.min_chapter:g}")
-    if args.chapter and not args.chapters:
-        # the same list --chapters reads, written beside nothing: a temporary file removed at exit
-        import atexit
-        with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as listed:
-            listed.write("".join(c.replace("=", " ", 1) + "\n" for c in args.chapter))
-        args.chapters = listed.name
-        atexit.register(os.unlink, listed.name)
     tags = {k: getattr(args, k) for k in TAG_KEYS if getattr(args, k) is not None}
-    if not args.chapters and not args.clear_chapters and not args.auto_chapters and not tags:
+    if not ways and not tags:
         die("nothing to write: give --chapters FILE, --auto-chapters, --clear-chapters and/or --title/--artist/...")
     if args.chapters and not os.path.exists(args.chapters):
         die(f"chapters file {absent_word(args.chapters)}: {args.chapters}")
@@ -315,16 +311,16 @@ def main() -> int:
         # the chapter list is read here and handed to ffmpeg as a metadata file of its own (#522's sweep)
         refuse_output_is_input(output, args.chapters, why="the chapter file would be replaced by the output")
     out_ext = Path(output).suffix.lower()
-    if (args.chapters or args.clear_chapters or args.auto_chapters) and out_ext not in CHAPTER_CONTAINERS:
+    if ways and out_ext not in CHAPTER_CONTAINERS:
         die(f"{out_ext or 'this'} container cannot hold chapter markers; write to one of "
             f"{', '.join(sorted(CHAPTER_CONTAINERS))} (the streams are copied, so choose the matching family: .mp4/.mov/.m4a for MPEG-4, .mkv/.mka/.webm for Matroska)")
 
     # the last chapter ends at the file's end and --auto-chapters spaces them over its length (#491);
     # a still's 0 s ended a chapter before it started, inside ffmpeg (kind ffmpeg, #531)
-    if args.chapters or args.auto_chapters:
+    if ways and not args.clear_chapters:
         refuse_still(meta, args.input, "chapters are times in a clip, and a still has none")
-    duration = input_length(meta) if (args.chapters or args.auto_chapters) else (meta.get("duration") or 0.0)
-    chapters: Optional[List[Dict[str, Any]]] = parse_chapters(args.chapters, duration) if args.chapters else None
+    duration = input_length(meta) if ways and not args.clear_chapters else (meta.get("duration") or 0.0)
+    chapters: Optional[List[Dict[str, Any]]] = parse_chapters(args.chapters, args.chapter, duration) if args.chapters or args.chapter else None
     auto: Optional[Dict[str, Any]] = None
     notes: List[str] = []
     if args.auto_chapters:

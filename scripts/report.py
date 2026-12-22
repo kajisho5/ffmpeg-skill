@@ -11,6 +11,7 @@ Examples:
 """
 import argparse
 import base64
+import difflib
 import html
 import json
 import os
@@ -23,6 +24,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from _common import guard_sidecar, write_sidecar, STATE, add_common, apply_common, child_args, die, emit, info, probe, read_text_or_die, run_tool
 from _common.emit import record_skip, warn
 from _common.runner import file_arg
+from _platforms import PLATFORM_CHOICES
 
 HERE = Path(__file__).resolve().parent
 
@@ -199,7 +201,8 @@ def pack_report(args) -> int:
         for i, c in enumerate(r):
             cls = ""
             if header[i:i + 1] == ["check"]:
-                cls = " class='pass'" if c.lower() == "pass" else " class='bad'"
+                # "pass (upload-limit guidance: ...)" is a pass too (render.render_pack())
+                cls = " class='pass'" if re.match(r"pass\b", c, re.I) else " class='bad'"
             cells += f"<td{cls}>{html.escape(c)}</td>"
         body += f"<tr>{cells}</tr>"
     doc = ("<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
@@ -241,6 +244,10 @@ def main() -> int:
         return pack_report(args)
     if not args.after:
         die("--after is required (or --pack FILE for a social pack table)")
+    if args.platform is not None and args.platform not in PLATFORM_CHOICES:
+        near = difflib.get_close_matches(args.platform, PLATFORM_CHOICES, 1)
+        die(f"--platform {args.platform!r} is not a destination check.py checks" + (f" (did you mean {near[0]!r}?)" if near else ""),
+            hint="one of: " + ", ".join(PLATFORM_CHOICES))
     output = args.output or str(Path(args.after).with_name(Path(args.after).stem + "_report.html"))
     guard_sidecar(output, args.after, args.before, args.commands, args.notes)  # before any measurement
     after = probe(args.after)

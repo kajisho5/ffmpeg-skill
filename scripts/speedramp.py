@@ -24,8 +24,8 @@ from typing import Tuple
 
 from _common.decision import atempo_chain, av_trim, conform_filter, delivered_rate, frame_durations, frame_rate, grid_at_or_after, on_frame, stream_starts
 from _common.runner import with_mapped_chapters
-from _common import add_common, apply_common, aac_args, default_output, die, emit, ffmpeg_base, info, probe, run, video_args, X264_PRESETS, fmt_secs, time_arg
-from _common.emit import input_length, refuse_still
+from _common import add_common, apply_common, aac_args, cfr_args, default_output, die, emit, ffmpeg_base, info, probe, run, video_args, X264_PRESETS, fmt_secs, time_arg
+from _common.emit import input_length, note, refuse_still
 
 MAX_SPEED = 20.0
 MIN_SPEED = 0.05
@@ -96,6 +96,9 @@ def main() -> int:
     # the last factor. The end bound is omitted only when the stated end is the file's end
     # (within 50 ms): a trim a few milliseconds short of the last packet drops that packet.
     last_runs_to_eof = abs(segments[-1][1] - dur) <= 0.05
+    if dur - segments[-1][1] > 0.05:
+        note(f"the last segment ends at {segments[-1][1]:g} s: the last {dur - segments[-1][1]:.3f} s of the clip are not in the output "
+             f"(end it at {dur:.3f} to keep them)")
     # Every boundary is a frame time and both streams of a segment are cut on it and shifted by the
     # same constant before the speed change (#409), as cut.py's re-cut does. Rebasing each stream
     # of each segment to its own first sample moved a sound that starts 0.3 s late 0.3 s early, and
@@ -167,7 +170,7 @@ def main() -> int:
 
     cmd = ffmpeg_base() + ["-i", args.input, "-filter_complex", fc] + maps
     cmd += video_args(meta, args.crf, args.preset)
-    cmd += ["-fps_mode", "cfr", "-r", f"{meta['video'].get('fps') or 30.0:g}"]
+    cmd += cfr_args(meta)
     if has_audio:
         cmd += aac_args()
     else:

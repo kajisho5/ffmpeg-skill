@@ -300,6 +300,20 @@ def source_carry(output: Optional[str], ctx: "Context", extra: Dict[str, Any]) -
     return {"kept": kept, "dropped": dropped}
 
 
+def _report_lost_subtitles(output: str, meta: Dict[str, Any], ctx: "Context", shown: Sequence[str]) -> None:
+    """The subtitle track a result with several sources lost, which source_carry does not compare: looked for in `shown`,
+    the inputs whose picture the output shows (emit()'s `picture_from`; the first input when the tool names none). sync,
+    multicam, grid and a render of several clips left it out without a word."""
+    from .probe import MEDIA_EXT, _STILL_EXT, carry_inventory
+    ext = os.path.splitext(output)[1].lower()
+    if not meta.get("video") or meta.get("subtitle_streams") or ext not in MEDIA_EXT or ext in _STILL_EXT:
+        return
+    lost = [p for p in dict.fromkeys(shown) if (carry_inventory(p) or {}).get("subtitles")]
+    if lost:
+        ctx.notes.append(warn(f"the subtitle track of {', '.join(lost)} is not in this output", "source_items_dropped", ctx=ctx,
+                              dropped=["subtitles"], paths=lost)["message"])
+
+
 def refuse(kind: str, reason: str, msg: str, *, hint: Optional[str] = None, code: int = 1,
            ctx: "Optional[Context]" = None, extra: "Optional[Dict[str, Any]]" = None, **details: Any) -> "None":
     """die() for a refusal a caller has to act on: `error.reason` is a stable snake_case code for
@@ -1059,6 +1073,7 @@ def emit(output: Optional[str], *, ctx: "Optional[Context]" = None,
     _set_current_ctx(ctx)  # so the atexit hook writes (or skips) this ctx's plan, not STATE's
     USAGE.pop("end", None)
     meta: Dict[str, Any] = {}
+    shown = extra.pop("picture_from", None) or [first[0] for first in (STATE.first_input,) if first]
     if output and not ctx.dry_run:
         meta = verify_output(output)  # dies (status: failed, kind: output) if the artifact is unusable
         _report_dropped_audio_tracks(meta, ctx)
@@ -1067,6 +1082,8 @@ def emit(output: Optional[str], *, ctx: "Optional[Context]" = None,
         carry = source_carry(output, ctx, extra)
         if carry and "source_carry" not in extra:
             extra["source_carry"] = carry
+        if not carry and "dropped_non_av_streams" not in extra:
+            _report_lost_subtitles(output, meta, ctx, shown)
     if ctx.json:
         for key in _RESULT_FIELDS.intersection(extra):
             del extra[key]

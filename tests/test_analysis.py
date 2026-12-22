@@ -198,6 +198,23 @@ class AnalysisTests(MediaFixtures):
                                  "--json").stdout)
         self.assertNotIn("motion_centre", data)
 
+    def test_cropdetect_reads_no_second_of_a_short_clip_twice(self):
+        """The five 2 s windows were spread over the clip whatever its length: on 4 s they overlapped, --motion-centre gave
+        15 points for 7 times and `confidence` counted the middle of the clip three times. As many windows as fit are read,
+        and `windows` says how many."""
+        clip = OUT / "crop_short.mp4"
+        sh("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=160x90:r=10:d=12",
+           "-c:v", "libx264", "-preset", "ultrafast", "-g", "10", "-pix_fmt", "yuv420p", clip)
+        for length, windows in ((1, 1), (4, 2), (9, 4), (12, 5)):
+            with self.subTest(length=length):
+                cut = OUT / f"crop_short_{length}.mp4"
+                sh("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", clip, "-t", length, "-c", "copy", cut)
+                doc = json.loads(script("cropdetect.py", cut, "--motion-centre", "--json").stdout)
+                self.assertEqual(doc["windows"], windows)
+                times = [p["time"] for p in doc["motion_centre"]]
+                self.assertTrue(times)
+                self.assertGreaterEqual(min([b - a for a, b in zip(times, times[1:])] or [1]), 0.45, times)
+
     def test_fonts_dir_does_not_bypass_the_coverage_check(self):
         """--fonts-dir says "also look here", not "this exact face": a directory that does not
         cover the script must not silently switch the guarantee off."""
@@ -1928,6 +1945,22 @@ class AnalysisTests(MediaFixtures):
         script("cut.py", src, "--segments", segs, "--accurate", "--fast", "-o", out)
         self.assertClose(probe(str(out))["duration"], 6.0, 0.6)
 
+    def test_silence_names_the_side_the_threshold_has_to_move_to(self):
+        """A quiet recording under the default threshold was told to raise it, to -45, which is lower: raising it failed with
+        the same message. The message says lower, with a value under the measured peak that keeps the sound."""
+        quiet, silent = OUT / "quiet_tone.wav", OUT / "all_silent.wav"
+        sh("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "sine=f=440:d=3:r=48000", "-af", "volume=-22dB", quiet)
+        sh("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono:d=3", silent)
+        for threshold in ("-35", "-25"):
+            said = script("silence.py", quiet, "--threshold", threshold, "-o", OUT / "quiet_out.wav", expect_fail=True).stderr
+            m = re.search(r"under --threshold (-\d+) dBFS \(it peaks at (-[\d.]+)\); lower it \(e\.g\. (-\d+)\)", said)
+            self.assertTrue(m, said)
+            self.assertEqual(m[1], threshold)
+            self.assertLess(float(m[3]), float(m[2]))
+        kept = json.loads(script("silence.py", quiet, "--threshold", m[3], "-o", OUT / "quiet_out.wav", "--json").stdout)
+        self.assertEqual(kept["status"], "completed")
+        self.assertIn("the track is silent", script("silence.py", silent, "-o", OUT / "silent_out.wav", expect_fail=True).stderr)
+
     def test_scenes_rank_by_duration_picks_longest_scenes_not_loudest(self):
         src = OUT / "scenes_rank_src.mp4"
         # three scenes: 2s, 6s (longest, silent), 4s (loud tone) -- audio and duration ranking must disagree
@@ -2068,6 +2101,12 @@ class AnalysisTests(MediaFixtures):
         self.assertIn("class='verdict", html_text)
         self.assertIn("1080×1920", html_text)
         script("report.py", "--after", reels, "--no-sheets", "-o", OUT / "report2.html")
+        # a mistyped destination gave a report with no table, exit 0; check.py's names and aliases are taken
+        proc = script("report.py", "--after", reels, "--platform", "instgram", "--no-sheets", "-o", OUT / "report3.html", expect_fail=True)
+        self.assertIn("did you mean 'instagram'?", proc.stderr)
+        self.assertFalse((OUT / "report3.html").exists())
+        alias = json.loads(script("report.py", "--after", reels, "--platform", "ig", "--no-sheets", "-o", OUT / "report4.html", "--json").stdout)
+        self.assertIsNotNone(alias["check"])
         self.assertLess((OUT / "report2.html").stat().st_size, 40000)
 
     # ---------------------------------------------------------------- Phase 3 regressions
@@ -2625,6 +2664,41 @@ class AutoChaptersTests(MediaFixtures):
                                            "-of", "json", again).stdout)["chapters"]),
                          auto["kept"])
 
+    def test_chapters_out_reads_back_where_the_markers_are(self):
+        """--chapters-out wrote whole seconds, rounded down: a marker at 5.93 s went back in at 5 s, inside the pause before it.
+        The YouTube block keeps its whole seconds."""
+        clip, txt, desc = OUT / "gap593.mp4", OUT / "gap593.txt", OUT / "gap593_desc.txt"
+        sh("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=64x64:r=25:d=9", "-f", "lavfi", "-i",
+           "aevalsrc='0.4*sin(2764*t)*(lt(t,3)+gt(t,5.93))':s=48000:d=9", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+           "-c:a", "aac", clip)
+        first = json.loads(script("metadata.py", clip, "--auto-chapters", "--from", "silence", "--min-chapter", "1", "--chapters-out", txt,
+                                  "--description-out", desc, "-o", OUT / "gap593_a.mp4", "--json").stdout)
+        again = json.loads(script("metadata.py", clip, "--chapters", txt, "-o", OUT / "gap593_b.mp4", "--json").stdout)
+        starts = [c["start"] for c in first["chapters"]]
+        self.assertEqual(len(starts), 2, starts)
+        self.assertGreater(starts[1] % 1, 0.5, "the fixture's marker is not on a whole second")
+        self.assertEqual([c["start"] for c in again["chapters"]], starts)
+        self.assertEqual(desc.read_text(encoding="utf-8"), "00:00 Chapter 1\n00:05 Chapter 2\n")
+
+    def test_two_ways_of_giving_chapters_are_refused_together(self):
+        """--chapter beside --chapters or --auto-chapters was dropped without a word, beside --clear-chapters it failed after the
+        output was written; and its other refusals named a temporary file the caller never gave."""
+        listed = OUT / "two_ways.txt"
+        listed.write_text("0:00 A\n", encoding="utf-8")
+        ways = {"--chapters": [listed], "--chapter": ["0:01=Given"], "--auto-chapters": [], "--clear-chapters": []}
+        out = OUT / "two_ways.mp4"
+        for i, a in enumerate(ways):
+            for b in list(ways)[i + 1:]:
+                with self.subTest(pair=(a, b)):
+                    said = script("metadata.py", self.src, a, *ways[a], b, *ways[b], "-o", out, expect_fail=True).stderr
+                    self.assertIn(f"{a} and {b} exclude each other", said)
+                    self.assertFalse(Path(out).exists())
+        for bad, named in ((["0:00=A", "9:00=B"], "--chapter 9:00=B: chapter at 540s"), (["0:02=A", "0:01=B"], "--chapter 0:01=B: chapter at 1s"),
+                           (["soon=A"], "--chapter soon=A")):
+            said = script("metadata.py", self.src, *[x for c in bad for x in ("--chapter", c)], "-o", out, expect_fail=True).stderr
+            self.assertIn(named, said)
+            self.assertNotIn(".txt", said)
+
     def test_auto_chapters_excludes_the_manual_forms(self):
         script("metadata.py", self._gappy(), "--auto-chapters", "--chapters", "/nope.txt",
                "-o", OUT / "x_auto.mp4", expect_fail=True)
@@ -3023,6 +3097,23 @@ class GeometryAuditAnalysisTests(unittest.TestCase):
         w = png_size(png)[0]
         off = (y * w + x) * 3
         return tuple(proc.stdout[off:off + 3])
+
+    def test_compare_squares_the_pixels_of_both_pictures(self):
+        """check.py --compare applied the rotation only, so a non-square-pixel file and its square-pixel copy were "not
+        compared: 180x180 vs 320x180 (as displayed)", while --expect-changed in the same run compared them. Both are compared
+        in the displayed frame, either way round, and the resolution row says the displayed size beside the stored one."""
+        square, other = OUT / "g411a_sar_square.mp4", OUT / "g411a_sar_43.mp4"
+        sh("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", self.sar, "-vf", "scale=320:180,setsar=1", "-c:v", "libx264", "-crf", "10",
+           "-preset", "ultrafast", "-pix_fmt", "yuv420p", square)
+        rows = lambda a, b: {r["check"]: r for r in json.loads(script("check.py", a, "--compare", b, "--json").stdout)["checks"]}
+        for a, b in ((self.sar, square), (square, self.sar), (self.sar, self.sar)):
+            row = rows(a, b)["similarity"]
+            self.assertEqual(row["status"], "PASS", row)
+        self.assertEqual(rows(self.sar, square)["resolution"]["value"], "180x180 (320x180 as displayed)")
+        self.assertEqual(rows(square, self.sar)["resolution"]["value"], "320x180")
+        # the same stored size shown at two shapes is not one picture
+        sh("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", self.sar, "-vf", "setsar=4/3", "-c:v", "libx264", "-preset", "ultrafast", other)
+        self.assertIn("not compared: 320x180 vs 240x180", rows(self.sar, other)["similarity"]["value"])
 
     def test_contact_sheet_stamps_count_from_the_file_start_on_mpeg_ts(self):
         """An input -ss resets an MPEG-TS's timestamps differently from an MP4's, so the stamp

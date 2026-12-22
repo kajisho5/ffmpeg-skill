@@ -34,7 +34,7 @@ from _common import guard_sidecar, write_sidecar, refuse_existing_outputs, refus
 from _common.emit import refuse
 from _common import detect_silences as detect, STATE, add_common, refuse_unread, apply_common, default_output, die, emit, info, is_audio_output, print_json, probe, X264_PRESETS, fmt_secs, run_analysis, require_tool
 from _common.decision import frame_rate, grid_at_or_after, stream_starts
-from _common.probe import PROBED_AUDIO, display_size, sound_clock
+from _common.probe import PROBED_AUDIO, display_size, measured_level_dbfs, sound_clock
 from _common.emit import input_length
 
 
@@ -957,7 +957,14 @@ def main() -> int:
             print_json(summary)
         return 0
     if not keeps or not held:
-        die("nothing would be kept; raise --threshold (e.g. -45) or check the audio")
+        level = measured_level_dbfs(args.input, None) if os.path.exists(args.input) else None
+        if not level:
+            die(f"nothing would be kept: the sound of {args.input} could not be measured")
+        peak = level["peak_dbfs"]
+        if filler_only or peak > args.threshold:
+            die(f"nothing would be kept: every piece left is shorter than --min-keep {args.min_keep:g} s; see what is removed with --list")
+        die(f"nothing would be kept: all of the sound is under --threshold {args.threshold:g} dBFS"
+            + (f" (it peaks at {peak:.1f}); lower it (e.g. {math.floor(peak - 20):g})" if peak > -90 else "; the track is silent"))
     if removed < 0.05:
         # what the render removes, filler spans included: --filler alone has no silences at all
         info(f"no removable {'filler' if filler_only else 'silence or filler' if args.filler else 'silence'} found; output would equal the input")

@@ -699,6 +699,23 @@ class OrchestrationTests(MediaFixtures):
         sh("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", f"aevalsrc='{TONES}':s=48000", "-t", "4", wav_b)
         script("multicam.py", wav_a, wav_b, "--switch", "energy", "-o", OUT / "mc_nope.mp4", expect_fail=True)
 
+    def test_multicam_auto_does_not_end_on_a_flash_of_the_next_camera(self):
+        """--auto N on a clip a few milliseconds longer than a multiple of N (a sound that runs past its picture) ended on a
+        shot of those milliseconds. A last shot under half of N (and under --min-shot) stays on the camera before it; one of
+        half of N or more is a shot."""
+        clip = lambda n, d: sh("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=160x90:r=25:d=6", "-f", "lavfi", "-i",
+                               f"aevalsrc='{TONES}':s=48000", "-map", "0", "-map", "1", "-af", f"atrim=0:{d}", "-c:v", "libx264", "-preset", "ultrafast",
+                               "-pix_fmt", "yuv420p", "-c:a", "aac", OUT / n)
+        clip("mc_auto_a.mp4", 6.06)
+        clip("mc_auto_b.mp4", 6.06)
+        for auto, ends in (("2", [2, 4, 6.06]), ("1", [1, 2, 3, 4, 5, 6.06]), ("4", [4, 6.06]), ("1.7", [1.7, 3.4, 5.1, 6.06])):
+            with self.subTest(auto=auto):
+                doc = json.loads(script("multicam.py", OUT / "mc_auto_a.mp4", OUT / "mc_auto_b.mp4", "--auto", auto, "--dry-run",
+                                        "-o", OUT / "mc_auto.mp4", "--json").stdout)
+                self.assertEqual([c[2] for c in doc["cuts"]], [i % 2 for i in range(len(ends))], doc["cuts"])
+                for cut, end in zip(doc["cuts"], ends):
+                    self.assertAlmostEqual(cut[1], end, delta=0.05)
+
     def test_multicam_min_shot_must_be_positive(self):
         camA, camB = self._loud_cams()
         script("multicam.py", camA, camB, "--switch", "energy", "--min-shot", "0", "-o", OUT / "mc_nope2.mp4", expect_fail=True)
@@ -1106,6 +1123,18 @@ class OrchestrationTests(MediaFixtures):
             self.assertIn(needle, forwarded, f"{needle} not forwarded:\n{forwarded}")
         out = json.loads(script("render.py", OUT / "render_full_alt.json", "--dry-run", "--stop-after", "silence", "--json").stdout)
         self.assertEqual(out["stages"], ["clips", "silence"])
+        # every stop reports what a full run does (nine copies of its line had lost the cache, the snaps and the captions)
+        for stage in ("clips", "join", "silence", "fit", "captions", "graphics", "overlays", "audio", "loudness", "export"):
+            out = json.loads(script("render.py", proj, "--dry-run", "--stop-after", stage, "--cache", OUT / "render_full_cache", "--json").stdout)
+            self.assertEqual({k for k in ("cache", "snap", "caption", "render_path", "intermediate_preset") if k not in out}, set(), stage)
+            self.assertEqual(out["cache"]["dir"], str(OUT / "render_full_cache"), stage)
+        # an audiogram is a stage of its own: "clips" stops before it, and it can be stopped after, as --from names it
+        drawn = OUT / "render_ag.json"
+        drawn.write_text(json.dumps({"output": "render_ag.mp4", "clips": [{"src": str(self.src), "in": 0, "out": 2}], "audiogram": {"background": "#203040"}}),
+                         encoding="utf-8")
+        for stage, stages in (("clips", ["clips"]), ("audiogram", ["clips", "audiogram"]), ("join", ["clips", "audiogram"])):
+            out = json.loads(script("render.py", drawn, "--dry-run", "--stop-after", stage, "--json").stdout)
+            self.assertEqual((out["stages"], Path(out["output"]).stem), (stages, "clip00" if stage == "clips" else "audiogram"), stage)
         # no export block: the last stage is copied to the output, for real
         copy_proj = OUT / "render_copy.json"
         copy_proj.write_text(json.dumps({"output": "render_copy.mp4", "clips": [{"src": str(self.src), "in": 0, "out": 2}]}), encoding="utf-8")

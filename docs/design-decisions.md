@@ -3502,7 +3502,8 @@ Tests: `SmartCutTests` in `tests/test_cut_copy.py`.
   what it was. Stereo and mono are not an item: `audio_channels` is compared for a surround
   source only.
 - **Not compared:** two or more inputs with a picture or sound (which one's items the output
-  should carry is the tool's choice; a tool's own output read back as an input, as `cut.py` does,
+  should carry is the tool's choice, but a lost subtitle track alone is still said: "After 4.40.43 — a
+  subtitle track lost by a tool with several sources is said"; a tool's own output read back as an input, as `cut.py` does,
   is not a second source), a still or GIF output, a dry run, and an item bound to a stream the
   output does not have (a sound-only extract has no subtitle track or timecode to lose).
 - **A chapter list kept but not retimed counts as kept.** The comparison is a count; whether the

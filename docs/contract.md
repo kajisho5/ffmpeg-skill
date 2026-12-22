@@ -1395,7 +1395,8 @@ several ranges (`cut --segments`, `--remove` leaving two or more) writes no star
 no single start labels the frames after the first join. The key is present only when the source
 had at least one of them, so a result for a plain source is unchanged. It is absent under `--dry-run`, for a still or GIF output, and when two
 or more inputs have a picture or sound (which one's items the output should carry is the tool's
-choice). `render.py`, whose stages run as their own tools, compares a project whose clips are all
+choice); a subtitle track of an input whose picture such an output shows (`sync`, `multicam`, `grid`, a render of
+several clips) is still said, by the `source_items_dropped` warning with the inputs it was in as `paths`. `render.py`, whose stages run as their own tools, compares a project whose clips are all
 one file, with no music, replacement or effects track and no video layer, with that file; its
 timecode counts as kept when every stage that compared it kept it. An item bound to a stream the output does not have at all is not compared (a sound-only
 extract has no subtitle track to lose). It is a report, not a check: `verified` does not depend on
