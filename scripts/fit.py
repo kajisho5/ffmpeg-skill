@@ -10,11 +10,8 @@ Aspect: --aspect 16:9|9:16|1:1|4:5|W:H with
 --fit pad (letterbox/pillarbox with --pad-color, default black, or --pad-fill blur\nfor a blurred copy of the frame behind the picture), --fit crop, or --fit blur\n(the whole picture centred on a blurred, darkened copy of itself -- nothing\ncropped, no black bars).
 --width and/or --height set the output size: give one and the other follows
 the aspect (source aspect if --aspect is not also given); give both for an
-exact frame. --aspect with neither delivers the platform-standard canvas for
-that aspect (9:16 1080x1920, 16:9 1920x1080, 1:1 1080x1080, 4:5 1080x1350;
-any other aspect keeps the source's long side), never a frame fitted inside
-the source's short side. A delivered frame smaller than the source frame is
-warned about (frame_smaller_than_source); --width/--height override the canvas. --rotate 90|180|270 (clockwise) and --flip h|v apply a new
+exact frame; --aspect with neither delivers that aspect's standard canvas
+(docs/contract.md). --rotate 90|180|270 (clockwise) and --flip h|v apply a new
 rotation/mirror to the picture -- distinct from the rotation metadata a
 source already carries (read automatically to compute the displayed size,
 never altered by these flags unless asked). Both can be combined; rotate is
@@ -73,7 +70,7 @@ from _common.runner import require_tool, run_analysis, with_mapped_chapters, rea
 from _common.decision import seek_margin, enlarge_args, warn_mostly_cropped, atempo_chain, line_matrix_filter, delivered_rate, frame_durations, frame_rate, grid_at_or_after, length_output_t, ntsc_rate, stream_starts
 from _common.placement import bbox
 from _common.timeline import exact_rate, output_timecode_args
-from _common import escape_filter_path, video_args, STATE, add_common, apply_common, refuse_unread, emit, aac_args, aspect_ratio, cfr_args, cfr_filter, default_output, die, ffmpeg_base, info, probe, run, run_keeping_subtitles, validate_color, pad_filters, add_pad_fill_args, X264_PRESETS, time_arg, fmt_secs, frame_size, default_canvas, display_size, square_pixels, square_pixels_note, note, with_cfr, fps_value, rate_text
+from _common import escape_filter_path, video_args, STATE, add_common, apply_common, refuse_unread, emit, aac_args, aspect_ratio, cfr_args, cfr_filter, default_output, die, ffmpeg_base, info, probe, run, run_keeping_subtitles, validate_color, pad_filters, add_pad_fill_args, X264_PRESETS, time_arg, fmt_secs, frame_size, display_size, square_pixels, square_pixels_note, note, with_cfr, fps_value, rate_text
 from _common.emit import input_length, own_length, refuse, refuse_still, warn
 from _common.probe import fingerprint, presentation_times, probed_maps, seek_args
 BLUR_DARKEN = 0.15  # how much --fit blur dims the blurred background copy (eq brightness)
@@ -546,8 +543,8 @@ def main() -> int:
                         "blurred, darkened copy of itself filling the rest (the phone-editor vertical, 1.14). "
                         "The darkening is applied to SDR sources only: on an HDR source the background is blurred "
                         "but left at its own levels, since an eq on PQ/HLG code values is not a -15%% perceptual dim")
-    a.add_argument("--width", type=int, help="output width in px, 1..16384 (default: with --aspect alone, the standard canvas for the aspect, 1080 for 9:16); with --height also given, both are used directly")
-    a.add_argument("--height", type=int, help="output height in px, 1..16384 (default: with --aspect alone, the standard canvas for the aspect, 1920 for 9:16); with --width also given, both are used directly")
+    a.add_argument("--width", type=int, help="output width in px, 1..16384 (default: keep source width or the width implied by the aspect); with --height also given, both are used directly")
+    a.add_argument("--height", type=int, help="output height in px, 1..16384 (default: keep source height or the height implied by the aspect); with --width also given, both are used directly")
     a.add_argument("--rect", metavar="W:H:X:Y", help="cut this exact box of the source's displayed frame, in px, no scaling "
                    "(W:H alone: centred); width and height even. crop.py --x --y --width --height is the same box")
     a.add_argument("--pad-color", default="black", help="pad colour, e.g. black, white, 0x101010 (default black)")
@@ -788,14 +785,11 @@ def main() -> int:
     geometry = None  # (the frame's filters with every fill drawn black, scale, cropped) for the picture measurement
     crop_window = None  # (axis, start, end) of the kept part, fractions of the displayed frame, for crop_check
     if args.aspect or args.width or args.height:
-        # --aspect alone delivers the aspect's standard canvas (#860); a named side, or no
-        # aspect, keeps the one sizing rule shared with render.py --export-timeline's sequence
-        if args.aspect and not (args.width or args.height):
-            out_w, out_h = default_canvas(parse_aspect(args.aspect), sw, sh)
-        else:
-            out_w, out_h = frame_size(parse_aspect(args.aspect) if args.aspect else None, args.width, args.height, sw, sh)
+        # the one sizing rule, shared with render.py and --export-timeline's sequence frame:
+        # --aspect alone delivers the aspect's standard canvas (#860)
+        out_w, out_h = frame_size(parse_aspect(args.aspect) if args.aspect else None, args.width, args.height, sw, sh)
         post += enlarge_args(meta, out_w, out_h)
-        if sw and sh and out_w * out_h < sw * sh:
+        if args.aspect and not (args.width or args.height) and sw and sh and out_w * out_h < sw * sh:
             warn(f"the delivered frame is {out_w}x{out_h}, smaller than the source frame {sw}x{sh}: "
                  "give --width/--height for a larger frame", "frame_smaller_than_source",
                  source=f"{sw}x{sh}", frame=f"{out_w}x{out_h}")
