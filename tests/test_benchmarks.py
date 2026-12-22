@@ -21,6 +21,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 BENCH = ROOT / "benchmarks"
 sys.path.insert(0, str(BENCH))
+import jobs  # noqa: E402
 import page  # noqa: E402
 import tasks  # noqa: E402
 
@@ -53,6 +54,49 @@ class CheckerTests(unittest.TestCase):
         for tid, good, bad in results:
             with self.subTest(task=tid, output="the input unchanged"):
                 self.assertFalse(bad[0], bad[1])
+
+    def test_every_job_checker_passes_a_correct_answer_and_names_what_a_wrong_one_missed(self):
+        """The eight whole jobs: the reference commands' files pass every condition, and the input saved
+        under the output's name fails with the missed conditions named."""
+        def one(job):
+            with tempfile.TemporaryDirectory() as work:
+                jobs.make_fixtures(job["inputs"], work)
+                for name, text in job.get("files", {}).items():
+                    Path(work, name).write_text(text, encoding="utf-8")
+                for command in job["reference"]:
+                    made = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-y", *command], cwd=work, capture_output=True, text=True)
+                    if made.returncode:
+                        return job["id"], (False, made.stderr[-300:]), (False, "")
+                good = jobs.grade(job, work)
+                for name in [*job.get("files", {}), *(c[-1] for c in job["reference"])]:
+                    Path(work, name).unlink()
+                shutil.copy(Path(work) / job["inputs"][0], Path(work) / job["output"])
+                return job["id"], good, jobs.grade(job, work)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max(2, min(4, os.cpu_count() or 2))) as pool:
+            for jid, good, bad in pool.map(one, jobs.TASKS):
+                with self.subTest(job=jid):
+                    self.assertTrue(good[0], good[1])
+                    self.assertFalse(bad[0], bad[1])
+                    self.assertRegex(bad[1], r"MISSED|no readable")
+
+    def test_the_jobs_are_eight_requests_run_py_can_run(self):
+        self.assertEqual((len(jobs.TASKS), len(jobs.BY_ID), jobs.TASK_SET), (8, 8, "jobs-8"))
+        for t in jobs.TASKS:
+            with self.subTest(job=t["id"]):
+                self.assertIn(t["output"], t["request"])
+                for name in t["inputs"]:
+                    self.assertIn(name, t["request"])
+                    self.assertTrue(name in jobs.FIXTURES or name in jobs.TEXT_FIXTURES)
+                self.assertLessEqual({t["output"]}, {c[-1] for c in t["reference"]})
+        proc = subprocess.run([sys.executable, str(ROOT / "benchmarks" / "run.py"), "some-model", "--arm", "raw", "--set", "jobs", "--dry-run"],
+                              capture_output=True, text=True, env=env_without_endpoint())
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        for t in jobs.TASKS:
+            self.assertIn(t["id"], proc.stdout)
+        # an id of the other set is refused, not run against the wrong checker
+        proc = subprocess.run([sys.executable, str(ROOT / "benchmarks" / "run.py"), "some-model", "--arm", "raw", "--set", "jobs", "--only", "cut", "--dry-run"],
+                              capture_output=True, text=True, env=env_without_endpoint())
+        self.assertEqual(proc.returncode, 2)
 
     def test_the_set_is_24_requests_each_naming_its_output_and_inputs(self):
         self.assertEqual(len(tasks.TASKS), 24)
