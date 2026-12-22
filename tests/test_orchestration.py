@@ -5003,6 +5003,20 @@ class Issue458Tests(MediaFixtures):
             row = doc["results"][0]
             self.assertTrue(row["ok"], row)
             self.assertEqual(Path(row["output"]).name, "w_out.mp4")
+        with self.subTest("batch names the output of an .mpg and an .flv source .mp4 too"):
+            # both are picked up since the walk knows them, and every re-encoding step was then refused
+            folder = self.d / "a83b"
+            shutil.rmtree(folder, ignore_errors=True)
+            folder.mkdir()
+            sh("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", self.clip, "-c:v", "mpeg2video", "-c:a", "mp2", folder / "p.mpg")
+            sh("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", self.clip, "-c:v", "libx264", "-bf", "0", "-c:a", "aac", folder / "f.flv")
+            for ext, names in ((None, ["f_out.mp4", "p_out.mp4"]), ("mkv", ["f_out.mkv", "p_out.mkv"])):
+                recipe, made = folder / "r.json", self.d / f"a83b_{ext}"
+                recipe.write_text(json.dumps({"output_dir": str(made), "steps": [["fit.py", "{in}", "--width", "80", "-o", "{out}"]],
+                                              **({"ext": ext} if ext else {})}), encoding="utf-8")
+                shutil.rmtree(made, ignore_errors=True)
+                doc = json.loads(script("batch.py", folder, "--recipe", recipe, "--json").stdout)
+                self.assertEqual([(Path(r["output"]).name, r["ok"]) for r in doc["results"]], [(n, True) for n in names])
         with self.subTest("A108: sequence.py --dir . is named after the folder"):
             frames = self.d / "frames108"
             shutil.rmtree(frames, ignore_errors=True)

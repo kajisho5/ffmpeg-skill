@@ -1711,9 +1711,9 @@ batch.py FOLDER --recipe batch.json [--force] [--watch SECONDS] [--jobs N|auto] 
 `batch.json` holds either `steps` (a list of script argv with `{in}`/`{out}`
 placeholders, chained) or `project` (a render project applied per file).
 Outputs land in `output_dir` with `suffix`, named with the source's extension
-unless the recipe sets `ext` -- except a `.webm` source, whose output is `.mp4`
-(the steps re-encode to H.264/AAC, which WebM cannot hold; a recipe that keeps
-WebM sets `"ext": "webm"`). `glob` matches names without regard to case on every
+unless the recipe sets `ext` -- except a `.webm`, `.mpg`/`.mpeg`, `.vob`, `.flv`, `.ogv`, `.dv` or `.y4m`
+source, whose output is `.mp4` (the steps re-encode to H.264/AAC, which those cannot hold; a recipe
+that keeps WebM sets `"ext": "webm"`). `glob` matches names without regard to case on every
 platform (`"*.mp4"` finds `GOPR0001.MP4`; the letters inside a `[...]` class keep
 theirs), and a glob that matches nothing is a note, as are the files a stated glob matches that are left
 out because their extension is no video or sound one. A cache skips files already

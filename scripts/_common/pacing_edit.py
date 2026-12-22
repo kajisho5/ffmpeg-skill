@@ -296,14 +296,21 @@ def verify(source, output, profile, protect, stack):
                 boundary_sample_deltas=deltas, output_pauses_ms=remaining, cut_plan=plan)
 
 
+def delivery_source(source):
+    """The probe an MP4 delivery is made from, asked before anything is rendered: an odd-sized picture is refused."""
+    meta = probe(source, "inspect")
+    video = meta.get("video") or {}
+    if (video.get("width") or 0) % 2 or (video.get("height") or 0) % 2:
+        raise ValueError("the source has odd dimensions, which a 4:2:0 MP4 cannot hold: make them even first "
+                         "(fit.py --width/--height), or write the .mkv master")
+    return meta
+
+
 def encode_delivery(master, dest, source, *, measuring=False):
     """The master as an MP4 in the format an ordinary cut of `source` gets: H.264 4:2:0 BT.709, HEVC Main10
     for HDR, AAC. CRF 23 and the AAC encoder's own rate are what this mode has always written, on the CPU and
     whatever $FFMPEG_SKILL_ENCODE says: verify.py encodes the master again and compares the two."""
-    meta = probe(source, "inspect")
-    if meta["video"]["width"] % 2 or meta["video"]["height"] % 2:
-        raise ValueError("the source has odd dimensions, which a 4:2:0 MP4 cannot hold: make them even first "
-                         "(fit.py --width/--height), or write the .mkv master")
+    meta = delivery_source(source)
     hdr = bool(meta["video"].get("bt2020_or_hdr"))
     cmd = pin_aac_coder([require_tool("ffmpeg"), "-v", "error", "-nostdin", "-i", master, "-map", "0:v:0", "-map", "0:a:0",
                          "-fps_mode", "passthrough", "-enc_time_base", "1:1000000",
@@ -330,6 +337,7 @@ def delivery_checks(master, output, asked):
 
 
 def verify_delivery(source, output, profile, protect, stack):
+    delivery_source(source)
     with tempfile.TemporaryDirectory() as tmp:
         master = str(Path(tmp)/"expected.mkv")
         plan, _, rate, channels, pcm = make_plan(source, profile, protect, stack)
@@ -395,6 +403,8 @@ def _cli(args, checking, stack):
             if extension not in ((".json",) if args.extract_profile else (".mkv", ".mp4")):
                 raise ValueError("expected a JSON profile or a .mkv/.mp4 media output")
             guard_sidecar(dest, *inputs, args.profile, args.protect_ranges)
+            if extension == ".mp4":
+                delivery_source(args.input)
         if args.extract_profile:
             report = dict(profile=extract(inputs))
         else:

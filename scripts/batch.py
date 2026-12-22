@@ -42,6 +42,9 @@ from _common.runner import parse_json, refuse_outside_roots, _STOPPING
 
 HERE = Path(__file__).resolve().parent
 MEDIA_EXT = {e for e in _MEDIA_EXT if e not in (".png", ".jpg", ".jpeg", ".webp")}  # one list (_common); a batch walks media, not stills
+# sources whose own container cannot hold what the steps re-encode to (x264/AAC): their outputs are named .mp4
+# unless the recipe sets "ext". An .avi or .wmv item keeps its name and is refused with the hint, as decided in #754.
+_NAMED_MP4 = NO_DEFAULT_ENCODE_EXT | {".mpg", ".mpeg", ".vob", ".flv", ".ogv", ".dv", ".y4m"}
 # recipe steps name the script to run as plain, untrusted JSON -- run_step() joins it onto HERE
 # with the `/` operator, which silently ignores the left side when the right side is itself an
 # absolute path (Path("/scripts") / "/tmp/evil.py" == Path("/tmp/evil.py")), and does nothing to
@@ -371,10 +374,11 @@ def final_path(src: Path, recipe: Dict[str, Any], outdir: Path) -> Path:
     # detection of its own; see one_pass()'s pre-flight check, which uses this same computation
     # to catch that before any file is actually processed (and the earlier one silently clobbered).
     final_ext = recipe.get("ext") or src.suffix.lstrip(".") or "mp4"
-    if not recipe.get("ext") and src.suffix.lower() in NO_DEFAULT_ENCODE_EXT:
+    if not recipe.get("ext") and src.suffix.lower() in _NAMED_MP4:
         # the #415 default-name rule (default_output()): the steps re-encode to x264/AAC, which a
-        # WebM cannot hold, so every .webm item was refused output_container_codecs (A83). A
-        # recipe that keeps WebM (a stream copy, export.py --preset vp9-alpha) sets "ext".
+        # WebM cannot hold, so every .webm item was refused output_container_codecs (A83), and so was
+        # every .mpg and .flv one. A recipe that keeps the container (a stream copy, export.py
+        # --preset vp9-alpha) sets "ext".
         final_ext = "mp4"
     steps = recipe.get("steps") or []
     if not recipe.get("ext") and not recipe.get("project") and steps and not step_writes(steps[-1]) and not writes_nothing(recipe):
@@ -989,9 +993,9 @@ def main() -> int:
     def one_pass() -> List[Dict[str, Any]]:
         matched = sorted(p for p in folder.glob(caseless_glob(glob)) if p.is_file() and outdir not in p.parents)
         files = [p for p in matched if p.suffix.lower() in MEDIA_EXT]
-        left = [p.name for p in matched if p not in files and not p.name.startswith(".")] if recipe.get("glob") else []
-        if files and left and not shown_empty["done"]:
-            shown_empty["done"] = True
+        left = [p.name for p in matched if p.suffix.lower() not in MEDIA_EXT and not p.name.startswith(".")] if recipe.get("glob") else []
+        if files and left and not shown_empty.get("left"):
+            shown_empty["left"] = True
             note(f"{len(left)} file(s) that the recipe's glob {glob!r} matches were left out, not named as video or sound: "
                  + ", ".join(left[:5]) + (", ..." if len(left) > 5 else ""))
         if not files and not shown_empty["done"]:

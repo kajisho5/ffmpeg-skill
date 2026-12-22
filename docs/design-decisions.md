@@ -4371,7 +4371,9 @@ Tests: `SmartCutTests` in `tests/test_cut_copy.py`.
 - **An output is named for the container that is written into it.** batch.py names a `.webm`
   source's output `.mp4` unless the recipe sets `ext`, the #415 `default_output()` rule: every WebM
   item of a re-encoding recipe was refused `output_container_codecs` (A83). A recipe whose last
-  step keeps WebM (a stream copy, `export.py --preset vp9-alpha`) sets `"ext": "webm"`. render.py
+  step keeps WebM (a stream copy, `export.py --preset vp9-alpha`) sets `"ext": "webm"`. The sources
+  the walk picks up since `MEDIA_EXT` holds them (`.mpg`, `.vob`, `.flv`, `.ogv`, `.dv`, `.y4m`) are named
+  the same way (`batch._NAMED_MP4`). render.py
   without an export stage copies the last stage's file, so an output named for another container
   than that file's (`.webm`, `.mkv` for an MP4 intermediate) is refused, `kind: input`: before the
   first stage when the last file is certainly an intermediate, at the copy when it may be the

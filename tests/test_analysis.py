@@ -3248,9 +3248,10 @@ class PacingTests(unittest.TestCase):
                 self.assertTrue(gate["checks"]["delivery_codecs"] and gate["checks"]["delivery_picture_content"])
         odd = self.root/"line-odd.mkv"
         subprocess.run(["ffmpeg", "-v", "error", "-i", str(self.root/"line-444.mkv"), "-vf", "crop=95:63:0:0:exact=1", "-c:v", "ffv1", "-c:a", "copy", str(odd)], check=True)
-        refused = self.call("silence", odd, "--profile", "youtube-talk", "-o", self.root/"odd.mp4", ok=False)
-        self.assertEqual(refused["error"]["kind"], "input")
-        self.assertIn("odd dimensions", refused["error"]["message"])
+        for dry in ((), ("--dry-run",)):  # before the master is rendered, and in the plan too
+            refused = self.call("silence", odd, "--profile", "youtube-talk", "-o", self.root/"odd.mp4", *dry, ok=False)
+            self.assertEqual((refused["error"]["kind"], refused.get("commands") or []), ("input", []))
+            self.assertIn("odd dimensions", refused["error"]["message"])
         self.call("silence", odd, "--profile", "youtube-talk", "-o", self.root/"odd.mkv")
 
     def test_cfr_vfr_protection_and_independent_wrong_master(self):

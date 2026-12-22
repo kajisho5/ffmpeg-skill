@@ -2358,29 +2358,34 @@ class _OutputLock:
             section.release()
 
 
+# an odd-sized frame refused for a 4:2:0 line, in x264's, x265's and SVT-AV1's words (the last two failed as kind ffmpeg)
+_ODD_FRAME_RE = re.compile("not divisible by 2|integer multiple of the specified chroma subsampling|must be even for YUV_420")
+
+
 def _odd_dimension_retry(cmd: List[str], stderr: str) -> Optional[List[str]]:
     """An odd-sized source (641x359 screen captures, some 4:4:4 masters) fails every yuv420p
     encode with "width/height not divisible by 2" (sweep F8, 15 tools). Return the same command
     with an even-dimension scale appended to its -vf chain (or a new -vf when the command had
     none); in a -filter_complex, put on each read of the first input's picture, the source the
-    tools' graphs keep the size of; None when the failure is something else or the graph never
-    names that picture.
+    tools' graphs keep the size of, through every input that opens that file (a cut opens it once
+    per range); None when the failure is something else or the graph never names that picture.
 
     Appended, not prepended: what the encoder refuses is the frame the chain hands it, and a
     chain can make an even frame odd again (squaring non-square pixels to 636x1401, a conversion
     that restores the source's own size). Through 3.2.3 the scale went first, so caption.py on an
     odd-sized clip retried and failed the same way (#438)."""
-    if "not divisible by 2" not in stderr or EVEN_SCALE in cmd or any(EVEN_SCALE in a for a in cmd):
+    if not _ODD_FRAME_RE.search(stderr) or EVEN_SCALE in cmd or any(EVEN_SCALE in a for a in cmd):
         return None
     new = list(cmd)
     if "-filter_complex" in new:
-        i = new.index("-filter_complex") + 1
-        reads = re.findall(r"\[0:[vV](?::0)?\]", new[i])
+        i, paths = new.index("-filter_complex") + 1, shape_of(new).inputs
+        read = rf"\[(?:{'|'.join(str(k) for k, p in enumerate(paths) if p == paths[0])}):[vV](?::0)?\]"
+        reads = re.findall(read, new[i])
         if not reads:
             return None
         n = iter(range(len(reads)))
         new[i] = "".join(f"{r}{EVEN_SCALE}[even{k}];" for k, r in enumerate(reads)) + re.sub(
-            r"\[0:[vV](?::0)?\]", lambda _m: f"[even{next(n)}]", new[i])
+            read, lambda _m: f"[even{next(n)}]", new[i])
         return new
     if "-vf" in new:
         i = new.index("-vf") + 1
@@ -3104,7 +3109,7 @@ def run(cmd: Sequence[str], *, quiet: bool = False, check: bool = True, ctx: "Op
                                 "odd_dimensions_scaled_even", ctx=ctx, output=cmd[-1], scale=EVEN_SCALE)
                 ctx.commands[-1] = _cmdline(retry[:-1] + [cmd[-1]])
                 return _execute(retry, ctx), retry
-            if "not divisible by 2" in (proc.stderr or ""):
+            if _ODD_FRAME_RE.search(proc.stderr or ""):
                 die("the source has odd dimensions (width or height not divisible by 2) and this tool's filter graph "
                     "cannot pad them itself; make them even first, e.g. fit.py --width/--height, then retry",
                     kind="input")

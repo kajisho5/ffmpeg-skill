@@ -432,19 +432,24 @@ def mixed_tags(v: dict):
 
 class OddFrameGuard(unittest.TestCase):
     """An odd-sized frame: the runner's even-scale retry reached a -vf only, so freeze, graphics, loop, overlay,
-    redact, reverse (with sound), silence and speedramp refused a 4:4:4 clip of 65x49 that the -vf tools retry to
-    even, and multicam fitted every camera to the odd frame and failed in ffmpeg."""
+    redact, reverse (with sound), silence and speedramp refused a 4:4:4 clip of 97x73 that the -vf tools retry to
+    even, and multicam fitted every camera to the odd frame and failed in ffmpeg. A cut of several ranges opens
+    the source once per range, and x265 and SVT-AV1 refuse the frame in words of their own."""
 
     def test_no_tool_refuses_an_odd_frame_a_vf_tool_retries(self):
         import concurrent.futures
         with tempfile.TemporaryDirectory() as tmp:
             src = str(Path(tmp) / "odd.mkv")
             subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=64x48:r=10:d=2", "-f", "lavfi", "-i", "sine=d=2",
-                            "-vf", "scale=65:49", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv444p", "-c:a", "aac", "-shortest", src], check=True)
+                            "-vf", "scale=97:73", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv444p", "-c:a", "aac", "-shortest", src], check=True)
             facts = sweep.facts_for(src, tmp)
             calls = {t: [t.split()[0], src, *[a.format(**facts) for a in args], *(["-o", str(Path(tmp) / f"o_{n}{ext}")] if ext else [])]
                      for n, (t, (args, ext)) in enumerate(sweep.TABLE.items())}
             calls["multicam"] = ["multicam", src, src, "--switch", "0-1:0,1-2:1", "-o", str(Path(tmp) / "o_mc.mp4")]
+            # a cut that opens the source once per range, and the encoders whose refusal is not x264's words
+            ranges = ["cut", src, "--segments", "0-0.5,1-1.5", "--accurate"]
+            for name, codec in (("cut ranges", []), ("cut ranges hevc", ["--codec", "hevc"]), ("cut ranges av1", ["--codec", "av1"])):
+                calls[name] = [*ranges, *codec, "-o", str(Path(tmp) / f"o_{name.replace(' ', '_')}.mp4")]
 
             def go(argv):
                 proc = subprocess.run([sys.executable, str(ROOT / "scripts" / f"{argv[0]}.py"), *argv[1:], "--overwrite", "--json"],
