@@ -1015,6 +1015,10 @@ class EditingTests(MediaFixtures):
         self.assertIn("atrim=start=0.000000,asetpts", joined)
         self.assertNotIn(":end=", joined)
 
+        # the seconds a shorter last segment leaves out are said, in the plan too (0.45 s went without a word)
+        self.assertTrue(any("the last 0.4" in n and "not in the output" in n for n in doc["notes"]), doc["notes"])
+        self.assertIsNone(plan.get("notes"))
+
     # ---------------------------------------------------------------- loop
     def test_loop_times_multiplies_duration(self):
         out = OUT / "loop1.mp4"

@@ -66,7 +66,7 @@ from fractions import Fraction
 from typing import Any, List, Optional
 
 from _common.runner import require_tool, run_analysis, with_mapped_chapters, read_json, JsonTooDeep, absent_word, refuse_output_is_input
-from _common.decision import seek_margin, enlarge_args, warn_mostly_cropped, atempo_chain, line_matrix_filter, delivered_rate, frame_durations, frame_rate, grid_at_or_after, length_output_t, ntsc_rate, stream_starts
+from _common.decision import seek_margin, enlarge_args, warn_mostly_cropped, atempo_chain, line_matrix_filter, delivered_rate, frame_durations, frame_rate, grid_at_or_after, length_output_t, ntsc_rate, source_rate, stream_starts
 from _common.placement import bbox
 from _common.timeline import exact_rate, output_timecode_args
 from _common import escape_filter_path, video_args, STATE, add_common, apply_common, refuse_unread, emit, aac_args, aspect_ratio, cfr_args, cfr_filter, default_output, die, ffmpeg_base, info, probe, run, run_keeping_subtitles, validate_color, pad_filters, add_pad_fill_args, X264_PRESETS, time_arg, fmt_secs, frame_size, display_size, square_pixels, square_pixels_note, note, with_cfr, fps_value, rate_text
@@ -698,14 +698,14 @@ def main() -> int:
             retimed = abs(factor - 1.0) > 1e-4
             if retimed:
                 vf.append(f"setpts={1/factor:.8f}*PTS")
-                src_fps = meta["video"].get("fps") or 30.0
+                src_fps = source_rate(meta)
                 if factor < 1.0 and args.smooth == "interpolate":
                     # the new frames are made at the rate delivered: made at the source's 30 and
                     # then put on --fps 60 by the fps filter below, every other frame of the slow
                     # motion was a repeat (#527). Without --fps it is the source's rate, as before
                     vf.append(f"minterpolate=fps={rate_text(args.fps or src_fps)}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1")
                 elif factor < 1.0 and args.smooth == "blend":
-                    vf.append(f"fps={src_fps:g}")
+                    vf.append(f"fps={rate_text(src_fps)}")
                     vf.append("tblend=all_mode=average")
                 elif not args.fps:
                     # the retimed frames are put back on the output's grid by the fps filter, the

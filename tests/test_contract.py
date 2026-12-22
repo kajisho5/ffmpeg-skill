@@ -9605,6 +9605,30 @@ class SilentFallbackTests(unittest.TestCase):
         doc = json.loads(tool("loudness", missing, "-o", self.tmp / "ln.mp4", "--dry-run", "--json").stdout)
         self.assertEqual([s["code"] for s in doc["diagnostics"]["skipped"]], ["measurement_input_pending"])
 
+    def test_loudness_reports_null_for_an_input_that_does_not_exist_yet(self):
+        """A dry run on a file an earlier stage would write reported loudness.py's stand-in numbers as the measurement
+        (`measured: -20.0 LUFS`, input_i "-20.0", a loudnorm_mode derived from them), exit 0. Every mode reports null and prints
+        no reading; the planned command keeps the stand-ins and says that they are. A file that is there is measured."""
+        missing, there = str(self.tmp / "not_yet.wav"), self.tmp / "tone.wav"
+        require_ffmpeg_or_skip("ffmpeg", "ffprobe")
+        ffmpeg("-f", "lavfi", "-i", "sine=f=440:d=2:r=48000", str(there))
+        for args in (["--measure-only"], [], ["--versions", "streaming,ebu-r128"]):
+            with self.subTest(args=args):
+                proc = tool("loudness", missing, *args, "--dry-run", "--json")
+                doc = json.loads(proc.stdout)
+                self.assertEqual({v for v in (doc.get("measured") or {}).values()} - {None}, set(), doc.get("measured"))
+                self.assertIsNone(doc.get("loudnorm_mode"))
+                self.assertNotIn("measured: ", proc.stderr)
+                self.assertNotIn("-20.0 LUFS", proc.stdout + proc.stderr)
+                self.assertEqual([s["code"] for s in doc["diagnostics"]["skipped"]], ["measurement_input_pending"])
+                planned = " ".join(doc["commands"])
+                self.assertEqual("measured_I=" in planned, args != ["--measure-only"])
+                self.assertEqual(any("stand-ins" in n for n in doc.get("notes") or []), args != ["--measure-only"], doc.get("notes"))
+        self.assertIsNone(json.loads(tool("loudness", missing, "--measure-only", "--dry-run").stdout)["input_i"])
+        real = json.loads(tool("loudness", there, "--dry-run", "--json").stdout)
+        self.assertLess(float(real["measured"]["input_i"]), 0)
+        self.assertIn(real["loudnorm_mode"], ("linear", "dynamic"))
+
     def test_cropdetect_and_insert_plan_on_an_input_an_earlier_stage_writes(self):
         """cropdetect.py --dry-run decoded an input that does not exist yet and failed as kind
         ffmpeg, and insert.py refused it as "a video, not a still image" (the probe stub has a sound

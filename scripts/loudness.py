@@ -26,7 +26,7 @@ LUFS_TOLERANCE = 1.0  # LU: a normalised file within this of the requested -I is
 from _common.bands import measure as band_levels
 from _common.decision import time_arg
 from _common.probe import PROBED_AUDIO, probed_maps, sound_clock, shorter_than_a_loudness_block
-from _common.emit import json_text, own_length, refuse
+from _common.emit import json_text, note, own_length, refuse
 from _common.runner import ffmpeg_failure_extra
 from _common.decision import KEEP_TOP_BAND, LOSSLESS_AUDIO_EXT, PAD_SOUND_FROM_ZERO, late_sound_lead
 from _common import STATE, add_common, apply_common, emit, AUDIO_CODECS, refuse_unwritten_output, audio_codec_for, default_output, die, ffmpeg_base, info, probe, require_tool, run, run_analysis, run_keeping_subtitles, dry_run_input_pending
@@ -65,6 +65,11 @@ def parse_versions(text: str) -> "list":
     if not out:
         die("--versions is empty")
     return out
+
+
+def reported(stats: dict, *more: str) -> dict:
+    """The `measured` block of a result: null for an input that does not exist yet, whose stats are stand-ins for the planned command."""
+    return {k: None if stats.get("placeholder") else stats[k] for k in ("input_i", "input_tp", "input_lra", "input_thresh", "target_offset", *more)}
 
 
 def measure(path: str, I: float, tp: float, lra: float) -> dict:
@@ -181,8 +186,10 @@ def _normalize(args, meta: dict, stats: dict, lufs: float, tp_max: float, output
     encode(tp_max, bitrate)
     if STATE.dry_run:
         # pass 1 measured the input for real; there is no output to measure
-        return {"output": output, "measured": {k: stats[k] for k in ("input_i", "input_tp", "input_lra", "input_thresh", "target_offset", "silent")},
-                "loudnorm_mode": loudnorm_mode(stats, lufs, tp_max, args.lra)}
+        if stats.get("placeholder"):
+            note("the measured_* values and the offset in the planned command are stand-ins: a real run measures them from the input")
+        return {"output": output, "measured": reported(stats, "silent"),
+                "loudnorm_mode": None if stats.get("placeholder") else loudnorm_mode(stats, lufs, tp_max, args.lra)}
     after = measure(output, lufs, tp_max, args.lra)
     # loudnorm holds the ceiling on the float samples it outputs; the lossy encoder then adds
     # its own overshoot. ffmpeg's native AAC at 192k turned one transient of a 12-minute film
@@ -267,7 +274,7 @@ def _normalize(args, meta: dict, stats: dict, lufs: float, tp_max: float, output
         verification.append({"step": "duration", "property": "audio_duration", "ok": False,
                              "reason": "not_measured: the " + ("input" if not in_audio else "output") + " reports no duration"})
     return {"output": output, "result": result, "dropped_non_av_streams": dropped_streams,
-            "measured": {k: stats[k] for k in ("input_i", "input_tp", "input_lra", "input_thresh", "target_offset", "silent")},
+            "measured": reported(stats, "silent"),
             "targets": {"lufs": lufs, "tp": tp_max, "lra": args.lra}, "verification": verification}
 
 
@@ -383,9 +390,10 @@ def main() -> int:
                 print(json_text({"silent": True, "input_i": "-inf", **extra}, indent=2))
             return 0
         die("input audio is silent; loudness normalisation is meaningless (use audio.py --replace to add a track)")
-    info(f"measured: {float(stats['input_i']):.1f} LUFS, TP {float(stats['input_tp']):.1f} dBTP, LRA {float(stats['input_lra']):.1f} LU")
+    if not stats.get("placeholder"):
+        info(f"measured: {float(stats['input_i']):.1f} LUFS, TP {float(stats['input_tp']):.1f} dBTP, LRA {float(stats['input_lra']):.1f} LU")
     if args.measure_only:
-        measured = {k: stats[k] for k in ("input_i", "input_tp", "input_lra", "input_thresh", "target_offset")}
+        measured = reported(stats)
         if STATE.json:
             emit(None, measured=measured, **extra)  # the contract's document shape (status, commands), not a bare dict
         else:

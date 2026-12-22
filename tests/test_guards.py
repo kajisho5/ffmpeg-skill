@@ -213,6 +213,47 @@ class TimeGuard(unittest.TestCase):
                     said["cut " + " ".join(argv)] = doc.get("diagnostics")
             self.assertEqual(said, {}, "these tools moved the picture in time and left the chapters where the source had them")
 
+    def test_no_tool_leaves_the_choice_of_streams_to_ffmpeg(self):
+        """A command with no -map takes a subtitle track along by itself, whatever the tool did to the picture: reverse.py
+        without sound kept the cues at their forward times (0.5 s and 3 s of a 6 s clip, both verified), and sync.py
+        --trim-second kept them where SECOND had them under a picture it had moved by a second. Every encode a tool of the
+        sweep's table plans for a subtitled clip, with and without sound, names its streams (a copy moves its cues with its
+        packets), and the two tools write no cue at another moment than its picture."""
+        with tempfile.TemporaryDirectory() as tmp:
+            cues = Path(tmp) / "c.srt"
+            cues.write_text("1\n00:00:00,500 --> 00:00:01,000\na\n\n2\n00:00:03,000 --> 00:00:03,500\nb\n", encoding="utf-8")
+            tone = "aevalsrc='0.4*sin(2*PI*(300+200*floor({t}*3))*{t})*gt(mod({t},1.3),0.4)':s=48000:d={d}"
+
+            def clip(name, dur, sound=None):
+                path = str(Path(tmp) / name)
+                subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"testsrc2=s=160x90:r=25:d={dur}", "-i", str(cues),
+                                *(["-f", "lavfi", "-i", sound] if sound else []), "-map", "0", "-map", "1", *(["-map", "2"] if sound else []),
+                                "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-c:s", "srt", path], check=True)
+                return path
+            silent, sounding = clip("silent.mkv", 5), clip("sounding.mkv", 5, tone.format(t="t", d=5))
+            unnamed, planned = {}, set()
+            for src in (silent, sounding):
+                facts = sweep.facts_for(src, tmp)
+                for tool, (args, ext) in sweep.TABLE.items():
+                    if ext in (".mp4", ".mkv"):
+                        doc, _ = sweep.run_json([sys.executable, str(ROOT / "scripts" / f"{tool.split()[0]}.py"), src, *[a.format(**facts) for a in args],
+                                                 "-o", str(Path(tmp) / "dry.mkv"), "--dry-run", "--json"])
+                        for cmd in (doc or {}).get("commands") or []:
+                            planned.add(tool)
+                            if "dry.mkv" in cmd and "-map" not in cmd and " -c copy" not in cmd:
+                                unnamed[f"{tool} {Path(src).stem}"] = cmd
+            self.assertGreater(len(planned), 20, "the guard saw the tools' commands")
+            self.assertEqual(unnamed, {}, "these let ffmpeg choose the streams")
+            # SECOND starts one second later, or earlier, than the reference
+            late = clip("late.mkv", 4, tone.format(t="(t+1)", d=4))
+            for n, (name, argv) in enumerate({"reverse": ["reverse", silent], "reverse --no-audio": ["reverse", sounding, "--no-audio"],
+                                              "sync, SECOND late": ["sync", sounding, late, "--trim-second"],
+                                              "sync, SECOND early": ["sync", late, sounding, "--trim-second"]}.items()):
+                out = str(Path(tmp) / f"moved_{n}.mkv")
+                doc, proc = sweep.run_json([sys.executable, str(ROOT / "scripts" / f"{argv[0]}.py"), *argv[1:], "-o", out, "--json"])
+                self.assertEqual((doc or {}).get("status"), "completed", f"{name}: {proc.stderr[-400:]}")
+                self.assertNotIn("subtitle", [s.get("codec_type") for s in ffprobe(out)["streams"]], f"{name}: its cues are not where their picture went")
+
 
 def awkward_clip(path: Path) -> None:
     """The source the sweep guards run every tool on: 320x180 (16:9), 4 s, 5.1 sound, a
@@ -407,6 +448,32 @@ class SweepGuards(unittest.TestCase):
                     and not any(k in said for k in ("picture_small_in_frame", "picture_mostly_cropped")):
                 unsaid[name] = f"frame {v[0]['width']}x{v[0]['height']} from {s_v['width']}x{s_v['height']}, nothing said"
         self.assertEqual(unsaid, {})
+
+    def test_a_lost_subtitle_track_is_said_whatever_the_number_of_sources(self):
+        """claim: source_carry compares a result with its one source, so sync.py, multicam.py, grid.py and a render of
+        several clips wrote a file without the source's subtitle track and said nothing. Every run of the sweep, those
+        tools by hand, and reverse.py's two paths without sound: an output with a picture and no subtitle track says so."""
+        self.assertIn("subtitle", [s["codec_type"] for s in ffprobe(self.src)["streams"]], "fixture")
+        second, work = str(self.work / "second.mp4"), self.work
+        project = work / "two_clips.json"
+        project.write_text(json.dumps({"output": "p_render.mp4", "clips": [{"src": self.src}, {"src": second}]}), encoding="utf-8")
+        calls = {"sync --trim-second": ["sync", second, self.src, "--trim-second", "-o"], "multicam": ["multicam", self.src, second, "--auto", "1", "-o"],
+                 "grid": ["grid", self.src, second, "--cols", "2", "--rows", "1", "-o"], "reverse --no-audio": ["reverse", self.src, "--no-audio", "-o"],
+                 "render": ["render", str(project)]}
+        runs = {n: r for n, r in self.completed().items() if n != "insert"}  # insert's source is a still
+        for n, argv in calls.items():
+            out = str(work / "p_render.mp4") if n == "render" else str(work / f"s_{n.split()[-1].strip('-')}.mp4")
+            doc, proc = sweep.run_json([sys.executable, str(ROOT / "scripts" / f"{argv[0]}.py"), *argv[1:], *([out] if argv[-1] == "-o" else []),
+                                        "--overwrite", "--json"])
+            self.assertEqual((doc or {}).get("status"), "completed", f"{n}: {proc.stderr[-400:]}")
+            runs[n] = {"doc": doc, "out": out}
+        unsaid = {}
+        for name, r in runs.items():
+            kinds = [s.get("codec_type") for s in ffprobe(r["out"]).get("streams", [])] if r["out"] and Path(r["out"]).suffix == ".mp4" else []
+            said = json.dumps({k: r["doc"].get(k) for k in ("diagnostics", "notes")})
+            if "video" in kinds and "subtitle" not in kinds and "subtitle track" not in said and not r["doc"].get("dropped_non_av_streams"):
+                unsaid[name] = kinds
+        self.assertEqual(unsaid, {}, "these left the source's subtitle track out and said nothing")
 
 
 def hdr_rgb_clip(path: Path) -> None:
@@ -1033,6 +1100,33 @@ class NumericGuard(unittest.TestCase):
             proc = self._dry("cut", clip, "--remove=-1-1", "-o", Path(tmp) / "remove.mp4")
             self.assertEqual(proc.returncode, 0, proc.stderr[-300:])
         self.assertEqual(taken, {})
+
+    def test_no_command_rounds_the_sources_own_rate(self):
+        """probe()'s `fps` is 29.97 for a 30000/1001 source, and a filter or -r written from it with :g is read back as
+        2997/100: speedramp.py, deinterlace.py --mode field, fit.py --smooth and multicam.py wrote files at another rate than
+        their source, which join.py --copy refuses beside it. Every tool of the sweep's table, those paths and the tools that
+        take several inputs plan a command for such a clip, and none holds the rounded rate or its double."""
+        with tempfile.TemporaryDirectory() as tmp:
+            clip = str(Path(tmp) / "ntsc.mp4")
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=160x90:r=30000/1001:d=3", "-f", "lavfi", "-i", "sine=d=3",
+                            "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", clip], check=True)
+            facts = sweep.facts_for(clip, tmp)
+            calls = {tool: ([tool.split()[0], clip, *[a.format(**facts) for a in args]], ext) for tool, (args, ext) in sweep.TABLE.items() if ext}
+            for argv in (["deinterlace", clip, "--mode", "field"], ["fit", clip, "--duration", "5", "--method", "speed", "--smooth", "blend"],
+                         ["fit", clip, "--duration", "5", "--method", "speed", "--smooth", "interpolate"], ["multicam", clip, clip, "--auto", "1"],
+                         ["broll", clip, "--insert", clip, "--at", "1", "--duration", "1"], ["join", clip, clip], ["grid", clip, clip, "--cols", "2", "--rows", "1"]):
+                calls[" ".join(a for a in argv if a != clip)] = (argv, ".mp4")
+            wrong = {}
+            for name, (argv, ext) in calls.items():
+                doc, proc = sweep.run_json([sys.executable, str(ROOT / "scripts" / f"{argv[0]}.py"), *argv[1:], "-o", str(Path(tmp) / f"o{ext}"), "--dry-run", "--json"])
+                self.assertEqual((doc or {}).get("status"), "completed", f"{name}: {proc.stderr[-300:]}")
+                if re.search(r"(?<![\d.])(29\.97|59\.94)(?!\d)", " ".join(doc["commands"])):
+                    wrong[name] = doc["commands"]
+            self.assertEqual(wrong, {}, "write the source's rate with decision.source_rate()")
+            for n, (argv, rate) in enumerate(((["deinterlace", clip, "--mode", "field"], "60000/1001"), (["speedramp", clip, "--segment", f"0-{facts['dur']}:2"], "30000/1001"))):
+                out = str(Path(tmp) / f"real_{n}.mp4")
+                sweep.run_json([sys.executable, str(ROOT / "scripts" / f"{argv[0]}.py"), *argv[1:], "-o", out, "--json"])
+                self.assertEqual(ffprobe(out)["streams"][0]["r_frame_rate"], rate, argv[0])
 
     def test_the_tools_swept_by_hand_take_no_number_outside_their_help(self):
         """The guard above covers the sweep's table; the tools that need a second file were never

@@ -468,7 +468,8 @@ is reported as the frame itself, and `--round` (default 16) rounds a detected
 crop only (1080 is not a multiple of 16). Does not decide whether
 removing detected bars is wanted -- genuine letterboxed content (a
 scope-ratio film in a 16:9 frame) "detects" the same way as accidental
-bars; look at the frame before cropping it away. `windows` / `windows_failed`
+bars; look at the frame before cropping it away. The windows never overlap: a clip shorter than
+`--seconds` gets as many of them as fit. `windows` / `windows_failed`
 say how many windows were sampled and how many ffmpeg could not decode (those
 are skipped, with a `cropdetect_windows_failed` warning; all of them failing is
 a `kind: ffmpeg` failure). `--limit` is a fraction of the top pixel code, 0..1;
@@ -603,7 +604,8 @@ Reverses video (and audio, unless `--no-audio`) with ffmpeg's `reverse`/
 clips it makes sense to reverse (seconds to a couple of minutes), not
 something this tool limits for you. A `memory_heavy` warning says when the
 decoded frames come to more than about 2 GiB (size, chroma, depth and frame
-count, not the length alone).
+count, not the length alone). A subtitle track is not carried (its cues would keep
+their forward times): `source_carry` and a `source_items_dropped` warning say so.
 
 ### stabilize.py — motion stabilisation
 ```
@@ -740,6 +742,8 @@ rather than a continuous curve. `START`/`END` take seconds or `mm:ss`;
 0.5 = half speed). Picking exactly where a ramp should ease in or out is a
 judgement call for the calling agent, made concrete here as the segment
 boundaries it supplies.
+The last segment may end up to 0.5 s before the clip does (a rounded length): what is left after it is
+not in the output, and `notes` names the seconds.
 `--speed F --start A --end B` (since #676) is one span at F and the rest at 1x, the same command as
 `--segment 0-A:1 --segment A-B:F --segment B-END:1`; `--start` defaults to 0 and `--end` to the clip's
 end. It is either that or `--segment`, never both, and `--start`/`--end` without `--speed` are refused.
@@ -833,7 +837,7 @@ of the end of the file. **Two detectors mean two full decodes of the input**
 where a chapter starts, it cannot know what is in one -- naming them is the
 caller's job, and asking this skill to do it is a refusal.
 `--chapters-out FILE` writes the proposal in this tool's own `--chapters`
-format, so the titles can be edited and fed straight back;
+format, to the millisecond, so the titles can be edited and fed straight back;
 `--description-out FILE` writes the YouTube block (`00:00 Chapter 1` per
 line, rounded down to the second). The output is still `-c copy`. An input
 with no video degrades to `--from silence` with a note; an explicit `--from
@@ -1304,7 +1308,8 @@ inline title is one line: a line feed, carriage return or NUL in it is refused
 and FFmpeg ends a title at NUL. Under `--dry-run` the list is written to a
 temporary file, not into the work directory.
 
-**`--stop-after export`** stops once the delivery is written: the chapters and
+**`--stop-after STAGE`** reports what the run did up to there as a full render does (`cache`, `snap`,
+`caption`, `render_path`); an audiogram is a stage of its own, after `clips`. **`--stop-after export`** stops once the delivery is written: the chapters and
 check stages do not run (and their sections are not read). **Without an export
 stage** the delivery is the last stage's file copied as it is (`.mp4`, or the
 audio container of an audio-only output), so an output named for another
@@ -1968,7 +1973,7 @@ compliance table with fixes, commands. Produce it for any multi-step job and
 hand the path to the user together with the numbers. Each section it builds is a
 `verification` step (`loudness` per file with audio, `compliance` for
 `--platform` with `passed` saying what the table found, `contact_sheet` per
-file); a section that could not be built is `ok: false` with the child's
+file; `--platform` takes `check.py`'s names and aliases); a section that could not be built is `ok: false` with the child's
 `reason` and `message` and a `report_section_missing` warning, so the report is
 `verified: false` rather than silently shorter.
 
@@ -1982,7 +1987,8 @@ All inputs are aligned to the first one by audio (same engine as `sync.py`,
 `--fix-drift` for long takes). `--switch` names which camera is on screen for
 each range of the reference timeline (gaps fall back to camera 0; ranges that overlap are
 refused, `kind: input`, since each moment has one camera), `--auto N`
-simply alternates every N seconds. Under `--fix-drift` a drifting camera's picture is retimed
+simply alternates every N seconds (a last shot shorter than half of N, and than `--min-shot`,
+stays on the camera before it). Under `--fix-drift` a drifting camera's picture is retimed
 with its sound (`setpts=(PTS-STARTPTS)/ratio`), so a range lasts its reference length on both;
 `--write-project`'s clips name that camera's own in/out, with the ratio as the clip's `speed`
 (render.py plays it at that rate, so it lasts its reference length there too), and the project states
@@ -2423,7 +2429,8 @@ padded with silence, never allowed to cut the picture.
 `--trim-second` writes the source file shifted to the reference timeline. A video source file is
 re-encoded from the frame at the trim point (a stream copy would start at the keyframe before it);
 a sound-only one is stream-copied (to the packet: within an AAC frame). Its start timecode moves
-with the trim or the padded head.
+with the trim or the padded head. A subtitle track is not carried where the picture moved, nor by
+`--replace-audio` (a `source_items_dropped` warning says so).
 `--fix-drift` measures the offset again near the end of the overlap, reports
 the clock difference in ppm, and resamples the source file so a 60-minute
 take stays in sync (typical consumer devices drift 20-500 ppm = up to 1.8 s/h).

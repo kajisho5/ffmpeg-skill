@@ -8456,6 +8456,12 @@ class WrongFormatFileTests(unittest.TestCase):
                                           "|---|---|---|---|---|\n" + row + "\n| other | table |\n|---|---|\n| 1 | 2 |\n")
         doc = json.loads(script("report.py", "--pack", pack, "-o", self.dir / "pack.html", "--json").stdout)
         self.assertEqual([r["platform"] for r in doc["pack"]], ["youtube"], "a later table is not part of the pack")
+        # a pass that carries render.py's upload-limit guidance was coloured as a failure
+        verdicts = ("pass", "pass (upload-limit guidance: file size)", "1 FAIL", "not checked")
+        self.write("talk_pack.md", "| platform | file | size | duration | check |\n|---|---|---|---|---|\n"
+                                   + "".join(f"| p{i} | a.mp4 | 1.0 MB | 2.00 s | {v} |\n" for i, v in enumerate(verdicts)))
+        script("report.py", "--pack", pack, "-o", self.dir / "pack.html")
+        self.assertEqual(re.findall(r"<td class='(\w+)'>", (self.dir / "pack.html").read_text(encoding="utf-8")), ["pass", "pass", "bad", "bad"])
         for label, text in (("any table", "# Notes\n\n| a | b |\n|---|---|\n| 1 | 2 |\n"),
                             ("columns renamed", "| platform | file | size | length | check |\n|---|---|---|---|---|\n" + row),
                             ("a short row", "| platform | file | size | duration | check |\n|---|---|---|---|---|\n| youtube | a.mp4 |\n"),

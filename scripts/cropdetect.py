@@ -171,6 +171,10 @@ def main() -> int:
         note(square_pixels_note(meta["video"]))
     duration = meta.get("duration") or 0.0
 
+    # windows that overlap counted the same seconds twice and three times, in `confidence` and in the motion points
+    length = max(0.5, args.seconds / args.samples)
+    windows = min(args.samples, max(1, int(duration / length + 1e-6))) if duration > 0 else args.samples
+
     failed: List[Dict] = []
     # A164: cropdetect reads a limit below 1 as a fraction of the top code and 1 or more as the
     # code itself, so --limit 1, the top of the documented 0..1 range, was read as code 1 (nearly
@@ -178,16 +182,16 @@ def main() -> int:
     # as the top code of the source's bit depth (255 for 8 bits, 1023 for 10).
     limit = args.limit if args.limit < 1 else float((1 << int(meta["video"].get("bit_depth") or 8)) - 1)
     pending = dry_run_input_pending(args.input)  # an earlier stage's output a dry run did not write: measured by the real run
-    rects = [] if pending else detect(args.input, args.seconds, args.samples, limit, args.round_to, duration, failed,
+    rects = [] if pending else detect(args.input, length * windows, windows, limit, args.round_to, duration, failed,
                    square_pixels(meta["video"]), (sw, sh))
     # windows_failed: a window ffmpeg could not decode was skipped without a word, so a
     # crop measured on one window of five read as well-founded as one measured on all five
     result: Dict = {"file": args.input, "source_width": sw, "source_height": sh,
-                    "windows": args.samples, "windows_failed": len(failed)}
+                    "windows": windows, "windows_failed": len(failed)}
     if failed:
-        warn(f"cropdetect could not decode {len(failed)} of {args.samples} sampled windows; the crop rests on the other "
-             f"{args.samples - len(failed)}: {failed[-1]['error']}", "cropdetect_windows_failed",
-             failed=len(failed), windows=args.samples, starts=[f["start"] for f in failed])
+        warn(f"cropdetect could not decode {len(failed)} of {windows} sampled windows; the crop rests on the other "
+             f"{windows - len(failed)}: {failed[-1]['error']}", "cropdetect_windows_failed",
+             failed=len(failed), windows=windows, starts=[f["start"] for f in failed])
     if not rects:
         result["crop"] = None
         pending or info("no crop bars detected (cropdetect produced no readings -- try --limit higher, or the source may already be full-frame)")
@@ -202,7 +206,7 @@ def main() -> int:
                  f"fit.py {args.input} --rect {w}:{h}:{x}:{y}")
 
     if args.motion_centre and not pending:
-        centre = motion_centre(args.input, args.seconds, args.samples, duration, sw, sh)
+        centre = motion_centre(args.input, length * windows, windows, duration, sw, sh)
         result["motion_centre"] = centre
         info(f"--motion-centre: {len(centre)} measured points")
 

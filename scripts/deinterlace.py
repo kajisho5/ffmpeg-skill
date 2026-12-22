@@ -23,6 +23,7 @@ import argparse
 import sys
 
 from _common import add_common, apply_common, aac_args, cfr_args, with_cfr, default_output, die, emit, ffmpeg_base, info, probe, run_keeping_subtitles, video_args, X264_PRESETS, fmt_secs
+from _common.decision import source_rate
 
 MODES = {"frame": 0, "field": 1}
 PARITIES = {"auto": -1, "tff": 0, "bff": 1}
@@ -61,10 +62,9 @@ def main() -> int:
     # the conform is the fps filter at the end of the chain, the rate the encoder line delivers:
     # its -fps_mode cfr alone let a frame run up to two frames late (#512)
     if args.mode == "field":
-        v = meta["video"]
-        src_fps = v.get("fps") or 30.0
-        rate_args = ["-fps_mode", "cfr", "-r", f"{src_fps * 2:g}"]
-        vf += f",fps={src_fps * 2:g}"
+        rate = source_rate(meta, 2).text
+        rate_args = ["-fps_mode", "cfr", "-r", rate]
+        vf += f",fps={rate}"
     else:
         rate_args = cfr_args(meta)
         vf = with_cfr(vf, meta)

@@ -213,6 +213,22 @@ def rate_text(fps: float) -> str:
     return getattr(fps, "text", f"{fps:g}")
 
 
+def source_rate(meta: Optional[Dict[str, Any]], times: int = 1) -> Rate:
+    """The source's own rate (`times` it) with its exact `.text`: probe()'s `fps` is 29.97 for 30000/1001, which a filter and
+    -r read back as 2997/100. A variable-rate source has an average only, written rounded as cfr_args() writes it."""
+    v = (meta or {}).get("video") or {}
+    fps = v.get("fps") or 30.0
+    rate = fps_value(f"{fps * times:g}")
+    for key in () if v.get("variable_frame_rate_suspected") else ("r_frame_rate", "avg_frame_rate"):
+        try:
+            exact = Fraction(str(v.get(key) or ""))
+        except (ValueError, ZeroDivisionError):
+            continue
+        if abs(float(exact) - fps) < 0.001:
+            return fps_value(str(exact * times))
+    return rate
+
+
 fps_value.json_type = "number"  # type: ignore[attr-defined]  # the contract's schema type, as for type=float
 # runner's range step refuses 0 and below for every tool, and a rate timeline.exact_rate() reads as 0/1 (0.0001 was a TimelineError)
 fps_value.range = " (0.0005..1000000)"  # type: ignore[attr-defined]

@@ -53,7 +53,7 @@ from _common.probe import (AUDIO_LEVEL_DB, AUDIO_REL_DB, AUDIO_WINDOW, audio_cha
 from _common.emit import file_identity, own_length
 from _common.decision import whole_numbers
 from _common.probe import PROBED_AUDIO
-from _common.probe import display_size as shown_size, shorter_than_a_loudness_block
+from _common.probe import _square_size, display_size, shorter_than_a_loudness_block, square_pixels
 from _common import STATE, add_common, apply_common, die, emit, probe, require_tool, run_analysis, dry_run_input_pending
 
 # The one delivery table (scripts/_platforms.py): check.py's rows, export.py's presets and the
@@ -114,12 +114,6 @@ def frame_time(n: int, v: Dict[str, Any], meta: Dict[str, Any], pts: "Optional[L
     fps = float(v.get("fps") or 0.0)
     lead = max(0.0, float(v.get("start_time") or 0.0) - origin)
     return f"~{lead + n / fps:.2f}s" if fps else f"frame {n}"
-
-
-def display_size(v: Dict[str, Any]) -> "Tuple[int, int]":
-    """The frame size as decoded and auto-rotated, which is what --compare's ffmpeg pass sees."""
-    w, h = int(v.get("width") or 0), int(v.get("height") or 0)
-    return (h, w) if int(v.get("rotation") or 0) % 180 == 90 else (w, h)
 
 
 def parse_expect_changed(values: "List[str]", flag: str = "--expect-changed") -> "List[Dict[str, Any]]":
@@ -301,10 +295,9 @@ def change_scope_row(args: Any, declared: "List[Dict[str, Any]]", meta: Dict[str
     # the displayed picture: rotation applied and non-square pixels squared (a 1440x1080 file at
     # 4:3 is 1920x1080), which is the frame a caller measures a rectangle on and the frame both
     # pictures are brought to before they are subtracted
-    from _common.probe import display_size as shown_size, square_pixels
-    size = shown_size(v)
-    if size != shown_size(rv):
-        return not_compared("%dx%d against %dx%d (as displayed)" % (size + shown_size(rv)),
+    size = display_size(v)
+    if size != display_size(rv):
+        return not_compared("%dx%d against %dx%d (as displayed)" % (size + display_size(rv)),
                             "compare two renders of the same frame size")
     grid = getattr(args, "grid", CHANGE_GRID)
     if grid != CHANGE_GRID and min(size[0] / grid[0], size[1] / grid[1]) < 30:
@@ -647,19 +640,17 @@ def main() -> int:
         row("duration", "PASS", f"{dur:.2f}s", "any")
 
     if v:
-        w, h = v["width"], v["height"]
-        if v.get("rotation") in (90, -90, 270, -270):
-            w, h = h, w
+        (w, h, _), shown = _square_size(v), display_size(v)
         # A114: the aspect a viewer sees is the displayed frame's (rotation and SAR applied), not
         # the stored grid's: 1440x1080 at SAR 4:3 is a 16:9 picture
-        asp = aspect_name(*shown_size(v)) if all(shown_size(v)) else aspect_name(w, h)
+        asp = aspect_name(*shown) if all(shown) else aspect_name(w, h)
         if spec["aspects"]:
             row("aspect", "PASS" if asp in spec["aspects"] else "FAIL", asp, "/".join(spec["aspects"]), f"fit.py --aspect {spec['aspects'][0]} --fit pad (keeps everything, adds bars) or crop (fills the frame, loses the edges: check the subject with look.py)")
         else:
             row("aspect", "PASS", asp, "any")
         short = min(w, h)
         if spec["min_height"]:
-            row("resolution", "PASS" if short >= spec["min_height"] else "WARN", f"{w}x{h}", f"short side >= {spec['min_height']}", "upscaling will not add detail; re-export from the master")
+            row("resolution", "PASS" if short >= spec["min_height"] else "WARN", f"{w}x{h}" + ("" if shown == (w, h) else " (%dx%d as displayed)" % shown), f"short side >= {spec['min_height']}", "upscaling will not add detail; re-export from the master")
         fps = v.get("fps") or 0
         if spec["fps_max"] and not fps:
             # a rate ffprobe did not report is not 0 fps under every limit (the class of A113)
@@ -888,7 +879,7 @@ def main() -> int:
                 "the same frame size", "compare against a reference at the delivery size (fit.py or export.py it first)",
                 reason="SSIM and PSNR compare pixels, so the two frames must be the same size")
         else:
-            cmp_ = compare_pictures(args.input, args.compare)
+            cmp_ = compare_pictures(args.input, args.compare, (square_pixels(v), square_pixels(rv)))
             if cmp_ is None:
                 row("similarity", "WARN", "could not measure", f"mean SSIM >= {COMPARE_SSIM_WARN:g}",
                     "look.py --compare at a few times", reason="the comparison pass failed")

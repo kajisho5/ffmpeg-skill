@@ -1562,12 +1562,14 @@ _PSNR_SUMMARY = re.compile(r"PSNR [a-z]:\S+ .*average:(\S+)")
 _SSIM_FRAME = re.compile(r"n:(\d+) .*All:([0-9.]+)")
 
 
-def compare_pictures(path: str, reference: str) -> "Optional[Dict[str, Any]]":
+def compare_pictures(path: str, reference: str, squares: "Tuple[str, str]" = ("", "")) -> "Optional[Dict[str, Any]]":
     """SSIM (mean and the worst frame) and PSNR (mean) of `path`'s first video stream against
     `reference`'s, frame by frame in decode order, in one pass. ffmpeg's ssim and psnr filters
-    need equal sizes; the caller checks that first. None when the pass fails."""
+    need equal sizes: the caller checks display_size() first and `squares` is each file's square_pixels()
+    filter, as in change_tiles(). None when the pass fails."""
     import tempfile
     from _common.decision import escape_filter_path
+    sq_a, sq_b = (s + "," if s else "" for s in squares)
     with tempfile.TemporaryDirectory(prefix="ffskill_compare_") as tmp:
         stats = os.path.join(tmp, "ssim.log")
         # frames paired by index (settb/setpts=N): ssim and psnr otherwise pair by timestamp, so a
@@ -1576,8 +1578,8 @@ def compare_pictures(path: str, reference: str) -> "Optional[Dict[str, Any]]":
         # the longer one, which measures pairs that do not exist. format=yuv444p on both: the
         # filters otherwise take the first input's format, so an RGB file against a YUV one
         # measured differently by argument order
-        graph = ("[0:V:0]settb=1/1000,setpts=N,format=yuv444p,split[a0][a1];"
-                 "[1:V:0]settb=1/1000,setpts=N,format=yuv444p,split[b0][b1];"
+        graph = (f"[0:V:0]{sq_a}settb=1/1000,setpts=N,format=yuv444p,split[a0][a1];"
+                 f"[1:V:0]{sq_b}settb=1/1000,setpts=N,format=yuv444p,split[b0][b1];"
                  f"[a0][b0]ssim=shortest=1:stats_file={escape_filter_path(stats, bind=False)};[a1][b1]psnr=shortest=1")
         proc = run_analysis([require_tool("ffmpeg"), "-hide_banner", "-nostdin", "-i", path, "-i", reference,
                              "-filter_complex", graph, "-f", "null", "-"], check=False, record=True)

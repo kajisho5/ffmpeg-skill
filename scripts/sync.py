@@ -36,7 +36,7 @@ from _common.runner import fail_if_classified, refuse_output_is_input
 from _common import STATE, video_args, add_common, apply_common, emit, aac_args, audio_codec_for, default_output, die, ffmpeg_base, info, probe, run, decode_pcm_mono, rms_envelope
 from _common.emit import record_skip, warn
 from _common.decision import KEEP_TOP_BAND, number, seek_margin, frame_rate, grid_at_or_after, length_output_t, silence_filter, stream_starts
-from _common.probe import sound_clock
+from _common.probe import probed_maps, sound_clock
 from _common.timeline import output_timecode_args
 from _common.runner import default_selection_maps
 from _common.emit import input_length
@@ -451,7 +451,10 @@ def main() -> int:
                         out_seek = ["-ss", f"{m / (drift_ratio if drift_af else 1.0):.6f}"]
                 # -map after the output-side -ss: both are output options, so the order is the
                 # same command, and the seek stays next to the -i it drops the margin from
-                cmd += ["-i", args.second] + out_seek + default_selection_maps(second_meta, output)
+                # a picture that moves leaves a subtitle track behind: neither the margin's -ss nor tpad moves its cues
+                moved = has_video and (head_trim > 0 or delay_ms > 0 or bool(drift_af))
+                cmd += ["-i", args.second] + out_seek + (probed_maps(second_meta) if moved and second_meta.get("subtitle_streams")
+                                                         else default_selection_maps(second_meta, output))
                 af_parts = on_clock + drift_af
                 # one sound is written here (the default selection, or the probed track of a file
                 # with several: default_selection_maps), the one sec_sr is the rate of, so the delay
@@ -484,7 +487,8 @@ def main() -> int:
         info(f"wrote {output}")
 
     if args.json:
-        emit(result.get("output"), **{k: v for k, v in result.items() if k != "output"})
+        emit(result.get("output"), picture_from=[args.second if args.trim_second else args.reference],
+             **{k: v for k, v in result.items() if k != "output"})
     elif n_sources == 1:
         print(f"offset: {result['offset_seconds']:+.3f}s ({result['meaning']}), confidence {result['confidence']:.2f}")
         if drift_info:

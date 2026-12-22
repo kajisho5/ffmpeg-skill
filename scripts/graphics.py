@@ -52,7 +52,7 @@ from _common.fonts import font_choice, record_font_choice, require_font_file
 from _common.probe import display_size, square_pixels, square_pixels_note
 from _ass_overlay import text_overlay_ass, EMOJI_SENTINEL
 from _common import drawtext_fontfile  # noqa: E402
-from _common.decision import kept_audio_args, window_expr, windowed_overlay_x  # noqa: E402
+from _common.decision import kept_audio_args, source_rate, window_expr, windowed_overlay_x  # noqa: E402
 from _common.emit import input_length  # noqa: E402
 
 # where the template's text chain goes in a filter_complex it builds (graphics.main fills it in)
@@ -244,7 +244,7 @@ def main(force_route: Optional[str] = None) -> int:
     en = f"enable='{window_expr(s, e, meta)}'"
     base = min(W, H) * args.scale  # scale everything from the short side
     filters: List[str] = []
-    rate = f"{meta['video'].get('fps') or 30:g}"
+    rate = source_rate(meta).text
     # A drawn colour lands in the BT.709 the output is tagged with. When a template's box has
     # chroma, its boxes are colour sources made in RGB and converted (rgb_chain_to_bt709), overlaid
     # under the text, in order: drawbox turns its colour into YUV with BT.601 on every FFmpeg (and

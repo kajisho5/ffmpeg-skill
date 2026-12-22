@@ -18,6 +18,7 @@ import sys
 from _common.runner import with_mapped_chapters
 from _common import add_common, apply_common, aac_args, cfr_args, cfr_filter, default_output, die, emit, ffmpeg_base, info, probe, run, video_args, X264_PRESETS, fmt_secs
 from _common.emit import warn
+from _common.probe import PROBED_VIDEO
 from _common.decision import (HELD_FRAMES_WARN_BYTES, av_clip_length, av_trim, delivered_rate, frame_durations, frame_rate,
                               held_frames_bytes, stream_starts)
 
@@ -92,7 +93,8 @@ def main() -> int:
                 f"[0:a:0]{atrim},apad=whole_dur={end:.6f},atrim=end={end:.6f},areverse,asetpts=N/SR/TB[a]",
                 "-map", "[v]", "-map", "[a]"]
     else:
-        cmd += ["-vf", f"{reversed_conform},reverse" if reversed_conform else "reverse"]
+        # the picture alone: with no -map ffmpeg also took a subtitle track, whose cues it left at their forward times
+        cmd += ["-map", f"0:{PROBED_VIDEO}", "-vf", f"{reversed_conform},reverse" if reversed_conform else "reverse"]
     cmd += video_args(meta, args.crf, args.preset)
     cmd += cfr_args(meta)
     if has_audio:

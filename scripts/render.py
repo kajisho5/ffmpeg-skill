@@ -585,10 +585,12 @@ def require_object(obj: Any, label: str) -> None:
 
 
 # the stage that first reads each section; --stop-after before it means the run never reads it
-READ_AT = {"transition": "join", "silence": "silence", "fit": "fit", "captions": "captions",
+READ_AT = {"audiogram": "audiogram", "transition": "join", "silence": "silence", "fit": "fit", "captions": "captions",
            "graphics": "graphics", "overlays": "overlays", "loudness": "loudness", "export": "export",
            "check": "check"}
-_READ_ORDER = ["clips", "join", "silence", "fit", "captions", "graphics", "overlays", "audio", "loudness", "export", "check"]
+STAGE_ORDER = ("clips", "audiogram", "join", "silence", "fit", "captions", "graphics",
+               "overlays", "audio", "loudness", "export", "chapters")
+_READ_ORDER = [*STAGE_ORDER, "check"]
 
 
 def _reaches(stage: str, stop_after: Optional[str]) -> bool:
@@ -701,7 +703,7 @@ _LAST_DOC: Dict[str, Any] = {}   # the JSON document the most recent sh() child 
 # source_carry for a render (A255): the one picture/sound source of a project with one, and what
 # each stage that ran said about the start timecode ("kept", "dropped", None: a stage that compared
 # nothing, "unknown": a cache hit whose entry did not keep it). main() resets both.
-PROJECT_SOURCE: Dict[str, Any] = {"src": None, "timecode": []}
+PROJECT_SOURCE: Dict[str, Any] = {"src": None, "timecode": [], "clips": []}
 
 
 def _timecode_verdict(doc: Any) -> Optional[str]:
@@ -749,6 +751,8 @@ def emit(output: Optional[str], **extra: Any) -> None:
             STATE.expected_timecode = (probe(output, role="output").get("timecode") or {}).get("value") or ""
         else:
             STATE.expected_timecode = None
+    elif not src and output and not STATE.dry_run:  # several sources: a clip's subtitle track that is not in the delivery is said
+        extra["picture_from"] = [p for p in PROJECT_SOURCE["clips"] if probe(p, role="verification", required=False)]
     _emit(output, **extra)
 
 
@@ -940,9 +944,6 @@ def _stage_failure_hw(doc: Any) -> Dict[str, Any]:
 # Opt-in only: --cache DIR. There is no default directory -- a cache that appears on someone's
 # disk without being asked for is a surprise, and this tool's posture is that a plan leaves
 # nothing behind.
-
-STAGE_ORDER = ("clips", "audiogram", "join", "silence", "fit", "captions", "graphics",
-               "overlays", "audio", "loudness", "export", "chapters")
 
 def _fresh_cache() -> "Dict[str, Any]":
     return {"dir": None, "ffmpeg": None, "hits": [], "misses": [], "miss_reasons": [], "saved_seconds": 0.0,
@@ -2147,7 +2148,7 @@ def main() -> int:
     ap.add_argument("--preview", action="store_true",
                     help="render the whole project as the final is laid out, then a small fast encode of it, the short side at "
                          f"{PREVIEW_LINES} px to <output>_preview.mp4; the final output is not written, the check stage not run")
-    ap.add_argument("--stop-after", choices=["clips", "join", "silence", "fit", "captions", "graphics", "overlays", "audio", "loudness", "export"], help="stop after this stage (for iterating)")
+    ap.add_argument("--stop-after", choices=[s for s in STAGE_ORDER if s != "chapters"], help="stop after this stage")
     tpl = ap.add_argument_group("delivery templates (one command per destination)")
     tpl.add_argument("--template", metavar="NAME", help="render INPUT with a shipped template: " + ", ".join(template_names())
                                                         + ", a comma-separated list, or 'all' (the social pack)")
@@ -2168,7 +2169,7 @@ def main() -> int:
     add_hw_orchestrator_args(ap)
     args = ap.parse_args()
     apply_common(args)
-    PROJECT_SOURCE.update(src=None, timecode=[])
+    PROJECT_SOURCE.update(src=None, timecode=[], clips=[])
     WORK_DIR["path"] = None
     DELIVERY["path"] = None
     STATE.audit_log = as_file(args.audit_log) if args.audit_log else None
@@ -2411,7 +2412,8 @@ def main() -> int:
     CACHE.clear()
     CACHE.update(_fresh_cache())
     CONTENT_KEYED.clear()
-    PROJECT_SOURCE.update(src=project_source(proj, rel), timecode=[])
+    PROJECT_SOURCE.update(src=project_source(proj, rel), timecode=[],
+                          clips=[] if proj.get("audiogram") else [rel(c["src"]) for c in proj.get("clips") or []])
     if args.cache:
         cdir = Path(args.cache)
         try:
@@ -2518,6 +2520,19 @@ def main() -> int:
         parts.append(part)
     stages_done.append("clips")
     current = parts[0]
+    # One entry per snapped clip, `clip` naming which. A single-clip project keeps the shape a
+    # caller reads today by also carrying the first entry's keys at the top level.
+    snap_report = dict(snap_reports[0], clips=snap_reports) if snap_reports else None
+    render_path = {"render_path": "staged", "render_path_reason": "stop_after"}  # of a run that stops before the fit stage decides it
+
+    def stopped(stage: str, **more: Any) -> bool:
+        """--stop-after `stage`: the result so far, with what a full run reports of it. Nine copies of this line lost the cache report."""
+        if args.stop_after == stage:
+            emit(current, stages=stages_done, snap=snap_report, cache=cache_report(args.cache), caption=caption_report,
+                 intermediate_preset=_intermediate_used(), **more, **render_path, **picture_fields)
+        return args.stop_after == stage
+    if stopped("clips"):
+        return 0
 
     # ---- audiogram: the picture an audio-only source needs before anything else can work on it
     ag = proj.get("audiogram")
@@ -2545,8 +2560,7 @@ def main() -> int:
         parts = [current]
         stages_done.append("audiogram")
 
-    if args.stop_after == "clips":
-        emit(current, stages=stages_done, intermediate_preset=_intermediate_used(), **picture_fields)
+    if stopped("audiogram"):
         return 0
 
     # ---- join
@@ -2603,8 +2617,7 @@ def main() -> int:
             argv += option_args("--fps", join_fps)
         sh("join.py", *argv, stage="join")
         stages_done.append("join")
-    if args.stop_after == "join":
-        emit(current, stages=stages_done, intermediate_preset=_intermediate_used(), **picture_fields)
+    if stopped("join"):
         return 0
 
     # ---- silence
@@ -2619,8 +2632,7 @@ def main() -> int:
         sh("silence.py", *argv, stage="silence")
         current = nxt
         stages_done.append("silence")
-    if args.stop_after == "silence":
-        emit(current, stages=stages_done, intermediate_preset=_intermediate_used(), **picture_fields)
+    if stopped("silence"):
         return 0
 
     # ---- fit (duration and/or frame)
@@ -2696,8 +2708,7 @@ def main() -> int:
             picture_fields.update(picture=stage_pictures["fit"], stage_pictures=stage_pictures)
         current = nxt
         stages_done.append("fit")
-    if args.stop_after == "fit":
-        emit(current, stages=stages_done, intermediate_preset=_intermediate_used(), **picture_fields)
+    if stopped("fit"):
         return 0
 
     # ---- captions
@@ -2711,8 +2722,7 @@ def main() -> int:
             caption_report = dict(_LAST_DOC["caption"])
         current = nxt
         stages_done.append("captions")
-    if args.stop_after == "captions":
-        emit(current, stages=stages_done, intermediate_preset=_intermediate_used(), **picture_fields)
+    if stopped("captions"):
         return 0
 
     # ---- graphics
@@ -2722,8 +2732,7 @@ def main() -> int:
         current = nxt
         if "graphics" not in stages_done:
             stages_done.append("graphics")
-    if args.stop_after == "graphics":
-        emit(current, stages=stages_done, intermediate_preset=_intermediate_used(), **picture_fields)
+    if stopped("graphics"):
         return 0
 
     # ---- overlays
@@ -2733,8 +2742,7 @@ def main() -> int:
         current = nxt
         if "overlays" not in stages_done:
             stages_done.append("overlays")
-    if args.stop_after == "overlays":
-        emit(current, stages=stages_done, intermediate_preset=_intermediate_used(), **picture_fields)
+    if stopped("overlays"):
         return 0
 
     # ---- audio
@@ -2770,8 +2778,7 @@ def main() -> int:
         sh("audio.py", *argv, stage="audio")
         current = nxt
         stages_done.append("audio")
-    if args.stop_after == "audio":
-        emit(current, stages=stages_done, intermediate_preset=_intermediate_used(), **picture_fields)
+    if stopped("audio"):
         return 0
 
     # ---- loudness
@@ -2790,8 +2797,7 @@ def main() -> int:
         sh("loudness.py", *argv, stage="loudness")
         current = nxt
         stages_done.append("loudness")
-    if args.stop_after == "loudness":
-        emit(current, stages=stages_done, intermediate_preset=_intermediate_used(), **picture_fields)
+    if stopped("loudness"):
         return 0
 
     # ---- export
@@ -2843,8 +2849,7 @@ def main() -> int:
         # run never reads (validate_project() skips it) was then read with .get(): a traceback
         if not args.keep and not args.work:
             shutil.rmtree(work, ignore_errors=True)
-        emit(output, stages=stages_done, check=None, cache=cache_report(args.cache),
-             intermediate_preset=_intermediate_used(), caption_srt=caption_srt, **render_path, **picture_fields)
+        stopped("export", check=None, caption_srt=caption_srt)
         return 0
 
     # ---- chapters (metadata.py on the delivered file: streams copied, markers written)
@@ -2953,12 +2958,6 @@ def main() -> int:
             kind="verification", output=output, dry_run=STATE.dry_run, stages=stages_done, check=check_result,
             compare_project=compared, probe=probe(output, role="output"), **render_path)
     info(f"rendered {output} via {' → '.join(stages_done)}")
-    # One entry per snapped clip, `clip` naming which. A single-clip project keeps the shape a
-    # caller reads today by also carrying the first entry's keys at the top level.
-    snap_report: Optional[Dict[str, Any]] = None
-    if snap_reports:
-        snap_report = dict(snap_reports[0])
-        snap_report["clips"] = snap_reports
     emit(output, stages=stages_done, check=check_result, snap=snap_report, cache=cache_report(args.cache), preview=args.preview or None,
          caption=caption_report, intermediate_preset=_intermediate_used(), caption_srt=caption_srt,
          verification=([{"step": "check", "ok": True, "platform": ck.get("platform")}] if check_result else [])
