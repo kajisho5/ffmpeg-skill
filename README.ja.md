@@ -44,7 +44,7 @@ Claude Code、Cursor、Codex など MCP クライアントが、手元の FFmpeg
 
 <p align="center"><b>使い方の例（頼み方から確認まで、英語）:</b> <a href="docs/use-cases/vertical-short.md">字幕つきの縦型ショート</a> · <a href="docs/use-cases/audiogram.md">ポッドキャストをオーディオグラムに</a> · <a href="docs/use-cases/phone-clip.md">スマホの動画を整える</a> · <a href="docs/use-cases/cut-down.md">長い収録を短く詰める</a> · <a href="docs/use-cases/platforms.md">1 本のマスターを各プラットフォームへ</a> · <a href="docs/use-cases/two-cameras.md">2 台のカメラで撮った講演</a></p>
 
-この README は [README.md](README.md)（英語）の日本語訳です。見出し、コマンド、ツールの数は英語版とテストで照合しています（`tests/test_contract.py`）。食い違いがあれば英語版が正です。開発者向けの「Development」の節は英語版だけにあります。
+この README は [README.md](README.md)（英語）の日本語訳です。見出し、コマンド、オプションやファイルの名前、ツールの数は、英語版と同じかをテストで確かめています（`tests/test_contract.py`）。食い違いがあれば英語版が正です。開発者向けの「Development」の節は英語版だけにあります。
 
 ```bash
 npx ffmpeg-skill

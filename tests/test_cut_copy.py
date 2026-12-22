@@ -266,7 +266,7 @@ class CutJoinTests(unittest.TestCase):
         skew = data["av_start_skew_seconds"]
         self.assertIsNotNone(skew)
         if abs(skew) > 0.1:
-            self.assertTrue(any("--edit-list" in n and "--accurate" in n for n in data["notes"]), data["notes"])
+            self.assertTrue(any("without --no-edit-list" in n and "--accurate" in n for n in data["notes"]), data["notes"])
 
     def test_an_edit_listed_copy_past_tolerance_blames_the_end_not_the_start(self):
         """The start is exact, so offering another --start as the lossless alternative would be
