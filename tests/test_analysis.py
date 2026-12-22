@@ -2203,6 +2203,44 @@ class AnalysisTests(MediaFixtures):
             k += 1
         return path, times
 
+    def test_scenes_beats_reports_competing_tempo_peaks(self):
+        """Loud accents can hide a quieter tempo. Report both without changing the snap grid."""
+        import array
+        import math
+        import wave
+
+        rate, duration, phase = 22050, 16, 0.12
+        cases = ((60, 120, 0.022, 0.12), (120, 90, 0.13, 0.12), (120, 90, 0.13, 0.27), (120, 90, 0.13, 0.43))
+        for primary, secondary, amplitude, secondary_phase in cases:
+            with self.subTest(primary=primary, secondary=secondary, secondary_phase=secondary_phase):
+                samples = [0.01 * math.sin(math.tau * 140 * k / rate) for k in range(rate * duration)]
+                onsets = ((primary, 0.7, 81, phase), (secondary, amplitude, 100, secondary_phase))
+                for bpm, level, pitch, onset_phase in onsets:
+                    for beat in range(duration * bpm // 60):
+                        start = round((onset_phase + beat * 60 / bpm) * rate)
+                        for j in range(min(rate // 16, len(samples) - start)):
+                            t = j / rate
+                            samples[start + j] += level * math.sin(math.tau * pitch * t) * math.exp(-115 * t)
+                path = OUT / f"competing-beats-{primary}-{secondary}-{secondary_phase}.wav"
+                with wave.open(str(path), "wb") as wav:
+                    wav.setparams((1, 2, rate, 0, "NONE", "not compressed"))
+                    pcm = array.array("h", (int(x * 32767) for x in samples))
+                    if sys.byteorder != "little":
+                        pcm.byteswap()
+                    wav.writeframes(pcm.tobytes())
+
+                result = json.loads(script("scenes.py", path, "--beats", "--json").stdout)
+                self.assertAlmostEqual(result["beat_grid"]["tempo_bpm"], primary, delta=0.15)
+                self.assertAlmostEqual(result["beat_grid"]["phase"], phase, delta=0.005)
+                notes = "\n".join(result.get("notes", []))
+                reported = re.findall(r"(\d+\.\d+) BPM at (\d+\.\d+) s \(strength (\d+\.\d+)\)", notes)
+                expected = [tuple(map(float, peak)) for peak in reported if abs(float(peak[0]) - secondary) < 0.2]
+                self.assertEqual(len(expected), 1, notes)
+                _, reported_phase, strength = expected[0]
+                self.assertAlmostEqual(reported_phase, secondary_phase, delta=0.01)
+                self.assertGreaterEqual(strength, 0.2)
+                self.assertLessEqual(strength, 1.0)
+
     def _assert_every_click_within(self, data, times, tol):
         """Every click time has a grid point within `tol`, and the grid has exactly one point per
         click over the span the clicks cover (no doubled or skipped beat)."""

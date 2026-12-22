@@ -2020,7 +2020,7 @@ def _pick_onsets(strength: "Sequence[float]", step_s: float) -> "List[int]":
 
 
 def _autocorrelation_peak(strength: "Sequence[float]", step_s: float,
-                          bpm_range: "Sequence[float]") -> "tuple":
+                          bpm_range: "Sequence[float]", peaks: "Optional[List[tuple]]" = None) -> "tuple":
     """(best lag in samples, peak, mean, standard deviation) of the onset signal's
     autocorrelation over the lags `bpm_range` allows, or (None, 0.0, 0.0, 0.0).
 
@@ -2031,36 +2031,34 @@ def _autocorrelation_peak(strength: "Sequence[float]", step_s: float,
     n = len(strength)
     hi_bpm, lo_bpm = max(bpm_range), min(bpm_range)
     lag_min = max(1, int(round(60.0 / hi_bpm / max(step_s, 1e-9))))
-    lag_max = int(round(60.0 / lo_bpm / max(step_s, 1e-9)))
-    lag_max = min(lag_max, n - 1)
+    lag_max = min(round(60.0 / lo_bpm / max(step_s, 1e-9)), n - 1)
     if lag_max < lag_min:
         return (None, 0.0, 0.0, 0.0)
     mean = sum(strength) / n if n else 0.0
     centred = [s - mean for s in strength]
-    best_lag, best = None, 0.0
-    values = []
-    for lag in range(lag_min, lag_max + 1):
-        acc = sum(centred[i] * centred[i + lag] for i in range(n - lag))
-        acc /= (n - lag)
-        values.append(acc)
-        if best_lag is None or acc > best:
-            best_lag, best = lag, acc
-    mean_acc = sum(values) / len(values) if values else 0.0
-    var = sum((v - mean_acc) ** 2 for v in values) / len(values) if values else 0.0
-    return (best_lag, best, mean_acc, math.sqrt(var))
+    values = [sum(centred[i] * centred[i + lag] for i in range(n - lag)) / (n - lag)
+              for lag in range(lag_min, lag_max + 1)]
+    best = max(values)
+    if peaks is not None and best > 0:
+        local = [(i + lag_min, value) for i, value in enumerate(values) if value >= 0.2 * best
+                 and (i == 0 or value > values[i - 1]) and (i + 1 == len(values) or value >= values[i + 1])]
+        peaks.extend(sorted(local, key=lambda item: item[1], reverse=True)[:4])
+    mean_acc = sum(values) / len(values)
+    var = sum((v - mean_acc) ** 2 for v in values) / len(values)
+    return (lag_min + values.index(best), best, mean_acc, math.sqrt(var))
 
 
-def _grid_score(onset_times: "Sequence[float]", strength_at: "Dict[int, float]",
+def _grid_score(onset_times: "Sequence[float]", strengths: "Sequence[float]",
                 interval: float, phase: float) -> float:
     """Total onset strength landing within interval/BEAT_ALIGN_DIVISOR of the grid."""
     if interval <= 0:
         return 0.0
     tol = interval / BEAT_ALIGN_DIVISOR
     total = 0.0
-    for i, t in enumerate(onset_times):
+    for t, strength in zip(onset_times, strengths):
         off = (t - phase) % interval
         if min(off, interval - off) <= tol:
-            total += strength_at.get(i, 1.0)
+            total += strength
     return total
 
 
@@ -2163,7 +2161,7 @@ def beat_grid(envelope: "Sequence[float]", step_s: float, *,
               min_confidence: float = BEAT_MIN_CONFIDENCE,
               duration: "Optional[float]" = None,
               pcm: "Optional[Sequence[float]]" = None,
-              pcm_rate: "Optional[int]" = None) -> "Dict[str, Any]":
+              pcm_rate: "Optional[int]" = None, report_alternatives: bool = False) -> "Dict[str, Any]":
     """A beat grid from an RMS envelope. Pure: numbers in, a dict out -- no ffmpeg, no I/O.
 
     Returns {"beats": [t, ...], "tempo_bpm": float|None, "interval": float|None,
@@ -2233,38 +2231,28 @@ def beat_grid(envelope: "Sequence[float]", step_s: float, *,
     if len(idx) < 2:
         return out
 
-    best_lag, peak, mean_acc, sd_acc = _autocorrelation_peak(strength, step_s, (lo_bpm, hi_bpm))
+    peaks: "Optional[List[tuple]]" = [] if report_alternatives else None
+    best_lag, peak, mean_acc, sd_acc = _autocorrelation_peak(strength, step_s, (lo_bpm, hi_bpm), peaks)
     if not best_lag or peak <= 0:
         return out
     interval = best_lag * step_s
-    strength_at = {i: strength[j] for i, j in enumerate(idx)}
+    onset_strengths = [strength[j] for j in idx]
 
-    # Octave disambiguation: try half and double the candidate interval and keep the one whose
-    # grid catches the most onset strength per grid point (per point, or a denser grid always wins).
-    candidates = [interval]
-    for factor in (0.5, 2.0):
-        alt = interval * factor
-        if 60.0 / hi_bpm <= alt <= 60.0 / lo_bpm:
-            candidates.append(alt)
-
-    def best_phase(iv: float) -> "tuple":
+    def best_phase(iv: float, weights: "Sequence[float]" = onset_strengths) -> "tuple":
         steps = max(4, int(round(iv / step_s)))
-        best_ph, best_sc = 0.0, -1.0
-        for k in range(steps):
-            ph = k * iv / steps
-            sc = _grid_score(onset_times, strength_at, iv, ph)
-            if sc > best_sc:
-                best_ph, best_sc = ph, sc
-        return best_ph, best_sc
+        phases = (k * iv / steps for k in range(steps))
+        return max(((ph, _grid_score(onset_times, weights, iv, ph)) for ph in phases),
+                   key=lambda candidate: candidate[1])
 
     # The winner is the grid that explains the most measured onset strength -- "more onsets fall
     # on it", the standard octave rule. An alternative must explain appreciably more (a fifth
     # again) to displace the autocorrelation's own answer: a half-tempo grid catches a subset of
     # the same onsets and a double-tempo grid catches the same set plus empty points, so a bare
     # ">" would flip the answer on noise.
-    base_phase, base_score = best_phase(interval)
-    interval, phase = interval, base_phase
-    for alt in candidates[1:]:
+    phase, base_score = best_phase(interval)
+    for alt in (interval * 0.5, interval * 2.0):
+        if not 60.0 / hi_bpm <= alt <= 60.0 / lo_bpm:
+            continue
         alt_phase, alt_score = best_phase(alt)
         if alt_score > base_score * BEAT_OCTAVE_MARGIN:
             interval, phase, base_score = alt, alt_phase, alt_score
@@ -2273,8 +2261,21 @@ def beat_grid(envelope: "Sequence[float]", step_s: float, *,
     # true one rounded to step_s: 90 BPM (0.6667 s) comes out as 0.67 s at 10 ms, 3.3 ms per beat
     # that a phase+n*interval grid accumulates to tens of ms within a bar or two of either end
     # (40-90 ms over 30 s). Refit interval and phase to the onsets themselves (_refine_grid).
-    interval, phase = _refine_grid(onset_times, [strength[j] for j in idx], interval, phase,
-                                   lo_bpm, hi_bpm)
+    interval, phase = _refine_grid(onset_times, onset_strengths, interval, phase, lo_bpm, hi_bpm)
+    if peaks:
+        out["alternatives"] = []
+        for lag, correlation in peaks:
+            # A loud hit alone does not locate a competing phase. Weight it by the weaker
+            # evidence in a pair one candidate lag apart, allowing one envelope step on each side.
+            weights = [min(strength[j], max(strength[max(0, j - lag - 1):max(0, j - lag + 2)]
+                                            + strength[j + lag - 1:j + lag + 2], default=0.0)) for j in idx]
+            if sum(w > 0 for w in weights) < 4:
+                continue
+            iv = min(max(lag * step_s, 60.0 / hi_bpm), 60.0 / lo_bpm)
+            ph, _ = best_phase(iv, weights)
+            iv, ph = _refine_grid(onset_times, weights, iv, ph, lo_bpm, hi_bpm)
+            if abs(iv - interval) > step_s:
+                out["alternatives"].append((60.0 / iv, ph, correlation / peak))
 
     beats = []
     # The first grid point at or after 0, where "at" allows BEAT_ZERO_TOL_S (one 10 ms envelope
