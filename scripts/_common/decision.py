@@ -113,6 +113,15 @@ def _even(n: float) -> int:
     return v if v % 2 == 0 else v + 1
 
 
+def _even_positive(n: float) -> int:
+    """_even for a side derived from an aspect: an extreme aspect (10000:1 on a
+    1280x720 source) derives a side that rounds to 0, and a 0 side is no frame
+    fit.py or the exported timeline can use, so it clamps to the smallest
+    positive even side, 2. Every side that already rounded to 2 or more is
+    unchanged."""
+    return max(2, _even(n))
+
+
 # A frame larger than the picture is enlarged with Lanczos in place of swscale's default bicubic:
 # fewer soft edges where a 720p clip is delivered at 1080x1920. Nothing is added when the frame is
 # the picture's size or smaller, so those commands are the ones they were.
@@ -135,8 +144,8 @@ def default_canvas(ratio: Fraction, src_w: int, src_h: int) -> Tuple[int, int]:
         return DEFAULT_CANVAS[ratio]
     long_side = max(src_w, src_h)
     if ratio >= 1:
-        return _even(long_side), _even(long_side / ratio)
-    return _even(long_side * ratio), _even(long_side)
+        return _even(long_side), _even_positive(long_side / ratio)
+    return _even_positive(long_side * ratio), _even(long_side)
 
 
 def frame_size(ratio: Optional[Fraction], width: Optional[int], height: Optional[int],
@@ -154,15 +163,15 @@ def frame_size(ratio: Optional[Fraction], width: Optional[int], height: Optional
     shape = ratio or (Fraction(src_w, src_h) if src_h else None)
     if width:
         out_w = _even(width)
-        return out_w, (_even(out_w / shape) if shape else width)
+        return out_w, (_even_positive(out_w / shape) if shape else width)
     if height:
         out_h = _even(height)
-        return (_even(out_h * shape) if shape else height), out_h
+        return (_even_positive(out_h * shape) if shape else height), out_h
     if ratio:
         return default_canvas(ratio, src_w, src_h)
     if shape:
         out_h = _even(src_h)
-        return _even(out_h * shape), out_h
+        return _even_positive(out_h * shape), out_h
     return _even(src_w), _even(src_h)
 
 
