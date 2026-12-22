@@ -3302,6 +3302,21 @@ class PacingTests(unittest.TestCase):
         self.assertGreater(profile["video_rhythm"]["median_shot_ms"], 0)
         self.call("silence", a, "--profile", output, "--dry-run")
 
+    def test_the_pacing_result_carries_what_the_run_noted(self):
+        """The pacing mode prints its document itself and left the recorded notes on stderr. An
+        interlaced source is one: the FFV1 master keeps its fields (nothing to say), the .mp4 made
+        from that master does not, and it is the source that is named, not the master."""
+        source = self.root/"fields.mkv"
+        subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-i", str(self.media("talk")), "-vf", "setfield=tff",
+                        "-c:v", "ffv1", "-flags", "+ildct", "-pix_fmt", "yuv420p", "-c:a", "copy", str(source)], check=True)
+        for name, said in (("fields-master.mkv", 0), ("fields-delivery.mp4", 1)):
+            with self.subTest(output=name):
+                r = self.call("silence", source, "--profile", "sns-short", "-o", self.root/name)
+                self.assertTrue(r["verified"])
+                notes = [n for n in r.get("notes") or [] if "interlaced" in n]
+                self.assertEqual(len(notes), said, notes)
+                self.assertTrue(all(n.startswith("fields.mkv is marked interlaced") for n in notes), notes)
+
     def test_mp4_delivery_with_zero_and_shifted_source_clocks(self):
         source = self.media("mp4-clock", "30000/1001")
         normal = self.root/"normal.mp4"

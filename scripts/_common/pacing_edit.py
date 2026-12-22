@@ -15,7 +15,7 @@ from _common.color import hdr_rgb_matrix_args
 from _common.decision import _cpu_encoder_args
 from _common.pacing import decoded_pcm, envelope, extract, number, pauses, read_profile
 from _common.runner import pin_aac_coder, register_plan_input, require_tool, run, run_analysis
-from _common.emit import json_text, write_plan
+from _common.emit import _merge_collector, json_text, write_plan
 
 
 def frames(path):
@@ -357,6 +357,12 @@ def plan_digest(plan):
     return hashlib.sha256(json.dumps(plan, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
 
 
+def print_result(doc):
+    """The pacing document with what the run noted (`notes`, `diagnostics`), as emit() prints it."""
+    _merge_collector(doc, STATE)
+    print_json(doc)
+
+
 def cli(args, checking=False):
     with ExitStack() as stack:
         return _cli(args, checking, stack)
@@ -391,7 +397,7 @@ def _cli(args, checking, stack):
             result = gate(args.source, args.paths[0], profile, args.protect_ranges, stack)
             if not result["verified"]:
                 die("pacing verification failed", kind="verification", output=None, **result)
-            print_json(dict(status="completed", dry_run=STATE.dry_run, output=None, commands=list(STATE.commands), **result))
+            print_result(dict(status="completed", dry_run=STATE.dry_run, output=None, commands=list(STATE.commands), **result))
             return 0 if result["verified"] else 1
         dest = args.output
         if STATE.plan and not dest:
@@ -445,8 +451,8 @@ def _cli(args, checking, stack):
                     replace_checked(staged, dest)  # under dest's output lock, as every replace (#743's sweep)
                 else:
                     os.link(staged, dest)
-        print_json(dict(status="completed", output=None if STATE.dry_run else dest, dry_run=STATE.dry_run,
-                        verified="verification" in report, commands=list(STATE.commands), **report))
+        print_result(dict(status="completed", output=None if STATE.dry_run else dest, dry_run=STATE.dry_run,
+                          verified="verification" in report, commands=list(STATE.commands), **report))
         return 0
     except (ValueError, KeyError, TypeError, OSError) as exc:
         die(str(exc), kind="input")

@@ -4783,7 +4783,20 @@ sys.exit(fit.main())
         self.assertEqual(run_parallel.skipped_tests({whole: 1, "Windows": 2}), 9)
         self.assertEqual(run_parallel.skipped_tests({"Windows": 2}), 2)
         self.assertEqual((run_parallel.skip_limit(1000), run_parallel.skip_limit(10), run_parallel.skip_limit(1000, 3)),
-                         (100, 25, 3))
+                         (int(1000 * run_parallel.SKIP_SHARE), 25, 3))
+        # the count is under unittest's own name for the class: a real shard with a class of three
+        # skipped by setUpClass and one test skipped alone did not run four tests, not two
+        module = self.out("skip_count") / "skip_count_module.py"
+        module.parent.mkdir(exist_ok=True)
+        module.write_text("import unittest\n\n\nclass Whole(unittest.TestCase):\n    @classmethod\n    def setUpClass(cls):\n"
+                          "        raise unittest.SkipTest('no fontconfig')\n\n"
+                          "    def test_a(self): pass\n    def test_b(self): pass\n    def test_c(self): pass\n\n\n"
+                          "class One(unittest.TestCase):\n    def test_d(self): self.skipTest('alone')\n    def test_e(self): pass\n",
+                          encoding="utf-8")
+        shard = sh(sys.executable, ROOT / "tests" / "run_parallel.py", "--shard", module.stem, "0", "1",
+                   env=dict(os.environ, PYTHONPATH=str(module.parent)))
+        marks = [line[len(run_parallel.SKIP_MARK):] for line in shard.stdout.splitlines() if line.startswith(run_parallel.SKIP_MARK)]
+        self.assertEqual(run_parallel.skipped_tests({m: marks.count(m) for m in marks}), 4, marks)
         work = [(n, k, run_parallel.SHARDS.get(n, 1)) for n in names for k in range(run_parallel.SHARDS.get(n, 1))]
         self.assertEqual(set(run_parallel.ROUGH_SECONDS), set(names), "every module needs a cost to be balanced")
         for n in (1, 2, 3, 5, len(work)):
@@ -4882,7 +4895,8 @@ sys.exit(fit.main())
         for path, mods in cover.items():
             self.assertTrue(mods, f"no test module names {path}: give it a test")
             self.assertLessEqual(set(mods), modules, path)
-        self.assertEqual(cover["scripts/verify.py"][0], "test_analysis")
+        # an example with a wide margin: a tie between two modules turned on one more mention
+        self.assertEqual(cover["scripts/sync.py"][0], "test_analysis")
         # a shared module no test names is reached through the tools that import it (cut.py and
         # silence.py); its name is built here so that this test does not name it
         self.assertIn("test_audio", cover["scripts/_common/" + "wor" + "ds.py"])
@@ -9964,8 +9978,10 @@ class SilentFallbackTests(unittest.TestCase):
         self.assertTrue(rects)
         self.assertEqual(len(failed), 1)
         self.assertIn("Invalid data", failed[0]["error"])
-        doc = json.loads(tool("cropdetect", src, "--json").stdout)
-        self.assertEqual((doc["windows"], doc["windows_failed"]), (5, 0))
+        # five windows of a second fit the 6 s clip; the default ten seconds are read once, in three of two
+        for seconds, windows in ((["--duration", "5"], 5), ([], 3)):
+            doc = json.loads(tool("cropdetect", src, *seconds, "--json").stdout)
+            self.assertEqual((doc["windows"], doc["windows_failed"]), (windows, 0))
 
     def test_caption_counts_ass_lines_it_could_not_shift_or_read(self):
         """caption.py --ass --offset copied a Dialogue line with unreadable timestamps unshifted,

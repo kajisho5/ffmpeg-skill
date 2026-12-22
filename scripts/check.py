@@ -594,7 +594,7 @@ def main() -> int:
         emit(None, platform=args.platform, checks=[], failed=0, warnings=0, ok=False,
              notes=[f"[dry-run] {args.input} does not exist yet, so nothing was checked"])
         return 0
-    meta = probe(args.input)
+    meta = probe(args.input, advise_deinterlace=True)
     v, a = meta.get("video") or {}, meta.get("audio") or {}
     rows: List[Dict[str, Any]] = []
 

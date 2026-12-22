@@ -503,8 +503,10 @@ Wraps FFmpeg's `yadif` filter. `--mode frame` (default) keeps the source
 frame rate; `--mode field` emits one frame per field, doubling the output
 frame rate. `--parity` overrides field order when the container gets it
 wrong; `--only-interlaced` skips frames the source doesn't itself mark
-interlaced. Does not detect whether the source needs deinterlacing --
-that's a `look.py` judgement call (visible combing on motion).
+interlaced. A file *marked* interlaced is named by `probe.py` (`video.field_order`;
+`(interlaced)` with `--compact`), by `check.py`, and in the `notes` of every tool that
+encodes its picture, which makes one frame of two fields. Whether an unmarked one needs
+deinterlacing is a `look.py` judgement call (visible combing on motion).
 
 ### denoise.py — reduce video noise/grain
 ```

@@ -476,7 +476,7 @@ class Context:
 
     __slots__ = ("parser", "dry_run", "json", "json_brief", "progress", "fast", "duration_hint", "commands", "timeout", "overwrite", "written", "preexisting", "checked", "plan", "plan_written", "plan_inputs", "codec", "alpha_line",
                  "hw", "hw_source", "hw_notes", "hw_swaps", "hw_fallback", "hw_env_ignored", "hw_stages", "hw_auto",
-                 "notes", "warnings", "fallbacks", "skipped", "audit_log", "stage_verification", "first_input", "audio_inputs", "video_inputs",
+                 "notes", "warnings", "fallbacks", "skipped", "audit_log", "stage_verification", "first_input", "audio_inputs", "video_inputs", "interlaced_inputs",
                  "source_timecode", "smpte_hint", "delivered", "expected_timecode", "time_mapped", "watched", "temp_dirs", "side_deliveries",
                  "_stream_copy_outputs", "_encoded_media", "measured_plan_inputs", "plan_generated_inputs",
                  "sequence_frames_sha256", "encode_policy", "recipe_extra")
@@ -489,6 +489,7 @@ class Context:
         self.json = False         # emit() prints a JSON document instead of the output path
         self.first_input = None   # (path, audio track count, HDR10 metadata, bit depth, track layouts) of the first input probed: emit() reports tracks the output left out
         self.video_inputs = set()  # real paths of the inputs probed that have a picture: with two or more, which one the output shows is the tool's choice (sync --trim-second, a join)
+        self.interlaced_inputs: Dict[str, str] = {}  # real path of an input marked interlaced -> what run() notes when a command encodes its picture (once; probe.interlaced_advice)
         self.source_timecode = None  # (start timecode, duration) of the first input probed that carries one (time_arg's SMPTE hint)
         self.expected_timecode = None  # the start timecode a tool that moved the picture's start wrote (timeline.output_timecode_args; "" for none): source_carry compares it
         self.time_mapped = None  # how a tool that changed the output's length moved its chapters (declare_time_map)
@@ -1758,6 +1759,39 @@ def _an_input_has(cmd: Sequence[str], kind: str) -> bool:
         if proc.returncode != 0 or proc.stdout.strip():
             return True
     return False
+
+
+# the filters that take a picture's two fields apart
+_DEINTERLACERS = frozenset({"yadif", "bwdif", "w3fdif", "estdif", "nnedi", "kerndeint"})
+
+
+def _note_interlaced_sources(cmd: Sequence[str], ctx: "Context") -> None:
+    """Notes each input marked interlaced (probe() keeps them) whose picture this command encodes as
+    whole frames, once and by name (#696). Judged from the command, so it holds for every tool that
+    encodes and for a dry run. Nothing is said of a stream copy or an FFV1 encode, which keep the
+    fields (a ProRes or HEVC file keeps the label and codes whole frames), of a measurement, which
+    writes no picture, or of a graph that deinterlaces."""
+    marked = ctx.interlaced_inputs
+    encoder = video_encoder_of(cmd) or ("gif" if str(cmd[-1]).lower().endswith(".gif") else None)
+    if not marked or encoder in (None, "copy", "ffv1"):
+        return
+    graph = ";".join(str(cmd[i + 1]) for i, tok in enumerate(cmd[:-1]) if tok in _GRAPH_OPTIONS)
+    if _DEINTERLACERS & set(graph_filter_names(graph)):
+        return
+    shape = shape_of(cmd)
+    maps = [value for tok, value in zip(shape.output_opts, shape.output_opts[1:]) if tok == "-map"]
+    selected = bool(maps) or any(tok in ("-filter_complex", "-lavfi") for tok in cmd)
+    # a list for the concat demuxer names the probed files itself (loop.py), and a file this run
+    # wrote (loop.py --crossfade's unit, a pacing master) holds the picture of the ones it probed
+    listed = any(tok == "-f" and value == "concat" for tok, value in zip(cmd, cmd[1:]))
+    for n, path in enumerate(shape.inputs):
+        if not (re.search(rf"\[{n}:[vV]", graph) or any(re.match(rf"{n}(?::[vV]|\??$)", m) for m in maps) or (n == 0 and not selected)):
+            continue
+        real = os.path.realpath(path)
+        for key in list(marked) if listed or real in ctx.written else [real] if real in marked else []:
+            said = marked.pop(key)
+            if key not in ctx.written:
+                note(said, ctx=ctx)
 
 
 def _copies_reordered_video(cmd: Sequence[str]) -> bool:
@@ -3083,6 +3117,7 @@ def run(cmd: Sequence[str], *, quiet: bool = False, check: bool = True, ctx: "Op
         _check_picture_into_audio_extension(cmd)
         _check_build_components(cmd)
         _check_existing_output(cmd)
+        _note_interlaced_sources(cmd, ctx)
         ctx.commands.append(_cmdline(cmd))
     if not quiet:
         info(("[dry-run] $ " if ctx.dry_run and is_ffmpeg else "$ ") + _cmdline(cmd), ctx=ctx)
@@ -4503,4 +4538,4 @@ def read_json(path: "os.PathLike[str] | str") -> Any:
 # emit needs runner's Context/STATE/ERROR_CODE, so the two form a cycle that has to be cut
 # somewhere: by the time this line runs every name emit reads from runner above is defined, and
 # every name runner reads from emit is only ever read inside a function body, never at import.
-from _common.emit import _plan_at_exit, audit, die, hw_report, info, internal_error, json_text, record_fallback, record_skip, refuse, start_usage_record, USAGE, warn  # noqa: E402
+from _common.emit import _plan_at_exit, audit, die, hw_report, info, internal_error, json_text, note, record_fallback, record_skip, refuse, start_usage_record, USAGE, warn  # noqa: E402

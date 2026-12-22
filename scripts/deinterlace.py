@@ -47,7 +47,7 @@ def main() -> int:
     args = ap.parse_args()
     apply_common(args)
 
-    meta = probe(args.input, advise_deinterlace=False)
+    meta = probe(args.input)
     if not meta.get("video"):
         die("input has no video stream")
     has_audio = bool(meta.get("audio"))

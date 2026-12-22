@@ -306,14 +306,28 @@ def _probe_read(ffprobe: str, path: str) -> Any:
     return proc
 
 
-def probe(path: str, role: str = "input", *, required: bool = True, advise_deinterlace: bool = True,
+# ffprobe's words for a picture stored as two fields. "progressive", "unknown" and none at all are
+# whole frames as far as the file says
+INTERLACED_ORDERS = ("tt", "bb", "tb", "bt")
+
+
+def interlaced_advice(path: str) -> str:
+    """What is said of a file marked interlaced: by the tool asked about the file itself (probe.py,
+    check.py) and, for every other tool, by the runner when a command encodes its picture."""
+    return (f"{os.path.basename(path)} is marked interlaced: encoded as it is, its two fields become one frame, "
+            "with comb lines where something moves. Run deinterlace.py on it first.")
+
+
+def probe(path: str, role: str = "input", *, required: bool = True, advise_deinterlace: bool = False,
           audio_stream: int = 0) -> Dict[str, Any]:
     """Return a compact, script-friendly description of a media file.
 
     role="output" marks a file this tool just wrote: a read failure is then reported as an
     output-verification failure (kind "output") instead of an input problem. role="inspect"
     reads an input without recording it in the plan or its source-carry inventory.
-    For an aggregate's evidence check, required=False returns {} on an unreadable file."""
+    For an aggregate's evidence check, required=False returns {} on an unreadable file.
+    advise_deinterlace=True notes an interlaced picture here (probe.py, check.py: the file is what
+    was asked about); otherwise run() notes it when a command encodes that picture."""
     if not os.path.exists(path) or (role == "output" and STATE.dry_run):
         if not required:
             return {}
@@ -437,8 +451,11 @@ def probe(path: str, role: str = "input", *, required: bool = True, advise_deint
         } for n, s in enumerate(subs)],
     }
     if video:
-        if advise_deinterlace and video.get("field_order") in ("tt", "bb", "tb", "bt"):
-            note("Input video is marked interlaced. For progressive editing, run deinterlace.py first.")
+        if video.get("field_order") in INTERLACED_ORDERS:
+            if advise_deinterlace:
+                note(interlaced_advice(path))
+            elif role == "input":
+                STATE.interlaced_inputs[os.path.realpath(path)] = interlaced_advice(path)
         r_rate = _fraction(video.get("r_frame_rate"))
         avg_rate = _fraction(video.get("avg_frame_rate"))
         fps = float(avg_rate) if avg_rate else (float(r_rate) if r_rate else None)
@@ -499,7 +516,8 @@ def probe(path: str, role: str = "input", *, required: bool = True, advise_deint
             "avg_frame_rate": video.get("avg_frame_rate"),
             "variable_frame_rate_suspected": vfr,
             "pix_fmt": video.get("pix_fmt"),
-            "bit_depth": _bit_depth(pix), "field_order": video.get("field_order"),
+            "bit_depth": _bit_depth(pix),
+            "field_order": video.get("field_order"),  # INTERLACED_ORDERS, "progressive", "unknown" or None
             # 2.0: `hdr` is true only for a PQ / HLG transfer or Dolby Vision, i.e. a genuinely HDR
             # signal (1.x also counted BT.2020 primaries on an SDR transfer). `hdr_signal` (1.9) is
             # kept, equal to it, for callers that moved to it. `bt2020_or_hdr` is the 1.x meaning,

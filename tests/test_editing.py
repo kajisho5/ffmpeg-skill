@@ -337,6 +337,43 @@ class EditingTests(MediaFixtures):
                 self.assertEqual(probe(str(out))["video"]["width"], 80)
                 self.assertEqual(any("deinterlace.py" in note for note in result.get("notes", [])), field_order == "tt")
 
+    def test_an_interlaced_source_is_named_where_its_picture_is_encoded_696(self):
+        """#696: only fit.py mentioned an interlaced source. Every tool that encodes its picture says
+        it now, once, with the file's name and in a dry run too. A stream copy, a measurement, a
+        deinterlaced picture and the file the tool wrote itself get no such advice: saying it at
+        every probe told loudness.py --measure-only to deinterlace and named a lossless cut's own
+        output as "Input video"."""
+        ff = ("ffmpeg", "-y", "-hide_banner", "-loglevel", "error")
+        fields, whole = OUT / "scan_fields.mp4", OUT / "scan_whole.mp4"
+        sh(*ff, "-f", "lavfi", "-i", "testsrc2=s=320x240:r=50:d=3", "-f", "lavfi", "-i", "sine=440:d=3", "-vf",
+           "tinterlace=interleave_top,setfield=tff", "-c:v", "libx264", "-preset", "ultrafast", "-g", "10",
+           "-flags", "+ilme+ildct", "-x264-params", "tff=1", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", fields)
+        sh(*ff, "-f", "lavfi", "-i", "testsrc2=s=320x240:r=25:d=3", "-f", "lavfi", "-i", "sine=440:d=3", "-c:v", "libx264",
+           "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", whole)
+        self.assertIn(probe(str(fields))["video"]["field_order"], ("tt", "tb"))
+        self.assertIn("(interlaced)", script("probe.py", fields, "--compact").stdout)
+        self.assertNotIn("(interlaced)", script("probe.py", whole, "--compact").stdout)
+
+        def said(*call, dry=False):
+            proc = script(*call, "-o", OUT / f"scan_out_{call[0].split('.')[0]}.mp4", "--overwrite", "--json", *(["--dry-run"] if dry else []))
+            lines = [n for n in json.loads(proc.stdout).get("notes") or [] if "interlaced" in n]
+            self.assertEqual(sum("is marked interlaced" in line for line in proc.stderr.splitlines()), len(lines), proc.stderr[-400:])
+            return lines
+
+        for call in (("cut.py", fields, "--start", "0.5", "--end", "1.5", "--accurate"), ("pad.py", fields, "--end", "0.5"),
+                     ("loop.py", fields, "--times", "2"), ("join.py", whole, fields), ("broll.py", whole, "--insert", fields, "--at", "1", "--duration", "0.5"),
+                     ("grid.py", fields, whole, "--cols", "2", "--rows", "1"), ("export.py", fields, "--preset", "youtube")):
+            for dry in (True, False):
+                with self.subTest(call=call[0], dry_run=dry):
+                    lines = said(*call, dry=dry)
+                    self.assertEqual(len(lines), 1, lines)
+                    self.assertTrue(lines[0].startswith("scan_fields.mp4 is marked interlaced"), lines)
+                    self.assertIn("deinterlace.py", lines[0])
+        for call in (("cut.py", fields, "--start", "0", "--end", "2"), ("loudness.py", fields), ("metadata.py", fields, "--title", "x"),
+                     ("deinterlace.py", fields), ("export.py", fields, "--preset", "copy"), ("join.py", whole, whole)):
+            with self.subTest(call=call[0], silent=True):
+                self.assertEqual(said(*call), [])
+
     def test_broll_cutaway_shows_b_in_the_window_and_keeps_a_elsewhere(self):
         """#141: broll.py shows B's picture over A for a window and returns to A at A's own time;
         the output is exactly A's length. Checked frame by frame: inside the window a frame

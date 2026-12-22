@@ -19,6 +19,7 @@ import math
 import sys
 
 from _common.emit import json_text
+from _common.probe import INTERLACED_ORDERS
 from _common import STATE, add_common, refuse_unread, analyze_levels, apply_common, die, keyframe_times, print_json, probe, time_arg
 
 
@@ -118,8 +119,10 @@ def main() -> int:
             line = f"{r['file']}: {dur:.3f}s" if dur is not None else f"{r['file']}: ?s"
             if v:
                 line += f" | {v.get('width')}x{v.get('height')} @ {v.get('fps')}fps {v.get('codec')} {v.get('pix_fmt')}"
-                line += " (VFR?)" if v.get("variable_frame_rate_suspected") else ""
-                line += " (interlaced)" if v.get("field_order") in ("tt", "bb", "tb", "bt") else ""
+                if v.get("variable_frame_rate_suspected"):
+                    line += " (VFR?)"
+                if v.get("field_order") in INTERLACED_ORDERS:
+                    line += " (interlaced)"
                 if v.get("bt2020_or_hdr"):  # hdr_format also names the BT.2020 SDR case
                     line += f" [{v.get('hdr_format')}]"
                 if r.get("levels", {}).get("looks_like_log"):
