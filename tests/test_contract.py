@@ -545,6 +545,53 @@ class ContractTests(unittest.TestCase):
         for declared in claims.findall(guidance):
             self.assertEqual(int(declared), count, "docs/roadmap.md: Not planned")
 
+    # a number said of the tools ("41 tools", "42-tool table", "13 of the 41", "41 個のツール"), and of
+    # those that are not core ("the other 29", 残りの 29 個)
+    COUNT_CLAIM = re.compile(r"\b(\d+)(?:-|\s+)(?:(?:typed|public|local|small|FFmpeg)\s+)*(?:tools?|scripts?|schemas|commands)\b"
+                             r"|\ball (\d+)\b|\bof the (\d+)\b|(\d+)\s*個(?:のツール|すべて)|(\d+) ツール|ツール ?[がの]? ?(\d+) 個|全 ?(\d+) 個", re.I)
+    REST_CLAIM = re.compile(r"\bother (\d+)\b|残りの (\d+) 個")
+    DATED_LINE = re.compile(r"\b\d+\.\d+(?:\.\d+)?\b(?! ?[kM]B)|\b20\d\d-\d\d-\d\d\b|\b[1-9]\.x\b")
+
+    @classmethod
+    def _stale_counts(cls, text, total, stable):
+        """The statements of `text` that give another number of tools than the contract. A number near
+        the count is the count (13 of the 41 is not); a line that names a version or a date states
+        what was true then."""
+        stale = []
+        for line in text.splitlines():
+            if cls.DATED_LINE.search(line):
+                continue
+            for pattern, true, near in ((cls.COUNT_CLAIM, total, 10), (cls.REST_CLAIM, total - stable, 6)):
+                for m in pattern.finditer(line):
+                    said = int(next(g for g in m.groups() if g))
+                    if said != true and abs(said - true) <= near:
+                        stale.append(m.group(0))
+        return stale
+
+    def test_every_current_text_states_the_contracts_tool_count_850(self):
+        """#850: a count test that lists its files misses the file nobody listed: the Codex plugin said 42
+        after crop was folded into fit, and so did examples/make_demo.sh until now. Every text in the
+        repository is read; the records of what was true (changelog, decisions, ledger, eval results,
+        the tests' own prose) are not, and neither is a line that names a version or a date."""
+        listed = sh("git", "ls-files", cwd=ROOT, check=False)
+        if listed.returncode:
+            self.skipTest("not a git checkout")
+        tools = [t for t in self.contract["tools"] if "alias_of" not in t]
+        total, stable = len(tools), sum(t["stability"] == "stable" for t in tools)
+        history = ("CHANGELOG.md", "changelog.d/", "docs/design-decisions", "docs/defect-ledger", "evals/results/", "tests/", ".claude/skills/")
+        texts = [f for f in listed.stdout.splitlines()
+                 if f.endswith((".md", ".json", ".html", ".py", ".sh", ".js", ".yml", ".toml", ".txt")) and not f.startswith(history)]
+        found = {f: self._stale_counts((ROOT / f).read_text(encoding="utf-8", errors="replace"), total, stable) for f in texts if (ROOT / f).is_file()}
+        self.assertEqual({f: s for f, s in found.items() if s}, {}, f"the contract has {total} tools, {stable} of them stable")
+        # the guard itself: a stale current count is found where the issue found one, a dated one passes
+        codex = (ROOT / ".codex-plugin" / "plugin.json").read_text(encoding="utf-8")
+        self.assertIn(f"{total} tools", codex)
+        self.assertEqual(self._stale_counts(codex.replace(f"{total} tools", f"{total + 1} tools"), total, stable), [f"{total + 1} tools"])
+        for line, stale in ((f"The {total + 1}-tool table in README.", True), (f"残りの {total - stable + 1} 個は、必要になったときに", True),
+                            (f"All {total + 1} are listed.", True), (f"4.6.0 shipped {total + 1} tools.", False), (f"2026-11-20: {total + 1} tools", False),
+                            (f"one clip through 13 of the {total} scripts", False), ("The 24 tools that re-encode take --codec.", False)):
+            self.assertEqual(bool(self._stale_counts(line, total, stable)), stale, line)
+
     @staticmethod
     def _og():
         import importlib.util

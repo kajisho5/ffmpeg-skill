@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Generate demo footage from nothing (ffmpeg testsrc2 + synthesized audio),
-# run 13 of the 42 scripts in scripts/ on it (probe, cut, fit, caption, overlay, sync, silence,
+# run 13 of the 41 scripts in scripts/ on it (probe, cut, fit, caption, overlay, sync, silence,
 # join, audio, loudness, color, look, export), and build assets/demo.gif (before/after).
 # Every tool call passes --overwrite, so a second run replaces the first run's files in OUT.
 # assets/demo.gif is a tracked file that no page links to any more: a run rewrites it, so
