@@ -120,9 +120,9 @@ def enlarge_args(meta: Optional[Dict[str, Any]], w: Optional[int], h: Optional[i
     return ["-sws_flags", "lanczos"] if w and h and all(d := display_size((meta or {}).get("video"))) and (w > d[0] or h > d[1]) else []
 
 
-# The canvas fit.py --aspect alone delivers (#860): the platform-standard frame for the
-# aspects people ask for by name, so the one-flag vertical is a deliverable 1080x1920 and
-# not a frame fitted inside the source's short side (1280x720 made 9:16 was 406x720).
+# The canvas an aspect alone delivers (#860): the platform-standard frame for the aspects
+# people ask for by name, so the one-flag vertical is a deliverable 1080x1920 and not a
+# frame fitted inside the source's short side (1280x720 made 9:16 was 406x720).
 DEFAULT_CANVAS = {Fraction(9, 16): (1080, 1920), Fraction(16, 9): (1920, 1080),
                   Fraction(1, 1): (1080, 1080), Fraction(4, 5): (1080, 1350)}
 
@@ -141,32 +141,24 @@ def default_canvas(ratio: Fraction, src_w: int, src_h: int) -> Tuple[int, int]:
 
 def frame_size(ratio: Optional[Fraction], width: Optional[int], height: Optional[int],
                src_w: int, src_h: int) -> Tuple[int, int]:
-    """The frame fit.py sizes for --aspect `ratio` (None: the source's own) and --width/--height,
-    from a src_w x src_h picture -- and so the sequence frame render.py --export-timeline writes
-    for the same project frame. Both sides given are used directly; one side takes the other from
-    the aspect. With neither, the canvas takes the new aspect without exceeding the source's
-    resolution in either dimension: a narrower/taller target than the source (e.g. 9:16 from a
-    16:9 source) must be bounded by the source's HEIGHT, not its width -- bounding by width there
-    multiplies the height by src_ratio/ratio (a 1920x1080 source asked for 9:16 used to come out
-    1920x3414, a ~3.16x upscale in both fit=pad and fit=crop, entirely unrequested). Every side is
-    rounded to even."""
-    src_ratio = Fraction(src_w, src_h) if src_h else None
-    if ratio is None:
-        ratio = src_ratio
+    """The frame sized for an aspect `ratio` (None: the source's own) and --width/--height,
+    from a src_w x src_h picture -- fit.py's frame, and so the frame render.py's fit stage,
+    its join crop and preview, and the sequence frame --export-timeline writes for the same
+    project frame: one rule, so the rendered file and the exported sequence agree. Both sides
+    given are used directly; one side takes the other from the aspect. An aspect with neither
+    side delivers that aspect's standard canvas (default_canvas, #860), never a frame fitted
+    inside the source's short side. No aspect and no side is the source's own frame. Every
+    side is rounded to even."""
     if width and height:
         return _even(width), _even(height)
     if width:
         out_w = _even(width)
-        return out_w, (_even(out_w / ratio) if ratio else width)
+        return out_w, (_even(out_w / ratio) if ratio else _even(width * src_h / src_w) if src_w else width)
     if height:
         out_h = _even(height)
-        return (_even(out_h * ratio) if ratio else height), out_h
-    if ratio and src_ratio:
-        if ratio <= src_ratio:
-            out_h = _even(src_h)
-            return _even(out_h * ratio), out_h
-        out_w = _even(src_w)
-        return out_w, _even(out_w / ratio)
+        return (_even(out_h * ratio) if ratio else _even(height * src_w / src_h) if src_h else height), out_h
+    if ratio:
+        return default_canvas(ratio, src_w, src_h)
     return _even(src_w), _even(src_h)
 
 
