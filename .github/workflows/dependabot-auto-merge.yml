@@ -1,9 +1,8 @@
 # Auto-approves and enables auto-merge (squash) for Dependabot PRs once CI is green, so a routine
 # actions/checkout@v4 -> v5 bump doesn't sit waiting on a human to click merge. Scoped to PRs
 # Dependabot itself opened (github-actions/npm ecosystem in dependabot.yml) -- this workflow never
-# runs for anyone else's PR. GitHub still requires any branch-protection-required checks to pass
-# before the auto-merge it enables here actually merges, so a red CI still blocks it as normal;
-# this only removes the "someone has to notice it's green and click merge" step.
+# runs for anyone else's PR. The auto-merge waits only for checks the ruleset of main requires, and
+# it requires none today: until it does, a red CI does not hold such a merge back.
 name: dependabot-auto-merge
 
 on:

@@ -2851,6 +2851,56 @@ sys.exit(fit.main())
         self.assertFalse([x for x in surface if x[0] == "spelling" and not x[2].startswith("-")],
                          "a positional has no spelling: its schema says \"positional\"")
 
+    def test_release_version_resolver_reads_an_unlabelled_pr_by_what_it_changed(self):
+        """The label job stopped starting on 2026-12-02, so every PR counted as a patch: CI-only merges
+        were published to npm and three features went out as patches. Without labels the changed
+        paths say whether a user gets anything, and an "### Added" fragment makes it a minor."""
+        import importlib.util
+        import tempfile
+        spec = importlib.util.spec_from_file_location(
+            "resolve_version", ROOT / ".github" / "scripts" / "resolve_version.py")
+        rv = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(rv)
+        bare = lambda n: []
+        paths = {"ci": [".github/workflows/ci.yml", "tests/run_parallel.py", "changelog.d/x.md"], "code": ["scripts/cut.py", "tests/a.py"],
+                 "skill": ["SKILL.md", "skills/ffmpeg-skill/SKILL.md"], "manifest": ["package.json"], "new": ["newfolder/a.txt"],
+                 "empty": []}.get
+        v, d = rv.resolve("4.40.4", ["ci: shard (#1)"], bare, ["ci"], None, paths)
+        self.assertEqual((v, d[0]["bump"]), (None, None))
+        # what an agent or npm reads, a path nobody listed and a commit whose paths are unknown all ship
+        for sha in ("code", "skill", "manifest", "new", "empty"):
+            with self.subTest(sha=sha):
+                self.assertEqual(rv.resolve("4.40.4", ["x (#1)"], bare, [sha], None, paths)[0], "4.40.5")
+        # a label still decides where there is one
+        self.assertEqual(rv.resolve("4.40.4", ["x (#1)"], lambda n: ["fix"], ["ci"], None, paths)[0], "4.40.5")
+        # a waiting fragment that adds something: a minor, but never a release out of nothing
+        self.assertEqual(rv.resolve("4.40.4", ["x (#1)"], bare, ["code"], None, paths, None, ["a.md"])[0], "4.41.0")
+        self.assertIsNone(rv.resolve("4.40.4", ["x (#1)"], bare, ["ci"], None, paths, None, ["a.md"])[0])
+        with tempfile.TemporaryDirectory() as root:
+            self.assertEqual(rv.added_fragments(root), [])
+            folder = Path(root) / "changelog.d"
+            folder.mkdir()
+            for name, text in (("README.md", "### Added\n"), ("a.md", "### Added\n\n- x\n"), ("b.md", "### Fixed\n\n- the ### Added heading\n")):
+                (folder / name).write_text(text, encoding="utf-8")
+            self.assertEqual(rv.added_fragments(root), ["a.md"])
+        # every top-level entry of the package is shipped, but for its documents
+        files = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["files"]
+        documents = {"README.md", "docs/contract.md"}
+        self.assertEqual([f for f in files if not f.startswith("!") and f not in documents and rv.ships_nothing([f])], [])
+
+    def test_a_change_to_any_published_page_republishes_the_website(self):
+        """pages.yml listed README.md but not README.ja.md or the architecture pages, so a change to
+        one of them waited for the next release to reach the site."""
+        import fnmatch
+        workflow = (ROOT / ".github" / "workflows" / "pages.yml").read_text(encoding="utf-8")
+        listed = re.findall(r'^      - "([^"]+)"', workflow.split("workflow_dispatch", 1)[0], re.M)
+        sys.path.insert(0, str(ROOT / ".github" / "scripts"))
+        try:
+            import build_pages
+        finally:
+            sys.path.pop(0)
+        self.assertEqual([p for p in build_pages.PAGES if not any(fnmatch.fnmatch(p, g) for g in listed)], [])
+
     # ------------------------------------------------------------------ start-up cost
     def test_help_does_not_import_the_xml_chain(self):
         """#679: xml.sax.saxutils pulls in urllib.request, http.client and ssl, about a third of a

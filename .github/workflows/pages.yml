@@ -9,6 +9,8 @@ on:
     branches: [main]
     paths:
       - "README.md"
+      - "README.ja.md"
+      - "references/**"
       - "CHANGELOG.md"
       - "docs/**"
       - "benchmarks/**"
