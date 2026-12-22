@@ -1113,6 +1113,48 @@ raise SystemExit(export.main())
             self.assertEqual(export.media_damage("x.ts"), {"timestamp_warnings": 3, "decode_errors": 1})
         self.assertIn("repeat+warning", ran.call_args[0][0])
 
+    def test_export_gif_takes_fps_dither_and_palette_size(self):
+        """#889: the GIF preset's 12 fps, bayer dither and 256-colour palette were literals with no
+        flag; the defaults still plan the old command byte for byte. An abbreviation and an explicit
+        default are recognised as given, while an option-looking positional after -- is not."""
+        def planned(*extra):
+            doc = json.loads(script("export.py", self.src, "--preset", "gif", *extra, "-o", OUT / "gif_options.gif",
+                                    "--dry-run", "--json").stdout)
+            return next(c for c in doc["commands"] if "palettegen" in c)
+
+        default = planned()
+        self.assertIn("fps=12", default)
+        self.assertIn("palettegen=stats_mode=diff[p]", default)
+        self.assertNotIn("max_colors", default)
+        self.assertIn("paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle", default)
+        chosen = planned("--gif-fps", "24", "--gif-dither", "sierra2_4a", "--gif-colors", "128")
+        self.assertIn("fps=24", chosen)
+        self.assertIn("palettegen=stats_mode=diff:max_colors=128", chosen)
+        self.assertIn("paletteuse=dither=sierra2_4a:diff_mode=rectangle", chosen)
+        # an abbreviation reaches the same option
+        self.assertIn("fps=24", planned("--gif-f", "24"))
+        for flag, value in (("--gif-fps", "24"), ("--gif-dither", "none"), ("--gif-colors", "128"),
+                            ("--gif-fps", "12"), ("--gif-dither", "bayer"), ("--gif-colors", "256")):
+            proc = script("export.py", self.src, "--preset", "youtube", flag, value, "-o", OUT / "gif_options.mp4",
+                          "--json", expect_fail=True)
+            err = json.loads(proc.stdout)["error"]
+            self.assertEqual(err["kind"], "input", err)
+            self.assertIn(flag, err["message"])
+            self.assertIn("--preset gif", err["message"])
+        err = json.loads(script("export.py", self.src, "--preset", "youtube", "--gif-f", "24",
+                                "-o", OUT / "gif_options.mp4", "--json", expect_fail=True).stdout)["error"]
+        self.assertIn("--gif-fps", err["message"])
+        # a positional named like the option after a bare -- is not the option
+        named = OUT / "--gif-fps=24"
+        shutil.copyfile(self.src, named)
+        doc = json.loads(script("export.py", "--preset", "youtube", "--dry-run", "--json", "--overwrite",
+                                "-o", OUT / "gif_options.mp4", "--", named.name, cwd=OUT).stdout)
+        self.assertEqual(doc["status"], "completed")
+        for flag, value in (("--gif-fps", "0"), ("--gif-colors", "257")):
+            proc = script("export.py", self.src, "--preset", "gif", flag, value, "-o", OUT / "gif_options.gif",
+                          "--json", expect_fail=True)
+            self.assertIn("outside what this option takes", json.loads(proc.stdout)["error"]["message"])
+
     def test_export_max_mb_fits_the_size(self):
         """2.24: --max-mb 1 on a 10 s clip that is several MB at the preset's CRF: two passes, the
         written file under 1 MiB and measured; a budget too small for the picture, --crf with it,
