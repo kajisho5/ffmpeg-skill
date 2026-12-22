@@ -469,7 +469,7 @@ crop only (1080 is not a multiple of 16). Does not decide whether
 removing detected bars is wanted -- genuine letterboxed content (a
 scope-ratio film in a 16:9 frame) "detects" the same way as accidental
 bars; look at the frame before cropping it away. The windows never overlap: a clip shorter than
-`--seconds` gets as many of them as fit. `windows` / `windows_failed`
+`--seconds` is read once from end to end, in as many of them as fit. `windows` / `windows_failed`
 say how many windows were sampled and how many ffmpeg could not decode (those
 are skipped, with a `cropdetect_windows_failed` warning; all of them failing is
 a `kind: ffmpeg` failure). `--limit` is a fraction of the top pixel code, 0..1;

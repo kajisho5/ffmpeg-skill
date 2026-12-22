@@ -205,7 +205,7 @@ class AnalysisTests(MediaFixtures):
         clip = OUT / "crop_short.mp4"
         sh("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=160x90:r=10:d=12",
            "-c:v", "libx264", "-preset", "ultrafast", "-g", "10", "-pix_fmt", "yuv420p", clip)
-        for length, windows in ((1, 1), (4, 2), (9, 4), (12, 5)):
+        for length, windows in ((1, 1), (3.9, 1), (4, 2), (9, 4), (12, 5)):
             with self.subTest(length=length):
                 cut = OUT / f"crop_short_{length}.mp4"
                 sh("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", clip, "-t", length, "-c", "copy", cut)
@@ -214,6 +214,7 @@ class AnalysisTests(MediaFixtures):
                 times = [p["time"] for p in doc["motion_centre"]]
                 self.assertTrue(times)
                 self.assertGreaterEqual(min([b - a for a, b in zip(times, times[1:])] or [1]), 0.45, times)
+                self.assertGreaterEqual(times[-1], length - 1.1, "the end of the clip is read too")
 
     def test_fonts_dir_does_not_bypass_the_coverage_check(self):
         """--fonts-dir says "also look here", not "this exact face": a directory that does not
