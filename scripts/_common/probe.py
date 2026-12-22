@@ -306,7 +306,7 @@ def _probe_read(ffprobe: str, path: str) -> Any:
     return proc
 
 
-def probe(path: str, role: str = "input", *, required: bool = True, advise_deinterlace: bool = False,
+def probe(path: str, role: str = "input", *, required: bool = True, advise_deinterlace: bool = True,
           audio_stream: int = 0) -> Dict[str, Any]:
     """Return a compact, script-friendly description of a media file.
 
@@ -336,7 +336,7 @@ def probe(path: str, role: str = "input", *, required: bool = True, advise_deint
             # by it, so the stub can finally report the honest, unknown value.
             return {"file": path, "dry_run": True, "format": None, "duration": 0.0, "size_bytes": 0, "bitrate": None,
                     "video": {"codec": None, "width": 0, "height": 0, "fps": 0.0, "pix_fmt": None, "hdr": False, "bt2020_or_hdr": False,
-                              "color_transfer": None, "color_primaries": None, "rotation": 0, "variable_frame_rate_suspected": False},
+                              "color_transfer": None, "color_primaries": None, "rotation": 0, "variable_frame_rate_suspected": False, "field_order": None},
                     "audio": {"codec": None, "channels": 0, "sample_rate": 0}, "subtitle_streams": 0, "data_streams": 0}
         die(f"input not found: {path}")
     if role != "output":
@@ -499,7 +499,7 @@ def probe(path: str, role: str = "input", *, required: bool = True, advise_deint
             "avg_frame_rate": video.get("avg_frame_rate"),
             "variable_frame_rate_suspected": vfr,
             "pix_fmt": video.get("pix_fmt"),
-            "bit_depth": _bit_depth(pix),
+            "bit_depth": _bit_depth(pix), "field_order": video.get("field_order"),
             # 2.0: `hdr` is true only for a PQ / HLG transfer or Dolby Vision, i.e. a genuinely HDR
             # signal (1.x also counted BT.2020 primaries on an SDR transfer). `hdr_signal` (1.9) is
             # kept, equal to it, for callers that moved to it. `bt2020_or_hdr` is the 1.x meaning,

@@ -5,6 +5,7 @@
     python3 tests/run_parallel.py --jobs 2
     python3 tests/run_parallel.py --part 2/3  # CI: the second of three machines' share
     python3 tests/run_parallel.py --first scripts/audio.py,test_editing   # those modules' tests start first
+    python3 tests/run_parallel.py --max-skips 5  # fail when more than 5 tests skip (default: 10% of those run, at least 25)
 
 The tests of `python3 tests/test_all.py` and `python3 -m unittest tests.test_contract`, in the same
 modules; only the wall time changes. test_contract used to run only under --part, so a local run
@@ -76,6 +77,26 @@ def _flatten(suite):
 
 SKIP_MARK = "SKIPPED-TEST: "
 CLASS_SKIP = ", every test in it: "
+CLASS_TESTS = re.compile(re.escape(CLASS_SKIP) + r"(\d+) test")
+SKIP_FLOOR = 25
+
+
+def skipped_tests(skipped: "dict[str, int]") -> int:
+    """How many tests a run did not run: a skipped setUpClass marker carries the number of its
+    class's tests, because unittest lists the class once rather than each test in it (#696)."""
+    total = 0
+    for reason, markers in skipped.items():
+        found = CLASS_TESTS.search(reason)
+        total += markers * (int(found.group(1)) if found else 1)
+    return total
+
+
+def skip_limit(ran: int, asked: "int | None" = None) -> int:
+    """How many skipped tests a run may report before it fails: --max-skips when given, else at
+    most 10% of the tests run, never fewer than 25 (#558 item 13)."""
+    if asked is not None:
+        return asked
+    return max(SKIP_FLOOR, int(ran * 0.10))
 
 
 def skip_summary(skipped: "dict[str, int]") -> str:
@@ -155,17 +176,30 @@ def first_modules(spec: str) -> "list":
 
 def run_shard(name: str, k: int, n: int) -> int:
     """Child mode: run every n-th test of module `name`, starting at k, in definition order."""
-    tests = list(_flatten(unittest.defaultTestLoader.loadTestsFromName(name)))
-    suite = unittest.TestSuite(t for i, t in enumerate(tests) if i % n == k)
+    selected = [t for i, t in enumerate(_flatten(unittest.defaultTestLoader.loadTestsFromName(name))) if i % n == k]
+    suite = unittest.TestSuite(selected)
+    # how many selected tests each class holds: a skipped setUpClass is one entry for the class,
+    # but its tests are what the parent's skip limit must count (#696)
+    class_counts: "dict[str, int]" = {}
+    for t in selected:
+        if isinstance(t, unittest.TestCase):
+            class_counts[type(t).__name__] = class_counts.get(type(t).__name__, 0) + 1
     result = unittest.TextTestRunner(verbosity=1).run(suite)
     # one line per skipped test, for the parent's summary: a job that skips is still green, so a
     # runner whose ffmpeg lost libass or whose fonts are gone ran less than its tick says (#558)
     if result.skipped:
         print()  # a test's own output may have left the line open; the marker must start one
     for test, reason in result.skipped:
-        # a skipped setUpClass is one entry for a whole class that did not run: say so (review of #635)
-        whole = f"{test.description}{CLASS_SKIP}" if isinstance(test, unittest.suite._ErrorHolder) else ""
-        print(SKIP_MARK + whole + " ".join(str(reason).split()))
+        reason = " ".join(str(reason).split())
+        # a skipped setUpClass is one entry for a whole class that did not run: say so, and how
+        # many of the class's tests this shard held (review of #635)
+        if isinstance(test, unittest.suite._ErrorHolder):
+            setup = re.fullmatch(r"setUpClass \((.+)\)", str(test.description))
+            count = class_counts.get(setup.group(1)) if setup else None
+            whole = f"{test.description}{CLASS_SKIP}" + (f"{count} test(s): " if count else "")
+            print(SKIP_MARK + whole + reason)
+        else:
+            print(SKIP_MARK + reason)
     return 0 if result.wasSuccessful() else 1
 
 
@@ -194,8 +228,12 @@ def main() -> int:
     ap.add_argument("--part", metavar="I/N", help="run only part I of N (1-based); for CI jobs")
     ap.add_argument("--first", metavar="ITEM[,ITEM]", default="",
                     help="start these modules first: test modules, changed files, or git:REV (only reorders)")
+    ap.add_argument("--max-skips", type=int, default=None, metavar="N",
+                    help="fail the run when more than N tests are skipped (default: at most 10%% of the tests run, at least 25)")
     ap.add_argument("--shard", nargs=3, metavar=("MODULE", "K", "N"), help=argparse.SUPPRESS)
     args = ap.parse_args()
+    if args.max_skips is not None and args.max_skips < 0:
+        ap.error("--max-skips must be 0 or more")
     if args.shard:
         return run_shard(args.shard[0], int(args.shard[1]), int(args.shard[2]))
     names = all_modules()
@@ -240,9 +278,15 @@ def main() -> int:
                 print("\n".join(shown[-3:]))
             sys.stdout.flush()
     print(skip_summary(skipped))
+    skipped_n = skipped_tests(skipped)
+    limit = skip_limit(ran, args.max_skips)
+    over = skipped_n > limit
+    if over:
+        print(f"FAILED: {skipped_n} skipped test(s) exceed the limit of {limit} "
+              f"({'--max-skips' if args.max_skips is not None else '10% of the tests run, at least 25'})")
     print(f"\n{ran} tests, {len(names)} modules in {len(work)} processes, {jobs} at a time, {time.time() - t0:.0f}s wall; "
-          + ("FAILED: " + ", ".join(failed) if failed else "all OK"))
-    return 1 if failed else 0
+          + ("FAILED: " + ", ".join(failed) if failed else "FAILED: too many skipped tests" if over else "all OK"))
+    return 1 if failed or over else 0
 
 
 if __name__ == "__main__":
