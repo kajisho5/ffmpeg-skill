@@ -151,14 +151,18 @@ def frame_size(ratio: Optional[Fraction], width: Optional[int], height: Optional
     side is rounded to even."""
     if width and height:
         return _even(width), _even(height)
+    shape = ratio or (Fraction(src_w, src_h) if src_h else None)
     if width:
         out_w = _even(width)
-        return out_w, (_even(out_w / ratio) if ratio else _even(width * src_h / src_w) if src_w else width)
+        return out_w, (_even(out_w / shape) if shape else width)
     if height:
         out_h = _even(height)
-        return (_even(out_h * ratio) if ratio else _even(height * src_w / src_h) if src_h else height), out_h
+        return (_even(out_h * shape) if shape else height), out_h
     if ratio:
         return default_canvas(ratio, src_w, src_h)
+    if shape:
+        out_h = _even(src_h)
+        return _even(out_h * shape), out_h
     return _even(src_w), _even(src_h)
 
 
