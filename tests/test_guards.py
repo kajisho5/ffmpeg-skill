@@ -514,6 +514,56 @@ class NotMeasuredGuard(unittest.TestCase):
         self.assertEqual(claimed, {})
 
 
+class DryRunWritesNothingGuard(unittest.TestCase):
+    """dry_run: a dry run that writes. render.py --init and --write-project said "[dry-run] would write" and wrote
+    the file, because each caller of write_sidecar() has to ask for itself (a dry run may need a scratch side file).
+    Every option that names a file a tool writes beside its output runs here with --dry-run, and the folder must
+    hold what it held. --plan is not here: the plan is what a dry run is for."""
+
+    CASES = {
+        "caption --write-srt": ["{c}", "--text", "{cues}", "--write-srt", "{o}/w.srt", "-o", "{o}/w.mp4"],
+        "cut --audition": ["{c}", "--segments", "0-1,2-3", "--audition", "{o}", "-o", "{o}/w.mp4"],
+        "graphics --write-ass": ["{c}", "--template", "title", "--title", "T", "--write-ass", "{o}/w.ass", "-o", "{o}/w.mp4"],
+        "metadata --chapters-out": ["{c}", "--auto-chapters", "--chapters-out", "{o}/w.txt", "-o", "{o}/w.mp4"],
+        "metadata --description-out": ["{c}", "--auto-chapters", "--description-out", "{o}/w.txt", "-o", "{o}/w.mp4"],
+        "multicam --edl": ["{c}", "{c}", "--switch", "0-1:0,1-2:1", "--edl", "{o}/w.edl", "-o", "{o}/w.mp4"],
+        "multicam --write-project": ["{c}", "{c}", "--switch", "0-1:0,1-2:1", "--write-project", "{o}/w.json", "-o", "{o}/w.mp4"],
+        "render --export-timeline": ["{p}", "--export-timeline", "{o}/w.fcpxml"],
+        "render --init": ["--init", "{o}/w.json"],
+        "render --write-project": ["{c}", "--template", "reels", "--write-project", "{o}/w.json"],
+        "report -o": ["--after", "{c}", "-o", "{o}/w.html"],
+        "scenes --edl": ["{c}", "--highlights", "1", "--edl", "{o}/w.edl"],
+        "silence --audition": ["{c}", "--audition", "{o}", "-o", "{o}/w.mp4"],
+        "silence --edl": ["{c}", "--edl", "{o}/w.edl", "-o", "{o}/w.mp4"],
+        "silence --timemap": ["{c}", "--timemap", "{o}/w.json", "-o", "{o}/w.mp4"],
+    }
+
+    def test_a_dry_run_leaves_the_folder_of_every_side_file_as_it_was(self):
+        import concurrent.futures
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            clip, cues, project = work / "c.mp4", work / "cues.txt", work / "p.json"
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=160x90:r=10:d=3", "-f", "lavfi", "-i",
+                            "aevalsrc='0.3*sin(880*PI*t)*(lt(t,1)+gt(t,2))':d=3", "-pix_fmt", "yuv420p", "-shortest", str(clip)], check=True)
+            cues.write_text("0:00-0:01 Hello\n", encoding="utf-8")
+            project.write_text(json.dumps({"output": "r.mp4", "clips": [{"src": "c.mp4"}]}), encoding="utf-8")
+
+            def go(n, label, args):
+                out = work / f"o{n}"
+                out.mkdir()
+                proc = subprocess.run([sys.executable, str(ROOT / "scripts" / f"{label.split()[0]}.py"),
+                                       *[a.format(c=clip, cues=cues, p=project, o=out) for a in args], "--dry-run", "--json"],
+                                      capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
+                if proc.returncode:
+                    return f"did not complete, so it was not checked: {(proc.stdout + proc.stderr)[-300:]}"
+                return sorted(str(p.relative_to(out)) for p in out.rglob("*")) or None
+            with concurrent.futures.ThreadPoolExecutor(os.cpu_count() or 2) as pool:
+                runs = {label: pool.submit(go, n, label, args) for n, (label, args) in enumerate(self.CASES.items())}
+                wrote = {label: f.result() for label, f in runs.items() if f.result()}
+        self.maxDiff = None
+        self.assertEqual(wrote, {})
+
+
 class TextGuard(unittest.TestCase):
     """text_presentation: a value written in a form nobody would type. A negative zero in a planned
     command (color.py's `gm=-0` for no tint, sync.py's `-itsoffset -0.000000` for a reference that

@@ -59,6 +59,10 @@
       "test": "test_guards.EscapingGuard.test_every_json_a_tool_writes_goes_through_json_text",
       "how": "every file under scripts/ is parsed: a json.dumps whose text is printed, written (write, write_text, write_sidecar) or kept in a name to be written is refused; emit.json_text() writes non-ASCII as itself, as the result document does, and escapes only a lone surrogate so a name that is not UTF-8 still reads back"
     },
+    "dry_run": {
+      "test": "test_guards.DryRunWritesNothingGuard.test_a_dry_run_leaves_the_folder_of_every_side_file_as_it_was",
+      "how": "every option that names a file a tool writes beside its output (EDL, SRT, ASS, chapter list, project, timeline, report, time map, audition clips) runs with --dry-run, and its folder must hold what it held"
+    },
     "text_presentation": {
       "test": "test_guards.TextGuard.test_no_command_plans_a_value_of_negative_zero",
       "how": "every writing tool of tests/sweep.py's table, sync.py --replace-audio on a reference that starts at 0 and audio.py --duck-amount 0 are run with --dry-run; an option value of -0 or -0.000000 in a planned command fails (decision.number() writes them). Text drawn into the picture (#696, #877) is pinned by its own tests, not by this guard"
