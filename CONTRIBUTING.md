@@ -179,12 +179,12 @@ would have caught the original bug isn't done yet.
 A merge to `main` that changes what a user gets is released by `.github/workflows/release.yml`, the
 version number included. A PR does not touch `package.json` or the version in `docs/contract.md`.
 
-- **The version comes from what the merge changed.** Only CI, tests or documents: no release. A new
-  name in the contract (a tool, an option, a result key) or an `### Added` fragment in `changelog.d/`:
-  a minor. Anything else: a patch. A label a person sets on the PR (`patch`, `minor`, `chore`, ...)
-  still counts. The rules in full are in the docstring of `.github/scripts/resolve_version.py`.
-- **A major is never chosen automatically.** The workflow refuses to cross a
-  major. A major is a hand bump of `package.json` in a PR, which may also write its own
+- **The version comes from what the merge changed.** Only what a user does not get (CI, tests, demos,
+  `docs/`, the READMEs): no release. A new name in the contract (a tool, an option, a result key) or
+  an `### Added` fragment in `changelog.d/`: a minor. Anything else: a patch.
+  A label a person sets on the PR (`patch`, `minor`, `chore`, ...) still counts. The rules in full are
+  in the docstring of `.github/scripts/resolve_version.py`.
+- **A major is never chosen automatically.** The workflow refuses to cross a major. A major is a hand bump of `package.json` in a PR, which may also write its own
   `CHANGELOG.md` section; the automation fills in only what nobody wrote.
 - **The bump commit** moves `package.json`, `.claude-plugin/plugin.json`, `docs/contract.md` and the
   roadmap's released-version sentence, folds `changelog.d/` into `CHANGELOG.md` with one line per
