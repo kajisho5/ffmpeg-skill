@@ -535,14 +535,14 @@ def main() -> int:
     d.add_argument("--smooth", choices=["none", "blend", "interpolate"], default="none",
                    help="slow-motion quality: blend (frame blending) or interpolate (motion-compensated, slow but fluid). default none = duplicate frames")
     a = ap.add_argument_group("aspect")
-    a.add_argument("--aspect", help="target aspect ratio, e.g. 16:9, 9:16, 1:1, 4:5")
+    a.add_argument("--aspect", help="target aspect ratio, e.g. 16:9, 9:16, 1:1, 4:5; alone it gives that shape's delivery frame (1920x1080, 1080x1920, 1080x1080, 1080x1350)")
     a.add_argument("--fit", choices=["pad", "crop", "blur"], default="pad",
                    help="the fit mode, how to reach the aspect: pad (letterbox), crop, or blur -- the whole picture centred on a "
                         "blurred, darkened copy of itself filling the rest (the phone-editor vertical). "
                         "The darkening is applied to SDR sources only: on an HDR source the background is blurred "
                         "but left at its own levels, since an eq on PQ/HLG code values is not a -15%% perceptual dim")
-    a.add_argument("--width", type=int, help="output width in px, 1..16384 (default: keep source width or the width implied by the aspect); with --height also given, both are used directly")
-    a.add_argument("--height", type=int, help="output height in px, 1..16384 (default: keep source height or the height implied by the aspect); with --width also given, both are used directly")
+    a.add_argument("--width", type=int, help="output width in px, 1..16384 (default: the source's, or what the aspect gives); with --height also given, both are used directly")
+    a.add_argument("--height", type=int, help="output height in px, 1..16384 (default: the source's, or what the aspect gives); with --width also given, both are used directly")
     a.add_argument("--rect", metavar="W:H:X:Y", help="cut this exact box of the source's displayed frame, in px, no scaling "
                    "(W:H alone: centred); width and height even. crop.py --x --y --width --height is the same box")
     a.add_argument("--pad-color", default="black", help="pad colour, e.g. black, white, 0x101010 (default black)")

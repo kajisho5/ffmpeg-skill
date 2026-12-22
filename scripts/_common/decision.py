@@ -53,8 +53,10 @@ def pad_filters(out_w: int, out_h: int, fill: str, color: str, blur: int, darken
     does not change with the picture; the graph is otherwise the same."""
     if fill == "blur":
         # boxblur rejects a radius larger than half the smaller dimension ("radius 20, must be
-        # <= 8" on a 16 px target); clamp instead of failing an otherwise valid request
-        radius = min(int(blur), max(1, min(out_w, out_h) // 2 - 1))
+        # <= 8" on a 16 px target); clamp instead of failing an otherwise valid request. A 2 px side
+        # (an extreme --aspect) takes no radius at all on every build
+        side = min(out_w, out_h)
+        radius = min(int(blur), max(min(1, (side - 1) // 2), side // 2 - 1))
         # left unset, the chroma radius was the luma one, and a 4:2:0 68x120 frame's 34x60 chroma
         # planes failed at 20 ("must be <= 17", #527). On a larger frame it is still the luma one
         chroma = boxblur_chroma_radius(radius)

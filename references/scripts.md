@@ -382,7 +382,10 @@ An implicit large retime fails with `fit_method_required`. The separate
 made at `--fps` when given, else at the source's rate). `trim` keeps
 the head (or the middle with `--from-center`). `--width`/`--height` set the
 output size: give one and the other follows the aspect (source aspect if
-`--aspect` isn't also given); give both for an exact frame. `--rotate` applies
+`--aspect` isn't also given); give both for an exact frame. `--aspect` with neither gives that
+aspect's delivery frame: 9:16 1080x1920, 16:9 1920x1080, 1:1 1080x1080, 4:5 1080x1350, any other
+the source's long side. A `frame_smaller_than_source` warning says when that is smaller than the
+source, as for a 4K clip. `--rotate` applies
 a new clockwise rotation (90/180/270 swap width/height for 90 and 270 — this
 is separate from the rotation *metadata* fit.py already reads to size a
 source correctly); `--flip h|v` mirrors the picture; both can combine, rotate
@@ -1217,7 +1220,7 @@ keeps the sequence rate strict: each `<file>` uses the source rate labelled as t
 while clipitem in/out are counted at the sequence rate; otherwise it refuses the source by name with `.fcpxml` and
 `.otio` instead. The sequence is the project's `frame` sized by
 fit.py's rule (`{aspect 16:9, width 1920}` is 1920x1080; an aspect alone takes the export
-preset's size when the preset has that aspect; an aspect fit.py refuses, such as `16/9`, is
+preset's size when the preset has that aspect, else that aspect's delivery frame; an aspect fit.py refuses, such as `16/9`, is
 refused unless the project's own `fit.aspect` replaces it in the render), with the project's
 `fit` object's aspect, mode, sides and rate in place of the frame's where it gives them, as
 the render's fit stage takes them, for one clip or several (#526). A multi-clip
