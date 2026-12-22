@@ -4779,7 +4779,8 @@ sys.exit(fit.main())
     def test_ci_runs_macos_and_windows_after_a_green_linux_stage_680(self):
         """#680: a pull request that breaks a test goes red on Linux (1x) without starting a macOS
         (10x) or Windows (2x) job. Stage 2 `needs:` both Linux jobs and, on a pull request, runs only
-        when both succeeded; on main and on a manual run it runs whatever they said. Split by OS, the
+        when both succeeded and the change holds more than text; on main it runs every night and on a
+        manual run, whatever they said, and not on every merge. Split by OS, the
         two test jobs are the matrix the single job had (3 OSes x py3.10 + Linux py3.13, 3 parts each)
         under the same names, with the same shared steps, and every part runs the changed area first."""
         ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
@@ -4790,8 +4791,17 @@ sys.exit(fit.main())
             self.assertNotIn("needs:", job)
         self.assertIn("    needs: [test, test-ffmpeg-7]\n", other)
         cond = re.search(r"(?m)^    if: \$\{\{ (.*) \}\}$", other).group(1)
-        self.assertEqual(cond, "!cancelled() && (github.event_name != 'pull_request' || "
-                               "(needs.test.result == 'success' && needs.test-ffmpeg-7.result == 'success'))")
+        self.assertEqual(cond, "!cancelled() && github.event_name != 'push' && (github.event_name != 'pull_request' || "
+                               "(needs.test.result == 'success' && needs.test-ffmpeg-7.result == 'success' && needs.test.outputs.text_only != 'true'))")
+        self.assertRegex(ci, r'(?m)^  schedule:\n(?:    #.*\n)*    - cron: "')
+        self.assertRegex(ci, r"(?m)^  group: .*github\.event_name \}\}$", "a merge cancels main's nightly run")
+        # text only: the paths the step leaves out hold no code, and a path of code is not left out
+        text = re.compile(re.search(r"grep -vE '([^']+)'", linux).group(1))
+        for path in ("docs/contract.md", "README.ja.md", ".claude/skills/a/SKILL.md", "changelog.d/x.md", "references/scripts.md"):
+            self.assertRegex(path, text)
+        for path in ("scripts/cut.py", "scripts/README.md", "tests/a.py", "mcp/server.py", "bin/install.js", "templates/a.json",
+                     ".github/workflows/ci.yml", "package.json", "demos/build.py", "evals/run.py", "brand/og.py"):
+            self.assertNotRegex(path, text)
 
         def axis(job, key):
             return re.findall(r"[\w.-]+", re.search(rf"(?m)^        {key}: \[(.*)\]$", job).group(1))
