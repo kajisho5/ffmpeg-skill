@@ -31,7 +31,7 @@ import os
 import sys
 from typing import Dict, List, Optional, Tuple
 
-from _common import guard_sidecar, write_sidecar, mix_color_chains, video_args, aac_args, add_common, apply_common, default_output, die, emit, ffmpeg_base, info, time_arg, probe, run, X264_PRESETS, fmt_secs, decode_pcm_mono, rms_envelope, STATE, fps_value
+from _common import guard_sidecar, write_sidecar, mix_color_chains, video_args, aac_args, add_common, apply_common, default_output, die, emit, ffmpeg_base, info, time_arg, probe, run, X264_PRESETS, fmt_secs, decode_pcm_mono, rms_envelope, STATE, fps_value, rate_text
 from _common.emit import json_text, note, record_fallback, record_skip, warn
 from _common.decision import KEEP_TOP_BAND, av_trim, conform_output_t, conform_to_length, rebase_project_paths
 from _common.probe import display_size, square_pixels, square_pixels_note
@@ -301,10 +301,14 @@ def main() -> int:
     v0 = metas[0]["video"]
     # camera 0's displayed frame: rotation applied, non-square pixels squared (#411)
     w, h = args.width or display_size(v0)[0], args.height or display_size(v0)[1]
+    if w % 2 or h % 2:  # every camera is fitted to this frame, which 4:2:0 cannot hold at an odd size
+        record_fallback(f"the frame is {w}x{h}, which 4:2:0 cannot hold: {max(2, w - w % 2)}x{max(2, h - h % 2)}",
+                        "odd_dimensions_scaled_even", output=args.output or default_output(args.inputs[0], "multicam", "mp4"))
+        w, h = max(2, w - w % 2), max(2, h - h % 2)
     fps = args.fps or v0.get("fps") or 30.0
     fps = round(fps) if abs(fps - round(fps)) < 0.02 else fps
     pixfmt = "yuv420p10le" if v0.get("bt2020_or_hdr") else "yuv420p"
-    geo = f"scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={fps:g},format={pixfmt}"
+    geo = f"scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={rate_text(fps)},format={pixfmt}"
 
     for p, m in zip(args.inputs, metas):
         if square_pixels(m.get("video")):

@@ -272,8 +272,8 @@ def _png_sequence(args, p: Dict, meta: Dict, output: str, cmd: List[str], vf: Li
         if stage:
             STATE.written.add(os.path.realpath(stage))
         if STATE.dry_run:  # the folder is not made, so the plan is recorded as the real run would write it
-            from _common.runner import _cmdline
-            STATE.commands.append(_cmdline(cmd + tail + [os.path.join(output, f"{stem}_%06d.png")]))
+            from _common.runner import record_planned
+            record_planned(cmd + tail + [os.path.join(output, f"{stem}_%06d.png")])
             info(f"[dry-run] $ {STATE.commands[-1]}")
             emit(None, outputs=[output], alpha_mode=args.alpha_mode or "straight", sequence={"pix_fmt": pix, "pattern": f"{stem}_%06d.png"})
             return 0
@@ -695,7 +695,12 @@ def main() -> int:
     refuse_unread(ap, args, [("allow_long", bool(p["max"]), f"with a --preset that has a length limit ({args.preset} has none)"),
                              ("fit", framed, sized_by), ("pad_color", padded, "with --fit pad and a preset frame size"),
                              ("pad_fill", padded, "with --fit pad and a preset frame size"),
-                             ("pad_blur", padded and args.pad_fill == "blur", "with --pad-fill blur and a preset frame size")])
+                             ("pad_blur", padded and args.pad_fill == "blur", "with --pad-fill blur and a preset frame size"),
+                             ("crf", bool(p.get("codec")) or "-crf" in p["video"], f"with a preset whose encoder takes a CRF ({args.preset} has none)")])
+    # the scale is the preset's encoder's: libvpx-vp9 and AV1 count 0..63, x264 and x265 0..51
+    crf_top = 63 if p.get("codec") == "av1" or "libvpx-vp9" in p["video"] else 51
+    if args.crf is not None and args.crf > crf_top:
+        die(f"--crf must be between 0 and {crf_top} for --preset {args.preset}, got {args.crf}")
     meta = probe(args.input)
     if not meta.get("video"):
         die("input has no video stream")
@@ -844,7 +849,7 @@ def main() -> int:
             i = video.index("-movflags")
             del video[i:i + 2]
         restate_last_swap(as_built, video)
-    if args.crf is not None and "-crf" in video:
+    if args.crf is not None and "-crf" in video and not p.get("codec"):  # encoder_args() took it, an HDR line's +2 kept
         video[video.index("-crf") + 1] = str(args.crf)
     if STATE.fast and "-preset" in video and not p.get("codec"):
         video[video.index("-preset") + 1] = "veryfast"

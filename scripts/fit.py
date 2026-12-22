@@ -703,7 +703,7 @@ def main() -> int:
                     # the new frames are made at the rate delivered: made at the source's 30 and
                     # then put on --fps 60 by the fps filter below, every other frame of the slow
                     # motion was a repeat (#527). Without --fps it is the source's rate, as before
-                    vf.append(f"minterpolate=fps={args.fps or src_fps:g}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1")
+                    vf.append(f"minterpolate=fps={rate_text(args.fps or src_fps)}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1")
                 elif factor < 1.0 and args.smooth == "blend":
                     vf.append(f"fps={src_fps:g}")
                     vf.append("tblend=all_mode=average")

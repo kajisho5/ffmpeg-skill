@@ -29,7 +29,7 @@ from _common import add_common, apply_common, aac_args, cfr_args, default_output
     as_limited, draws_chroma, drawn_chain, drawtext_text_opts, escape_drawtext, ffmpeg_base, info, mix_color_chains, probe, run, validate_color, video_args
 from _common.fonts import font_choice, record_font_choice
 from _common import drawtext_fontfile, fps_value, rate_text  # noqa: E402
-from _common import ffmpeg_filters, filter_missing_hint  # noqa: E402
+from _common import ffmpeg_filters, filter_missing_hint, refuse_unread  # noqa: E402
 from _common.emit import note, record_fallback  # noqa: E402
 from _common.fonts import script_font_for_text  # noqa: E402
 from _common.probe import is_still_input, square_pixels, still_loop_args  # noqa: E402
@@ -79,6 +79,7 @@ def main() -> int:
     add_common(ap)
     args = ap.parse_args()
     apply_common(args)
+    refuse_unread(ap, args, [(d, args.label == "auto", "with --label auto") for d in ("font", "font_size", "font_color")])
     if args.label == "auto" and ffmpeg_filters() and "drawtext" not in ffmpeg_filters():
         # the labels are the only drawtext in the grid: without the filter (Homebrew's plain
         # ffmpeg) draw the grid unlabelled and say so, as look.py does for its stamps (#394)
@@ -136,7 +137,7 @@ def main() -> int:
     for stem in (stems if args.label == "auto" else []):
         _sc, script_file, script_family = script_font_for_text(stem, font=args.font, font_explicit=font_explicit)
         label_fonts.append(font_choice(args.font, script_file=script_file, script_family=script_family))
-    font_used = label_fonts[0] if label_fonts else font_choice(args.font)
+    font_used = label_fonts[0] if label_fonts else None  # no label, no font to look up (fc-match)
     if args.label == "auto":
         record_font_choice(font_used)
         if len({f.get("file") for f in label_fonts}) > 1:
