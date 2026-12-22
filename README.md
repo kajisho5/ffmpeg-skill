@@ -412,11 +412,11 @@ remain callable by name. See the [named list contract](docs/contract.md#default-
 An agent that edits through a project file needs only `render,probe,look,check`, the smallest
 list: `render.py` runs every stage the project names.
 
-| `tools/list` profile (measured after 4.40.43) | JSON-RPC response | Rough tokens at 4 bytes per token |
+| `tools/list` profile (measured after 4.40.44) | JSON-RPC response | Rough tokens at 4 bytes per token |
 | --- | ---: | ---: |
-| Default 12 | 80.2 kB | 20,000 |
-| Full 41 | 198.0 kB | 49,500 |
-| Five-tool editing list above | 26.9 kB | 6,700 |
+| Default 12 | 80.6 kB | 20,200 |
+| Full 41 | 198.4 kB | 49,600 |
+| Five-tool editing list above | 27.4 kB | 6,800 |
 | `render,probe,look,check` | 17.5 kB | 4,400 |
 
 The byte counts include the JSON-RPC envelope and the final newline. Token counts
