@@ -699,7 +699,7 @@ def main() -> int:
                              ("crf", bool(p.get("codec")) or "-crf" in p["video"], f"with a preset whose encoder takes a CRF ({args.preset} has none)")])
     # the scale is the preset's encoder's: libvpx-vp9 and AV1 count 0..63, x264 and x265 0..51
     crf_top = 63 if p.get("codec") == "av1" or "libvpx-vp9" in p["video"] else 51
-    if args.crf is not None and args.crf > crf_top:
+    if args.crf is not None and not 0 <= args.crf <= crf_top:
         die(f"--crf must be between 0 and {crf_top} for --preset {args.preset}, got {args.crf}")
     meta = probe(args.input)
     if not meta.get("video"):

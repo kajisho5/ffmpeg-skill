@@ -781,7 +781,8 @@ class IgnoredFlagGuard(unittest.TestCase):
             clips = {"plain": ("testsrc2=s=64x48:r=10:d=1", ["-c:v", "libx264", "-pix_fmt", "yuv420p"], "mp4"),
                      "alpha": ("testsrc2=s=64x48:r=10:d=1,format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='X*4'", ["-c:v", "qtrle"], "mov"),
                      "hdr": ("testsrc2=s=64x48:r=10:d=1", ["-c:v", "libx265", "-pix_fmt", "yuv420p10le", "-color_primaries", "bt2020",
-                                                           "-color_trc", "smpte2084", "-colorspace", "bt2020nc", "-x265-params", "log-level=error"], "mp4")}
+                                                           "-color_trc", "smpte2084", "-colorspace", "bt2020nc", "-x265-params",
+                                                           "log-level=error:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc"], "mp4")}
             for name, (src, enc, ext) in clips.items():
                 subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", src, *enc, str(Path(tmp) / f"{name}.{ext}")], check=True)
 
@@ -803,10 +804,9 @@ class IgnoredFlagGuard(unittest.TestCase):
                         if '"missing_tool"' in text or "MISSING_TOOL" in text:
                             continue
                         if not takes:
-                            ok = code != 0 and ("--crf was given, and it is only read with a preset" in text
-                                                or c > 63 and "--crf must be between 0 and 63" in text)  # past every scale
+                            ok = code != 0 and "--crf was given, and it is only read with a preset" in text
                         elif c > top:
-                            ok = code != 0 and "--crf must be between 0 and" in text
+                            ok = code != 0 and f"--crf must be between 0 and {top} " in text
                         else:
                             ok = code == 0 and f"-crf {min(51, c + 2) if p.get('hdr_only') else c} " in text
                         if not ok:

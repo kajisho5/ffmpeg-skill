@@ -813,12 +813,6 @@ def apply_common(args: "argparse.Namespace") -> None:
         if os.path.splitext(str(out))[1].lower() not in (".mov", ".mkv"):
             die(f"--codec prores needs a .mov (or .mkv) output; {os.path.basename(str(out))} cannot hold ProRes",
                 hint="give -o NAME.mov")
-    crf = getattr(args, "crf", None)  # export.py's own --crf (its preset chooses the encoder, and narrows this)
-    top = 63
-    if crf is not None and not 0 <= int(crf) <= top:
-        # only export.py's own --crf gets here (--quality is checked above), and its preset, not --codec, names the
-        # encoder: the message named x264/x265 for prores, dnxhr and vp9-alpha too, so it names none
-        die(f"--crf must be between 0 and {top}, got {crf}")
     install_signal_handlers()
 
 
