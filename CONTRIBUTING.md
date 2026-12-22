@@ -77,6 +77,13 @@ or include that command in a local release check with `--reference-vfr`. The
 sample stays in the local cache. The check verifies its digest and measures
 decoded frame intervals before exercising the edit commands.
 
+`npm run release-check -- --corpus` checks every sample of `tests/corpus.py`, and
+`-- --corpus gopro_hero,android_screen` the ones named. A sample that is not cached
+fails it, and the `samples:` line gives each ID as measured, missing or failed. The
+last line of a release check says which real footage it read, or that it read none.
+To look at part of the cache, run `python3 tests/corpus.py --expect` by itself: it
+passes with samples missing and names them.
+
 - `tests/test_contract.py` — contract ↔ implementation ↔ MCP ↔ installer ↔ docs
   consistency, JSON/error-shape correctness, dry-run guarantees, capability
   detection.

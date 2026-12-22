@@ -203,6 +203,66 @@ class CorpusCoverageTests(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(corpus.main(), 0)
 
+    def test_the_release_checks_corpus_run_names_every_sample_and_passes_only_a_complete_one_851(self):
+        """#851: `release_check.sh --corpus` read what happened to be cached and passed with the rest
+        missing. The command it runs is taken from the script itself and run on an empty, a partial, a
+        corrupt, a wrong and a complete cache: each sample is named with what became of it."""
+        import corpus
+        import hashlib
+        script_text = (ROOT / "tests" / "release_check.sh").read_text(encoding="utf-8")
+        line = re.search(r"python3 tests/corpus\.py (--strict [^$\n]*)", script_text)
+        self.assertTrue(line, "release_check.sh --corpus no longer runs corpus.py --strict")
+        argv = ["corpus.py", *shlex.split(line.group(1))]
+        pinned = b"the pinned bytes"
+        entries = [{"id": "plain", "file": "plain.mov", "expect": {"video.width": 64}},
+                   {"id": "pinned", "file": "pinned.mov", "bytes": len(pinned), "sha256": hashlib.sha256(pinned).hexdigest()},
+                   {"id": "third", "file": "third.mov"}]
+        cases = (("empty", {}, 64, "", 1, "measured 0; missing 3 (plain, pinned, third); failed 0"),
+                 ("partial", {"plain": b"", "pinned": pinned}, 64, "", 1, "measured 2 (plain, pinned); missing 1 (third); failed 0"),
+                 ("corrupt", {"plain": b"", "pinned": b"other bytes here", "third": b""}, 64, "", 1, "measured 2 (plain, third); missing 0; failed 1 (pinned)"),
+                 ("wrong", {"plain": b"", "pinned": pinned, "third": b""}, 32, "", 1, "measured 3 (plain, pinned, third); missing 0; failed 1 (plain)"),
+                 ("a failed edit", {"plain": b"", "pinned": pinned, "third": b""}, 64, "third.mov", 1, "measured 3 (plain, pinned, third); missing 0; failed 1 (third)"),
+                 ("complete", {"plain": b"", "pinned": pinned, "third": b""}, 64, "", 0, "measured 3 (plain, pinned, third); missing 0; failed 0"))
+        for name, cached, width, broken, code, said in cases:
+            with self.subTest(cache=name), tempfile.TemporaryDirectory() as tmp:
+                def verify(cmd, **kw):
+                    (Path(tmp) / "report.md").write_text("".join(
+                        f"## {f}\n\n| step | result | time | error |\n|---|---|---|---|\n| probe | PASS | 0s |  |\n"
+                        f"| fit 9:16 | {'FAIL' if broken and f.endswith(broken) else 'PASS'} | 1s |  |\n\n"
+                        for f in cmd if str(f).endswith(".mov")), encoding="utf-8")
+                    return subprocess.CompletedProcess(cmd, 1 if broken else 0)
+                for entry in entries:
+                    if entry["id"] in cached:
+                        (Path(tmp) / entry["file"]).write_bytes(cached[entry["id"]])
+                with unittest.mock.patch.object(corpus, "DEST", Path(tmp)), unittest.mock.patch.object(corpus, "MANIFEST", entries), \
+                        unittest.mock.patch.object(corpus, "probe", return_value={"video": {"width": width}}), \
+                        unittest.mock.patch.object(corpus.subprocess, "run", side_effect=verify), \
+                        unittest.mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(corpus.main(), code, output.getvalue())
+                self.assertIn(f"samples: selected 3 (plain, pinned, third); {said}\n", output.getvalue())
+        # the same partial cache, explored by hand, still passes and says what it did not read
+        with tempfile.TemporaryDirectory() as tmp, unittest.mock.patch.object(corpus, "DEST", Path(tmp)), \
+                unittest.mock.patch.object(corpus, "MANIFEST", entries), unittest.mock.patch.object(corpus, "probe", return_value={"video": {"width": 64}}), \
+                unittest.mock.patch.object(sys, "argv", ["corpus.py", "--expect"]), contextlib.redirect_stdout(io.StringIO()) as output:
+            (Path(tmp) / "plain.mov").touch()
+            self.assertEqual(corpus.main(), 0)
+            self.assertIn("missing 2 (pinned, third)", output.getvalue())
+
+    def test_the_release_check_refuses_an_unknown_flag_and_says_what_footage_it_read_851(self):
+        """#851: a mistyped --corpus ran every step but the one it asked for and ended in "release check
+        passed". An unknown flag is refused before the first step; the last line names the footage."""
+        path = ROOT / "tests" / "release_check.sh"
+        text = path.read_text(encoding="utf-8")
+        self.assertLess(text.index("unknown option"), text.index("npm pack"))
+        self.assertRegex(text.splitlines()[-1], r"^echo \"release check passed: .*real footage: \$FOOTAGE\"$")
+        for flag in ("--reference", "--reference-vfr", "--corpus"):
+            block = text[text.index(f'= "{flag}" ]; then'):]
+            self.assertIn("FOOTAGE=", block[:block.index("\nel" if "\nel" in block else "\nfi")], flag)
+        if os.name == "nt" or not shutil.which("bash"):
+            return
+        proc = subprocess.run(["bash", str(path), "--corpsu"], capture_output=True, text=True, timeout=30)
+        self.assertEqual((proc.returncode, proc.stdout.strip()), (2, "FAIL: unknown option '--corpsu' (--reference, --reference-vfr, --corpus [ID,ID])"))
+
     def test_reference_refuses_missing_or_same_size_corrupt_file_before_verification(self):
         import corpus
         with tempfile.TemporaryDirectory() as tmp, unittest.mock.patch.object(corpus, "ROOT", Path(tmp)), \

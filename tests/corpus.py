@@ -13,10 +13,15 @@ Usage:
   python3 tests/corpus.py --verify               # verify.py on what is downloaded -> tests/corpus/report.md
   python3 tests/corpus.py --expect --verify --quick --only gopro_hero,android_screen  # require both
   python3 tests/corpus.py --expect               # compare probe output with the expectations in the manifest
+  python3 tests/corpus.py --strict --expect --verify --quick  # as the release check: a sample that is not cached fails
+
+--expect and --verify read what is cached. The last line names every selected sample as measured, missing
+or failed; a run over part of the manifest passes with some missing, unless --strict or --only asks for them.
 """
 import argparse
 import hashlib
 import json
+import re
 import subprocess
 import sys
 import urllib.error
@@ -151,6 +156,26 @@ def frame_gap_spread(path: Path) -> int:
     return max(gaps) - min(gaps)
 
 
+def failed_files(report: str) -> set:
+    """The files of a verify.py report (`## PATH`, then one table row per step) with a failed step."""
+    failed, current = set(), None
+    for line in report.splitlines():
+        if line.startswith("## "):
+            current = line[3:].strip()
+        elif current and re.match(r"\|[^|]*\|\s*FAIL\s*\|", line):
+            failed.add(current)
+    return failed
+
+
+def coverage(entries: list, measured: list, missing: list, failed: set) -> str:
+    """The line a release is judged by: every selected sample, by ID, with what became of it."""
+    parts = []
+    for what, ids in (("selected", [e["id"] for e in entries]), ("measured", measured), ("missing", missing),
+                      ("failed", [e["id"] for e in entries if e["id"] in failed])):
+        parts.append(f"{what} {len(ids)}" + (f" ({', '.join(ids)})" if ids else ""))
+    return "samples: " + "; ".join(parts)
+
+
 def dig(d: dict, dotted: str):
     cur = d
     for k in dotted.split("."):
@@ -167,6 +192,7 @@ def main() -> int:
     ap.add_argument("--verify", action="store_true")
     ap.add_argument("--expect", action="store_true")
     ap.add_argument("--quick", action="store_true", help="verify --quick")
+    ap.add_argument("--strict", action="store_true", help="a selected sample that is not cached fails the run (the release check's rule; --only has it already)")
     reference = ap.add_mutually_exclusive_group()
     reference.add_argument("--reference", action="store_true", help="check the pinned phone clip in the checkout, offline")
     reference.add_argument("--reference-vfr", action="store_true", help="check the cached Android clip offline")
@@ -207,9 +233,10 @@ def main() -> int:
         present = [e for e in entries if (source_dir / e["file"]).is_file()]
         missing = [e["id"] for e in entries if e not in present]
         print(f"cached {len(present)}/{len(entries)} selected samples; missing: {', '.join(missing) or 'none'}")
-        if missing and args.only is not None:
+        if missing and (args.only is not None or args.strict):
             rc = 1
         if not present:
+            print(coverage(entries, [], missing, set()))
             if args.reference:
                 print("missing reference in checkout")
             elif args.reference_vfr:
@@ -218,17 +245,21 @@ def main() -> int:
                 print("no selected sample to measure; check --only and run --fetch first")
             return 1
         usable = []
+        failed: set = set()
+        unread: set = set()  # failed before anything was measured on it
         for entry in present:
             if "sha256" in entry:
                 path = source_dir / entry["file"]
                 if not matches_pin(path, entry):
                     print(f"FAIL {entry['id']}: reference size or SHA-256 mismatch")
+                    failed.add(entry["id"])
                     rc = 1
                     continue
                 print(f"reference {entry['id']}: SHA-256 {entry['sha256']} verified")
             usable.append(entry)
         present = usable
         if not present:
+            print(coverage(entries, [], missing, failed))
             return 1
     if args.expect:
         for e in present:
@@ -236,6 +267,8 @@ def main() -> int:
             m = probe(p)
             if "error" in m:
                 print(f"FAIL {e['id']}: probe failed: {m['error']}")
+                failed.add(e["id"])
+                unread.add(e["id"])
                 rc = 1
                 continue
             v = m.get("video") or {}
@@ -257,7 +290,9 @@ def main() -> int:
                 except (OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError) as exc:
                     bad.append(f"could not measure frame intervals: {exc}")
             print(("ok   " if not bad else "DIFF ") + line + (("\n      " + "; ".join(bad)) if bad else ""))
-            rc |= 1 if bad else 0
+            if bad:
+                failed.add(e["id"])
+                rc = 1
     if args.verify:
         files = [str(source_dir / e["file"]) for e in present]
         cmd = [sys.executable, str(ROOT / "scripts" / "verify.py")] + files
@@ -271,6 +306,14 @@ def main() -> int:
             print(f"verify {entries[0]['id']}: {'FAIL' if proc.returncode else 'PASS'}")
         if not reference_mode:
             print(f"report: {DEST / 'report.md'}")
+        if proc.returncode:
+            report = DEST / "report.md"
+            named = failed_files(report.read_text(encoding="utf-8")) if not reference_mode and report.is_file() else set()
+            failed.update(e["id"] for e in present if str(source_dir / e["file"]) in named or not named)
+    if args.expect or args.verify:
+        print(coverage(entries, [e["id"] for e in present if e["id"] not in unread], missing, failed))
+        if missing and rc:
+            print(f"fetch the missing ones with --fetch --only {','.join(missing)}, or name the samples to check with --only")
     return rc
 
 

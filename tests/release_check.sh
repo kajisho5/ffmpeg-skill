@@ -9,8 +9,15 @@
 #   7. test suites (tests/test_all.py, tests/test_contract.py) and the contract evals
 #   8. (optional, --reference) pinned phone clip from the checkout,
 #      (optional, --reference-vfr) pinned Android sample from the local cache, or
-#      (optional, --corpus) tests/corpus.py --expect --quick on downloaded real files
+#      (optional, --corpus [ID,ID]) tests/corpus.py --strict on downloaded real files: the whole
+#      manifest, or the samples named; one that is not cached fails, and is named
 set -euo pipefail
+# before the long part: a mistyped flag used to pass every step but the one it asked for
+case "${1:-}" in
+  "" | --reference | --reference-vfr | --corpus) ;;
+  *) echo "FAIL: unknown option '$1' (--reference, --reference-vfr, --corpus [ID,ID])"; exit 2 ;;
+esac
+FOOTAGE="none checked (--reference, --reference-vfr or --corpus checks some)"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 TMP="$(mktemp -d -t ffskill-release-XXXXXX)"
@@ -114,11 +121,14 @@ echo "   ok"
 if [ "${1:-}" = "--reference" ]; then
   echo "== 8. pinned phone reference (offline)"
   python3 tests/corpus.py --reference --expect --verify --quick
+  FOOTAGE="phone_sea"
 elif [ "${1:-}" = "--reference-vfr" ]; then
   echo "== 8. pinned Android reference (offline)"
   python3 tests/corpus.py --reference-vfr --expect --verify --quick
+  FOOTAGE="android_screen"
 elif [ "${1:-}" = "--corpus" ]; then
   echo "== 8. real-device corpus (quick)"
-  python3 tests/corpus.py --expect --verify --quick
+  python3 tests/corpus.py --strict --expect --verify --quick ${2:+--only "$2"}
+  FOOTAGE="${2:-every sample of tests/corpus.py}"
 fi
-echo "release check passed: $(node -p "require('./package.json').version")"
+echo "release check passed: $(node -p "require('./package.json').version"); real footage: $FOOTAGE"
