@@ -49,9 +49,7 @@ def main() -> int:
     ap.add_argument("input")
     ap.add_argument("-o", "--output", help="output file (default: <name>_view.<ext>)")
     ap.add_argument("--audio-stream", type=int, default=0,
-                     help="which audio stream of the input to keep, 0-based in file order (probe.py lists them under "
-                          "audio_streams) -- matters on a multi-track input (dubbed languages, M&E stems); default 0, "
-                          "the first track")
+                     help="which audio stream of the input to keep, 0-based in file order (default 0)")
     ap.add_argument("--input-projection", choices=INPUT_PROJECTIONS, default="equirect",
                      help="the source's own 360 projection (default equirect, the most common capture/export format)")
     ap.add_argument("--stereo", choices=list(STEREO_MODES), default="mono",

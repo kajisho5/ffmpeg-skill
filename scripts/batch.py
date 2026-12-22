@@ -812,7 +812,7 @@ def main() -> int:
                     help="process N files at once (in parallel, N workers), or 'auto' for min(cpu_count, 4). Capped at "
                          "min(N, cpu_count, 8): every item is already an ffmpeg that threads "
                          "across cores, so more than a few contend rather than go faster. "
-                         "Default 1, which is 1.16's behaviour exactly.")
+                         "Default 1.")
     ap.add_argument("--work", help="work directory for intermediates (default: <output_dir>/.work)")
     add_common(ap)
     add_hw_orchestrator_args(ap)

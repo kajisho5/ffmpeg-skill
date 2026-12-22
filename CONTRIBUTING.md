@@ -147,10 +147,6 @@ would have caught the original bug isn't done yet.
   asserts it. The only exception is a tool whose entire output is a table, a JSON
   document or an HTML file: add it to `INSPECTION` in `demos/build.py` instead and
   it gets a command and a sentence in the gallery's Inspection section.
-- **Releases are automatic.** `release.yml` runs on every push to `main`, takes the next version from
-  what the merged PRs changed (`.github/scripts/resolve_version.py`), and does the bump, the tag, the
-  GitHub release and the npm publish. A PR never bumps a version, except a major, which is a hand
-  bump; nobody tags or runs `npm publish` by hand.
 - A release PR moves `docs/roadmap.md`'s "the released version today is ..." line in the **same
   PR as the version bump**, so the roadmap never describes a version that is already out as
   planned. An automatic release (release.yml's auto-bump) moves only the version number and
@@ -175,8 +171,33 @@ would have caught the original bug isn't done yet.
   then publishes the plugin branch only when its tip is an older version and the MCP Registry
   entry only for a `latest` version: a backport fills in neither. A tag from before the job
   existed (up to v3.6.3) cannot be recovered this way. Do not
-  publish by hand: a local publish has no provenance and, without `--tag`, moves `latest`. README's "Releasing" and
-  the job's comments say why it is built this way.
+  publish by hand: a local publish has no provenance and, without `--tag`, moves `latest`. The
+  job's comments say why it is built this way.
+
+## Releasing
+
+A merge to `main` that changes what a user gets is released by `.github/workflows/release.yml`, the
+version number included. A PR does not touch `package.json` or the version in `docs/contract.md`.
+
+- **The version comes from what the merge changed.** Only what a user does not get (CI, tests, demos,
+  `docs/`, the READMEs): no release. A new name in the contract (a tool, an option, a result key) or
+  an `### Added` fragment in `changelog.d/`: a minor. Anything else: a patch.
+  A label a person sets on the PR (`patch`, `minor`, `chore`, ...) still counts. The rules in full are
+  in the docstring of `.github/scripts/resolve_version.py`.
+- **A major is never chosen automatically.** The workflow refuses to cross one: it is a hand bump of
+  `package.json` in a PR, which may also write its own `CHANGELOG.md` section; the automation fills in
+  only what nobody wrote. Nobody tags or runs `npm publish` by hand.
+- **The bump commit** moves `package.json`, `.claude-plugin/plugin.json`, `docs/contract.md` and the
+  roadmap's released-version sentence, folds `changelog.d/` into `CHANGELOG.md` with one line per
+  merged PR, and is pushed to `main`. A PR that closes an issue names it in its fragment
+  (`test_changelog_mentions_every_closed_issue_since_last_tag`). When another PR merged meanwhile the
+  push is refused and that run releases nothing: the newer merge's run, queued behind it, releases
+  both.
+- **Then** the `vX.Y.Z` tag, the GitHub Release (notes from `CHANGELOG.md`), npm through trusted
+  publishing (no stored token), the `plugin` branch, the MCP Registry entry and a rebuild of the site.
+  If npm refuses, the tag and the release stay: finish that version with the `recover` job above. A
+  push with nothing to release publishes nothing; it only fills in a registry entry that is missing
+  for a version npm already has.
 
 ## Documentation size pilot
 

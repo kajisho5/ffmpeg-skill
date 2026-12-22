@@ -288,9 +288,7 @@ def main() -> int:
     ap.add_argument("input")
     ap.add_argument("-o", "--output", help="output file (default: <name>_overlay.<ext>)")
     ap.add_argument("--audio-stream", type=int, default=0,
-                     help="which audio stream of the input to keep, 0-based in file order (probe.py lists them under "
-                          "audio_streams) -- matters on a multi-track input (dubbed languages, M&E stems); default 0, "
-                          "the first track, same as leaving it unset always did")
+                     help="which audio stream of the input to keep, 0-based in file order (default 0)")
     src = ap.add_mutually_exclusive_group()
     src.add_argument("--image", help="PNG/JPG (alpha respected) to composite")
     src.add_argument("--text", help="text to draw (drawtext)")
@@ -328,7 +326,7 @@ def main() -> int:
     txt.add_argument("--border", type=int, default=2, help="text outline width (default 2)")
     txt.add_argument("--border-color", default="black", help="text outline colour (default black)")
     txt.add_argument("--box", action="store_true", help="draw a translucent box behind the text")
-    emo = ap.add_argument_group("emoji (1.15)")
+    emo = ap.add_argument_group("emoji")
     emo.add_argument("--emoji", choices=["auto", "color", "png", "mono", "none"], default="auto",
                      help="how emoji in --text are drawn. overlay.py draws through drawtext, which cannot load "
                           "a colour emoji font at all, so only 'mono'/'none' render here -- 'png'/'color' name "

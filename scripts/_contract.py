@@ -213,8 +213,7 @@ TOOL_META: Dict[str, Dict[str, Any]] = {
     "export": dict(role="execution", inputs=["video asset"], outputs=["delivery artifact in the preset's format"],
                    required=FF, optional=[{"capability": X264, "when": "preset youtube / youtube4k / reels / x"}, {"capability": AAC, "when": "preset youtube / youtube4k / reels / x / h265 (prores and dnxhr-* use pcm_s16le, copy stream-copies, gif has no audio)"},
                                           {"capability": X265, "when": "preset h265 / youtube-hdr"}, {"capability": "encoder:libsvtav1", "when": "preset youtube-av1 (libaom-av1 is the fallback)"}, {"capability": "encoder:prores_ks", "when": "preset prores"}, {"capability": "encoder:dnxhd", "when": "preset dnxhr-lb / dnxhr-sq / dnxhr-hq / dnxhr-hqx / dnxhr-444"}, {"capability": "encoder:prores_ks", "when": "preset prores4444 / prores4444xq / key-fill"}, {"capability": "encoder:qtrle", "when": "preset qtrle"}, {"capability": "encoder:libvpx-vp9", "when": "preset vp9-alpha"}, {"capability": "encoder:hap", "when": "preset hap-alpha (an ffmpeg built with snappy)"}, {"capability": "filter:alphaextract", "when": "an alpha preset (the alpha is read back)"},
-                                          {"capability": "filter:palettegen", "when": "preset gif"}, {"capability": "encoder:gif", "when": "preset gif"}, {"capability": "filter:boxblur", "when": "--pad-fill blur or --fit blur"},
-                                                     {"capability": "filter:eq", "when": "--fit blur (the background copy is dimmed)"},
+                                          {"capability": "filter:palettegen", "when": "preset gif"}, {"capability": "encoder:gif", "when": "preset gif"}, {"capability": "filter:boxblur", "when": "--pad-fill blur"},
                                           {"capability": "filter:loudnorm", "when": "preset youtube / youtube4k / reels / x with audio: the written file is measured against the platform's loudness target (result `loudness`)"}],
                    video_required=True, audio_only=False, visual=False, verify=["probe", "check"], produces_artifact=True, idempotency="content_equivalent", deterministic=True),
     "check": dict(role="verification", inputs=["media artifact"], outputs=["compliance rows JSON on stdout (no file)"],
@@ -1366,8 +1365,7 @@ def ffmpeg_security(versions: Dict[str, Optional[str]], sources: Optional[Dict[s
 # tool refuses an FFmpeg it can read as older than 6.1 (runner.require_tool).
 MIN_PYTHON = (3, 10)
 MIN_FFMPEG = (6, 1)
-PYTHON_UNSUPPORTED = ("error: Python {v} is not supported since ffmpeg-skill 3.0.0 (3.9 was deprecated in 2.10.9; "
-                      "CPython 3.9 is end of life): use Python 3.10+.")
+PYTHON_UNSUPPORTED = "error: Python {v} is not supported by ffmpeg-skill: use Python 3.10+."
 FFMPEG_UNSUPPORTED = ("error: FFmpeg {v} is not supported since ffmpeg-skill 3.0.0 (5.x was deprecated in 2.14.0): "
                       "use FFmpeg 6.1+.")
 # 4.38.0 deprecates Python 3.10 (#838): a stderr line from doctor and the npx installer, nothing else
@@ -1849,7 +1847,7 @@ def _capability_fix_hint(cap: str, drawtext_crashed: bool = False) -> str:
     if cap == "filter:drawtext":
         return ("drawtext crashed instead of rendering a frame (see errors[] for the exit detail) -- "
                  "every drawtext tool already resolves a concrete font file automatically when one can "
-                 "be found (#100); if it still crashes, use --no-timecode with look.py or scenes.py "
+                 "be found; if it still crashes, use --no-timecode with look.py or scenes.py "
                  "--sheet to skip drawtext entirely, or pass --font-file explicitly to overlay.py/"
                  "graphics.py (the two that accept it) rather than relying on font= resolution")
     if cap.startswith("filter:"):
@@ -2072,7 +2070,7 @@ DEPRECATED: List[Dict[str, str]] = [  # overlay.py's three emoji options (#749) 
 
 # What each major removed or changed, with the version that deprecated each: the "Removed" half of
 # the policy's step 3, kept in the contract so a caller migrating can diff it instead of reading a
-# CHANGELOG. docs/contract.md's "What 2.0 changed" and "What 3.0 changed" tables are written from it.
+# CHANGELOG. docs/contract.md's example entry is one of them.
 REMOVED: List[Dict[str, str]] = [
     {"what": "--crf as an alias of --quality on every re-encoding tool that takes --quality (export.py keeps --crf: its preset chooses the encoder)",
      "since": "1.10.0", "removed_in": "2.0.0", "where": "cli",
@@ -2482,10 +2480,10 @@ def main() -> int:
     ap.add_argument("--json", action="store_true", help="JSON on stdout (the contract is always JSON)")
     ap.add_argument("--static", action="store_true", help="omit environment detection (available / missing capabilities)")
     ap.add_argument("--usage", action="store_true",
-                    help="doctor only: counts from the local usage record FFMPEG_SKILL_USAGE_LOG turns on (#689), as JSON")
+                    help="doctor only: counts from the local usage record FFMPEG_SKILL_USAGE_LOG turns on, as JSON")
     ap.add_argument("--tool", action="append", metavar="NAME",
                     help="only this tool's entry under `tools` (repeatable; `cut` or `cut.py`); every other key is "
-                         "unchanged. The whole contract is about 950 KB; with one tool, 55-85 KB")
+                         "unchanged. The whole contract is over 1 MB; with one tool, about a tenth of that")
     args = ap.parse_args()
     wanted: List[str] = []
     for name in args.tool or []:

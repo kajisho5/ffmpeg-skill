@@ -150,7 +150,7 @@ def main() -> int:
                          "line): warn (default: render it, report `silent: true`) or fail (refuse before ffmpeg runs)")
     ap.add_argument("--silence-threshold", type=float, default=SILENT_PEAK_DBFS, metavar="DBFS",
                     help="peak level in dBFS at or below which the input counts as silent (default -50)")
-    ag = ap.add_argument_group("audiogram (1.16)",
+    ag = ap.add_argument_group("audiogram",
                                "The visualisation over a picture, for an episode that has no video. The image is a "
                                "local file you give: this skill has no network access and never invents cover art.")
     ag.add_argument("--image", help="still image or brand plate to put behind the visualisation (a local file; scaled to cover the frame and centre-cropped)")

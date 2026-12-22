@@ -1,6 +1,5 @@
 """Text measurement, caption line breaking and the size that fits the cue: the per-character
 advance table, the phrase/measured wrapper and fit_size(). Pure -- no subprocess, no probe.
-Split out of _common.text in the refactor after 1.17.3; every body is byte-identical.
 """
 from __future__ import annotations
 
@@ -22,9 +21,8 @@ ADVANCE_EM = {"ja": 1.0, "zh": 1.0, "ko": 1.0, "th": 1.0, "hi": 0.7, "ar": 0.6, 
               "ru": 0.55, "el": 0.55, "latin": 0.55}
 
 
-# Scripts written without spaces: a line breaks between any two characters.
 # Scripts a line may break inside a run of, one character at a time. Thai is deliberately NOT
-# here since 1.16.1: it writes no space inside a phrase, and without a dictionary the wrapper
+# here: it writes no space inside a phrase, and without a dictionary the wrapper
 # cannot see where one word ends -- every character-level break it took in eval 17 landed inside
 # a word. A Thai run is therefore one atom, broken only at the spaces (or the manual `|`) the
 # writer put there; an over-long run stays long on its own line, the rule long Latin words
@@ -202,8 +200,9 @@ def _protect_chinese_words(text: str, mode: str, lang: "Optional[str]") -> bool:
 
 
 def _atoms(line: str, *, chinese: bool = False) -> "List[Tuple[str, bool]]":
-    """Break a line into the smallest pieces a wrap may separate -- one atom per CJK/Thai
-    character, one per emoji cluster, one per whitespace-delimited word otherwise -- each with
+    """Break a line into the smallest pieces a wrap may separate -- one atom per
+    Japanese/Chinese character (a repeated ideograph or a katakana word stays whole), one per emoji
+    cluster, one per whitespace-delimited word otherwise (Thai and Korean included) -- each with
     whether a space stood before it in the original. The flag is what puts the text back together
     exactly as written: "Hello 世界" keeps its space, "世界です" gains none."""
     out: "List[Tuple[str, bool]]" = []

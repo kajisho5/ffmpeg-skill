@@ -252,7 +252,7 @@ def main() -> int:
     ap.add_argument("--chapters", help="text file, one chapter per line: `TIME TITLE` (cut.py time syntax)")
     ap.add_argument("--chapter", action="append", metavar="TIME=TITLE", help="one chapter, repeatable (--chapter 0:00=Intro --chapter 1:30=Main), instead of a --chapters file")
     ap.add_argument("--clear-chapters", action="store_true", help="remove every chapter marker the input carries")
-    auto = ap.add_argument_group("proposed chapters (1.16)",
+    auto = ap.add_argument_group("proposed chapters",
                                  "Chapter timestamps measured from the file's own structure instead of read from a "
                                  "file. The markers are proposed, the titles are not: every one is `Chapter N` and "
                                  "renaming them is the caller's job -- knowing what is said in a chapter is not "

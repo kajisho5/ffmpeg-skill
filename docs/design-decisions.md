@@ -697,8 +697,7 @@ The decisions after this file's last section are files in
   2.10.9, FFmpeg 5.x in 2.14.0, both below) moved from `contract --json`'s `deprecated` to
   `removed`, so `deprecated` is empty again. CI's Python floor is 3.10 (plus 3.13), and the 5.1.1
   static job is gone: CI runs 6.1 (Ubuntu 24.04 apt), 7.1 (Debian trixie), 8.x (macOS Homebrew),
-  9.x (Windows gyan.dev) and 8.0.1 (Ubuntu 26.04 apt). The 90-day half of the deprecation
-  window was waived in writing (`docs/contract.md`, "Deprecation policy"). Code:
+  9.x (Windows gyan.dev) and 8.0.1 (Ubuntu 26.04 apt). Code:
   `_contract.REMOVED`, `_contract.MIN_PYTHON`/`MIN_FFMPEG`, `bin/install.js`'s `PYTHON_PROBE`.
   Test: `test_3_0_removed_python_3_9_and_ffmpeg_5_on_every_surface`.
 - **An FFmpeg older than 6.1 is refused, not warned about.** 2.x kept the 5.x and 6.0 code paths
@@ -840,10 +839,8 @@ Each item is recorded here so it is not re-proposed from scratch.
   the default listing becomes the core 12, the other 30 are reachable lazily through `tools/call`
   or `FFMPEG_SKILL_MCP_FULL=1`. The contract still describes all 42 — the surface does not shrink,
   only the default listing.
-- **The roadmap read as though planned work had shipped.** Fixed: `docs/roadmap.md` now marks
-  every version up to 2.0.0 shipped + evaluated (naming the iteration), shipped with eval pending, or
-  planned, and the reconciliation is against `CHANGELOG.md` and `evals/results/`. It has no entry
-  for a release after 2.0.0; `CHANGELOG.md` is the record of those.
+- **The roadmap read as though planned work had shipped.** Fixed: `docs/roadmap.md` holds only what
+  is open. `CHANGELOG.md` and `evals/results/` are the record of what shipped.
 - **The README over-claimed platform coverage.** Issue #143 (the full real-device corpus on
   Windows, and an install reproduced by someone other than the maintainer) is still open. The
   README now says what is actually covered: the contract and test suite on Linux, macOS and
@@ -2690,7 +2687,8 @@ What was decided there:
   silent reading. The `--timemap` file is checked up front (path, existing file) and written
   only after the cut: a map beside a refused or failed encode would describe media never made.
   Test: `test_silence_time_map_and_cut_levels_hold_at_the_edges`.
-- **No second padding flag; `--margin` goes from 0.15 s to 0.2 s.** A request asked for
+- **No second padding flag; `--margin` goes from 0.15 s to 0.2 s.** (The first half is superseded
+  by the 4.1.0 names entry: `--padding` is a second spelling of `--margin` now.) A request asked for
   100-300 ms of padding around cuts, with a safe default. `--margin` is that setting already, and
   `--speech-aware` keeps breaths inside a sentence. A `--padding` alias would be a second name for
   one setting in the contract and every surface that lists flags, so the docs point at `--margin`.

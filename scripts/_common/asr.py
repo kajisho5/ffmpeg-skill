@@ -64,7 +64,8 @@ class Transcription:
               run fills them too; a whisper word run leaves them [])
       words   [{word, start, end}]: transcribe_words_result()'s word timings; from
               transcribe_result(), a Parakeet engine's, and a Whisper engine's when they were
-              asked for (want_words: --karaoke)
+              asked for (want_words: --karaoke). whisper_word_timings() reads a STEM.json or
+              STEM.words.json that the caller put beside the SRT
       engine  the engine that produced them, or None
       facts   the result document's `transcription` block, in its key order:
               {routing, detected_language?, engine, model, language}

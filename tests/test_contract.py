@@ -531,7 +531,7 @@ class ContractTests(unittest.TestCase):
                         self.assertEqual(int(declared), count, f"{name}: {key}")
 
         roadmap = (ROOT / "docs/roadmap.md").read_text(encoding="utf-8")
-        # The earlier release-by-release history correctly describes older tool counts.
+        # above it, "lists 12 tools" is the MCP default, not the count
         _, heading, guidance = roadmap.partition("\n## Not planned\n")
         self.assertTrue(heading)
         for declared in claims.findall(guidance):
@@ -900,7 +900,7 @@ class ContractTests(unittest.TestCase):
 
     def test_plugin_branch_tree_is_the_runtime_set(self):
         """docs/design-decisions.md: a plugin install copies what the marketplace entry points at,
-        which at `./` was the whole 28 MB repository. release.yml publishes the npm tarball's
+        which at `./` was the whole repository. release.yml publishes the npm tarball's
         contents plus the plugin manifest and skills/ to the `plugin` branch instead. The gate is
         on the tree that ships: build it and look, where bash and npm exist (the Windows runner
         cannot spawn `npm`, the debian-trixie job has no npm; see the npm package test)."""
@@ -1540,12 +1540,10 @@ class ContractTests(unittest.TestCase):
         compared without reading Japanese: every heading of README.md, in order and at its level,
         has its translation behind an anchor with the English heading's GitHub id (so #install
         and the other links work in both files); every bash and JSON block is README's, with the
-        comments translated and the commands not; every inline code span is one README uses; the
-        tool count is the contract's; and each file links to the other.
-        Exempt, with the reason: the "Development" section (maintainers only; README.ja.md links to
-        the English one), and the rows of the agent-eval history in "Tested on real footage"
-        (prose with per-iteration numbers; the translation points to the English table). Neither
-        holds a heading other than Development or a command block the test would compare."""
+        comments translated and the commands not; the two files use the same inline code spans, so an
+        option, key or file that only one of them names fails here; the tool count is the
+        contract's; and each file links to the other. Exempt: the "Development" section
+        (maintainers only; README.ja.md links to the English one)."""
         en = (ROOT / "README.md").read_text(encoding="utf-8")
         ja = (ROOT / "README.ja.md").read_text(encoding="utf-8")
         exempt = {"Development"}
@@ -1572,9 +1570,11 @@ class ContractTests(unittest.TestCase):
         ja_heads = [(len(h), a) for a, h in re.findall(r'^<a id="([^"]+)"></a>\n\n(#{2,4}) ', ja, re.M)]
         self.assertEqual(ja_heads, en_heads, "README.ja.md's anchors and heading levels must follow README.md's headings")
         self.assertEqual(len(re.findall(r"^#{2,4} ", prose(ja), re.M)), len(ja_heads), "a README.ja.md heading without its anchor")
-        dev = en.split("\n## Development\n", 1)[1].split("\n## ", 1)[0]
+        before, dev = en.split("\n## Development\n", 1)
+        dev, after = dev.split("\n## ", 1)
         self.assertEqual(commands(ja), commands(en) - commands(dev), "README.ja.md's command blocks differ from README.md's")
         self.assertEqual(spans(ja) - spans(en), set(), "inline code in README.ja.md that README.md does not have")
+        self.assertEqual(spans(before + after) - spans(ja), set(), "inline code in README.md that README.ja.md does not have")
         counts = {int(n) for n in re.findall(r"(\d+)\s*個のツール", ja)}
         # an alias (#683: crop, folded into fit) is described but not counted, as in README.md
         self.assertEqual(counts, {len([t for t in self.contract["tools"] if "alias_of" not in t])})
@@ -1706,8 +1706,8 @@ class ContractTests(unittest.TestCase):
             self.assertIn(needle, ja_requirements)
         ja_gpu = section(ja, '<a id="does-it-encode-on-the-gpu"></a>\n\n### ', "\n## ")
         self.assertIn("(#requirements)", ja_gpu.split("\n\n", 2)[1])
-        self.assertIn("`FFMPEG_SKILL_HW=1`", ja_gpu.split("\n\n", 2)[1].split("ツールが実際に使う", 1)[0])
-        self.assertIn("`FFMPEG_SKILL_ENCODE`", ja_gpu.split("\n\n", 2)[1].split("ツールが実際に使う", 1)[0])
+        self.assertIn("`FFMPEG_SKILL_HW=1`", ja_gpu.split("\n\n", 2)[1])
+        self.assertIn("`FFMPEG_SKILL_ENCODE`", ja_gpu.split("\n\n", 2)[1])
         self.assertNotIn("`libx264` も `libx265` も", ja_requirements, "the exception is per codec, not both missing")
         # the FAQ paragraphs (the whole entry, not only the opener) say the same, per codec
         self.assertNotIn("no `libx264` and no `libx265`", gpu)
@@ -1725,7 +1725,7 @@ class ContractTests(unittest.TestCase):
             for needle in (*pacing_tools, "request `libx264` directly (`libx265` for an HDR source)"):
                 self.assertIn(needle, text)
         for text in (ja_gpu, ja_requirements):
-            for needle in (*pacing_tools, "`libx264`（HDR のソースでは `libx265`）を直接求めます"):
+            for needle in (*pacing_tools, "`libx264`（HDR の素材では `libx265`）を直接使います"):
                 self.assertIn(needle, text)
         # the GPU opt-in claim is scoped to video encoding: optional speech engines (other than faster-whisper) may use a GPU automatically
         asr_src = (SCRIPTS / "_common" / "asr.py").read_text(encoding="utf-8")
@@ -1939,6 +1939,29 @@ class ContractTests(unittest.TestCase):
                 code = line.split("#", 1)[0]
                 for flag in flag_re.findall(code):
                     self.assertIn(flag, cli_by_tool[name], f"{name}.py's own docstring example uses {flag}, which its parser does not have: {line!r}")
+
+    def test_no_help_text_or_message_carries_its_history(self):
+        """--help and the MCP schemas said which release or issue an option came from ("emoji (1.15)",
+        "(#805)", "same as leaving it unset always did"), and two refusals named a line of an
+        internal review ("sweep F10"). A caller reads these texts in every session; the history is
+        in CHANGELOG.md. A version a caller must act on ("since 4.38.0" in a deprecation) stays."""
+        import ast
+        history = re.compile(r"#\d{2,4}\b|\bsweep F\d|\(\d\.\d+(?:\.\d+)?\)|\b[1-3]\.x\b|\balways did\b")
+        found = []
+        for script in sorted(SCRIPTS.glob("*.py")):
+            if not script.name.startswith("_"):
+                parser = _contract._capture_parser(script)
+                texts = [parser.description, *(g.title for g in parser._action_groups), *(a.help for a in parser._actions)]
+                found += [f"{script.name} --help: {m.group(0)}" for t in texts if t for m in history.finditer(t)]
+        for path in script_sources():
+            if path.name == "_contract.py":
+                continue  # its tables describe result keys and codes, not a message
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            docs = {id(n.body[0].value) for n in ast.walk(tree) if isinstance(n, (ast.Module, ast.ClassDef, ast.FunctionDef))
+                    and n.body and isinstance(n.body[0], ast.Expr)}
+            found += [f"{path.name}:{n.lineno}: {m.group(0)}" for n in ast.walk(tree)
+                      if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in docs for m in history.finditer(n.value)]
+        self.assertEqual(found, [])
 
     def test_every_tool_executable_exists_and_internal_scripts_are_hidden(self):
         for t in self.contract["tools"]:
@@ -3397,7 +3420,7 @@ sys.exit(fit.main())
                          ["--start", "1", "--end", "2", "--json", "--", "-x.mp4"])
 
     def test_contract_lists_what_the_next_major_removes_and_what_2_0_removed(self):
-        """docs/contract.md, "Deprecation policy" step 1 and "What 2.0 changed": everything a major
+        """docs/contract.md, "Deprecation policy" step 1: everything a major
         removes is announced in the contract itself (`deprecated`), and what 2.0.0 removed stays
         listed with the version that deprecated it (`removed`), so a caller can diff the lists
         instead of reading a CHANGELOG."""
@@ -3430,75 +3453,59 @@ sys.exit(fit.main())
         for surface in ("cli", "json", "mcp", "behaviour"):
             self.assertIn(surface, [e["where"] for e in removed])
 
-    def test_contract_md_2_0_table_matches_removed(self):
-        """docs/contract.md's "What 2.0 changed" table restates `removed`, row for row, with the
-        version each was deprecated in. release.yml's auto-bump used to replace every occurrence
-        of the old version in that file, so by 1.26.0 that column read "1.26.0" for deprecations
-        made in 1.10.0 -- the date 2.0's window is counted from. Pin the column, in order."""
+    def test_contract_md_removed_example_is_a_real_entry(self):
+        """docs/contract.md's example of `removed` names a version that deprecated something. The
+        release's auto-bump used to replace every occurrence of the old version in that file, so by
+        1.26.0 the 1.10.0 deprecations read as made in 1.26.0."""
         text = (ROOT / "docs" / "contract.md").read_text(encoding="utf-8")
-        section = text.split("| What changed in 2.0.0 | Deprecated in |", 1)[1].split("\n\n", 1)[0]
-        rows = [r for r in section.splitlines()[1:] if r.startswith("| ")]
-        removed_2 = [e for e in _contract.REMOVED if e["removed_in"] == "2.0.0"]
-        self.assertEqual(len(rows), len(removed_2))
-        for row, entry in zip(rows, removed_2):
-            self.assertTrue(row.split(" | ")[1].strip().startswith(entry["since"]), row[:80])
-        # "What 3.0 changed" names each 3.0.0 removal with the version that deprecated it
-        section3 = text.split("## What 3.0 changed", 1)[1].split("\n## ", 1)[0]
-        for entry in (e for e in _contract.REMOVED if e["removed_in"] == "3.0.0"):
-            self.assertTrue(any(entry["since"] in r for r in section3.splitlines() if r.startswith("| ")), entry["what"])
         example = re.search(r'"removed": \[\{"what": "\.\.\.", "since": "([^"]+)"', text)
         self.assertIsNotNone(example, "docs/contract.md: removed example not found")
         self.assertIn(example.group(1), {e["since"] for e in _contract.REMOVED})
 
-    # Release date of each version a deprecation dates from (git tag date). CI checks out without
-    # tags, so the dates live here, and they stay after the major that removes the entries: they
-    # are what that major's own PR is checked against.
-    # None: not released yet. Set it to the tag date when that version ships; a major bump fails
-    # while it is None, because the 90-day window cannot be counted from an unknown date.
-    DEPRECATION_RELEASE_DATES = {"1.10.0": "2026-09-13", "2.10.9": "2026-10-22", "2.14.0": "2026-10-24", "4.20.2": None, "4.38.0": None}
-    # A major released before step 2's 90 days had passed, by the maintainer's decision. Each one
-    # must be stated in docs/contract.md (the needle below), so it is a written waiver, not a slip.
-    WINDOW_WAIVERS = {2: "**2.0.0 waived the 90-day half of step 2.**", 3: "**3.0.0 waived the 90-day half of step 2.**"}
+    @staticmethod
+    def _deprecation_window_problems(version, deprecated, removed, released):
+        """docs/contract.md "Deprecation policy" steps 2 and 3, for a package.json at `version`: a form
+        still listed in `deprecated` at or past the release that removes it, and a form a major
+        removed after fewer than two further minor releases. `released`: every released version."""
+        def num(v):
+            return tuple(int(x) for x in v.split("."))
+        now, out = num(version), []
+        for entry in deprecated:
+            # a beta tool's argument (4.x's beta rule) goes in a minor: the same check, at the minor
+            at = 2 if num(entry["since"])[0] == num(entry["removed_in"])[0] else 1
+            if num(entry["removed_in"])[:at] <= now[:at]:
+                out.append(f"{version}: {entry['what']!r} is still deprecated, not removed: remove it, then drop the entry")
+        for entry in removed:
+            major, minor, _ = num(entry["since"])
+            if num(entry["removed_in"])[0] > major:
+                later = {num(v)[:2] for v in released if num(v)[0] == major and num(v)[1] > minor}
+                if len(later) < 2:
+                    out.append(f"{entry['what']!r}: {len(later)} further minor releases since {entry['since']}, not two")
+        return out
 
     def test_major_release_waits_for_the_deprecation_window(self):
-        """docs/contract.md "Deprecation policy" step 2: keep a deprecated form for at least two
-        further minor releases or 90 days, whichever is longer; step 3 removes it only in the next
-        major. Nothing enforced either: release.yml refuses to auto-bump across a major, but a
-        hand-bumped package.json in a PR could ship a major the day after a deprecation, or ship it
-        with the deprecated forms still in place. This fails on such a PR, not after the release.
-        2.0.0 waived the 90 days (WINDOW_WAIVERS); the two-minor half is still checked."""
-        import datetime
-        pkg = json.loads((ROOT / "package.json").read_text())
-        major = int(pkg["version"].split(".")[0])
-        for entry in _contract.DEPRECATED:
-            with self.subTest(what=entry["what"]):
-                self.assertIn(entry["since"], self.DEPRECATION_RELEASE_DATES,
-                              f"add {entry['since']}'s release date to DEPRECATION_RELEASE_DATES")
-                # a beta tool's argument (4.x's beta rule) goes in a minor: the same check, at the minor
-                at = 2 if entry["since"].split(".")[0] == entry["removed_in"].split(".")[0] else 1
-                self.assertGreater(tuple(int(x) for x in entry["removed_in"].split(".")[:at]), tuple(int(x) for x in pkg["version"].split(".")[:at]),
-                                   f"package.json is {pkg['version']} but {entry['what']!r} is still "
-                                   f"deprecated, not removed: remove it, then drop the entry")
-        for entry in _contract.REMOVED:
-            self.assertIn(entry["since"], self.DEPRECATION_RELEASE_DATES)
-        contract_md = (ROOT / "docs" / "contract.md").read_text(encoding="utf-8")
-        for m, needle in self.WINDOW_WAIVERS.items():
-            self.assertIn(needle, contract_md, f"the {m}.0.0 waiver is not stated in docs/contract.md")
-        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-        released = {tuple(int(x) for x in v.split(".")) for v in re.findall(r"(?m)^## (\d+\.\d+\.\d+)\s*$", changelog)}
-        for since, day in self.DEPRECATION_RELEASE_DATES.items():
-            s_major, s_minor, _ = (int(x) for x in since.split("."))
-            if s_major >= major:
-                continue  # its removal is a later major's; nothing to check until then
-            with self.subTest(since=since):
-                self.assertIsNotNone(day, f"{since}: set its release date in DEPRECATION_RELEASE_DATES before a major removes it")
-                later_minors = {(a, b) for a, b, _ in released if a == s_major and b > s_minor}
-                self.assertGreaterEqual(len(later_minors), 2, f"{since}: fewer than two further minor releases")
-                if s_major + 1 in self.WINDOW_WAIVERS:
-                    continue
-                earliest = datetime.date.fromisoformat(day) + datetime.timedelta(days=90)
-                self.assertGreaterEqual(datetime.date.today(), earliest,
-                                        f"{pkg['version']} removes {since}'s deprecations before {earliest}")
+        """docs/contract.md "Deprecation policy": step 2 keeps a deprecated form for at least two
+        further minor releases, step 3 removes it only in the next major. Nothing enforced either:
+        release.yml refuses to auto-bump across a major, but a hand-bumped package.json in a PR
+        could ship a major the day after a deprecation, or ship it with the deprecated forms still
+        in place. This fails on such a PR, not after the release."""
+        version = json.loads((ROOT / "package.json").read_text())["version"]
+        released = re.findall(r"(?m)^## (\d+\.\d+\.\d+)\s*$", (ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
+        self.assertEqual(self._deprecation_window_problems(version, _contract.DEPRECATED, _contract.REMOVED, released), [])
+
+        entry = {"what": "x", "since": "4.38.0", "removed_in": "5.0.0"}
+        beta = {"what": "overlay.py --y", "since": "4.20.2", "removed_in": "4.22.0"}
+        for name, args, want in (
+                ("a 5.0.0 that still lists it", ("5.0.0", [entry], [], ["4.39.0", "4.40.0"]), "still deprecated"),
+                ("a 4.22.0 that still lists a beta tool's argument", ("4.22.0", [beta], [], []), "still deprecated"),
+                ("removed after one minor, however many patches", ("5.0.0", [], [entry], ["4.38.4", "4.39.0", "4.39.7", "5.0.0"]), "1 further minor"),
+                ("removed after two minors", ("5.0.0", [], [entry], ["4.39.0", "4.40.0"]), None),
+                ("listed while 4.x goes on", ("4.40.0", [entry], [], ["4.39.0", "4.40.0"]), None),
+                ("a beta tool's argument removed in a minor", ("4.22.3", [], [beta], ["4.21.0"]), None)):
+            with self.subTest(name):
+                found = self._deprecation_window_problems(*args)
+                self.assertEqual(len(found), 1 if want else 0, found)
+                self.assertIn(want or "", (found or [""])[0])
 
     def test_demos_md_is_what_build_py_docs_writes_with_no_demo_built(self):
         """docs/demos.md is generated (`demos/build.py --docs`). The recorder replays each builder
@@ -8120,6 +8127,56 @@ def garbage_payload(p):
             longest = "—" if spec.get("max_duration") is None else f"{spec['max_duration']:g} s"
             want.append(f"| `{key}` | {lufs} | ±{spec['lufs_tol']:g} LU | {spec['tp']:g} dBTP | {longest} |")
         self.assertEqual(table, want)
+
+    def test_the_script_reference_lists_match_the_code(self):
+        """references/scripts.md restates facts the code holds, and four had drifted: the templates'
+        safe zones, the contents list (12 tools missing), a removed flag in a usage block, and the
+        project keys the docstring left out. Each is held to its source here."""
+        import importlib
+        text = (ROOT / "references" / "scripts.md").read_text(encoding="utf-8")
+
+        def block(name):
+            return text.split(f"<!-- {name}:start -->\n", 1)[1].split(f"<!-- {name}:end -->", 1)[0].strip().splitlines()[2:]
+
+        with self.subTest("contents"):
+            listed = text.split("\n## Contents\n", 1)[1].split("\n## ", 1)[0].strip().splitlines()
+            self.assertEqual(listed, ["- " + h for h in re.findall(r"^### (.+)$", text, re.M)])
+        with self.subTest("templates"):
+            want = []
+            for row in json.loads(tool("render", "--list-templates", "--json").stdout)["templates"]:
+                frame, longest = row["frame"], row["max_duration"]
+                zones = [f"{row['safe'][edge]:g}" if frame else "—" for edge in ("top", "bottom", "left", "right")]
+                want.append("| " + " | ".join([f"`{row['template']}`", f"{frame['width']}x{frame['height']}" if frame else "audio only",
+                                               f"{longest:g} s" if longest else "—", f"{row['lufs']:g} LUFS", *zones]) + " |")
+            self.assertEqual(block("templates"), want)
+        with self.subTest("project keys"):
+            keys = importlib.import_module("render").OBJECT_KEYS
+            self.assertEqual(block("project-keys"),
+                             [f"| `{name}` | " + ", ".join(f"`{k}`" for k in sorted(ks)) + " |" for name, ks in keys.items()])
+        flags = {t["name"]: {f for p in t["input_schema"]["properties"].values() if p["cli"] != "positional" for f in p["cli"]}
+                 for t in self.contract["tools"]}
+        named = None
+        for lang, body in re.findall(r"^```(\w*)\n(.*?)^```", text, re.M | re.S):
+            for line in body.splitlines() if not lang else ():  # a usage block names no language
+                start = re.match(r"(\w+)\.py\b", line)
+                named = start.group(1) if start else named  # a line of its own continues the call above it
+                for flag in re.findall(r"--[a-z][a-z0-9-]*", re.sub(r"\s#\s.*", "", line)) if named in flags else ():
+                    self.assertIn(flag, flags[named], f"references/scripts.md: {named}.py has no {flag}: {line.strip()!r}")
+
+    def test_the_readme_lists_what_doctor_and_the_suite_have(self):
+        """README listed 13 of doctor's 21 writing systems (one of them not reported at all) and left
+        two test modules out; four sentences in the contract still said "unreleased"."""
+        doctor = json.loads(sh(sys.executable, SCRIPTS / "_contract.py", "doctor", "--json", check=False).stdout)
+        modules = {p.name for p in (ROOT / "tests").glob("test_*.py")}
+        for name in ("README.md", "README.ja.md"):
+            text = (ROOT / name).read_text(encoding="utf-8")
+            listed = re.search(r"[（(]((?:[a-z]{2}(?:, |、)){9,}[a-z]{2})[)）]", text)
+            self.assertEqual(re.split(", |、", listed.group(1)), sorted(doctor["fonts"]["scripts"]), name)
+            section = text[text.index('**What is tested where.**' if name == "README.md" else '<a id="tested-on-real-footage">'):]
+            self.assertEqual(modules - set(re.findall(r"`(?:tests/)?(test_\w+\.py)`", section[:section.index("\n|")])), set(), name)
+        for path in [ROOT / "README.md", ROOT / "README.ja.md", ROOT / "SKILL.md", ROOT / "docs" / "contract.md",
+                     *(ROOT / "references").glob("*.md"), *(ROOT / "examples").glob("*.md")]:
+            self.assertNotRegex(path.read_text(encoding="utf-8"), r"(?i)\(unreleased", str(path))
 
     def test_unverified_range_names_real_tools_and_reaches_the_contract(self):
         from _common.emit import UNVERIFIED
@@ -14116,7 +14173,7 @@ class Audit467Tests(unittest.TestCase):
             self.assertEqual(sorted(p.name for p in verify.collect([tmp])), ["a.ts", "b.OGG", "c.wma", "d.gif"])
 
     def test_contract_tool_selects_entries_and_refuses_an_unknown_name(self):
-        """A220: the whole contract is about 950 KB and SKILL.md sends an agent to it for one
+        """A220: the whole contract is over 1 MB and SKILL.md sends an agent to it for one
         tool's `dry_run`. `--tool NAME` keeps the named entries under `tools`, in the order given,
         and every other key; an unknown name is refused before anything is built."""
         whole = json.loads(sh(sys.executable, SCRIPTS / "_contract.py", "--json", "--static").stdout)

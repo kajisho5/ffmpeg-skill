@@ -27,9 +27,9 @@ Examples:
 --content (opt-in) adds content rows from one decode pass: black (share of the
 duration that is black: WARN > 10%, FAIL >= 95%), frozen (longest frozen span: WARN >
 max(3 s, 30% of the duration), FAIL when the whole video is frozen) and silence (share
-below -50 dBFS: WARN > 50%, FAIL >= 95%); and, from one more audio-only pass (2.17),
+below -50 dBFS: WARN > 50%, FAIL >= 95%); and, from one more audio-only pass,
 dropouts (gaps of digital silence, <= -80 dBFS for 20 ms to 1 s with sound on both sides:
-WARN when there is any); and, from one more video pass and a one-frame decode (2.23), flashes
+WARN when there is any); and, from one more video pass and a one-frame decode, flashes
 (single frames that differ from both neighbours while they match each other: WARN when there is
 any) and first frame (one flat colour, the frame a feed's autoplay shows first: WARN). Without it
 the row set is unchanged.

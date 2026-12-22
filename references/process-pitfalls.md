@@ -42,7 +42,7 @@ the outbound proxy itself.
 Confirmed once (retried the tag push a second time "just in case" before accepting it).
 Don't retry either path a second time. Since 0.16.11 this is moot for releases:
 `.github/workflows/release.yml` creates the tag, the GitHub Release and the npm publish
-from GitHub Actions on every push to `main` (README, "Development" → "Releasing"), so a
+from GitHub Actions on every push to `main` (CONTRIBUTING.md, "Releasing"), so a
 session never needs to push a tag at all — merging the PR is the release. The one thing
 still worth knowing: that workflow's own `git push origin HEAD:main` (the automatic
 version-bump commit) and its tag run under the built-in `GITHUB_TOKEN`, which by design

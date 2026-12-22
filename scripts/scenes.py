@@ -208,7 +208,7 @@ def main() -> int:
                     help="report a per-second speech-vs-music energy ratio (zero-crossing-rate proxy, "
                          "a measurement, not a speech/music classification)")
     ap.add_argument("--sheet", help="write a contact sheet PNG with the first frame of every scene")
-    ap.add_argument("--find", metavar="TEXT", help="when a word or phrase is said, from --words; nothing else runs (#692)")
+    ap.add_argument("--find", metavar="TEXT", help="when a word or phrase is said, from --words; nothing else runs")
     ap.add_argument("--words", metavar="FILE", help="--find: whisper JSON with word timings, as cut.py --words")
     ap.add_argument("--nth", type=int, metavar="N", help="--find: only the N-th time (1 is the first)")
     ap.add_argument("--no-timecode", action="store_true", help="--sheet without the burnt-in timecode stamp (a way out if drawtext itself is unusable, see doctor)")

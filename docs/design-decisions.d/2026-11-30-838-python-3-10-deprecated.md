@@ -7,9 +7,8 @@
   from `doctor` and from the `npx` installer after an install, the same text in both
   (`_contract.PYTHON_DEPRECATED`, `bin/install.js`'s `PYTHON_DEPRECATED`). As with 3.9 in 2.10.9, the
   line is not a key in `doctor --json`: the machine-readable form is `deprecated`.
-- **Step 2 of the deprecation policy applies:** 5.0.0 ships no earlier than two further minors and 90
-  days after 4.38.0, unless a waiver is written into `docs/contract.md` as 2.0.0's and 3.0.0's were
-  (`test_major_release_waits_for_the_deprecation_window`).
+- **Step 2 of the deprecation policy applies:** 5.0.0 ships no earlier than two further minor releases
+  after 4.38.0 (`test_major_release_waits_for_the_deprecation_window`).
 - Code: `_contract.python_deprecated()`, `_contract.DEPRECATED`, the doctor stderr loop in
   `_contract.main()`, `bin/install.js`'s `warnMissingPython()`. Test:
   `test_python_3_10_is_deprecated_on_every_surface_and_still_works`.

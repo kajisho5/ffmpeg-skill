@@ -287,9 +287,9 @@ def main() -> int:
     ap.add_argument("reference", help="reference recording (usually the camera video)")
     ap.add_argument("second", help="recording to align (external audio or second camera)")
     ap.add_argument("more_sources", nargs="*", metavar="SOURCE3...", default=[],
-                    help="(1.18) additional recordings beyond `second` to align to the same "
+                    help="additional recordings beyond `second` to align to the same "
                          "reference -- a third camera, a second external recorder. With none of "
-                         "these, sync.py keeps its original 2-source shape (offset_seconds/"
+                         "these, the result has the 2-source shape (offset_seconds/"
                          "confidence/drift at the top level, --replace-audio/--trim-second "
                          "available). With 1+, all sources (second plus these) are measured and "
                          "reported as one offsets JSON {reference, sources: [{path, offset_s, "

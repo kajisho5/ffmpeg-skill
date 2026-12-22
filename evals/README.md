@@ -302,4 +302,6 @@ repo's own eval iterations.
 
 ## Results
 
-`results/` and `trigger/results-*.json` hold past runs.
+`results/` and `trigger/results-*.json` hold past runs, one JSON file per run with its version, date,
+prompts and grades: the agent runs from 0.8.4 to 2.0.0 are `results/iteration-*.json` and
+`results/audio-*.json`. Later models and releases are on [the benchmark page](../docs/benchmark.md).

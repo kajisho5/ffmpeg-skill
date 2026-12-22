@@ -1,6 +1,5 @@
 """drawtext: the option builders (textfile= route, boxborderw form per ffmpeg version), the
 font-name escape and the shaping-library probe that decides drawtext vs libass per script.
-Split out of _common.text in the refactor after 1.17.3; every body is byte-identical.
 """
 from __future__ import annotations
 

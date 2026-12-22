@@ -1457,15 +1457,9 @@ def detect_scenes(path: str, threshold: float, min_len: float, duration: float, 
     pre, head = seek_args(path, 0.0)  # on the file's clock: a cut is a time a cut.py --start names (#766)
     proc = run_analysis([ffmpeg, "-hide_banner", "-nostdin", *pre, "-i", path, "-map", f"0:{PROBED_VIDEO}", "-an", "-vf",
                          head + "scale=320:-2,scdet=threshold=0,metadata=print:file=-", "-f", "null", "-"])
-    # No `sc_pass=1` on scdet: on FFmpeg 5.x that option means "pass only the frames whose
-    # score exceeds the threshold", so every truly static frame (score exactly 0 -- a title
-    # card, colour bars) is dropped before metadata=print and the frame numbers are re-counted
-    # without them. The +-12-frame neighbourhood around a real cut then fills with the moving
-    # segment's scores instead of the still one's zeros, the cut fails the ratio test, and a
-    # 4 s smptebars scene made the cuts on both sides of it disappear (found by the 5.1.1 CI
-    # job, #146). 6.1+ passes every frame either way. Scores are still indexed by frame number
-    # and any frame the filter did not report counts as 0, so a build that drops frames again
-    # cannot shift the neighbourhood.
+    # No `sc_pass=1` on scdet: it may drop the frames under the threshold, and a cut beside a still
+    # scene then fails the ratio test (#146). Scores are indexed by frame number and a frame the
+    # filter did not report counts as 0, so dropped frames cannot shift the neighbourhood.
     by_frame: "Dict[int, Tuple[float, float]]" = {}
     cur = None
     for line in proc.stdout.splitlines():

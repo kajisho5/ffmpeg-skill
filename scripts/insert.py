@@ -15,8 +15,8 @@ distorted). Omit both to keep the image's native size (evened for 4:2:0).
 --zoom in|out applies a Ken Burns effect: a slow, linear zoom across the
 clip's duration (--zoom-amount sets the end/start zoom factor, default 1.3 =
 30% zoomed in by the end). --pan left|right|up|down drifts the visible
-window across the image while zoomed (ignored, with a warning, if --zoom is
-not also given -- panning needs the extra image area a zoom exposes).
+window across the image while zoomed; it needs --zoom, which exposes the
+extra image area a pan moves over.
 
 Examples:
   python3 insert.py title.png --duration 3

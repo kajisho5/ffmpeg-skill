@@ -87,9 +87,7 @@ def main(force_route: Optional[str] = None) -> int:
     ap.add_argument("input")
     ap.add_argument("-o", "--output", help="output file (default: <name>_gfx.<ext>)")
     ap.add_argument("--audio-stream", type=int, default=0,
-                     help="which audio stream of the input to keep, 0-based in file order (probe.py lists them under "
-                          "audio_streams) -- matters on a multi-track input (dubbed languages, M&E stems); default 0, "
-                          "the first track, same as leaving it unset always did")
+                     help="which audio stream of the input to keep, 0-based in file order (default 0)")
     ap.add_argument("--template", choices=TEMPLATES, required=True, help="graphic to draw: " + ", ".join(TEMPLATES))
     ap.add_argument("--brand", help="brand.json for colours, font, safe margin")
     ap.add_argument("--name", help="lower-third: name line")
@@ -115,22 +113,20 @@ def main(force_route: Optional[str] = None) -> int:
                                    "text is Chinese, Japanese or Korean when a font is picked by script")
     ap.add_argument("--scale", type=float, default=1.0, help="size multiplier (default 1)")
     ap.add_argument("--wrap", choices=list(WRAP_MODES), default="phrase",
-                    help="how a label too wide for the frame is broken into lines: 'phrase' (default, 1.16) never "
+                    help="how a label too wide for the frame is broken into lines: 'phrase' (default) never "
                          "breaks inside a word or a hyphen's wrong side, never leaves a lone digit, kana or "
                          "punctuation on its own line, prefers Japanese sentence ends and particles, and never ends "
-                         "a line on an article or preposition; 'measured' is 1.15's width-only wrap. A label that "
+                         "a line on an article or preposition; 'measured' wraps by width only. A label that "
                          "already fits one line is untouched either way")
     ap.add_argument("--text-render", choices=["auto", "ass", "drawtext"], default="auto",
                     help="which renderer draws the template's text: 'auto' (default) uses libass for "
                          "scripts drawtext cannot shape (Devanagari, Bengali, Tamil, Thai, Lao ...) and for "
                          "emoji overlays, and for multi-line text on FFmpeg 8.0, 8.0.1 and 8.1.0 (their drawtext draws "
-                         "a box at each line break), and drawtext for everything else -- Latin/CJK/Arabic frames are "
-                         "pixel-identical to 1.14 (the drawtext command itself changed: the label is "
-                         "passed as textfile=, not text=); 'ass' always uses libass; 'drawtext' forces the old renderer and is "
-                         "refused for a script it cannot shape")
+                         "a box at each line break), and drawtext for everything else; 'ass' always uses libass; 'drawtext' forces "
+                         "drawtext and is refused for a script it cannot shape")
     ap.add_argument("--write-ass", metavar="PATH",
                     help="where to save the generated ASS when the libass route is used (default: <output stem>_gfx.ass)")
-    emo = ap.add_argument_group("emoji (1.15)")
+    emo = ap.add_argument_group("emoji")
     emo.add_argument("--emoji", choices=["auto", "color", "png", "mono", "none"], default="auto",
                      help="how emoji in the template text are drawn (see caption.py --emoji)")
     emo.add_argument("--emoji-assets", metavar="DIR",

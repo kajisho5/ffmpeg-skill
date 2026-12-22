@@ -667,10 +667,10 @@ def add_common(ap: "argparse.ArgumentParser", codec: bool = True) -> None:
     STATE.parser = ap
     start_usage_record()
     g = ap.add_argument_group("agent options")
-    g.add_argument("--dry-run", action="store_true", help="print the ffmpeg commands that would run, run nothing")
+    g.add_argument("--dry-run", action="store_true", help="print the ffmpeg commands and write no output")
     g.add_argument("--json", action="store_true", help="print a JSON result (output, probe, commands) on stdout instead of the path")
     g.add_argument("--json-brief", action="store_true",
-                   help="like --json but trimmed: status, output, dry_run, verified, a compact summary of the output probe, this tool's own keys, and the command count instead of the command lines (failures print the full failure document, unchanged)")
+                   help="like --json but trimmed: status, output, dry_run, verified, a compact summary of the output probe, this tool's own keys, and the command count instead of the command lines (a failure prints the full failure document)")
     g.add_argument("--progress", action="store_true", help="show percent / ETA on stderr while ffmpeg encodes")
     g.add_argument("--fast", action="store_true", help="preview quality: x264 preset veryfast (overrides --preset) for quick iterations")
     if "--timeout" not in ap._option_string_actions:  # verify.py defines its own per-step --timeout; apply_common reads either
@@ -2907,7 +2907,7 @@ def add_hw_orchestrator_args(ap: "argparse.ArgumentParser") -> None:
 
 
 def env_hw() -> bool:
-    """$FFMPEG_SKILL_HW asks for VideoToolbox by default (1/true/yes/on); anything else is off."""
+    """$FFMPEG_SKILL_HW asks for this machine's GPU encoder by default (1/true/yes/on); anything else is off."""
     return os.environ.get(HW_ENV, "").strip().lower() in ("1", "true", "yes", "on")
 
 
@@ -3063,8 +3063,8 @@ def run(cmd: Sequence[str], *, quiet: bool = False, check: bool = True, ctx: "Op
     path that already exists is written through a temp file and replaced only on success
     (see _stage_existing_output), so a failed run never costs the caller the file that was there.
 
-    `ctx` is the optional per-request Context added in 1.10 (2.0 makes it required, issue #189 B);
-    omitted, the commands and flags are read from the process-global STATE as before.
+    `ctx` is the optional per-request Context; omitted, the commands and flags are read from the
+    process-global STATE.
     """
     ctx = ctx or STATE
     is_ffmpeg = _is_ffmpeg(cmd)

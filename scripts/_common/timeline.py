@@ -1080,8 +1080,8 @@ def parses(path: str, fmt: str) -> bool:
 def _xml_root_tag(data: bytes) -> str:
     """The root element of a well-formed XML document, read with expat directly.
 
-    ElementTree expands entities declared in an internal DTD, and on Python 3.9/3.10 (both
-    supported) that is an entity-expansion ("billion laughs") risk on a file the tool did not
+    ElementTree expands entities declared in an internal DTD, and with an old expat (Python 3.10
+    can have one) that is an entity-expansion ("billion laughs") risk on a file the tool did not
     write. A timeline never declares an entity (to_fcpxml writes a bare `<!DOCTYPE fcpxml>`), so
     a declaration is refused rather than expanded. Errors are ElementTree's ParseError, so a
     failure reads the same as before."""
