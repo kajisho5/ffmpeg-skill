@@ -486,26 +486,61 @@ class EditingTests(MediaFixtures):
         self.assertEqual(aspect_ratio("16:9"), Fraction(16, 9))
         for bad in ("+9:16", "1_6:9", " 16 : 9 ", "0:9", "16/9", "2.39:1", "16:0", "wide", "1:2:3"):
             self.assertIsNone(aspect_ratio(bad), bad)
-        # self.src is 1280x720: 9:16 bounded by its height is 406x720
+        # self.src is 1280x720: --aspect alone delivers the standard 9:16 canvas (#860)
         out = OUT / "fit_asp_9_16.mp4"
         doc = json.loads(script("fit.py", self.src, "--aspect", "9:16", "-o", out, "--fast", "--json", "--overwrite").stdout)
         self.assertEqual(doc["status"], "completed")
         m = probe(str(out))
-        self.assertEqual((m["video"]["width"], m["video"]["height"]), (406, 720))
+        self.assertEqual((m["video"]["width"], m["video"]["height"]), (1080, 1920))
         proc = script("fit.py", self.src, "--aspect", "0:9", "--width", "640", "-o", OUT / "fit_asp_0_9.mp4", "--json", expect_fail=True)
         self.assertEqual(json.loads(proc.stdout)["error"]["kind"], "input")
 
-    def test_fit_aspect_only_never_upscales_past_source_resolution(self):
-        """With only --aspect given (no --width/--height), the "elif ratio and src_ratio" branch
-        used to bound a narrower/taller target by the source's WIDTH, not its height -- so a
-        1280x720 (16:9) source asked for 9:16 came out 1280x2276, a ~3.16x unrequested upscale in
-        both fit=pad and fit=crop. Neither dimension of the output should exceed the source's."""
+    def test_fit_aspect_alone_delivers_the_standard_canvas(self):
+        """#860: --aspect with no --width/--height fitted the canvas inside the source's short
+        side, so a 1280x720 clip made 9:16 came out 406x720 with black bars -- not a deliverable
+        file. It now delivers the aspect's standard canvas (9:16 1080x1920, 16:9 1920x1080,
+        1:1 1080x1080, 4:5 1080x1350; another aspect keeps the source's long side), the pad
+        picture fills the canvas width, and that canvas smaller than the source is warned
+        about -- an explicit small --width is the size asked for and is not."""
+        from fractions import Fraction
+        from _common import default_canvas, frame_size
+        for aspect, canvas in (("9:16", (1080, 1920)), ("16:9", (1920, 1080)),
+                               ("1:1", (1080, 1080)), ("4:5", (1080, 1350)), ("4:3", (1280, 960))):
+            n, d = (int(x) for x in aspect.split(":"))
+            self.assertEqual(default_canvas(Fraction(n, d), 1280, 720), canvas, aspect)
+            self.assertEqual(frame_size(Fraction(n, d), None, None, 1280, 720), canvas, aspect)
+        self.assertEqual(frame_size(None, None, None, 1280, 720), (1280, 720), "no aspect: the source's frame")
+        # no aspect and one odd side: the other side follows the evened side, as before #860
+        self.assertEqual(frame_size(None, None, 11, 1280, 720), (22, 12))
+        self.assertEqual(frame_size(None, 11, None, 1280, 720), (12, 8))
+        self.assertEqual(frame_size(None, None, None, 161, 91), (164, 92), "odd source: even canvas, as before")
+        # an extreme aspect derives a side that rounds to 0; it clamps to 2, so fit
+        # and the exported timeline still get a valid frame
+        self.assertEqual(default_canvas(Fraction(10000, 1), 1280, 720), (1280, 2))
+        self.assertEqual(default_canvas(Fraction(1, 10000), 1280, 720), (2, 1280))
+        self.assertEqual(frame_size(Fraction(10000, 1), None, None, 1280, 720), (1280, 2))
+        self.assertEqual(frame_size(Fraction(1, 10000), None, None, 1280, 720), (2, 1280))
+        self.assertEqual(frame_size(Fraction(10000, 1), 1280, None, 1280, 720), (1280, 2))
+        self.assertEqual(frame_size(Fraction(1, 10000), None, 1280, 1280, 720), (2, 1280))
         out = OUT / "fit_aspect_only_tall.mp4"
-        script("fit.py", self.src, "--aspect", "9:16", "--fit", "crop", "--fast", "-o", out)
+        doc = json.loads(script("fit.py", self.src, "--aspect", "9:16", "--fast", "--json",
+                                "--overwrite", "-o", out).stdout)
         m = probe(str(out))
-        self.assertLessEqual(m["video"]["width"], 1280)
-        self.assertLessEqual(m["video"]["height"], 720)
-        self.assertEqual(m["video"]["height"], 720, "bounded by source height, not blown up")
+        self.assertEqual((m["video"]["width"], m["video"]["height"]), (1080, 1920))
+        self.assertEqual((doc["placed"]["width"], doc["placed"]["height"]), (1080, 608))
+        codes = [w["code"] for w in doc["diagnostics"]["warnings"]]
+        self.assertNotIn("frame_smaller_than_source", codes)
+        # 2:1 alone keeps the source's long side: a 1280x640 canvas, smaller than the source
+        small = json.loads(script("fit.py", self.src, "--aspect", "2:1", "--fast",
+                                  "--json", "--overwrite", "-o", OUT / "fit_aspect_small.mp4").stdout)
+        warned = [w for w in small["diagnostics"]["warnings"] if w["code"] == "frame_smaller_than_source"]
+        self.assertEqual(len(warned), 1)
+        self.assertIn("--width/--height", warned[0]["message"])
+        asked = json.loads(script("fit.py", self.src, "--aspect", "9:16", "--width", "640", "--fast",
+                                  "--json", "--overwrite", "-o", OUT / "fit_aspect_asked.mp4").stdout)
+        self.assertNotIn("frame_smaller_than_source",
+                         [w["code"] for w in asked["diagnostics"]["warnings"]],
+                         "an explicit --width is the size asked for")
 
     def test_fit_refuses_extreme_speed(self):
         script("fit.py", self.src, "--duration", "1", expect_fail=True)
@@ -4742,7 +4777,7 @@ class EditingTests(MediaFixtures):
            "-t", "1", "-c:v", "libx264", "-preset", "ultrafast", src)
         plan = json.loads(script("fit.py", src, "--aspect", "9:16", "--fit", "crop", "--dry-run", "--json").stdout)
         self.assertEqual({k: plan["crop"][k] for k in ("x", "y", "width", "height", "source_width", "source_height")},
-                         {"x": 656, "y": 0, "width": 608, "height": 1080, "source_width": 1920, "source_height": 1080})
+                         {"x": 656, "y": 0, "width": 607, "height": 1080, "source_width": 1920, "source_height": 1080})
         out = OUT / "fit_crop_window_out.mp4"
         doc = json.loads(script("fit.py", src, "--aspect", "9:16", "--width", "1080", "--fit", "crop", "--crop-x", "0.25",
                                 "-o", out, "--json").stdout)
@@ -6203,13 +6238,13 @@ class FitPictureTests(unittest.TestCase):
                 scaled_note = any(n.startswith("picture: scaled to") for n in doc.get("notes") or [])
                 self.assertEqual(scaled_note, "--width" not in flags and pic["scale"] < 1, doc.get("notes"))
         # a crop fills the frame; what it cut off is said in source pixels on each side
-        for crop_x, cut in (("0.5", {"left": 219, "right": 219}), ("1", {"left": 439, "right": 0}), ("0", {"left": 0, "right": 439})):
+        for crop_x, cut in (("0.5", {"left": 219, "right": 219}), ("1", {"left": 438, "right": 0}), ("0", {"left": 0, "right": 438})):
             with self.subTest(case=f"crop --crop-x {crop_x}"):
                 out = self.dir / f"fit_crop_{crop_x}.mp4"
                 doc = json.loads(script("fit.py", self.white, "--aspect", "9:16", "--fit", "crop", "--crop-x", crop_x,
                                         "-o", out, "--json").stdout)
                 pic = doc["picture"]
-                self.assertEqual((pic["x"], pic["y"], pic["width"], pic["height"], pic["frame_share"]), (0, 0, 202, 360, 1.0))
+                self.assertEqual((pic["x"], pic["y"], pic["width"], pic["height"], pic["frame_share"]), (0, 0, 1080, 1920, 1.0))
                 self.assertEqual(pic["cropped"], dict(cut, top=0, bottom=0))
         # the rows cut are in source rows, at the vertical scale: a 360x640 source to 360x202 is
         # scaled to 360x642 (the margin is a multiple of 4), so the 220 rows cut on each side of the

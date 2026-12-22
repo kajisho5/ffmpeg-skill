@@ -10,7 +10,8 @@ Aspect: --aspect 16:9|9:16|1:1|4:5|W:H with
 --fit pad (letterbox/pillarbox with --pad-color, default black, or --pad-fill blur\nfor a blurred copy of the frame behind the picture), --fit crop, or --fit blur\n(the whole picture centred on a blurred, darkened copy of itself -- nothing\ncropped, no black bars).
 --width and/or --height set the output size: give one and the other follows
 the aspect (source aspect if --aspect is not also given); give both for an
-exact frame. --rotate 90|180|270 (clockwise) and --flip h|v apply a new
+exact frame; --aspect with neither delivers that aspect's standard canvas
+(docs/contract.md). --rotate 90|180|270 (clockwise) and --flip h|v apply a new
 rotation/mirror to the picture -- distinct from the rotation metadata a
 source already carries (read automatically to compute the displayed size,
 never altered by these flags unless asked). Both can be combined; rotate is
@@ -168,8 +169,8 @@ def measure_picture(geometry, meta: dict, sw: int, sh: int, out_video: dict, siz
            "frame_share": round(w * h / (W * H), 4), "scale": round(scale, 4),
            "cropped": cropped or {"left": 0, "right": 0, "top": 0, "bottom": 0}}
     if scale < 1 and not sized:
-        note(f"picture: scaled to {scale:.1%} of the source's width ({w}x{h} in a {W}x{H} frame): with no --width or "
-             "--height the frame keeps the source's height or width (give --width/--height for a larger frame)")
+        note(f"picture: scaled to {scale:.1%} of the source's width ({w}x{h} in a {W}x{H} frame): "
+             "give --width/--height for a larger frame")
     return pic
 
 
@@ -782,11 +783,14 @@ def main() -> int:
     geometry = None  # (the frame's filters with every fill drawn black, scale, cropped) for the picture measurement
     crop_window = None  # (axis, start, end) of the kept part, fractions of the displayed frame, for crop_check
     if args.aspect or args.width or args.height:
-        # the one sizing rule, shared with render.py --export-timeline's sequence frame
+        # the one sizing rule, shared with render.py and --export-timeline's sequence frame:
+        # --aspect alone delivers the aspect's standard canvas (#860)
         out_w, out_h = frame_size(parse_aspect(args.aspect) if args.aspect else None, args.width, args.height, sw, sh)
         post += enlarge_args(meta, out_w, out_h)
-        if args.aspect and not (args.width or args.height) and out_w * out_h < sw * sh and out_w < (usual := (1080, 1920)[out_w > out_h]):
-            note(f"the frame is {out_w}x{out_h}: --aspect alone keeps the source's size and never enlarges; --width {usual} gives the usual delivery frame of this shape (enlarged {usual / out_w:.2g}x)")
+        if args.aspect and not (args.width or args.height) and sw and sh and out_w * out_h < sw * sh:
+            warn(f"the delivered frame is {out_w}x{out_h}, smaller than the source frame {sw}x{sh}: "
+                 "give --width/--height for a larger frame", "frame_smaller_than_source",
+                 source=f"{sw}x{sh}", frame=f"{out_w}x{out_h}")
         if args.crop_path:
             ratio = parse_aspect(args.aspect)
             cp = load_crop_path(args.crop_path, sw, sh)

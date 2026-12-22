@@ -1206,7 +1206,7 @@ class OrchestrationTests(MediaFixtures):
                OUT / f"join_crop_{name}.mp4")
         cases = (
             ({"width": 72, "height": 128, "fit": "crop"}, {}, (72, 128), "fill"),
-            ({"aspect": "16:9", "fit": "pad"}, {"aspect": "9:16", "fit": "crop"}, (52, 90), "fill"),
+            ({"aspect": "16:9", "fit": "pad"}, {"aspect": "9:16", "fit": "crop"}, (1080, 1920), "fill"),
             ({"width": 72, "height": 128, "fit": "crop"}, {"fit": "pad"}, (72, 128), "fit"),
         )
         for i, (frame, fit, size, conform) in enumerate(cases):
@@ -3680,10 +3680,30 @@ class TimelineExportTests(unittest.TestCase):
                                  1 if fit == "blur" else 0)
         self.assertEqual(seq({"width": 1920}, 640, 360), ((1920, 1080), []), "one side follows the source's aspect")
         self.assertEqual(seq({"aspect": "9:16", "height": 1920}, 1920, 1080)[0], (1080, 1920))
-        self.assertEqual(seq({"aspect": "9:16"}, 1920, 1080)[0], (608, 1080), "fit.py's bound: no upscale")
+        self.assertEqual(seq({"aspect": "9:16"}, 1920, 1080)[0], (1080, 1920),
+                         "an aspect alone is the standard canvas, as the render delivers (#860)")
         self.assertEqual(seq({}, 1920, 1080, rotation=90), ((1080, 1920), []), "the displayed picture")
         with self.assertRaises(tl_mod.TimelineError):
             seq({"aspect": "wide"}, 1920, 1080)
+
+    def test_rendered_frame_and_exported_sequence_agree_on_an_aspect_alone_frame(self):
+        """#860: frame {aspect 9:16} with no width/height and no export preset. The render's
+        fit stage delivered the standard 1080x1920 canvas while frame_size() callers in
+        render.py and the timeline still sized a frame inside the source's short side, so the
+        exported sequence disagreed with the rendered file. The canvas rule is in
+        frame_size() now: both are 1080x1920."""
+        proj = self.dir / "aspect_alone.json"
+        proj.write_text(json.dumps({"output": "aspect_alone.mp4", "frame": {"aspect": "9:16"},
+                                    "clips": [{"src": "a.mp4", "in": 0, "out": 1}]}), encoding="utf-8")
+        _, seq_size, _ = self._sequence(proj, "aspect_alone.fcpxml")
+        work = self.dir / "aspect_alone_work"
+        shutil.rmtree(work, ignore_errors=True)
+        doc = json.loads(script("render.py", proj, "--fast", "--stop-after", "fit",
+                                "--work", work, "--json").stdout)
+        v = probe(doc["output"])["video"]
+        self.assertEqual((v["width"], v["height"]), (1080, 1920), "the rendered frame")
+        self.assertEqual(seq_size, (v["width"], v["height"]), "the exported sequence is the rendered size")
+        shutil.rmtree(work, ignore_errors=True)
 
     def test_fcpxml_describes_each_source_and_states_the_conform(self):
         """Each video asset carries its own source's format and the sequence its frame: with one
@@ -4587,16 +4607,17 @@ class TimelineExportTests(unittest.TestCase):
         1:1 rendered 120x120 against a 160x90 sequence, frame {16:9, width 320} with fit {4:5,
         crop} 192x240 against 320x180, frame 1:1 with fit {width 200} 200x200 against 120x120,
         frame 16:9 at 25 fps with fit {fps 24} a 24 fps picture against a 25 fps sequence, and
-        frame {width 100} 100x74 against 100x76. The one-clip numbers are pinned unchanged."""
+        frame {width 100} 100x74 against 100x76. An aspect alone in the fit object is its
+        standard canvas (#860), in the render and the sequence alike."""
         from fractions import Fraction
         if not (self.dir / "q160.mp4").exists():
             sh("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=160x120:rate=30",
                "-t", "2", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", self.dir / "q160.mp4")
-        cases = ((({"aspect": "16:9"}, {"aspect": "1:1"}), (120, 120, "1/30s")),
+        cases = ((({"aspect": "16:9"}, {"aspect": "1:1"}), (1080, 1080, "1/30s")),
                  (({"aspect": "16:9", "width": 320}, {"aspect": "4:5", "fit": "crop"}), (320, 400, "1/30s")),
                  (({"aspect": "1:1"}, {"width": 200}), (200, 200, "1/30s")),
                  (({"width": 320, "height": 180}, {"aspect": "1:1"}), (320, 180, "1/30s")),
-                 (({"aspect": "16:9", "fps": 25}, {"fps": 24}), (160, 90, "1/24s")),
+                 (({"aspect": "16:9", "fps": 25}, {"fps": 24}), (1920, 1080, "1/24s")),
                  (({"width": 100}, None), (100, 76, "1/30s")),
                  # review of #553: the fit object's side sizes the join too (it was joined at the
                  # frame's 100x76 and fitted to 200x152), and a null in the fit object gives nothing

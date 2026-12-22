@@ -24,7 +24,7 @@ its contract `examples` from the rows here.
 | "smooth slow motion", "half speed but fluid" | For a 10 s clip, `fit.py input.mp4 --duration 20 --smooth interpolate` or `--smooth blend` |
 | "reverse this clip" | `reverse.py input.mp4` |
 | "loop this clip to fill 30 seconds", "seamless loop" | `loop.py bg_loop.mp4 --duration 30` (`--crossfade 0.5` hides the seam) |
-| "make it vertical / 9:16 / square" | `fit.py input.mp4 --aspect 9:16 --width 1080 --fit crop` (1080x1920; `--fit pad` keeps all of it with bars, `--fit blur` with a blurred background; without `--width` the source's size is kept) |
+| "make it vertical / 9:16 / square" | `fit.py input.mp4 --aspect 9:16 --width 1080 --fit crop` (1080x1920; `--fit pad` keeps all of it with bars, `--fit blur` with a blurred background; without `--width`/`--height` the aspect's standard canvas is delivered: 9:16 1080x1920, 16:9 1920x1080, 1:1 1080x1080, 4:5 1080x1350) |
 | "resize to a height/width" | `fit.py input.mp4 --height 1080` (or `--width`, or both for an exact frame) |
 | "crop to this exact box" (known x/y/w/h) | `fit.py input.mp4 --rect 1080:1920:100:0` (W:H:X:Y; `crop.py --x 100 --y 0 --width 1080 --height 1920` is the same) |
 | "blurred background instead of black bars" | `fit.py input.mp4 --aspect 9:16 --fit blur` (whole picture kept, borders a blurred, darkened copy) |

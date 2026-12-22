@@ -126,7 +126,7 @@ variant and caveat) when a request is not below; it and `doctor --json`'s `tools
 | "a 60 s highlight from this hour" | `scenes.py long.mp4 --highlights 6 --target 60 --edl picks.txt` (then `cut.py --segments` with picks.txt's lines joined by commas) |
 | "cut on the beat" | `cut.py in.mp4 --segments ... --snap beats --snap-source beats.json` (`scenes.py --beats`; a WAV/MP3 music bed too) |
 | "smooth slow motion" | `fit.py in.mp4 --duration 20 --smooth interpolate` (a 10 s clip at half speed; `--duration` is the target length) |
-| "make it vertical / 9:16 / square" | `fit.py in.mp4 --aspect 9:16 --width 1080 --fit crop` (1080x1920; `pad` keeps all of it with bars, `blur` with a blurred background; without `--width` the source's size is kept) |
+| "make it vertical / 9:16 / square" | `fit.py in.mp4 --aspect 9:16 --width 1080 --fit crop` (1080x1920; `pad` keeps all of it with bars, `blur` with a blurred background; without `--width`/`--height` the aspect's standard canvas is delivered: 9:16 1080x1920, 16:9 1920x1080, 1:1 1080x1080, 4:5 1080x1350) |
 | "iPhone HDR / Dolby Vision looks washed out" | `color.py clip.mov --to-sdr` (`--strip-dovi` keeps HDR) |
 | "burn in captions from this SRT", "caption it with these lines", "keep the subtitles toggleable" | `caption.py in.mp4 --srt subs.srt` (`--text cues.txt`; `--mode mux` keeps them toggleable) |
 | "captions are three lines on a Short" | `caption.py in.mp4 --srt subs.srt --max-lines 2` (keep the template's value; the size shrinks) |
