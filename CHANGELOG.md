@@ -6,6 +6,15 @@
 
 (nothing yet)
 
+## 4.40.44
+
+_Automated release: version and notes generated from pull requests merged since 4.40.43._
+
+### Fixed
+
+- The maintainer report on upload guidance (`.github/scripts/upload_guidance_report.py`) refuses a blank value in any evidence field (source, published limit, verification date, scope) and names the field. A published limit of one space counted as evidence and the row was reported as fresh; a blank scope passed too (#937).
+- Refuse blank values in the upload guidance evidence (#937) (#938)
+
 ## 4.40.43
 
 _Automated release: version and notes generated from pull requests merged since 4.40.42._
