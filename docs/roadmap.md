@@ -4,7 +4,8 @@ What is open. What each release shipped is in [CHANGELOG.md](../CHANGELOG.md), a
 [design-decisions.md](design-decisions.md).
 
 The released version today is **4.40.44** (notes in CHANGELOG.md); **4.0.0** is the last major: the 12 core tools are
-`stable` and keep their promise until 5.0, the other 29 are `beta` ([contract.md](contract.md#stability-guarantee-4x)).
+`stable` and keep their names until 5.0, the other 29 are `beta`: an option of theirs may still be renamed, which says
+nothing about how well they work ([contract.md](contract.md#stability-guarantee-4x)).
 
 ## 5.0 — what needs a major (planned)
 

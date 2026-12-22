@@ -652,6 +652,23 @@ class ContractTests(unittest.TestCase):
                             (f"one clip through 13 of the {total} scripts", False), ("The 24 tools that re-encode take --codec.", False)):
             self.assertEqual(bool(self._stale_counts(line, total, stable)), stale, line)
 
+    def test_beta_is_explained_wherever_a_reader_meets_it_945(self):
+        """#945: a reader took "12 stable, the rest beta" for "the rest is unreliable". The word is about
+        names. The contract explains both of its words, and each document that calls a tool `beta` says
+        in the same document that it is not a grade."""
+        levels = self.contract["stability_levels"]
+        self.assertEqual(set(levels), {t["stability"] for t in self.contract["tools"]})
+        self.assertIn("nothing about how well the tool works", levels["beta"])
+        listed = sh("git", "ls-files", "*.md", "*.html", "*.json", cwd=ROOT, check=False)
+        if listed.returncode:
+            self.skipTest("not a git checkout")
+        history = ("CHANGELOG.md", "changelog.d/", "docs/design-decisions", "docs/defect-ledger", "evals/results/", "tests/", ".claude/", "AGENTS.md", ".github/")
+        using = {f: text for f in listed.stdout.splitlines() if not f.startswith(history)
+                 for text in [(ROOT / f).read_text(encoding="utf-8", errors="replace")] if "`beta`" in text}
+        self.assertLessEqual({"README.md", "README.ja.md", "docs/contract.md", "docs/roadmap.md"}, set(using))
+        says = re.compile(r"not how well the tool works|nothing\s+about how well|動作の良し悪しではありません")
+        self.assertEqual([f for f, text in using.items() if not says.search(text)], [], "say there that `beta` is about names, not quality")
+
     @staticmethod
     def _og():
         import importlib.util

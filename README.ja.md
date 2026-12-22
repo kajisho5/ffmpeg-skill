@@ -31,7 +31,7 @@ Claude Code、Cursor、Codex など MCP クライアントが、手元の FFmpeg
 </p>
 
 <p align="center">
-  <a href="https://kajisho5.github.io/ffmpeg-skill/?lang=ja"><img src="brand/og.png" width="720" alt="ffmpeg-skill v4: 編集し、測り、届ける。ローカルの FFmpeg ツール 41 個、うち 12 個が安定版。作業はエージェントが行います。final.mp4 の測定結果のカード: 59.98 秒、1080x1920、30 fps、-14.0 LUFS、確認済み。"></a>
+  <a href="https://kajisho5.github.io/ffmpeg-skill/?lang=ja"><img src="brand/og.png" width="720" alt="ffmpeg-skill v4: 編集し、測り、届ける。ローカルの FFmpeg ツール 41 個、うち 12 個が stable。作業はエージェントが行います。final.mp4 の測定結果のカード: 59.98 秒、1080x1920、30 fps、-14.0 LUFS、確認済み。"></a>
 </p>
 
 <p align="center">
@@ -366,7 +366,7 @@ npx ffmpeg-skill contract --json --tool cut # `tools` の下の 1 ツール分�
 | `requires_visual_verification` | 映像が変わった。コンタクトシートを見ること |
 | `audio_only`, `video_required` | 音声だけの入力を受け付けるか |
 | `mutates_input` | 常に `false` |
-| `stability` | コアの 12 個は `stable`、残りの 29 個は `beta` |
+| `stability` | 名前がこの先変わるかどうか。動作の良し悪しではありません。コアの 12 個は `stable`、残りの 29 個は `beta`（[安定性](#stability)） |
 | `idempotency_hint` | `bit_exact`、`content_equivalent`、`cached`、`environment_dependent` |
 
 ツールの一覧と並んで、トップレベルに `deprecated` の一覧があります。これから消すもの、予告した時期、代わりに使うもの、どこに関わるもの（CLI、JSON、MCP、動作）かが書かれています。すでに消したものは、同じ形で `removed` にあります。
@@ -896,7 +896,7 @@ npx ffmpeg-skill doctor --json              # 呼び出した npm パッケー�
 
 ## 安定性
 
-4.x では、約束の内容がツールによって違います。コアの 12 個（`contract --json` で `stability: stable`）は、ツールの名前、CLI の引数、JSON の出力のキー、終了コードを 5.0 まで変えません。残りの 29 個（`beta`）では、マイナーリリースで引数や出力のキーを消したり、名前を変えたりすることがあります。その場合は、1 つ前のマイナーから `deprecated` で予告します。すべてのツールの引数の名前はテストで固定してあるので、互換性を壊す変更は、パッチに入る前に CI で止まります。約束すること、しないこと、廃止の手順は [docs/contract.md](docs/contract.md#stability-guarantee-4x) に、4.0 で変わったことは [What 4.0 changed](docs/contract.md#what-40-changed) にあります。`main` ではなく、タグの付いたバージョンに固定して使ってください。
+4.x では、約束の内容がツールによって違います。コアの 12 個（`contract --json` で `stability: stable`）は、ツールの名前、CLI の引数、JSON の出力のキー、終了コードを 5.0 まで変えません。残りの 29 個（`beta`）では、マイナーリリースで引数や出力のキーを消したり、名前を変えたりすることがあります。その場合は、1 つ前のマイナーから `deprecated` で予告します。この 2 語が表すのはそれだけで、動作の良し悪しではありません。`beta` のツールも、`stable` のツールと同じテストを同じ CI で受け、書き出したものを同じように測ります。`beta` だからといって避ける理由はありません。すべてのツールの引数の名前はテストで固定してあるので、互換性を壊す変更は、パッチに入る前に CI で止まります。約束すること、しないこと、廃止の手順は [docs/contract.md](docs/contract.md#stability-guarantee-4x) に、4.0 で変わったことは [What 4.0 changed](docs/contract.md#what-40-changed) にあります。`main` ではなく、タグの付いたバージョンに固定して使ってください。
 
 <a id="docs"></a>
 

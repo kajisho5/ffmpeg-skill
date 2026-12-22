@@ -371,7 +371,7 @@ The contract is generated from the code that runs, not maintained beside it. For
 | `requires_visual_verification` | the picture changed; inspect the contact sheet |
 | `audio_only`, `video_required` | whether an audio-only input is accepted or refused |
 | `mutates_input` | always `false` |
-| `stability` | `stable` for the 12 core tools, `beta` for the other 29 |
+| `stability` | whether names may still change, not how well the tool works: `stable` for the 12 core tools, `beta` for the other 29 ([Stability](#stability)) |
 | `idempotency_hint` | `bit_exact`, `content_equivalent`, `cached` or `environment_dependent` |
 
 Next to the tool list the document carries a top-level `deprecated` list: what a later release removes, since when it has been announced, the replacement and the surface it lives on. What is already gone is in `removed`, in the same shape.
@@ -899,7 +899,7 @@ npx ffmpeg-skill doctor --json              # checks the invoked npm package, no
 
 ## Stability
 
-4.x splits the promise by tool. The 12 core tools (`stability: stable` in `contract --json`) keep every tool name, CLI argument, JSON output key and exit code working until 5.0. The other 29 (`beta`) may drop or rename an argument or an output key in a minor release, after one minor of notice in `deprecated`. A test pins every tool's argument names against a snapshot, so a breaking change fails CI instead of slipping into a patch. What is promised, what is not, and the deprecation policy are in [docs/contract.md](docs/contract.md#stability-guarantee-4x), with [what 4.0 changed](docs/contract.md#what-40-changed). Pin a tagged version, not `main`.
+4.x splits the promise by tool. The 12 core tools (`stability: stable` in `contract --json`) keep every tool name, CLI argument, JSON output key and exit code working until 5.0. The other 29 (`beta`) may drop or rename an argument or an output key in a minor release, after one minor of notice in `deprecated`. That is all the two words say. A `beta` tool goes through the same tests in the same CI as a `stable` one and measures what it wrote in the same way, so `beta` is no reason to avoid it. A test pins every tool's argument names against a snapshot, so a breaking change fails CI instead of slipping into a patch. What is promised, what is not, and the deprecation policy are in [docs/contract.md](docs/contract.md#stability-guarantee-4x), with [what 4.0 changed](docs/contract.md#what-40-changed). Pin a tagged version, not `main`.
 
 ## Development
 

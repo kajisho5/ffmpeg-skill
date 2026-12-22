@@ -325,6 +325,13 @@ REENCODE_META: Dict[str, Dict[str, str]] = {
     "report":    dict(video="never", audio="never", note="measures via look/check; produces an HTML report, not a re-encoded artifact"),
 }
 
+# what each tool's `stability` says. "beta" was read as "less reliable" (#945): it is about names
+STABILITY = {
+    "stable": "the tool's name, options, output keys and exit codes stay as they are for the whole of this major version",
+    "beta": "an option or an output key may still be renamed or removed in a minor release, after one minor release of notice in "
+            "`deprecated`; this says nothing about how well the tool works, which is tested and measured as a stable tool's is",
+}
+
 IDEMPOTENCY = {
     "bit_exact": "same inputs and flags give byte-identical output (with the CPU encoders: under --hw / $FFMPEG_SKILL_HW a "
                  "VideoToolbox or NVENC encode is content_equivalent at best)",
@@ -2406,6 +2413,7 @@ def build(detect: bool = True) -> Dict[str, Any]:
             "raw_argv": {"canonical": False, "transports": ["mcp"], "note": "MCP tools also accept {\"argv\": [...]} for CLI compatibility; it is still bound to the named script, never a shell"},
         },
         "roles": ROLES,
+        "stability_levels": STABILITY,
         "idempotency_hints": IDEMPOTENCY,
         "verification_policy": {
             "probe_first": "run ffmpeg-skill/probe on every input before planning",
