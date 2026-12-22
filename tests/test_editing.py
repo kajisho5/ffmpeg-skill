@@ -6226,13 +6226,13 @@ class FitPictureTests(unittest.TestCase):
                 scaled_note = any(n.startswith("picture: scaled to") for n in doc.get("notes") or [])
                 self.assertEqual(scaled_note, "--width" not in flags and pic["scale"] < 1, doc.get("notes"))
         # a crop fills the frame; what it cut off is said in source pixels on each side
-        for crop_x, cut in (("0.5", {"left": 219, "right": 219}), ("1", {"left": 439, "right": 0}), ("0", {"left": 0, "right": 439})):
+        for crop_x, cut in (("0.5", {"left": 219, "right": 219}), ("1", {"left": 438, "right": 0}), ("0", {"left": 0, "right": 438})):
             with self.subTest(case=f"crop --crop-x {crop_x}"):
                 out = self.dir / f"fit_crop_{crop_x}.mp4"
                 doc = json.loads(script("fit.py", self.white, "--aspect", "9:16", "--fit", "crop", "--crop-x", crop_x,
                                         "-o", out, "--json").stdout)
                 pic = doc["picture"]
-                self.assertEqual((pic["x"], pic["y"], pic["width"], pic["height"], pic["frame_share"]), (0, 0, 202, 360, 1.0))
+                self.assertEqual((pic["x"], pic["y"], pic["width"], pic["height"], pic["frame_share"]), (0, 0, 1080, 1920, 1.0))
                 self.assertEqual(pic["cropped"], dict(cut, top=0, bottom=0))
         # the rows cut are in source rows, at the vertical scale: a 360x640 source to 360x202 is
         # scaled to 360x642 (the margin is a multiple of 4), so the 220 rows cut on each side of the

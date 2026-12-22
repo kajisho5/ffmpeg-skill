@@ -1521,7 +1521,7 @@ raise SystemExit(export.main())
             sh("ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=1920x1080:r=10",
                "-f", "lavfi", "-i", "sine=r=48000", "-af", "volume=0.25", "-t", "2",
                "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", source)
-            crop = json.loads(script("fit.py", source, "--aspect", "9:16", "--fit", "crop", "--fast",
+            crop = json.loads(script("fit.py", source, "--aspect", "9:16", "--fit", "crop", "--height", "1080", "--fast",
                                      "-o", vertical, "--json").stdout)
             self.assertEqual((crop["probe"]["video"]["width"], crop["probe"]["video"]["height"]), (608, 1080))
             cli = ("export.py", vertical, "--preset", "reels", "--fast", "-o", delivery, "--json")
