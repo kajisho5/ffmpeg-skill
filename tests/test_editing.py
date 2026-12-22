@@ -514,6 +514,14 @@ class EditingTests(MediaFixtures):
         self.assertEqual(frame_size(None, None, 11, 1280, 720), (22, 12))
         self.assertEqual(frame_size(None, 11, None, 1280, 720), (12, 8))
         self.assertEqual(frame_size(None, None, None, 161, 91), (164, 92), "odd source: even canvas, as before")
+        # an extreme aspect derives a side that rounds to 0; it clamps to 2, so fit
+        # and the exported timeline still get a valid frame
+        self.assertEqual(default_canvas(Fraction(10000, 1), 1280, 720), (1280, 2))
+        self.assertEqual(default_canvas(Fraction(1, 10000), 1280, 720), (2, 1280))
+        self.assertEqual(frame_size(Fraction(10000, 1), None, None, 1280, 720), (1280, 2))
+        self.assertEqual(frame_size(Fraction(1, 10000), None, None, 1280, 720), (2, 1280))
+        self.assertEqual(frame_size(Fraction(10000, 1), 1280, None, 1280, 720), (1280, 2))
+        self.assertEqual(frame_size(Fraction(1, 10000), None, 1280, 1280, 720), (2, 1280))
         out = OUT / "fit_aspect_only_tall.mp4"
         doc = json.loads(script("fit.py", self.src, "--aspect", "9:16", "--fast", "--json",
                                 "--overwrite", "-o", out).stdout)
