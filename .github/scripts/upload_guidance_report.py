@@ -5,6 +5,7 @@ import argparse
 import json
 from datetime import date, datetime, timezone
 from pathlib import Path
+import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -26,7 +27,11 @@ def guidance_report(records, as_of):
     for name, field in sorted(expected):
         entry = records[name][field]
         source, published, stamp, scope = (entry[key] for key in ("source", "published", "verified_on", "scope"))
-        if not scope or (source and not source.startswith("https://")):
+        for key, value in (("source", source), ("published", published), ("verified_on", stamp), ("scope", scope)):
+            # null is how a field says unknown; any other value has to say something (#937)
+            if value is not None and not (isinstance(value, str) and value.strip()):
+                raise ValueError(f"{name}/{field}: {key} is {value!r}; write the text, or null for unknown")
+        if not scope or (source and not re.match(r"https://[^\s/]", source)):
             raise ValueError(f"{name}/{field}: add the upload scope and use HTTPS for sources")
         if bool(stamp) != bool(published) or (stamp and not source):
             raise ValueError(f"{name}/{field}: verified values need both an official source and a date")

@@ -13016,6 +13016,37 @@ class UploadGuidanceReportTests(unittest.TestCase):
         self.assertEqual([r for r in old if not r.startswith("x/max_bytes:")],
                          [r for r in new if not r.startswith("x/max_bytes:")])
 
+    def test_a_blank_evidence_field_is_refused_not_read_as_evidence_937(self):
+        """#937: `published: " "` passed a truthiness check and the row was reported fresh. In
+        every evidence field, null is the one way to say unknown."""
+        from datetime import date
+        from runpy import run_path
+
+        report = run_path(str(self.REPORT))["guidance_report"]
+        text = (ROOT / ".github" / "upload-guidance.json").read_text(encoding="utf-8")
+        good = {"source": "https://example.invalid/guide", "published": "512 MB",
+                "verified_on": "2030-01-01", "scope": "every account"}
+        unknown = {**good, "published": None, "verified_on": None}
+
+        def rows(entry):
+            records = json.loads(text)
+            for fields in records.values():
+                for row in fields.values():
+                    row.update(verified_on=None, published=None)
+            records["x"]["max_bytes"] = entry
+            return [r for r in report(records, date(2030, 1, 2)) if r.startswith("x/max_bytes:")]
+
+        self.assertIn("x/max_bytes: fresh;", rows(good)[0])
+        self.assertIn("x/max_bytes: unknown;", rows(unknown)[0])
+        for base in (good, unknown):
+            for key in good:
+                for blank in ("", " ", "\t\n", "\u3000", 0, []):
+                    with self.subTest(field=key, value=blank, verified=base is good):
+                        with self.assertRaisesRegex(ValueError, f"x/max_bytes: {key} is "):
+                            rows({**base, key: blank})
+        with self.assertRaisesRegex(ValueError, "use HTTPS"):
+            rows({**good, "source": "https:// "})
+
     def test_maintenance_report_reads_checkout_from_other_working_directory(self):
         with tempfile.TemporaryDirectory() as cwd:
             cmd = (sys.executable, self.REPORT, "--as-of", "2100-01-01")
