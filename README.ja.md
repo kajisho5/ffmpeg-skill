@@ -581,7 +581,7 @@ python3 scripts/check.py reels.mp4 --platform reels
 
 ### カラオケの単語の時刻はどのエンジンが出しますか？
 
-`caption.py --transcribe --karaoke` では、音声認識エンジンがハイライトのための単語の時刻を出します。`--engine auto` では、条件に合う英語の話し声に Parakeet を先に使うことがあります。auto は Whisper のエンジンを whisper.cpp、faster-whisper、OpenAI Whisper の順に選びます。エンジンの失敗で自動の選択が止まることがあります。たとえば言語がわかっていて、whisper.cpp が単語の時刻を出せなかったときです。エンジンをはっきり選ぶには `--engine` を、モデルを選ぶには `--model` を使います。選んだモデルを初回の使用時にダウンロードするエンジンもあります。whisper.cpp にはローカルのモデルファイルが必要です。
+`caption.py --transcribe --karaoke` では、音声認識エンジンに単語の時刻を求め、ハイライトはそれに従います。`--engine auto` では、条件に合う英語の話し声に Parakeet を先に使うことがあります。auto は Whisper のエンジンを whisper.cpp、faster-whisper、OpenAI Whisper の順に選びます。エンジンが単語の時刻を出さなかった字幕のハイライトは推定の時刻になり、その字幕の数が結果の `notes` に出ます。エンジンをはっきり選ぶには `--engine` を、モデルを選ぶには `--model` を使います。選んだモデルを初回の使用時にダウンロードするエンジンもあります。whisper.cpp にはローカルのモデルファイルが必要です。
 
 Whisper の起動時の確認とエラーは、`doctor --json` を実行して `speech_engines` を見てください。faster-whisper の項目は、読めればインストールされている PyAV のバージョンを含みます。起動時の確認はモデルを読み込まずに行います。モデルがあるかと単語の時刻は、文字起こしをするときに確かめます。
 

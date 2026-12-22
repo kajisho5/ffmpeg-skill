@@ -800,6 +800,7 @@ def _karaoke_word_durations(args, video: Optional[str], start: float, end: float
     timed = word_durations_from_timings(getattr(args, "_word_timings", None) or [], start, end, n_words)
     if timed is not None:
         return timed
+    args._karaoke_estimated = getattr(args, "_karaoke_estimated", 0) + (n_words > 0)
     if getattr(args, "karaoke_timing", "even") == "energy" and video:
         return 0, word_durations_from_audio(video, start, end, n_words, getattr(args, "audio_stream", 0))
     per = max(1, dur_cs // max(1, n_words))
@@ -1097,13 +1098,16 @@ class AppendPath(argparse.Action):
 # The name a player lists a track under, when the caller gives no --track-title. Data, not a
 # translation: a code that is not in the table gets the code itself, never an invented name.
 LANG_TITLES = {
-    "en": "English", "es": "Espanol", "pt": "Portugues", "fr": "Francais", "de": "Deutsch",
+    "en": "English", "es": "Espa\u00f1ol", "pt": "Portugu\u00eas", "fr": "Fran\u00e7ais", "de": "Deutsch",
     "it": "Italiano", "nl": "Nederlands", "pl": "Polski", "ru": "\u0420\u0443\u0441\u0441\u043a\u0438\u0439",
     "ja": "\u65e5\u672c\u8a9e", "zh": "\u4e2d\u6587", "ko": "\ud55c\uad6d\uc5b4",
     "ar": "\u0627\u0644\u0639\u0631\u0628\u064a\u0629", "he": "\u05e2\u05d1\u05e8\u05d9\u05ea",
     "hi": "\u0939\u093f\u0928\u094d\u0926\u0940", "th": "\u0e44\u0e17\u0e22",
-    "tr": "Turkce", "id": "Bahasa Indonesia", "vi": "Tieng Viet", "sv": "Svenska",
-    "da": "Dansk", "no": "Norsk", "fi": "Suomi", "cs": "Cestina", "uk": "\u0423\u043a\u0440\u0430\u0457\u043d\u0441\u044c\u043a\u0430",
+    "tr": "T\u00fcrk\u00e7e", "id": "Bahasa Indonesia", "vi": "Ti\u1ebfng Vi\u1ec7t", "sv": "Svenska",
+    "da": "Dansk", "no": "Norsk", "fi": "Suomi", "cs": "\u010ce\u0161tina", "uk": "\u0423\u043a\u0440\u0430\u0457\u043d\u0441\u044c\u043a\u0430",
+    "el": "\u0395\u03bb\u03bb\u03b7\u03bd\u03b9\u03ba\u03ac", "hu": "Magyar", "ro": "Rom\u00e2n\u0103", "bg": "\u0411\u044a\u043b\u0433\u0430\u0440\u0441\u043a\u0438",
+    "ca": "Catal\u00e0", "fa": "\u0641\u0627\u0631\u0633\u06cc", "ta": "\u0ba4\u0bae\u0bbf\u0bb4\u0bcd",
+    "bn": "\u09ac\u09be\u0982\u09b2\u09be", "ms": "Bahasa Melayu", "fil": "Filipino",
 }
 
 # MP4/MOV store the language in an ISO-639-2/T box and silently drop anything that is not three
@@ -1672,11 +1676,10 @@ def main() -> int:
         else:
             # the call's own result, not module state: engine, routing and words belong to this run
             asr_run = _asr.transcribe_result(args.input, srt_path, args.language, args.model, args.audio_stream,
-                                             engine=args.engine)
+                                             engine=args.engine, want_words=args.karaoke)
             cues = asr_run.cues
             args._asr = dict(asr_run.facts)
-            args._word_timings = shift_words(whisper_word_timings(srt_path) or sorted(
-                (w["start"], w["end"], w["word"]) for w in asr_run.words), args.offset)
+            args._word_timings = shift_words(sorted((w["start"], w["end"], w["word"]) for w in asr_run.words), args.offset)
             cues, changed = lay_out(cues)
             if changed:
                 write_srt(cues, srt_path)
@@ -2059,6 +2062,12 @@ def main() -> int:
         w, h = display_size(meta["video"])
         if not STATE.dry_run:  # the generated ASS is an artifact of this run: a plan writes nothing
             write_ass(cues_for_ass, ass_path, args, w, h, video=args.input if meta.get("audio") else None)
+        # a dry run lays no word out: with no word timings at all every cue will be an estimate
+        guessed = getattr(args, "_karaoke_estimated", 0) or (0 if getattr(args, "_word_timings", None) else len(cues_for_ass))
+        if args.karaoke and guessed:
+            note(f"karaoke: the highlight timing of {guessed} of {len(cues_for_ass)} cues is an estimate ("
+                 + ("shared out by the sound's energy" if args.karaoke_timing == "energy" and meta.get("audio") else "an even share of the cue for each word")
+                 + "): the transcript has no word timings for them")
         info(f"wrote {ass_path} ({len(cues_for_ass)} cues, animate={args.animate}, karaoke={args.karaoke})")
         args.ass = ass_path
         generated_ass = True

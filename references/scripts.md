@@ -1893,7 +1893,7 @@ the hook card, the meme lines and the sticker chip. A label that already fits is
 Drawn with drawbox/drawtext/overlay — no PNG assets needed. Sizes scale with
 the frame's short side; colours, font and safe margin come from `--brand`.
 Lower-third slides in over 0.4 s and out over 0.3 s; title/chapter/bug/sticker fade in and out
-over 0.3 s. A `--start`/`--end` window shorter than the two together shares itself between
+over 0.3 s, and an emoji PNG with the text it belongs to (hook, meme and countdown do not fade). A `--start`/`--end` window shorter than the two together shares itself between
 them (the fades half each, the slide 4:3), so the graphic still leaves faded out or off the frame.
 Non-Latin `--name`/`--title`/`--subtitle` text picks a font file by script the
 same way `caption.py` does (`--lang XX` disambiguates Han-only text; no font for
@@ -2315,9 +2315,10 @@ fontconfig resolves (`substituted: true` only when that is another family); one 
 family only in other styles than the one asked names no `file`, with a note. `doctor --json` `fonts.scripts` lists what this machine can render. See
 `references/gotchas.md#fonts-by-script` (RTL: use captions, not drawtext).
 
-`--karaoke` uses real per-word timings when the transcript has them (a whisper
-`<stem>.json` or `<stem>.words.json` next to the SRT, `{"segments": [{"words":
-[{"word", "start", "end"}]}]}`); otherwise `--karaoke-timing` decides. The
+`--karaoke` uses real per-word timings when there are any: the ones the speech engine gives with
+`--transcribe`, else a `<stem>.json` or `<stem>.words.json` next to the SRT in a shape `--words` reads
+(openai-whisper's `{"segments": [{"words": [{"word", "start", "end"}]}]}`, whisper.cpp's `--output-json-full`).
+A cue they do not cover word for word is timed by `--karaoke-timing`, an estimate: `notes` says how many cues that is. The
 highlight waits for the first word (the silence before it is an empty `\k` in
 `sweep`, an event with no active word in `word`), and `--offset` moves the word
 timings with the cues. With `--karaoke-style word` each word is its own event, and

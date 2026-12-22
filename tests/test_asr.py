@@ -227,13 +227,14 @@ class _FakeEngines:
             template = (kw["env"] if kw.get("env") is not None else os.environ).get("PARAKEET_OUTPUT_TEMPLATE") or "{filename}"
             name = template.format(filename="audio", parent=out, date="20261009", index="1")
             Path(out, name + ".json").write_text(json.dumps(MLX_DOC), encoding="utf-8")
-        elif exe in ("whisper-cli", "whisper-cpp") and "-osrt" in cmd:
-            Path(cmd[cmd.index("-of") + 1] + ".srt").write_text(
-                "1\n00:00:00,000 --> 00:00:01,500\nBonjour tout le monde\n", encoding="utf-8")
-        elif exe in ("whisper-cli", "whisper-cpp") and "--output-json-full" in cmd:
-            Path(cmd[cmd.index("-of") + 1] + ".json").write_text(json.dumps({"transcription": [{"tokens": [
-                {"text": " Bonjour", "offsets": {"from": 0, "to": 600}},
-                {"text": " euh", "offsets": {"from": 700, "to": 900}}]}]}), encoding="utf-8")
+        elif exe in ("whisper-cli", "whisper-cpp") and "-of" in cmd:
+            if "-osrt" in cmd:
+                Path(cmd[cmd.index("-of") + 1] + ".srt").write_text(
+                    "1\n00:00:00,000 --> 00:00:01,500\nBonjour tout le monde\n", encoding="utf-8")
+            if "--output-json-full" in cmd:
+                Path(cmd[cmd.index("-of") + 1] + ".json").write_text(json.dumps({"transcription": [{"tokens": [
+                    {"text": " Bonjour", "offsets": {"from": 0, "to": 600}},
+                    {"text": " euh", "offsets": {"from": 700, "to": 900}}]}]}), encoding="utf-8")
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
 
@@ -706,6 +707,58 @@ class WhisperContextTests(_SrtDir, _BridgeHarness, unittest.TestCase):
             for argv in fake.ran(exe):
                 self.assertNotIn("-mc", argv)
                 self.assertNotIn("--max-context", argv)
+
+
+class KaraokeWordTimingTests(_SrtDir, _BridgeHarness, unittest.TestCase):
+    """caption.py --transcribe --karaoke ran every Whisper engine without its word timings
+    (-osrt alone, word_timestamps=False, --output_format srt), so the highlight was a guess the
+    result did not mention. transcribe_result(want_words=True) asks for them beside the cues."""
+
+    WORDS = [("Bonjour", 0.0, 0.6), ("euh", 0.7, 0.9)]
+
+    class _OpenAIWhisper(_FakeEngines):
+        """openai-whisper's CLI: `srt` writes the cues, `all` the JSON as well; `old` knows no
+        --word_timestamps, as a build before 2023-03."""
+
+        def __init__(self, old=False):
+            super().__init__(["whisper"])
+            self.old = old
+
+        def run(self, cmd, **kw):
+            done = super().run(cmd, **kw)
+            if self.old and "--word_timestamps" in cmd:
+                return subprocess.CompletedProcess(cmd, 2, "", "whisper: error: unrecognized arguments: --word_timestamps")
+            out = Path(cmd[cmd.index("--output_dir") + 1])
+            (out / "audio.srt").write_text("1\n00:00:00,000 --> 00:00:00,900\nBonjour euh\n", encoding="utf-8")
+            if cmd[cmd.index("--output_format") + 1] == "all" and "--word_timestamps" in cmd:
+                (out / "audio.json").write_text(json.dumps({"segments": [{"words": [
+                    {"word": " Bonjour", "start": 0.0, "end": 0.6}, {"word": " euh", "start": 0.7, "end": 0.9}]}]}), encoding="utf-8")
+            return done
+
+    def words(self, call_kw=None, **kw):
+        run = self._with([], lambda: asr.transcribe_result("talk.mp4", self.srt, "fr", "base", want_words=True, **(call_kw or {})), **kw)
+        self.assertTrue(run.cues, "the cues come with the words")
+        return [(w["word"], w["start"], w["end"]) for w in run.words]
+
+    def test_each_whisper_engine_is_asked_for_word_timings(self):
+        self.assertEqual(self.words(fake=_FakeEngines(["whisper-cli"])), self.WORDS)
+        self.assertEqual(self.words(faster_whisper=_faster_whisper_with_words()), self.WORDS)
+        self.assertEqual(self.words({"engine": "openai-whisper"}, fake=self._OpenAIWhisper()), self.WORDS)
+
+    def test_an_engine_too_old_for_word_timings_still_gives_the_cues(self):
+        class OldCpp(_FakeEngines):
+            def run(self, cmd, **kw):
+                if "--output-json-full" in cmd:
+                    self.calls.append((list(cmd), None))
+                    return subprocess.CompletedProcess(cmd, 1, "", "error: unknown argument: --output-json-full")
+                return super().run(cmd, **kw)
+        self.assertEqual(self.words(fake=OldCpp(["whisper-cli"])), [])
+        self.assertEqual(self.words({"engine": "openai-whisper"}, fake=self._OpenAIWhisper(old=True)), [])
+
+    def test_a_run_without_karaoke_asks_for_the_cues_alone(self):
+        fake = _FakeEngines(["whisper-cli"])
+        run = self._with([], lambda: asr.transcribe_result("talk.mp4", self.srt, "fr", "base"), fake=fake)
+        self.assertEqual((run.words, [("--output-json-full" in c) for c in fake.ran("whisper-cli")]), ([], [False]))
 
 
 class AutoRoutingFallbackTests(_SrtDir, _BridgeHarness, unittest.TestCase):
@@ -1257,7 +1310,7 @@ class FakeWhisperCppTests(MediaFixtures):
             return "%02d:%02d:%02d,%03d" % (h, m, s, ms)
         t = None if onset is None else onset / rate
         if "-osrt" in a:
-            open(base + ".srt", "w").write("" if t is None else "1\n%s --> %s\nbeep\n\n" % (ts(t), ts(t + 0.5)))
+            open(base + ".srt", "w").write("" if t is None else "1\n%s --> %s\num hello\n\n" % (ts(t), ts(t + 0.8)))
         if "--output-json-full" in a:
             toks = [] if t is None else [{"text": " um", "offsets": {"from": int(t * 1000), "to": int(t * 1000) + 300}},
                                          {"text": " hello", "offsets": {"from": int(t * 1000) + 300, "to": int(t * 1000) + 800}}]
@@ -1324,6 +1377,17 @@ class FakeWhisperCppTests(MediaFixtures):
         doc = json.loads(script("silence.py", self.late, "--filler", "--transcribe", "--filler-lang", "en",
                                 "--filler-list", "--json", env=self.env()).stdout)
         self.assertAlmostEqual(doc["filler"]["removed"][0]["start"], 1.0 - 0.02, delta=0.03)
+
+    def test_karaoke_highlights_the_words_the_engine_timed(self):
+        """The engine hears "um" from 1.0 to 1.3 s and "hello" to 1.8 s: the highlight follows them,
+        and the result has no note about an estimate."""
+        ass = OUT / "wcpp_kar.ass"
+        doc = json.loads(script("caption.py", self.late, "--transcribe", "--karaoke", "--language", "en", "--fast", "--json",
+                                "--write-ass", ass, "-o", OUT / "wcpp_kar.mp4", env=self.env()).stdout)
+        self.assertFalse(any("is an estimate" in n for n in doc.get("notes") or []), doc.get("notes"))
+        body = ass.read_text(encoding="utf-8-sig")
+        self.assertIn("{\\kf30}um", body)
+        self.assertIn("{\\kf70}hello", body)  # to the end of the cue, which --min-duration holds for 1 s
 
     def test_silence_filler_on_silent_audio_is_no_speech(self):
         proc = script("silence.py", self.silent, "--filler", "--transcribe", "--filler-lang", "en",

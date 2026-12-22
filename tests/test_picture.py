@@ -656,6 +656,48 @@ class PictureTests(MediaFixtures):
         self.assertIn(r"{\kf50}beta", body)
         self.assertIn(r"{\kf300}gamma", body)
 
+    def test_caption_karaoke_reads_a_whisper_cpp_json_and_says_when_it_guesses(self):
+        """whisper.cpp's --output-json-full document beside the SRT, which scenes.py --find and cut.py
+        --words read, was passed over by --karaoke, and the result did not say the highlight was a
+        guess. It is followed as openai-whisper's shape is, and a guess is a note."""
+        srt = OUT / "kcpp.srt"
+        srt.write_text("1\n00:00:00,000 --> 00:00:04,000\nhello big world\n\n", encoding="utf-8")
+        spans = (("hello", 0, 300), ("big", 2500, 2800), ("world", 3500, 3900))
+        cpp = {"transcription": [{"tokens": [{"text": " " + w, "offsets": {"from": a, "to": b}} for w, a, b in spans]}]}
+        for name, doc, said in (("whisper.cpp", cpp, []), ("no words", {"transcription": [{"text": "hello big world"}]},
+                                                           ["kcpp.json, beside the SRT, holds no word timings", "1 of 1 cues is an estimate"]),
+                                ("no file", None, ["1 of 1 cues is an estimate"])):
+            with self.subTest(sidecar=name):
+                (OUT / "kcpp.json").unlink(missing_ok=True)
+                if doc:
+                    (OUT / "kcpp.json").write_text(json.dumps(doc), encoding="utf-8")
+                ass = OUT / "kcpp.ass"
+                out = json.loads(script("caption.py", self._small(), "--srt", srt, "--karaoke", "--write-ass", ass, "--fast",
+                                        "-o", OUT / "kcpp.mp4", "--overwrite", "--json").stdout)
+                notes = [n for n in out.get("notes") or [] if n.startswith("karaoke:")]
+                self.assertEqual(len(notes), len(said), notes)
+                for n, want in zip(notes, said):
+                    self.assertIn(want, n)
+                if not said:
+                    self.assertEqual([int(n) for n in re.findall(r"\\kf(\d+)", ass.read_text(encoding="utf-8-sig"))], [30, 250, 120])
+                if doc is None:  # known before anything is drawn
+                    dry = json.loads(script("caption.py", self._small(), "--srt", srt, "--karaoke", "-o", OUT / "kcpp_dry.mp4", "--dry-run", "--json").stdout)
+                    self.assertTrue(any("1 of 1 cues is an estimate" in n for n in dry.get("notes") or []), dry.get("notes"))
+
+    def test_every_language_with_a_code_table_entry_has_its_own_name_as_title(self):
+        """A subtitle track without --track-title is listed under its language's own name: es was
+        "Espanol" with the accent dropped, and el, hu, ro and seven more only their code."""
+        import caption  # noqa: E402
+        self.assertEqual(sorted(set(caption.ISO639_1_TO_2) - set(caption.LANG_TITLES)), [])
+        for code, name in (("es", "Espa\u00f1ol"), ("pt", "Portugu\u00eas"), ("fr", "Fran\u00e7ais"), ("tr", "T\u00fcrk\u00e7e"),
+                           ("cs", "\u010ce\u0161tina"), ("vi", "Ti\u1ebfng Vi\u1ec7t"), ("el", "\u0395\u03bb\u03bb\u03b7\u03bd\u03b9\u03ba\u03ac")):
+            self.assertEqual(caption.LANG_TITLES[code], name)
+        srt = OUT / "titles.srt"
+        srt.write_text("1\n00:00:00,000 --> 00:00:01,000\nHola\n\n", encoding="utf-8")
+        doc = json.loads(script("caption.py", self._small(), "--mode", "mux", "--srt", f"{srt}:es", "--srt", f"{srt}:hu",
+                                "-o", OUT / "titles.mkv", "--json").stdout)
+        self.assertEqual([t["title"] for t in doc["tracks"]], ["Espa\u00f1ol", "Magyar"])
+
     def test_caption_karaoke_keeps_source_word_timings_after_srt_layout(self):
         """Layout can rewrite the SRT, but word timings still belong to the caller's file."""
         cases = [
@@ -6603,6 +6645,34 @@ class GeometryAuditPictureTests(unittest.TestCase):
         h1 = int(360 * 0.11)
         self.assertGreater(y2 - y1, h1, (x1, y1, x2, y2))  # a line or more below the first emoji
         self.assertLess(x2, 640 - int(round(h1)) - 1, (x1, y1, x2, y2))  # not pinned to the right edge
+
+    def test_a_png_emoji_is_drawn_as_long_and_as_strong_as_its_text(self):
+        """Every PNG was given a 0.3 s fade in and out per ASS element. A lower third is three elements a
+        line (slide in, rest, slide out), so its emoji went out and came back twice while the text
+        stood; hook, meme and countdown text has no fade, and their emoji had one."""
+        clip = OUT / "emoji_solid.mp4"
+        sh("ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=black:s=640x360:r=30:d=3", "-c:v", "libx264", "-pix_fmt", "yuv420p", clip)
+        for template, words in (("lower-third", ["--name", "Ada \U0001F389"]), ("hook", ["--title", "Wow \U0001F389"]),
+                                ("meme", ["--top", "Wow \U0001F389"]), ("title", ["--title", "Wow \U0001F389"])):
+            with self.subTest(template=template):
+                out = OUT / f"emoji_solid_{template}.mp4"
+                doc = json.loads(script("graphics.py", clip, "--template", template, *words, "--text-render", "ass", "--emoji", "png",
+                                        "--emoji-assets", _emoji_assets(), "--fast", "-o", out, "--overwrite", "--json").stdout)
+                self.assertEqual(doc["emoji"]["overlays"], 1)
+                # the asset is a flat orange square: how many of its pixels each frame holds at full strength
+                raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(out), "-vf", "scale=160:90:flags=neighbor,format=rgb24", "-f", "rawvideo", "-"],
+                                     capture_output=True, check=True).stdout
+                size = 160 * 90 * 3
+                solid = [sum(1 for i in range(0, size, 3) if f[i] > 200 and 130 < f[i + 1] < 195 and f[i + 2] < 90)
+                         for f in (raw[n:n + size] for n in range(0, len(raw), size))]
+                rest = max(solid)
+                self.assertGreater(rest, 20, solid)
+                still = solid[15:78]  # past the slide (0.4 s) or fade in (0.3 s), before the way out
+                self.assertGreater(min(still), rest * 0.8, solid)
+                if template in ("hook", "meme"):
+                    self.assertGreater(solid[1], rest * 0.8, solid)
+                if template == "title":
+                    self.assertLess(solid[1], rest * 0.2, "a title's emoji still fades with its text")
 
     def test_overlay_text_wraps_to_the_frame(self):
         """drawtext never wraps: through 3.1.3 a long --text ran off the right edge silently."""
