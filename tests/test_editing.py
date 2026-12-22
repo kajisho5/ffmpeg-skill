@@ -500,13 +500,16 @@ class EditingTests(MediaFixtures):
         side, so a 1280x720 clip made 9:16 came out 406x720 with black bars -- not a deliverable
         file. It now delivers the aspect's standard canvas (9:16 1080x1920, 16:9 1920x1080,
         1:1 1080x1080, 4:5 1080x1350; another aspect keeps the source's long side), the pad
-        picture fills the canvas width, and a frame smaller than the source is warned about."""
+        picture fills the canvas width, and that canvas smaller than the source is warned
+        about -- an explicit small --width is the size asked for and is not."""
         from fractions import Fraction
-        from _common import default_canvas
+        from _common import default_canvas, frame_size
         for aspect, canvas in (("9:16", (1080, 1920)), ("16:9", (1920, 1080)),
                                ("1:1", (1080, 1080)), ("4:5", (1080, 1350)), ("4:3", (1280, 960))):
             n, d = (int(x) for x in aspect.split(":"))
             self.assertEqual(default_canvas(Fraction(n, d), 1280, 720), canvas, aspect)
+            self.assertEqual(frame_size(Fraction(n, d), None, None, 1280, 720), canvas, aspect)
+        self.assertEqual(frame_size(None, None, None, 1280, 720), (1280, 720), "no aspect: the source's frame")
         out = OUT / "fit_aspect_only_tall.mp4"
         doc = json.loads(script("fit.py", self.src, "--aspect", "9:16", "--fast", "--json",
                                 "--overwrite", "-o", out).stdout)
@@ -515,11 +518,17 @@ class EditingTests(MediaFixtures):
         self.assertEqual((doc["placed"]["width"], doc["placed"]["height"]), (1080, 608))
         codes = [w["code"] for w in doc["diagnostics"]["warnings"]]
         self.assertNotIn("frame_smaller_than_source", codes)
-        small = json.loads(script("fit.py", self.src, "--aspect", "9:16", "--width", "406", "--fast",
+        # 2:1 alone keeps the source's long side: a 1280x640 canvas, smaller than the source
+        small = json.loads(script("fit.py", self.src, "--aspect", "2:1", "--fast",
                                   "--json", "--overwrite", "-o", OUT / "fit_aspect_small.mp4").stdout)
         warned = [w for w in small["diagnostics"]["warnings"] if w["code"] == "frame_smaller_than_source"]
         self.assertEqual(len(warned), 1)
         self.assertIn("--width/--height", warned[0]["message"])
+        asked = json.loads(script("fit.py", self.src, "--aspect", "9:16", "--width", "640", "--fast",
+                                  "--json", "--overwrite", "-o", OUT / "fit_aspect_asked.mp4").stdout)
+        self.assertNotIn("frame_smaller_than_source",
+                         [w["code"] for w in asked["diagnostics"]["warnings"]],
+                         "an explicit --width is the size asked for")
 
     def test_fit_refuses_extreme_speed(self):
         script("fit.py", self.src, "--duration", "1", expect_fail=True)
