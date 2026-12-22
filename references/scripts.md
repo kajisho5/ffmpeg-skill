@@ -165,7 +165,7 @@ cut.py INPUT --segments A-B,C-D [--audition DIR [--audition-seconds 2]]   # also
 Times accept `12.5`, `1:30`, `00:01:30.250`. Default is `-c copy` (snaps to
 keyframes, instant, lossless); if the snapped result deviates more than
 `--tolerance` (0.5 s) from the request, that segment is re-encoded automatically
-(CRF 18: x264, or x265 Main10 with the source's own tags for an HDR or BT.2020 source;
+(CRF 18: x264, or x265 Main10 at CRF 20, always `--quality` + 2, with the source's own tags for an HDR or BT.2020 source;
 an SDR HEVC source (not BT.2020: that keeps its Main10 line and colour tags) stays HEVC as x265 8-bit BT.709, on VideoToolbox or NVENC under `--hw`,
 by default since 3.0.0 (`--keep-hevc`; `--no-keep-hevc` uses x264 as 2.x did);
 `--codec` overrides all of them). `--accurate` always re-encodes; `--tolerance -1` never does for a keyframe snap
@@ -1400,7 +1400,8 @@ render.py --template tiktok INPUT --write-project project.json    # fill it, edi
 A template is a `render.py` project shipped in `templates/<name>.json` with `$INPUT`, `$OUTPUT`,
 `$CUES`/`$SRT`, `$LOGO`, `$TITLE`, `$BRAND`, `$CHAPTERS` and `$IMAGE` placeholders. Filling it substitutes
 what the run was given and **drops any block whose placeholder has no value** — no `--logo` means
-no overlay stage at all, not an overlay of nothing. The filled project then renders through the
+no overlay stage at all, not an overlay of nothing. The logo is drawn 160 px wide, or as wide as the
+`--brand` file's `logo_scale`, like `overlay.py --logo`; `"scale"` in the `--write-project` file changes it. The filled project then renders through the
 normal stages, so `--dry-run --json`, `--stop-after` and the work directory behave as always. An
 unknown name is refused (`kind: input`) with the list. Output defaults to
 `<input>_<template>.mp4` **next to the input** (`.m4a` for an audio-only destination such as
@@ -1714,7 +1715,8 @@ unless the recipe sets `ext` -- except a `.webm` source, whose output is `.mp4`
 (the steps re-encode to H.264/AAC, which WebM cannot hold; a recipe that keeps
 WebM sets `"ext": "webm"`). `glob` matches names without regard to case on every
 platform (`"*.mp4"` finds `GOPR0001.MP4`; the letters inside a `[...]` class keep
-theirs), and a glob that matches nothing is a note. A cache skips files already
+theirs), and a glob that matches nothing is a note, as are the files a stated glob matches that are left
+out because their extension is no video or sound one. A cache skips files already
 done with the same recipe: an item's key is its source's `file_key()` (name,
 size, mtime in nanoseconds, first and last MiB), the recipe, the GPU setting,
 the files the steps name (a path built from the first step's `{in}`, such as
@@ -1893,7 +1895,7 @@ the hook card, the meme lines and the sticker chip. A label that already fits is
 Drawn with drawbox/drawtext/overlay — no PNG assets needed. Sizes scale with
 the frame's short side; colours, font and safe margin come from `--brand`.
 Lower-third slides in over 0.4 s and out over 0.3 s; title/chapter/bug/sticker fade in and out
-over 0.3 s. A `--start`/`--end` window shorter than the two together shares itself between
+over 0.3 s, and an emoji PNG with the text it belongs to (hook, meme and countdown do not fade). A `--start`/`--end` window shorter than the two together shares itself between
 them (the fades half each, the slide 4:3), so the graphic still leaves faded out or off the frame.
 Non-Latin `--name`/`--title`/`--subtitle` text picks a font file by script the
 same way `caption.py` does (`--lang XX` disambiguates Han-only text; no font for
@@ -1944,7 +1946,8 @@ like column; `--margin PX` sets all four edges and wins over `--platform`.
  "caption": {"size": 28, "position": "bottom", "animate": "pop", "karaoke": true, "bold": true}}
 ```
 `caption.py --brand`, `overlay.py --brand --logo`, `graphics.py --brand`, and
-`"brand": "brand.json"` in a render project. Explicit flags still win.
+`"brand": "brand.json"` in a render project. Explicit flags still win, one that states a default included
+(`--position top-right`, `--margin 24`).
 `styles.caption` (1.12) is the one caption look every project shares —
 `{font, size, colour, box, position}`, British or American spelling of colour —
 read by `caption.py` and, for `font` and `colour`, by `graphics.py`; it wins
@@ -2067,7 +2070,7 @@ caption.py INPUT --srt FILE[:LANG] | --ass FILE | --text CUES.txt [--write-srt O
            [--bold] [--box] [--position bottom|top|center|top-left|...] [--margin N]
            [--animate none|fade|pop|slide] [--karaoke [--highlight-color RRGGBB]] [--write-ass OUT.ass]
            [--emoji auto|color|png|mono|none] [--emoji-assets DIR] [--emoji-scale 1.0] [--emoji-max 60] [-o OUT]
-caption.py --text CUES.txt --write-srt OUT.srt        # generate the SRT only
+caption.py --text CUES.txt --write-srt OUT.srt        # generate the SRT only (--json: a result with `output` the SRT)
 ```
 
 A burned caption's `placement` is the union of its cues' boxes (rendered at the middle of each, at most 12 cues and always the longest), `touches_edge` included: a caption that runs off the frame reaches left and right (#547). `legibility` stays in `unverified`.
@@ -2315,9 +2318,10 @@ fontconfig resolves (`substituted: true` only when that is another family); one 
 family only in other styles than the one asked names no `file`, with a note. `doctor --json` `fonts.scripts` lists what this machine can render. See
 `references/gotchas.md#fonts-by-script` (RTL: use captions, not drawtext).
 
-`--karaoke` uses real per-word timings when the transcript has them (a whisper
-`<stem>.json` or `<stem>.words.json` next to the SRT, `{"segments": [{"words":
-[{"word", "start", "end"}]}]}`); otherwise `--karaoke-timing` decides. The
+`--karaoke` uses real per-word timings when there are any: the ones the speech engine gives with
+`--transcribe`, else a `<stem>.json` or `<stem>.words.json` next to the SRT in a shape `--words` reads
+(openai-whisper's `{"segments": [{"words": [{"word", "start", "end"}]}]}`, whisper.cpp's `--output-json-full`).
+A cue they do not cover word for word is timed by `--karaoke-timing`, an estimate: `notes` says how many cues that is. The
 highlight waits for the first word (the silence before it is an empty `\k` in
 `sweep`, an event with no active word in `word`), and `--offset` moves the word
 timings with the cues. With `--karaoke-style word` each word is its own event, and
@@ -2838,7 +2842,7 @@ without `--measure-only` and a window without `--bands` or `--stereo-width`.
 export.py INPUT --preset youtube|youtube4k|reels|tiktok|shorts|linkedin|facebook|x|youtube-hdr|youtube-av1|prores|dnxhr-lb|dnxhr-sq|dnxhr-hq|dnxhr-hqx|dnxhr-444|prores4444|prores4444xq|qtrle|vp9-alpha|hap-alpha|png-sequence|key-fill|h265|gif|copy
                 [--fit pad|crop] [--no-scale] [--allow-long] [--crf N | --max-mb MB] [--normalize | --no-normalize] [-o OUT]
 export.py INPUT --preset copy --repair [-o OUT]
-export.py --list
+export.py --list                                        # the presets, one per line; under --json the same lines in `notes`
 ```
 A still picture is refused (`kind: input`) by every preset: a delivery has a length, and
 `insert.py` makes a clip of it.

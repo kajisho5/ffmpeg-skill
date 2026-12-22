@@ -1200,8 +1200,9 @@ def _brief(doc: Dict[str, Any], meta: Dict[str, Any]) -> Dict[str, Any]:
     acts on. Same keys, same meanings -- `commands` becomes the count of the command lines,
     `probe` becomes `summary` -- plus every tool-specific key the tool itself passed to emit().
     Failures are untouched: die() prints the full failure document either way."""
-    brief: Dict[str, Any] = {"status": doc["status"], "output": doc["output"], "dry_run": doc["dry_run"],
-                             "verified": doc.get("verified", False)}
+    # the full document's first lines in its order: what the file is, then what to do next
+    brief: Dict[str, Any] = {k: doc[k] for k in ("status", "wrote", "hint") if doc.get(k)}
+    brief.update({"output": doc["output"], "dry_run": doc["dry_run"], "verified": doc.get("verified", False)})
     summary = _brief_summary(meta, doc)
     if summary:
         brief["summary"] = summary

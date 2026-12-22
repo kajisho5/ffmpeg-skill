@@ -290,6 +290,10 @@ def template_project(name: str, args) -> Dict[str, Any]:
             hint='for a plain colour behind the waveform, write the project with --write-project and give it '
                  '"audiogram": {"background": COLOUR}')
     proj, _ = fill_template(tpl, values)
+    for ov in (proj.get("overlays") or []) if args.logo else []:
+        if ov.get("image") == values["$LOGO"]:
+            # as wide as overlay.py --logo draws it: at its own width a 1200 px file covered most of the frame
+            ov.setdefault("scale", load_brand(args.brand)["logo_scale"])
     if args.fit:
         proj.setdefault("frame", {})["fit"] = args.fit
     return proj

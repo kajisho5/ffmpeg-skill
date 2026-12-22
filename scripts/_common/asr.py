@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 
 from _common.decision import _unspaced_script, fmt_srt_time, parse_time
-from _common.emit import die, info
+from _common.emit import die, info, note
 from _common.runner import parse_json, read_json, read_text_or_die, write_sidecar
 
 # The engines this skill knows how to drive, and how to install each -- one string, so every
@@ -63,8 +63,8 @@ class Transcription:
       cues    [(start, end, text)]: what transcribe_result() wrote to the SRT (a Parakeet word
               run fills them too; a whisper word run leaves them [])
       words   [{word, start, end}]: transcribe_words_result()'s word timings; from
-              transcribe_result(), a Parakeet engine's word timings for --karaoke ([] for a
-              whisper engine, whose word timings are read from a JSON next to the SRT instead)
+              transcribe_result(), a Parakeet engine's, and a Whisper engine's when they were
+              asked for (want_words: --karaoke)
       engine  the engine that produced them, or None
       facts   the result document's `transcription` block, in its key order:
               {routing, detected_language?, engine, model, language}
@@ -273,13 +273,14 @@ def write_srt(cues: List[Tuple[float, float, str]], path: str) -> None:
 
 
 def transcribe_result(video: str, out_srt: str, language: Optional[str], model: Optional[str], audio_stream: int = 0,
-                      engine: Optional[str] = None) -> Transcription:
+                      engine: Optional[str] = None, want_words: bool = False) -> Transcription:
     """Optional local ASR bridge: the SRT written to `out_srt`, and a Transcription saying what
     produced it. `model` (else $FFMPEG_SKILL_ASR_MODEL, else base: requested_model()) is the
     model; `engine` (else $FFMPEG_SKILL_ASR_ENGINE, else auto) picks the engine; auto tries
     Parakeet (parakeet-mlx, parakeet.cpp) for English speech, then whisper-cli / main
-    (whisper.cpp), faster-whisper (python), whisper (openai-whisper CLI). No engine installed ->
-    clear error with install hints; the skill never depends on one."""
+    (whisper.cpp), faster-whisper (python), whisper (openai-whisper CLI). `want_words` asks a Whisper
+    engine for word timings beside the cues; one that gives none still gives the cues. No engine
+    installed -> clear error with install hints; the skill never depends on one."""
     import shutil
     import subprocess
     import tempfile
@@ -292,7 +293,7 @@ def transcribe_result(video: str, out_srt: str, language: Optional[str], model: 
         # the engines' own CLIs are looked up and launched by full path, never from the working directory
         from _common.runner import SafeShutil
         return _transcribe_in(tmpdir, video, out_srt, language, model, audio_stream, ffmpeg, SafeShutil(shutil), subprocess, wanted,
-                              parakeet_model=parakeet_model)
+                              parakeet_model=parakeet_model, want_words=want_words)
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
 
@@ -368,7 +369,7 @@ def _skipped_parakeet(route: "Route", language: Optional[str], language_flag: st
 
 def _transcribe_in(tmpdir: str, video: str, out_srt: str, language: Optional[str], model: str, audio_stream: int,
                    ffmpeg: str, shutil, subprocess, wanted: str = "auto",
-                   parakeet_model: Optional[str] = None) -> Transcription:
+                   parakeet_model: Optional[str] = None, want_words: bool = False) -> Transcription:
     """`model` is what the Whisper engines run; the Parakeet engines are offered `parakeet_model`
     (default `model`), which differs only for a Parakeet model from $FFMPEG_SKILL_ASR_MODEL."""
     from _common import STATE
@@ -411,12 +412,15 @@ def _transcribe_in(tmpdir: str, video: str, out_srt: str, language: Optional[str
         base = os.path.join(tmpdir, "out")
         # whisper.cpp's own default is -l en: without "auto" it decodes any speech as English
         cmd = [cli, "-m", model_path, "-f", wav, "-osrt", "-of", base, "-l", lang or "auto", *WHISPER_CPP_NO_CONTEXT]
-        proc = _asr_run(cmd, subprocess, "whisper.cpp")
+        for extra in (["--output-json-full"], []) if want_words else ([],):  # a build without the option still gives the cues
+            proc = _asr_run(cmd + extra, subprocess, "whisper.cpp")
+            if proc.returncode == 0 and os.path.exists(base + ".srt"):
+                break
         if proc.returncode == 0 and os.path.exists(base + ".srt"):
             info(f"transcribed with whisper.cpp ({os.path.basename(cli)}, model {os.path.basename(model_path)})")
             cues = _engine_cues(base + ".srt", "whisper.cpp", video)
             write_srt(cues, out_srt)
-            return Transcription(cues=cues, engine="whisper.cpp",
+            return Transcription(cues=cues, words=_words_from_whisper_cpp_json(base + ".json"), engine="whisper.cpp",
                                  facts=dict(facts, engine="whisper.cpp", model=model_path, language=lang))
         line = _failure_line(proc)
         info("whisper.cpp found but failed: " + line)
@@ -428,14 +432,19 @@ def _transcribe_in(tmpdir: str, video: str, out_srt: str, language: Optional[str
         from faster_whisper import WhisperModel  # type: ignore
         import threading
         result: list = []
+        timed: list = []
         crashed: list = []
         heard: list = []  # the language faster-whisper decoded, when it names one
 
         def work() -> None:
             try:
                 m = WhisperModel(model, device="cpu", compute_type="int8")
-                segments, decoded = m.transcribe(wav, language=lang, word_timestamps=False)
-                result.extend((seg.start, seg.end, seg.text.strip()) for seg in segments if seg.text.strip())
+                segments, decoded = m.transcribe(wav, language=lang, word_timestamps=want_words)
+                for seg in segments:
+                    if seg.text.strip():
+                        result.append((seg.start, seg.end, seg.text.strip()))
+                        timed.extend({"word": str(w.word).strip(), "start": float(w.start), "end": float(w.end)}
+                                     for w in (getattr(seg, "words", None) or []) if str(w.word).strip())
                 heard.append(getattr(decoded, "language", None))
             except Exception as exc:  # noqa: BLE001 -- a model that would not load or run: a failed engine
                 crashed.append(exc)
@@ -458,7 +467,7 @@ def _transcribe_in(tmpdir: str, video: str, out_srt: str, language: Optional[str
                 die_no_speech("faster-whisper", video)
             info("transcribed with faster-whisper")
             write_srt(cues, out_srt)
-            return Transcription(cues=cues, engine="faster-whisper",
+            return Transcription(cues=cues, words=timed, engine="faster-whisper",
                                  facts=dict(facts, engine="faster-whisper", model=model,
                                             language=lang or _heard_language(heard)))
     except ImportError:
@@ -466,16 +475,17 @@ def _transcribe_in(tmpdir: str, video: str, out_srt: str, language: Optional[str
     # 3. openai-whisper CLI
     whisper_exe = shutil.which("whisper") if wanted in ("auto", "openai-whisper") else None
     if whisper_exe:
-        cmd = [whisper_exe, wav, "--model", model, "--output_format", "srt", "--output_dir", tmpdir]
-        if lang:
-            cmd += ["--language", lang]
-        proc = _asr_run(cmd, subprocess, "openai-whisper")
         srt = os.path.join(tmpdir, "audio.srt")
+        for asked in (["all", "--word_timestamps", "True"], ["srt"]) if want_words else (["srt"],):
+            cmd = [whisper_exe, wav, "--model", model, "--output_dir", tmpdir, "--output_format", *asked]
+            proc = _asr_run(cmd + (["--language", lang] if lang else []), subprocess, "openai-whisper")
+            if proc.returncode == 0 and os.path.exists(srt):
+                break
         if proc.returncode == 0 and os.path.exists(srt):
             info("transcribed with openai-whisper")
             cues = _engine_cues(srt, "openai-whisper", video)
             write_srt(cues, out_srt)
-            return Transcription(cues=cues, engine="openai-whisper",
+            return Transcription(cues=cues, words=_words_from_openai_whisper_json(os.path.join(tmpdir, "audio.json")), engine="openai-whisper",
                                  facts=dict(facts, engine="openai-whisper", model=model, language=lang))
         line = _failure_line(proc)
         info("openai-whisper found but failed: " + line)
@@ -511,10 +521,10 @@ def whisper_word_timings(srt_path: Optional[str]) -> List[Tuple[float, float, st
 
     whisper (and faster-whisper, and whisper.cpp's --output-json) can emit per-word start/end
     times; when they are there, --karaoke should follow the real speech instead of splitting the
-    cue evenly. Looked for as <stem>.json and <stem>.words.json next to the SRT, in either the
-    {"segments": [{"words": [{"word": ..., "start": ..., "end": ...}]}]} or a bare
-    {"words": [...]} shape. Anything unreadable is simply "no word timings".
+    cue evenly. Looked for as <stem>.json and <stem>.words.json next to the SRT, in the shapes a
+    --words file has (words._words_from_words_file). A file there that gives no words is a note.
     """
+    from _common.words import _words_from_words_file  # words imports this module
     if not srt_path:
         return []
     stem = os.path.splitext(srt_path)[0]
@@ -524,27 +534,14 @@ def whisper_word_timings(srt_path: Optional[str]) -> List[Tuple[float, float, st
         try:
             data = read_json(cand)
         except (OSError, ValueError):
-            continue
-        # the shape is not checked first: a segment that is a string or a list, or "segments" that
-        # is a number, is simply no words, as _dicts() reads every engine's JSON
-        raw = []
-        if isinstance(data, dict):
-            raw = _dicts(data.get("words"))
-            for seg in _dicts(data.get("segments")):
-                raw.extend(_dicts(seg.get("words")))
-        words = []
-        for w in raw:
-            try:
-                text = str(w.get("word") or w.get("text") or "").strip()
-                start, end = float(w["start"]), float(w["end"])
-                # NaN / Infinity are valid to json.loads and place no word anywhere
-                if text and math.isfinite(start) and math.isfinite(end):
-                    words.append((start, end, text))
-            except (AttributeError, KeyError, TypeError, ValueError):
-                continue
+            data = None
+        # NaN / Infinity are valid to json.loads and place no word anywhere
+        words = [(w["start"], w["end"], w["word"].strip()) for w in (_words_from_words_file(cand, data)[0] if isinstance(data, dict) else [])
+                 if w["word"].strip() and math.isfinite(w["start"]) and math.isfinite(w["end"])]
         if words:
             info(f"karaoke: word timings from {os.path.basename(cand)} ({len(words)} words)")
             return sorted(words)
+        note(f"karaoke: {os.path.basename(cand)}, beside the SRT, holds no word timings")
     return []
 
 

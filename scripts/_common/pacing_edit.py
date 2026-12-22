@@ -10,14 +10,16 @@ import tempfile
 from array import array
 from pathlib import Path
 
-from _common import STATE, die, guard_sidecar, print_json
+from _common import STATE, bt709_matrix_args, die, guard_sidecar, print_json, probe
+from _common.color import hdr_rgb_matrix_args
+from _common.decision import _cpu_encoder_args
 from _common.pacing import decoded_pcm, envelope, extract, number, pauses, read_profile
-from _common.runner import register_plan_input, run, run_analysis
+from _common.runner import pin_aac_coder, register_plan_input, require_tool, run, run_analysis
 from _common.emit import json_text, write_plan
 
 
 def frames(path):
-    args = ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_frames", "-show_entries",
+    args = [require_tool("ffprobe"), "-v", "error", "-select_streams", "v:0", "-show_frames", "-show_entries",
             "frame=best_effort_timestamp_time,duration_time,pkt_duration_time:stream=duration:stream_tags=DURATION", "-of", "json", path]
     document = json.loads(run_analysis(args).stdout)
     data = document["frames"]
@@ -47,7 +49,7 @@ def frames(path):
 
 
 def sound(path, stack):
-    args = ["ffprobe", "-v", "error", "-show_streams", "-of", "json", path]
+    args = [require_tool("ffprobe"), "-v", "error", "-show_streams", "-of", "json", path]
     streams = json.loads(run_analysis(args).stdout)["streams"]
     audio = [s for s in streams if s["codec_type"] == "audio"]
     video = [s for s in streams if s["codec_type"] == "video"]
@@ -55,7 +57,7 @@ def sound(path, stack):
         raise ValueError("master requires one aligned audio stream and one video stream")
 
     # A timestamp discontinuity inside either track is invisible to an end-to-end length check.
-    cmd = ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_frames", "-show_entries",
+    cmd = [require_tool("ffprobe"), "-v", "error", "-select_streams", "a:0", "-show_frames", "-show_entries",
            "frame=best_effort_timestamp_time,nb_samples", "-of", "json", path]
     blocks = json.loads(run_analysis(cmd).stdout)["frames"]
     rate = int(audio[0]["sample_rate"])
@@ -220,7 +222,7 @@ def render(path, dest, plan, rate, channels, pcm, profile, tmp, *, measuring=Fal
     final_index = sum(r["end_frame"]-r["first_frame"] for r in keep)-1
     last_duration = round(keep[-1]["last_frame_ms"]*1000)
     packet_clock = f"setts=duration='if(eq(N,{final_index}),{last_duration},NEXT_PTS-PTS)'"
-    cmd = ["ffmpeg", "-nostdin", "-v", "error", "-i", path, "-f", "s32le", "-ar", str(rate),
+    cmd = [require_tool("ffmpeg"), "-nostdin", "-v", "error", "-i", path, "-f", "s32le", "-ar", str(rate),
            "-ac", str(channels), "-i", str(raw), "-map", "0:v:0", "-map", "1:a:0",
            "-vf", f"settb=expr=1/1000000,select='{select}',setpts='{offset}'",
            "-fps_mode", "passthrough", "-enc_time_base", "1:1000000", "-c:v", "ffv1",
@@ -229,7 +231,7 @@ def render(path, dest, plan, rate, channels, pcm, profile, tmp, *, measuring=Fal
 
 
 def frame_hashes(path):
-    cmd = ["ffmpeg", "-nostdin", "-v", "error", "-i", path, "-map", "0:v:0",
+    cmd = [require_tool("ffmpeg"), "-nostdin", "-v", "error", "-i", path, "-map", "0:v:0",
            "-fps_mode", "passthrough", "-f", "framemd5", "-"]
     return [s.rsplit(",", 1)[1].strip() for s in run_analysis(cmd).stdout.splitlines() if s and s[0] != "#"]
 
@@ -294,21 +296,32 @@ def verify(source, output, profile, protect, stack):
                 boundary_sample_deltas=deltas, output_pauses_ms=remaining, cut_plan=plan)
 
 
-def encode_delivery(master, dest):
-    run_analysis(["ffmpeg", "-v", "error", "-nostdin", "-i", master, "-map", "0:v:0", "-map", "0:a:0",
-                  "-fps_mode", "passthrough", "-enc_time_base", "1:1000000", "-c:v", "libx264", "-c:a", "aac",
-                  "-movflags", "+faststart", dest])
+def encode_delivery(master, dest, source, *, measuring=False):
+    """The master as an MP4 in the format an ordinary cut of `source` gets: H.264 4:2:0 BT.709, HEVC Main10
+    for HDR, AAC. CRF 23 and the AAC encoder's own rate are what this mode has always written, on the CPU and
+    whatever $FFMPEG_SKILL_ENCODE says: verify.py encodes the master again and compares the two."""
+    meta = probe(source, "inspect")
+    if meta["video"]["width"] % 2 or meta["video"]["height"] % 2:
+        raise ValueError("the source has odd dimensions, which a 4:2:0 MP4 cannot hold: make them even first "
+                         "(fit.py --width/--height), or write the .mkv master")
+    hdr = bool(meta["video"].get("bt2020_or_hdr"))
+    cmd = pin_aac_coder([require_tool("ffmpeg"), "-v", "error", "-nostdin", "-i", master, "-map", "0:v:0", "-map", "0:a:0",
+                         "-fps_mode", "passthrough", "-enc_time_base", "1:1000000",
+                         *_cpu_encoder_args("hevc" if hdr else "h264", 23, "medium", meta),
+                         *(hdr_rgb_matrix_args(meta) or ([] if hdr else bt709_matrix_args(meta))), "-c:a", "aac", dest])
+    run_analysis(cmd) if measuring else run(cmd, quiet=True)
+    return ("hevc", "yuv420p10le", "aac") if hdr else ("h264", "yuv420p", "aac")
 
 
-def delivery_checks(master, output):
+def delivery_checks(master, output, asked):
     def streams(path):
-        args = ["ffprobe", "-v", "error", "-show_streams", "-of", "json", path]
+        args = [require_tool("ffprobe"), "-v", "error", "-show_streams", "-of", "json", path]
         return {s["codec_type"]: s for s in json.loads(run_analysis(args).stdout)["streams"]}
     before, after = streams(master), streams(output)
     expected, actual = frames(master), frames(output)
     video, audio = after["video"], after["audio"]
     # Audio duration uses the presentation track, excluding AAC encoder padding.
-    return dict(delivery_codecs=(video["codec_name"], audio["codec_name"]) == ("h264", "aac"),
+    return dict(delivery_codecs=(video["codec_name"], video["pix_fmt"].replace("yuvj", "yuv"), audio["codec_name"]) == asked,
                 delivery_geometry=all(video[k] == before["video"][k] for k in ("width", "height")),
                 delivery_frames=len(actual)==len(expected) and all(abs(a-b)<=1.01 for a,b in zip(actual, expected)),
                 delivery_audio=all(audio[k] == before["audio"][k] for k in ("sample_rate", "channels")),
@@ -323,8 +336,7 @@ def verify_delivery(source, output, profile, protect, stack):
         render(source, master, plan, rate, channels, pcm, profile, tmp, measuring=True)
         result = verify(source, master, profile, protect, stack)
         expected = str(Path(tmp)/"expected.mp4")
-        encode_delivery(master, expected)
-        checks = delivery_checks(master, output)
+        checks = delivery_checks(master, output, encode_delivery(master, expected, source, measuring=True))
         checks["delivery_picture_content"] = frame_hashes(expected) == frame_hashes(output)
         with decoded_pcm(expected, [], "s32le", "i") as ref, decoded_pcm(output, [], "s32le", "i") as actual:
             checks["delivery_audio_content"] = hashlib.sha256(ref).digest() == hashlib.sha256(actual).digest()
@@ -412,8 +424,7 @@ def _cli(args, checking, stack):
                         die("pacing verification failed before publication", kind="verification", output=None, **gate)
                     if extension == ".mp4":
                         delivery = str(Path(tmp)/"delivery.mp4")
-                        encode_delivery(staged, delivery)
-                        checks = delivery_checks(staged, delivery)
+                        checks = delivery_checks(staged, delivery, encode_delivery(staged, delivery, args.input))
                         if not all(checks.values()):
                             die("pacing delivery failed before publication", kind="verification", checks=checks)
                         gate["checks"].update(checks)

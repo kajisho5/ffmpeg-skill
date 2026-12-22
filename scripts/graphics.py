@@ -279,11 +279,11 @@ def main(force_route: Optional[str] = None) -> int:
         edge = f",pad={w + left}:{h + top}:{left}:{top}:color=black@0" if left or top else ""
         return (f"color=c=0x{colour}" + (f"@{alpha:g}" if alpha < 1 else "") + f":s={w}x{h}:r={rate},format=rgba"
                 + edge + conv)
-    # Every template fades its text in and out over 0.3 s, cut to half the window when the window
+    # title, chapter, bug and sticker fade their text in and out over 0.3 s, cut to half the window when it
     # is shorter than the two together (#539): with a fixed 0.3 s a window under 0.3 s never
     # reached its fade-out and vanished part way up, and one between 0.3 and 0.6 s jumped down in
     # brightness where the fade-out took over, on drawtext and on the ASS route (\fad) alike. The
-    # emoji PNGs ride the same envelope (emoji_overlays below), as overlay.py cuts its fade-out.
+    # emoji PNGs ride their line's own envelope (emoji_overlays below), as overlay.py cuts its fade-out.
     fade_s = min(0.3, (e - s) / 2.0)
     fade_ms = (round(fade_s * 1000), round(fade_s * 1000))
     # Held in 0..1 for every t: the window selects frames by their own times, half a frame either
@@ -506,9 +506,8 @@ def main(force_route: Optional[str] = None) -> int:
                                      outline_color="000000", start=s, end=s + in_s,
                                      move=(x_off, ty, x_rest, ty, 0, round(in_s * 1000)), x_expr=tx))
                 if e - out_s > s + in_s:
-                    # no rest phase in a window the two slides fill: a line of no length drew
-                    # nothing, but its emoji PNG, which has no fade, showed for the one frame at
-                    # that instant between the other two phases' faded ones (#554 review)
+                    # no rest phase in a window the two slides fill: a line of no length draws
+                    # nothing (#554 review)
                     elements.append(dict(text=text, size=fs, color=colour, font=ass_font_family(),
                                          align=7, x=x_rest, y=ty, outline=max(1.0, fs / 16.0),
                                          outline_color="000000", start=s + in_s, end=e - out_s,
@@ -762,15 +761,16 @@ def main(force_route: Optional[str] = None) -> int:
                         x = f"({el['x_expr']})+{prefix_px:.0f}"
                     else:
                         x = int(round(max(0.0, min(left + prefix_px, W - el["box_px"]))))
-                    emoji_overlays.append({"asset": asset, "cluster": name, "x": x,
-                                           "y": int(round(max(0.0, min(y_top + (line_h - el["box_px"]) / 2.0,
-                                                                       H - el["box_px"])))),
-                                           "start": round(el["start"], 3), "end": round(el["end"], 3),
-                                           "box": el["box_px"],
-                                           # every template fades its text in and out over 0.3 s
-                                           # (fade_a above); the PNG rides the same envelope.
-                                           "fade_in": round(min(0.3, max(0.0, (el["end"] - el["start"]) / 2.0)), 3),
-                                           "fade_out": round(min(0.3, max(0.0, (el["end"] - el["start"]) / 2.0)), 3)})
+                    # the PNG fades as its own line does: not at all in the lower third, hook, meme and
+                    # countdown. A lower third's line is three elements (slide in, rest, slide out) on one
+                    # x expression, so its PNG is one layer over the whole window
+                    sliding, (fade_in, fade_out) = bool(el.get("x_expr")), el.get("fade") or (0, 0)
+                    layer = {"asset": asset, "cluster": name, "x": x,
+                             "y": int(round(max(0.0, min(y_top + (line_h - el["box_px"]) / 2.0, H - el["box_px"])))),
+                             "start": round(s if sliding else el["start"], 3), "end": round(e if sliding else el["end"], 3),
+                             "box": el["box_px"], "fade_in": fade_in / 1000, "fade_out": fade_out / 1000}
+                    if not (sliding and layer in emoji_overlays):
+                        emoji_overlays.append(layer)
                     rebuilt += line[cursor:idx] + EMOJI_SENTINEL
                     cursor = idx + len(cluster)
                 rebuilt_lines.append(rebuilt + line[cursor:])

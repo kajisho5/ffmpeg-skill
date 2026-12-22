@@ -1349,7 +1349,7 @@ def video_args(meta: Optional[Dict[str, Any]], crf: int = 18, preset: str = "med
         return encoder_args(STATE.codec, crf, preset, meta) + fix
     if not v.get("bt2020_or_hdr"):
         return x264_args(crf, preset) + fix
-    return _maybe_hw("hevc", crf, meta, True, _x265_hdr_default(v, crf, preset)) + fix
+    return encoder_args("hevc", crf, preset, meta) + fix
 
 
 def line_matrix_filter(meta: Optional[Dict[str, Any]]) -> Optional[str]:
@@ -1522,15 +1522,6 @@ def source_codec_video_args(meta: Optional[Dict[str, Any]], crf: int = 18, prese
     if keep_hevc and not STATE.codec and v.get("codec") == "hevc" and not v.get("bt2020_or_hdr"):
         return encoder_args("hevc", crf, preset, meta) + bt709_matrix_args(meta)
     return video_args(meta, crf, preset)
-
-
-def _x265_hdr_default(v: Dict[str, Any], crf: int, preset: str) -> List[str]:
-    cs = hdr_line_matrix(v)
-    prim = v.get("color_primaries") or "bt2020"
-    trc = source_transfer(v)
-    x265 = f"log-level=error:colorprim={prim}:transfer={trc}:colormatrix={cs}:range=limited:hdr10-opt=1{hdr10_x265_params(v)}" if trc == "smpte2084" else f"log-level=error:colorprim={prim}:transfer={trc}:colormatrix={cs}"
-    return ["-c:v", "libx265", "-preset", preset, "-crf", str(min(51, crf + 2)), "-pix_fmt", "yuv420p10le", "-tag:v", "hvc1",
-            "-x265-params", x265, "-colorspace", cs, "-color_primaries", prim, "-color_trc", trc, "-movflags", "+faststart"]
 
 
 def aac_args(bitrate: str = "192k") -> List[str]:
@@ -1738,17 +1729,18 @@ def load_brand(path: Optional[str]) -> Dict[str, Any]:
 
 
 # overlay.py's reading of a layer's position, opacity, margin and width, shared with the XMEML
-# export so both put the layer in one place: a value equal to its default ("top-right", 1, 24,
-# unset) reads as unset and takes a logo's brand value, any layer's brand safe_margin when a
-# brand is given, and a destination's safe margins (the last item) when the margin is still 24.
-def layer_defaults(logo: bool, brand: Optional[Dict[str, Any]], position: str, opacity: float, margin: int, scale: Optional[float]) -> Tuple[str, float, int, Optional[float], bool]:
+# export so both put the layer in one place: a value the caller stated wins, one at its default
+# included; None (not stated) takes a logo's brand value, any layer's brand safe_margin when a
+# brand is given, else the default (top-right, 1, 24). The last item: a destination's safe
+# margins apply, when no margin was stated and the brand leaves it at 24.
+def layer_defaults(logo: bool, brand: Optional[Dict[str, Any]], position: Optional[str], opacity: Optional[float], margin: Optional[int], scale: Optional[float]) -> Tuple[str, float, int, Optional[float], bool]:
     b = brand or {}
     if logo:
-        position = b.get("logo_position", "top-right") if position == "top-right" else position
-        opacity = float(b.get("logo_opacity", 1.0)) if opacity == 1 else opacity
+        position = b.get("logo_position") if position is None else position
+        opacity = float(b.get("logo_opacity", 1.0)) if opacity is None else opacity
         scale = int(b.get("logo_scale", 160)) if scale is None else scale
-    margin = int(b.get("safe_margin", margin)) if brand is not None and margin == 24 else margin
-    return position, opacity, margin, scale, margin == 24
+    px = int(b.get("safe_margin", 24)) if margin is None else margin
+    return "top-right" if position is None else position, 1.0 if opacity is None else opacity, px, scale, margin is None and px == 24
 
 
 # Every key of a render.py project that names a file. render.py reads each one relative to the

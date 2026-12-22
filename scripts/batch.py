@@ -987,7 +987,13 @@ def main() -> int:
         return unsettled
 
     def one_pass() -> List[Dict[str, Any]]:
-        files = sorted(p for p in folder.glob(caseless_glob(glob)) if p.is_file() and p.suffix.lower() in MEDIA_EXT and outdir not in p.parents)
+        matched = sorted(p for p in folder.glob(caseless_glob(glob)) if p.is_file() and outdir not in p.parents)
+        files = [p for p in matched if p.suffix.lower() in MEDIA_EXT]
+        left = [p.name for p in matched if p not in files and not p.name.startswith(".")] if recipe.get("glob") else []
+        if files and left and not shown_empty["done"]:
+            shown_empty["done"] = True
+            note(f"{len(left)} file(s) that the recipe's glob {glob!r} matches were left out, not named as video or sound: "
+                 + ", ".join(left[:5]) + (", ..." if len(left) > 5 else ""))
         if not files and not shown_empty["done"]:
             # a batch of nothing completed with total 0 and not a word (A82): say what matched nothing
             shown_empty["done"] = True

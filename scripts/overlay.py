@@ -39,6 +39,7 @@ from _common import still_input_args  # noqa: E402
 from _common import STATE, script_font_for_text, drawtext_clean, drawtext_line_metrics, drawtext_text_opts, drawtext_draws_newline_glyph, is_multiline, needs_shaping, LANGUAGE_NAMES, has_emoji, detect_script, emoji_clusters, load_brand, drawn_chain, label_chain, layer_base_chain, matrix_chain, overlay_format, range_chain, rgb_chain_to_bt709, video_args, add_common, apply_common, emit, cfr_args, cfr_filter, cfr_at_input, with_cfr, default_output, die, escape_drawtext, ffmpeg_base, info, probe, run_keeping_subtitles, validate_color, X264_PRESETS, time_arg, fmt_secs
 from _common.emit import note, warn
 from _common.placement import measure_placement
+from _common.runner import given_options
 from _common.color import is_rgb
 from _common.decision import whole_numbers, kept_audio_args, layer_defaults, length_output_t, window_expr, windowed_overlay_x
 from _common.alpha import (add_alpha_args, audio_line, check_alpha_args, decoder_args_for, default_ext, finish_chain,
@@ -349,9 +350,10 @@ def main() -> int:
         if not brand.get("logo"):
             die("--logo needs a brand.json with a 'logo' entry")
         args.image = brand["logo"]
-    # one reading with the XMEML export (layer_defaults): a default value under a brand is unset
+    # one reading with the XMEML export (layer_defaults): what was typed wins, a default value included
+    given = given_options()
     args.position, args.opacity, args.margin, scale, platform_margins = layer_defaults(
-        bool(args.logo), brand if args.brand else None, args.position, args.opacity, args.margin, args.scale)
+        bool(args.logo), brand if args.brand else None, *(getattr(args, k) if k in given else None for k in ("position", "opacity", "margin")), args.scale)
     args.scale = scale if args.scale_percent is None else args.scale  # a given 0 is refused below, not replaced
     if args.text is not None and not args.text.strip():
         die("--text is blank -- give the words to draw", kind="input")
@@ -363,7 +365,7 @@ def main() -> int:
         die("--scale and --scale-percent size an image, logo or video layer; text size is --font-size", kind="input")
     font_file_from = "--font-file"  # what the refusal of a font file that is not one names
     if args.brand:
-        if args.font == ap.get_default("font"):
+        if "font" not in given:
             args.font = brand.get("font", args.font)
         if not args.font_file and brand.get("font_file"):
             args.font_file = brand["font_file"]

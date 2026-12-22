@@ -1162,7 +1162,27 @@ raise SystemExit(export.main())
         self.assertIn("--preset copy", json.loads(proc.stdout)["error"]["message"])
 
     def test_export_list(self):
-        self.assertIn("youtube", script("export.py", "--list").stdout)
+        table = script("export.py", "--list").stdout
+        self.assertIn("youtube", table)
+        # under --json it is one document, with the table's lines (it printed the bare table)
+        doc = json.loads(script("export.py", "--list", "--json").stdout)
+        self.assertEqual((doc["status"], doc["output"], doc["notes"]), ("completed", None, table.splitlines()))
+
+    def test_an_srt_written_without_a_video_is_a_result_document(self):
+        """caption.py --text ... --write-srt with no input printed the bare path under --json, so an
+        MCP call had no result and a saved plan of it, which render.py runs with --json, failed."""
+        cues, srt, plan = OUT / "only_srt.txt", OUT / "only_srt.srt", OUT / "only_srt_plan.json"
+        cues.write_text("0:00-0:02 Hello\n0:02-0:04 there\n", encoding="utf-8")
+        for p in (srt, plan):
+            p.unlink(missing_ok=True)
+        call = ("caption.py", "--text", cues, "--write-srt", srt)
+        script(*call, "--plan", plan)
+        self.assertFalse(srt.exists())
+        self.assertEqual(json.loads(script("render.py", plan, "--json").stdout)["status"], "completed")
+        doc = json.loads(script(*call, "--overwrite", "--json").stdout)
+        self.assertEqual((doc["status"], doc["output"], doc["verified"], doc["unverified"]), ("completed", str(srt), True, []))
+        self.assertEqual(doc["caption"]["dropped"], 0)
+        self.assertEqual(script(*call, "--overwrite").stdout.strip(), str(srt))
 
     def test_export_copy_is_a_real_stream_copy(self):
         """`--preset copy`: same bytes as a source→same-container remux would produce, not a re-encode — verified by
@@ -1668,6 +1688,21 @@ raise SystemExit(export.main())
         self.assertGreaterEqual(int(y), round(safe["top"] * H) - 1,
                                 "the logo must clear TikTok's status bar and tab row")
         self.assertLess(int(y), H - round(safe["bottom"] * H))
+
+    def test_template_logo_is_as_wide_as_overlay_draws_a_brand_logo(self):
+        """A template's --logo was drawn at the file's own width: a 1200 px logo covered most of a
+        1920x1080 frame and ran off its bottom edge. It is 160 px, or the brand file's logo_scale."""
+        logo, brand = OUT / "wide_logo.png", OUT / "wide_logo_brand.json"
+        sh("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=red:s=1200x1200", "-frames:v", "1", logo)
+        brand.write_text(json.dumps({"logo_scale": 240}), encoding="utf-8")
+        for argv, width in (((), 160), (("--brand", brand), 240)):
+            with self.subTest(argv=argv):
+                doc = json.loads(script("render.py", self.src, "--template", "youtube", "--logo", logo, *argv, "--dry-run", "--json",
+                                        "-o", OUT / "wide_logo.mp4").stdout)
+                self.assertTrue(any(f"scale={width}:" in c for c in doc["commands"] if "wide_logo.png" in c), doc["commands"])
+        project = OUT / "wide_logo_project.json"
+        script("render.py", self.src, "--template", "youtube", "--logo", logo, "--write-project", project, "--overwrite")
+        self.assertEqual(json.loads(project.read_text(encoding="utf-8"))["overlays"], [{"image": str(logo), "position": "top-left", "scale": 160}])
 
     def test_export_presets_are_the_platform_tables_frame_and_duration(self):
         """docs/contract.md says export.py's PRESETS/PLATFORM_OF come from scripts/_platforms.py.

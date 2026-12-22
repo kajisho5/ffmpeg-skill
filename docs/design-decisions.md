@@ -461,7 +461,7 @@ The decisions after this file's last section are files in
   every version's encoder writes: identical pixels and the requested tags on 6.1.1, 7.0.2, 8.0.1
   and 8.1.3. The same rule as `bt709_tag_args()`: on 7.1+ a tag is never an output option on a
   frame that does not already carry it. The other users of those options (`_cpu_encoder_args`,
-  `_x265_hdr_default`, `_vt_args`) pass an HDR source's own probed tags, which its frames carry,
+  `_vt_args`) pass an HDR source's own probed tags, which its frames carry,
   so they convert nothing; one whose probe lacks a tag gets a default there, and that path is
   unchanged here. Code: `color.retag()`. Test:
   `test_color_retag_reencode_fallback_labels_the_frames`.
@@ -2420,7 +2420,8 @@ What was decided there:
   `_common.runner._read_ff_list()`, `_common.decision._refuse_missing_encoder()`, `_vt_args()`.
   Test: `test_an_unreadable_encoder_list_is_named_not_taken_for_a_missing_encoder`.
 - **The CRF clamp is reported where it bites, which is the HEVC HDR line.** It asks x265 for
-  CRF+2, so `--quality 50`/`51` is encoded at 51 (`crf_clamped`, with requested, asked and used);
+  CRF+2, with or without `--codec hevc` (one line for both: the default route's own copy capped
+  in silence), so `--quality 50`/`51` is encoded at 51 (`crf_clamped`, with requested, asked and used);
   the AV1 cap at 63 is checked the same way but `apply_common()` already refuses a higher
   `--quality`. Code: `_common.decision._clamped_crf()`.
 - **`FFMPEG_SKILL_TIMEOUT` keeps its meaning and gains a record.** Not a number (or NaN): the
