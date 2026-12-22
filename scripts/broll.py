@@ -237,7 +237,10 @@ def main() -> int:
                 first, length = c["first"], c["length"] if c["on"] is None else c["span"]
                 # the delay is to the sample of the mix's rate: `int(at * 1000)` cut 1.001 to
                 # 1000 ms and wrote 1.2346 s as 1234 ms, the cutaway's sound 48 and 29 samples
-                # early. A whole millisecond keeps the text it had, rounded (silence_filter)
+                # early. In stereo a whole millisecond keeps the text it had, rounded
+                # (silence_filter). `adelay=MS|MS` names two channels and leaves every other one at
+                # 0 s, so a surround mix keeps `:all=1`: its centre, where a mono voice goes, was
+                # heard at the start of the film instead of at --at
                 lead = c["s0"] / MIX_RATE
                 delay = silence_filter(MIX_RATE, lead=lead)
                 if "S:" not in delay and layout == "stereo":

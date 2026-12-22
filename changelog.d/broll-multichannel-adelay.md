@@ -1,3 +1,3 @@
 ### Fixed
 
-- `broll.py` delays every channel of a cutaway's audio on multichannel A-rolls (`> 2` channels) by keeping `silence_filter()`'s `adelay=<ms>:all=1` instead of rewriting it to stereo-only `adelay=<ms>|<ms>`.
+- `broll.py --audio mix` and `--audio b` on an A-roll with more than two channels (5.1, 7.1, quad, 2.1) start the cutaway's sound at `--at` on every channel. Only the first two waited; the others, among them the centre that a mono voice is put on, played at the start of the film with `verified: true` (#947).
