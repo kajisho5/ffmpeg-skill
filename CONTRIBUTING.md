@@ -147,6 +147,10 @@ would have caught the original bug isn't done yet.
   asserts it. The only exception is a tool whose entire output is a table, a JSON
   document or an HTML file: add it to `INSPECTION` in `demos/build.py` instead and
   it gets a command and a sentence in the gallery's Inspection section.
+- **Releases are automatic.** `release.yml` runs on every push to `main`, takes the next version from
+  the merged PRs' labels (`.github/scripts/resolve_version.py`), and does the bump, the tag, the
+  GitHub release and the npm publish. A PR never bumps a version, except a major, which is a hand
+  bump; nobody tags or runs `npm publish` by hand.
 - A release PR moves `docs/roadmap.md`'s "the released version today is ..." line in the **same
   PR as the version bump**, so the roadmap never describes a version that is already out as
   planned. A label-driven release (release.yml's auto-bump) moves only the version number and

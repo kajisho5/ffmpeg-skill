@@ -232,9 +232,11 @@ on your branch and a green check on main say nothing about their union. See
 This is exactly the pattern seen across the PR #28-#37 merge cascade for the
 0.10.0 release: `CHANGELOG.md` was the hotspot file nearly every PR touched,
 and the correct resolution every time was "union both sides, never choose
-one" (keep every bullet, verify no leftover conflict markers). `package.json`'s
-`version` field is the single-value-counter case: it should be recomputed
-once, after all merges land, not carried through each individual merge.
+one" (keep every bullet, verify no leftover conflict markers). Since then a PR
+writes its entry as its own file, `changelog.d/<slug>.md`, and a new decision as
+`docs/design-decisions.d/<date>-<slug>.md`, so those two no longer conflict.
+`package.json`'s `version` field is the single-value-counter case: the release
+workflow sets it after the merge, and a PR never changes it (except a major).
 
 ## Learn More
 

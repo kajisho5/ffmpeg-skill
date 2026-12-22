@@ -39,7 +39,7 @@ python3 scripts/<changed-tool>.py --json --dry-run ... # read the document it pr
 python3 scripts/_contract.py --json > /tmp/before.json   # before the change
 python3 scripts/_contract.py --json > /tmp/after.json    # after
 diff /tmp/before.json /tmp/after.json
-wc -c SKILL.md                                            # must be < 30000
+wc -c SKILL.md                                            # must be < 16000
 ```
 
 - [ ] New flag/tool is in the contract, and `README.md` / `SKILL.md` /

@@ -304,12 +304,10 @@ built twice for the same reason. It has no Python dependency install step to
 cache (stdlib only, nothing to resolve), so the caching section mostly doesn't
 apply here.
 
-Of the two gaps this note used to report, one is closed: `ci.yml` has a
-`concurrency:` block (`cancel-in-progress: true`, grouped per PR or ref), so a
-newer push cancels the superseded run of the 3-OS matrix. The other is still
-open, verified by reading the files at 3.6.6: **no workflow sets
-`timeout-minutes:`**, so a hung `ffmpeg`/`choco`/`brew` step would run to the
-platform's multi-hour default before failing. `release.yml` and `pages.yml`
+`ci.yml` has a `concurrency:` block (`cancel-in-progress: true`, grouped per PR
+or ref), so a newer push cancels the superseded run of the 3-OS matrix. The
+workflows that run the tests set `timeout-minutes:`; list the ones that do not
+with `grep -L timeout-minutes .github/workflows/*.yml`. `release.yml` and `pages.yml`
 use their own concurrency groups; `release.yml`'s does not cancel a run in
 progress, and `pages.yml` is also dispatched by `release.yml` after each
 release because the bump commit carries `[skip ci]`.
