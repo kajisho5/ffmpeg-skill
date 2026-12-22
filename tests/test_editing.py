@@ -5904,6 +5904,40 @@ class CompositingAndEdgeInputTests(unittest.TestCase):
         r, g, b = frame_rgb(out, 0.5 - 0.004, 160, 90)  # a read lands on the first frame at or after its time
         self.assertTrue(r > 150 and g < 90 and b < 90, f"the one-frame window must show the cutaway: {(r, g, b)}")
 
+    def test_broll_multichannel_delays_all_channels(self):
+        """A multichannel A-roll (> 2 channels) with a whole-millisecond cutaway start kept
+        `adelay=MS|MS`, delaying only FL/FR while leaving FC and surround channels at t=0."""
+        ff = ("ffmpeg", "-y", "-hide_banner", "-loglevel", "error")
+        x264 = ("-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p")
+        aroll = OUT / "broll_51_aroll.mov"
+        cutaway = OUT / "broll_51_cutaway.mov"
+        sh(*ff, "-f", "lavfi", "-i", "testsrc=d=2:s=160x120:r=25",
+           "-f", "lavfi", "-i", "anullsrc=r=48000:cl=5.1", "-af", "atrim=end_sample=96000",
+           *x264, "-c:a", "pcm_s16le", aroll)
+        sh(*ff, "-f", "lavfi", "-i", "testsrc2=d=1:s=160x120:r=25",
+           "-f", "lavfi", "-i", "sine=f=440:r=48000:d=1",
+           *x264, "-c:a", "pcm_s16le", cutaway)
+        for audio in ("mix", "b"):
+            with self.subTest(audio=audio):
+                out = OUT / f"broll_51_{audio}.mp4"
+                doc = json.loads(script(
+                    "broll.py", aroll, "--insert", cutaway, "--at", "1", "--duration", "0.5",
+                    "--audio", audio, "--fast", "-o", out, "--json",
+                ).stdout)
+                raw = subprocess.run(
+                    ["ffmpeg", "-v", "error", "-i", str(out), "-map", "0:a:0", "-ac", "6", "-f", "s16le", "-"],
+                    check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                ).stdout
+                pcm = array.array("h")
+                pcm.frombytes(raw)
+                # Channel 2 is Front Center (where mono B-roll upmixes in 5.1)
+                fc = pcm[2::6]
+                early_peak = max((abs(v) for v in fc[4800:38400]), default=0)   # 0.1s..0.8s: before --at 1
+                window_peak = max((abs(v) for v in fc[52800:67200]), default=0)  # 1.1s..1.4s: inside cutaway
+                self.assertLess(early_peak, 200, f"FC channel played before --at 1 (peak={early_peak})")
+                self.assertGreater(window_peak, 2000, f"FC channel missing during cutaway (peak={window_peak})")
+                self.assertIn("adelay=1000:all=1", doc["commands"][-1])
+
     def test_loop_crossfade_keeps_a_late_picture_with_its_sound(self):
         """A168: the crossfade's unit rebased each stream to its own start (the picture's setpts,
         the sound's aresample first_pts=0), so a picture that starts 0.2 s after its sound came out

@@ -240,7 +240,7 @@ def main() -> int:
                 # early. A whole millisecond keeps the text it had, rounded (silence_filter)
                 lead = c["s0"] / MIX_RATE
                 delay = silence_filter(MIX_RATE, lead=lead)
-                if "S:" not in delay:
+                if "S:" not in delay and layout == "stereo":
                     delay = f"adelay={round(lead * 1000)}|{round(lead * 1000)}"
                 # under `b` the layer is as many samples as the gate mutes, padded or cut
                 exact = f"apad=whole_len={c['sn']},atrim=end_sample={c['sn']}," if args.audio == "b" else ""
