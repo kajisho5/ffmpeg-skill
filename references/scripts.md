@@ -2928,8 +2928,10 @@ retains the file with a `size_over_limit` warning. Refused for a preset that doe
 with x264 (and under `--hw`), with `--crf`,
 for a source with no duration, and when the budget leaves under 100 kb/s for the picture.
 The GIF preset takes `--gif-fps N` (default 12), `--gif-dither bayer|sierra2_4a|floyd_steinberg|none`
-(default bayer, at `bayer_scale=5`) and `--gif-colors N` (2..256, default 256). Each is refused
-without `--preset gif`, and the defaults plan the same palettegen/paletteuse chain as before.
+(default `bayer`, for flat screen content; the other two suit photographs and gradients, where bayer
+leaves a crosshatch) and `--gif-colors N` (2..256, default 256; one entry is the transparent one).
+Each is refused without `--preset gif`. `--gif-fps` ends at 50: a GIF times its frames in 1/100 s,
+and a browser shows one shorter than 2/100 for 10/100, so 60 fps plays almost three times too slowly.
 Scales into the preset frame (pad by default), tags BT.709 (a BT.601-matrix or RGB source is converted to it, as by every re-encode), sets `+faststart`,
 trims to the table's platform maximums (Reels 90 s, X 140 s; the table's as of its date, and
 platforms change them) unless `--allow-long`, and says

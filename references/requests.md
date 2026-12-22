@@ -79,7 +79,7 @@ its contract `examples` from the rows here.
 | "export for YouTube / Reels / X", "a ProRes master", "under 25 MB" | `export.py input.mp4 --preset youtube\|reels\|tiktok\|shorts\|linkedin\|facebook\|x\|prores\|h265` (a platform preset meets its loudness spec in the same call, `--no-normalize` to report only; `--max-mb 25` fits a size; `youtube-hdr` keeps HDR, `youtube-av1` writes AV1) |
 | "ProRes / DNxHR / alpha master", "key and fill" | `export.py input.mp4 --preset prores` (`dnxhr-hq`, `prores4444`, `key-fill`) |
 | "a Reel of the first 15 seconds" | `export.py input.mp4 --preset reels --fit crop --duration 15` |
-| "make a GIF preview", "the recording is corrupted" | `export.py input.mp4 --preset gif` / `--preset copy --repair` (remux; counts the damage) |
+| "make a GIF preview", "the recording is corrupted" | `export.py input.mp4 --preset gif` (`--gif-fps 24` for a screen recording, `--gif-dither sierra2_4a` for footage) / `--preset copy --repair` (remux; counts the damage) |
 | "a small proxy file", "a cheap preview file" | `proxy.py input.mp4 [--width 640 --no-audio]` — not a delivery preset (that is `export.py`) |
 | "is this OK to upload?", "how much quality was lost" | `check.py final.mp4 --platform reels` (`--compare master.mp4`: SSIM/PSNR) |
 | "is it broadcast legal?" | `check.py final.mp4 --levels ebu-r103` (clamp: `color.py input.mp4 --correct --legalize ebu-r103`) |

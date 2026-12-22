@@ -51,7 +51,7 @@ from typing import Dict, List, Optional
 from _common.runner import carried_stream_maps, child_exit_code, fail_if_classified, kept_clause, mark_delivered
 from _common.color import bt709_matrix_filter, hdr_rgb_matrix_args, hdr_rgb_matrix_filter
 from _common import STATE, run_analysis, add_common, apply_common, refuse_unread, bt709_label_filter, bt709_matrix_args, bt709_tag_args, child_args, emit, cfr_args, cfr_filter, default_output, die, encoder_args, ffmpeg_base, info, probe, require_tool, run, run_tool, validate_color, pad_filters, add_pad_fill_args, fmt_secs
-from _common.decision import chain_with_rate, enlarge_args, hdr_tag_args, warn_mostly_cropped, hw_preset_video, restate_last_swap
+from _common.decision import chain_with_rate, enlarge_args, fps_value, hdr_tag_args, rate_text, warn_mostly_cropped, hw_preset_video, restate_last_swap
 from _common.emit import json_text, note, record_fallback, record_skip, refuse, stream_inventory_step, warn
 from _common.probe import AUDIO_MEDIA_EXT, PROBED_AUDIO, PROBED_VIDEO, display_size, probed_maps, square_pixels, square_pixels_note
 from _common.runner import ffmpeg_encoders, gpu_family, guard_sidecar, remember_written, replace_checked, replace_checked_together, reserve_sibling, subtitle_codec_for
@@ -641,14 +641,6 @@ def size_video_args(args, video: List[str], p: Dict, meta: Dict, has_audio: bool
     return out
 
 
-class _GifGiven(argparse.Action):
-    # argparse calls this only for an option it parsed: an abbreviation counts, a value equal to the
-    # default counts, and nothing after a bare -- does.
-    def __call__(self, parser, namespace, values, option_string=None):
-        setattr(namespace, self.dest, values)
-        setattr(namespace, "gif_given", getattr(namespace, "gif_given", set()) | {self.dest})
-
-
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("input", nargs="?")
@@ -663,14 +655,16 @@ def main() -> int:
     ap.add_argument("--repair", action="store_true",
                     help="--preset copy only: remux a damaged file -- timestamps regenerated, corrupt packets dropped, "
                          "negative timestamps shifted to zero -- and count the decode errors and timestamp warnings "
-                         "before and after; the input is never touched")
+                         "before and after")
     ap.add_argument("--duration", type=float, metavar="S", help="keep only the first S seconds, > 0 (a preset's own maximum still applies)")
     ap.add_argument("--max-mb", type=float, metavar="MB",
                     help="the max size of the file: fit it under MB megabytes (MiB), a two-pass x264 encode at the video bitrate the "
                          "running time leaves after the audio, measured afterwards (H.264 presets; not with --crf or --hw)")
-    ap.add_argument("--gif-fps", type=float, default=12, action=_GifGiven, help="GIF frame rate, > 0 (default 12); --preset gif only")
-    ap.add_argument("--gif-dither", choices=["bayer", "sierra2_4a", "floyd_steinberg", "none"], default="bayer", action=_GifGiven, help="palette dither for --preset gif: bayer (default, bayer_scale 5), sierra2_4a, floyd_steinberg or none")
-    ap.add_argument("--gif-colors", type=int, default=256, action=_GifGiven, help="palette size for --preset gif, 2..256 (default 256)")
+    ap.add_argument("--gif-fps", type=fps_value, default=12.0, metavar="FPS",
+                    help="--preset gif: frame rate, 0.1..50 (default 12)")
+    ap.add_argument("--gif-dither", choices=["bayer", "sierra2_4a", "floyd_steinberg", "none"], default="bayer",
+                    help="--preset gif: dither (default bayer; the others suit footage)")
+    ap.add_argument("--gif-colors", type=int, default=256, metavar="N", help="--preset gif: palette size, 2..256 (default 256)")
     # 4.0.0 (#579): a platform preset promises the platform's loudness, so it meets it by default
     norm = ap.add_mutually_exclusive_group()
     norm.add_argument("--normalize", action="store_true",
@@ -710,15 +704,12 @@ def main() -> int:
                              ("fit", framed, sized_by), ("pad_color", padded, "with --fit pad and a preset frame size"),
                              ("pad_fill", padded, "with --fit pad and a preset frame size"),
                              ("pad_blur", padded and args.pad_fill == "blur", "with --pad-fill blur and a preset frame size"),
-                             ("crf", bool(p.get("codec")) or "-crf" in p["video"], f"with a preset whose encoder takes a CRF ({args.preset} has none)")])
+                             ("crf", bool(p.get("codec")) or "-crf" in p["video"], f"with a preset whose encoder takes a CRF ({args.preset} has none)"),
+                             *((name, args.preset == "gif", "with --preset gif") for name in ("gif_fps", "gif_dither", "gif_colors"))])
     # the scale is the preset's encoder's: libvpx-vp9 and AV1 count 0..63, x264 and x265 0..51
     crf_top = 63 if p.get("codec") == "av1" or "libvpx-vp9" in p["video"] else 51
     if args.crf is not None and not 0 <= args.crf <= crf_top:
         die(f"--crf must be between 0 and {crf_top} for --preset {args.preset}, got {args.crf}")
-    given = next((f for d, f in (("gif_fps", "--gif-fps"), ("gif_dither", "--gif-dither"), ("gif_colors", "--gif-colors")) if args.preset != "gif" and d in getattr(args, "gif_given", ())), None)
-    if given:
-        die(f"{given} was given, and it is only read with --preset gif: add --preset gif, or leave {given} out",
-            kind="input", hint=f"leave {given} out, or add --preset gif")
     meta = probe(args.input)
     if not meta.get("video"):
         die("input has no video stream")
@@ -834,10 +825,12 @@ def main() -> int:
         cmd += probed_maps(meta, audio=has_audio)
 
     if args.preset == "gif":
-        pal = "palettegen=stats_mode=diff" + (f":max_colors={args.gif_colors}" if args.gif_colors != 256 else "")
-        use = f"dither={args.gif_dither}" + (":bayer_scale=5" if args.gif_dither == "bayer" else "") + ":diff_mode=rectangle"
-        chain = ",".join(([gif_label] if gif_label else []) + [f"fps={args.gif_fps:g}"] + vf)
-        fc = f"[0:{PROBED_VIDEO}]{chain},split[a][b];[a]{pal}[p];[b][p]paletteuse={use}"
+        # one palette entry is the transparent one that unchanged pixels are written with; palettegen
+        # refuses a palette of two unless both are colours
+        size = "" if args.gif_colors == 256 else f":max_colors={args.gif_colors}" + (":reserve_transparent=0" if args.gif_colors == 2 else "")
+        dither = args.gif_dither + (":bayer_scale=5" if args.gif_dither == "bayer" else "")
+        chain = ",".join(([gif_label] if gif_label else []) + [f"fps={rate_text(args.gif_fps)}"] + vf)
+        fc = f"[0:{PROBED_VIDEO}]{chain},split[a][b];[a]palettegen=stats_mode=diff{size}[p];[b][p]paletteuse=dither={dither}:diff_mode=rectangle"
         cmd += ["-filter_complex", fc, "-loop", "0", output]
         run(cmd)
         info(f"wrote {output}")
