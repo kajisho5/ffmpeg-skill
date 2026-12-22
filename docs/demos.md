@@ -281,12 +281,12 @@ python3 scripts/fit.py demos/out/fixtures/mandel.mp4 --aspect 9:16 --fit blur --
 ![Lossless cut vs. accurate cut](demos/cut_accurate.gif)
 
 ```bash
-python3 scripts/cut.py demos/out/fixtures/mandel.mp4 --start 2.05 --duration 3 --tolerance 5 --json -o demos/out/cut_accurate_before.mp4
+python3 scripts/cut.py demos/out/fixtures/mandel.mp4 --start 2.05 --duration 3 --tolerance 5 --no-edit-list --json -o demos/out/cut_accurate_before.mp4
 python3 scripts/cut.py demos/out/fixtures/mandel.mp4 --start 2.05 --duration 3 --accurate --preset veryfast -o demos/out/cut_accurate_after.mp4
 python3 scripts/look.py demos/out/fixtures/mandel.mp4 --at 2.05 --compare demos/out/cut_accurate_after.mp4 --compare-at 0 -o demos/out/cut_accurate_start.png
 ```
 
-**Look for:** Both sides asked for the same 2.05 s start. The stream copy could only snap to the nearest keyframe, so its first frame is from earlier in the clip; --accurate re-encodes and starts on the frame that was asked for.
+**Look for:** Both sides asked for the same 2.05 s start. A stream copy can only begin at a keyframe, and --no-edit-list shows it from there, so the left side's first frame is from earlier in the clip; --accurate re-encodes and starts on the frame that was asked for.
 
 ### Cut out a range, keep the rest
 
@@ -313,11 +313,11 @@ python3 scripts/cut.py demos/out/cut_smart_gop30.mp4 --start 1.3 --end 6.6 --sma
 ![Lossless cut that starts where asked](demos/cut_edit_list.gif)
 
 ```bash
-python3 scripts/cut.py demos/out/fixtures/mandel.mp4 --start 2.05 --duration 3 --tolerance 5 --json -o demos/out/cut_edit_list_before.mp4
-python3 scripts/cut.py demos/out/fixtures/mandel.mp4 --start 2.05 --duration 3 --tolerance 5 --edit-list --json -o demos/out/cut_edit_list_after.mp4
+python3 scripts/cut.py demos/out/fixtures/mandel.mp4 --start 2.05 --duration 3 --tolerance 5 --no-edit-list --json -o demos/out/cut_edit_list_before.mp4
+python3 scripts/cut.py demos/out/fixtures/mandel.mp4 --start 2.05 --duration 3 --tolerance 5 --json -o demos/out/cut_edit_list_after.mp4
 ```
 
-**Look for:** Both sides are stream copies of the same 2.05 s request. The default shifts the copy's timestamps to zero, so the keyframe's pre-roll plays first (start_snapped: true); --edit-list keeps the MP4 edit list that hides it, so the picture starts at 2.05 s (start_snapped: false, stored_preroll_seconds says how much is hidden). A player that ignores edit lists shows the pre-roll.
+**Look for:** Both sides are stream copies of the same 2.05 s request. --no-edit-list shifts the copy's timestamps to zero, so the keyframe's pre-roll plays first (start_snapped: true); the default keeps the MP4 edit list that hides it, so the picture starts at 2.05 s (start_snapped: false, stored_preroll_seconds says how much is hidden). A player that ignores edit lists shows the pre-roll.
 
 ### Cuts that land on the beat
 

@@ -12,7 +12,8 @@ concat list -- not `-pattern_type glob`, which several real ffmpeg builds
 
 Examples:
   python3 sequence.py --dir frames --pattern "frame_%04d.png" --fps 24 -o out.mp4
-  python3 sequence.py --dir frames --pattern "*.png" --fps 30 --start-number 1
+  python3 sequence.py --dir frames --pattern "frame_%04d.png" --fps 30 --start-number 1
+  python3 sequence.py --dir frames --pattern "*.png" --fps 30
 """
 import argparse
 import hashlib

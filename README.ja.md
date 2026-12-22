@@ -81,7 +81,7 @@ npx ffmpeg-skill
 
 左半分が入力、右半分がコマンドの出力です。**[すべてのビフォー・アフターのデモと、それぞれの実際のコマンド →](docs/demos.md)**。どれも `python3 demos/build.py` で作っているので、すべてのフレームを自分で作り直せます。映像は [demos/footage/](demos/footage/README.md) のもので、Google Veo による AI 生成のクリップ（人物も場所も実在しません）と、スマホで撮った数本です。音は合成したもので、いくつかのデモ（HDR10、パノラマ）は合成した映像を使っています。
 
-`ffmpeg-skill` は、Claude Code、Cursor、Codex など `SKILL.md` を読むエージェントのための [Agent Skill](https://docs.anthropic.com/en/docs/agents-and-tools/agent-skills) です。エージェントに決まった手順（調べる → できるだけ劣化なしで編集する → 検査する → 確かめる）を教え、実際の作業を `ffmpeg` / `ffprobe` で行う **41 個のツール** を同梱しています。カット、結合、無音の削除、尺と縦横比の調整、字幕とカラオケ、重ね合わせとモーショングラフィックス、HDR → SDR と LUT、音声のクリーンアップと型つきのダイナミクス処理、ズレ補正つきの同期、マルチカム、ラウドネス、納品チェック、編集全体をプロジェクトとして書き出す処理、フォルダの一括処理です。どのツールも MCP のツールとして呼べます（クライアントに渡す情報を小さくするため、`tools/list` はふだんコアの 12 個だけを示し、`FFMPEG_SKILL_MCP_FULL=1` で 41 個すべてを示します。どちらでも、すべてのツールが `tools/call` で名前を指定して呼べます）。全体は機械が読める契約で記述されています。
+`ffmpeg-skill` は、Claude Code、Cursor、Codex など `SKILL.md` を読むエージェントのための [Agent Skill](https://docs.anthropic.com/en/docs/agents-and-tools/agent-skills) です。どのツールを動かし、何を報告するかをエージェントに教え、実際の作業を `ffmpeg` / `ffprobe` で行う **41 個のツール** を同梱しています。どのツールも、入力を調べ、できないことはエラーで知らせ、書き出したファイルを測ります。できることは、カット、結合、無音の削除、尺と縦横比の調整、字幕とカラオケ、重ね合わせとモーショングラフィックス、HDR → SDR と LUT、音声のクリーンアップと型つきのダイナミクス処理、ズレ補正つきの同期、マルチカム、ラウドネス、納品チェック、編集全体をプロジェクトとして書き出す処理、フォルダの一括処理です。どのツールも MCP のツールとして呼べます（クライアントに渡す情報を小さくするため、`tools/list` はふだんコアの 12 個だけを示し、`FFMPEG_SKILL_MCP_FULL=1` で 41 個すべてを示します。どちらでも、すべてのツールが `tools/call` で名前を指定して呼べます）。全体は機械が読める契約で記述されています。
 
 `ffmpeg` と `python3` が PATH にあれば動きます。オフラインで、アップロードしたくない映像にも使えます。
 
@@ -126,7 +126,7 @@ npx ffmpeg-skill
 
 「FFmpeg を知っている」エージェントでも推測はします。フレームレートを決めつけ、コンテナに入らないコーデックを選び、ストリームコピーで済むファイルを再エンコードし、結果を開かずに「できました」と報告します。このスキルは推測をなくします。
 
-- **まず実際のファイルを見る。** どの作業も `probe.py` から始めます。エージェントはファイル名ではなく、測った長さ、fps、解像度、色、音声のレイアウトから判断します。
+- **まず実際のファイルを見る。** どのツールも、動く前に入力を調べます。編集のもとになるのはファイル名ではなく、測った長さ、fps、解像度、色、音声のレイアウトです。エージェントが自分で `probe.py` を動かすのは、その数値で計画を立てるときだけです。
 - **シェルの文字列ではなく、構造化されたツール。** どの操作も型のある引数を持つスクリプトです。シェルを通るものはなく、呼び出し側からフィルターグラフは受け取りません。
 - **エージェントが読める契約。** `contract --json` は、ツールごとに、何を受け取り、何を書き出し、どの FFmpeg の部品が必要で、結果をどう確かめるかを記述します。MCP の面はそこから作られます。
 - **実行のあとに確かめる。** 結果を調べ、出す先の仕様と照らし合わせ、映像が変わったときはコンタクトシートとして目で見ます。
@@ -176,7 +176,7 @@ npx ffmpeg-skill contract --json | head -40
 
 > 「`interview.mp4` の 0:45–1:20 と 5:00–5:25 を残して、60 秒のリールにして」
 
-エージェントは `probe.py`、`cut.py --segments 0:45-1:20,5:00-5:25 --accurate`、`fit.py --aspect 9:16 --fit crop`、`export.py --preset reels`、`check.py --platform reels`、`look.py` を実行し、見たコンタクトシートとともに「final.mp4: 60.00 秒、1080×1920、30 fps、AAC ステレオ」と報告します。
+エージェントは `cut.py --segments 0:45-1:20,5:00-5:25 --accurate` で切り出し、できたファイルに `render.py --template reels` をかけ（9:16 のクロップ、音量、書き出し、`check.py --platform reels` までを 1 つのコマンドで行います）、`look.py` で画面を見ます。そのあと、見たコンタクトシートを添えて「final.mp4: 60.00 秒、1080×1920、30 fps、AAC ステレオ」と報告します。
 
 <a id="deliver-to-a-platform"></a>
 
@@ -185,6 +185,7 @@ npx ffmpeg-skill contract --json | head -40
 届け先ごとに 1 つのコマンドで、アプリ自身の UI も考えに入れます。
 
 ```bash
+S=~/.claude/skills/ffmpeg-skill/scripts    # インストーラーがツールを置く場所
 python3 $S/render.py talk.mp4 --template tiktok --cues cues.txt
 ```
 
@@ -193,7 +194,6 @@ python3 $S/render.py talk.mp4 --template tiktok --cues cues.txt
 ツールは単独でも、どのシェルからでも使えます。
 
 ```bash
-S=~/.claude/skills/ffmpeg-skill/scripts
 python3 $S/probe.py input.mp4 --compact
 python3 $S/fit.py input.mp4 --duration 60 --method trim --aspect 9:16 --dry-run    # 尺の切り詰めと縦型化を計画する
 python3 $S/export.py input.mp4 --preset reels --json                 # 出力を調べた結果つきの構造化された結果
@@ -215,7 +215,7 @@ Windows の Git Bash では、Python を Microsoft Store から入れた場合�
 
 スキルのファイルがエージェントに与え、コードが守らせる決まりです。
 
-1. **まず調べる。** ファイル名から判断するツールはありません。何かを切る前に、`probe.py` が長さ、fps（可変フレームレートの検出つき）、解像度、回転、ビット深度、Dolby Vision を含む HDR の形式、色のタグ、すべての音声ストリームを測ります。
+1. **編集の前に測る。** ファイル名から判断するツールはありません。どのツールも、まず入力の長さ、fps（可変フレームレートの検出つき）、解像度、回転、ビット深度、Dolby Vision を含む HDR の形式、色のタグ、すべての音声ストリームを読みます。計画のために同じ数値を見たいときは `probe.py` を使います。
 2. **できるだけ劣化なしで。** `cut.py` と `loudness.py` は、触る必要のないものをストリームコピーします（`join.py` はクロスフェードと、合わないクリップをそろえるために再エンコードします。`--copy --transition none` は、すでに合っているクリップをストリームコピーでつなぎます）。再エンコードは必要なときだけです。フレーム単位で正確なカット、フィルター、形式の変更、許容範囲より遠いキーフレーム。
 3. **書き出す前に計画する。** どのツールも `--dry-run`（ffmpeg のコマンドを表示し、何も書かない。`verify` は無視します）、`--plan FILE`（ドライランを、入力の指紋つきの計画として保存し、あとで `render.py FILE` が実行する。入力が変わっていれば断る。`render` と `verify` は受け付けません）、`--json`（出力を調べた結果つきの構造化された結果）、`--fast`（プレビュー品質）、`--progress`（進み具合と残り時間）、`--timeout`（止まった ffmpeg を終了させて報告し、いつまでも待たない。Ctrl-C や SIGTERM も同じく実行中の ffmpeg を止め、途中までの出力を消し、`kind: interrupted` を報告します）、`--overwrite`（既存の出力を置き換える前の明示的な同意）を受け取ります。あるテストは、契約がドライランで ffmpeg を動かさないとしているすべてのツール（`ffmpeg_execution: none` と、測定のフラグを付けない `cut` と `metadata`）を、偽の ffmpeg の後ろで `--dry-run` で動かし、ffmpeg が呼ばれず、ファイルもできなかったことを確かめます。別のテストは、契約が `--dry-run` に対応するとしているすべてのツール（`verify` 以外）を、デコードのたびに記録する ffmpeg の後ろで動かし、ファイルができなかったこと、デコードしたツールがすべて契約で `analysis_only` とされているものだったことを確かめます。
 4. **機械が読める契約。** `contract --json` は 41 個のツールすべて（と、4.19 から `fit --rect` の別名で `alias_of` の印が付いた `crop`）を記述します。パーサーから作った入力スキーマ、出力スキーマ、役割、常に必要な FFmpeg の機能と条件つきで必要な機能、ドライランへの対応、あとで実行する検証のツール、目での確認が必要か、`mutates_input: false`。`provides` は、[`kajisho5/AI-video-production-OS`](https://github.com/kajisho5/AI-video-production-OS) の `CapabilityContract.provides` のために、それらをリポジトリをまたぐ Capability の id（`ffmpeg-skill.cut`、`ffmpeg-skill.loudness` など）で並べます。`docs/contract.md` を見てください。
@@ -347,7 +347,7 @@ WAV、FLAC、MP3、M4A/AAC、OGG、Opus、Matroska の音声（MKA）は、動�
 ```bash
 npx ffmpeg-skill contract --json            # または: python3 scripts/_contract.py --json
 npx ffmpeg-skill contract --json --static   # 環境の検出なしで
-npx ffmpeg-skill contract --json --tool cut # `tools` の下の 1 ツール分だけ（繰り返し可）: 約 950 KB ではなく約 60 KB
+npx ffmpeg-skill contract --json --tool cut # `tools` の下の 1 ツール分だけ（繰り返し可）: 全体（1 MB 超）の約 10 分の 1
 ```
 
 契約は動くコードから作られ、その横で保守されるものではありません。41 個のツールそれぞれ（`ffmpeg-skill/<name>`、と別名の `crop`）について、次のことを記述します。
@@ -366,7 +366,7 @@ npx ffmpeg-skill contract --json --tool cut # `tools` の下の 1 ツール分�
 | `stability` | コアの 12 個は `stable`、残りの 29 個は `beta`（4.0.0 から） |
 | `idempotency_hint` | `bit_exact`、`content_equivalent`、`cached`、`environment_dependent` |
 
-ツールの一覧の隣に、文書はトップレベルの `deprecated` の一覧を持ちます（1.10 から）。次のメジャーで消すもの、いつからか、代わりのもの、それがどの面にあるか。3.0.0 では空です。2.x の 2 つの項目、Python 3.9 と FFmpeg 5.x は、2.0 で消したものと一緒に `removed` に移り、`docs/contract.md` の「What 2.0 changed」と「What 3.0 changed」はそこから書かれています。
+ツールの一覧と並んで、トップレベルに `deprecated` の一覧があります。これから消すもの、予告した時期、代わりに使うもの、どこに関わるもの（CLI、JSON、MCP、動作）かが書かれています。すでに消したものは、同じ形で `removed` にあります。
 
 `contract_version`（2.0）はスキルのバージョンとは別なので、使う側は形を固定し、出どころとしてバージョンを読めます。文書はほかに、呼び出しの対応（構造化された引数 → argv）、成功と失敗の JSON の形（`{"status": "failed", "error": {"kind": "input | ffmpeg | output | missing_tool | timeout | verification | interrupted | internal", "message": …}}`。断るときは安定したコードの `error.reason`、たとえば `output_exists` や `plan_inputs_changed` と、その裏付けの事実の `error.details` を足します。実行が自分で決めた警告、代替、飛ばした手順は `diagnostics` にあります）、そしてどのツールもシェルを動かさず、名指ししたスクリプト、`ffmpeg`、`ffprobe` 以外は実行しないことを記述します。フィールドごとの説明: [docs/contract.md](docs/contract.md)。
 
@@ -417,7 +417,7 @@ npx ffmpeg-skill doctor --json   # available / missing / missing_optional / unkn
 npx ffmpeg-skill doctor --usage  # counts from the local usage record, when FFMPEG_SKILL_USAGE_LOG turned it on
 ```
 
-`doctor` は `ffmpeg -encoders`、`-decoders`、`-filters`、`-bsfs` を読み、契約が宣言するすべての機能を、このマシンのビルドに対して解決します。機能ごとに 3 つの状態があります: `available`、`missing`、`unknown`。必要なものがすべてあれば 0、必要なものが無ければ 1、無いと証明されたものは無いが必要な機能がわからなければ 2 で終わります。検出を有効にしたとき（既定）、`contract --json` も `capabilities` の下に同じ一覧を持ちます。`doctor` はフォントも報告します。drawtext の既定のフォントファミリーと、`fonts.scripts`、つまり文字体系ごと（ja、zh、ko、ar、he、hi、bn、ta、th、lo、ru、el、latin）の `available`/`missing`/`unknown` と使うファイルです。「このマシンで韓国語の字幕を描けるか」に、作業のあとではなく前に答えます。`doctor --json` の `tools` はそれをツールごとの 1 つの答えにまとめます。`{"caption": {"usable": "no", "missing": ["filter:subtitles"], "fix": "..."}, ...}`。これで「`doctor` 全体が `ok` か」と「このマシンで `caption.py` を動かせるか」に別々に答えられます。素の Homebrew の `ffmpeg` は `subtitles`/`drawtext`/`zscale` のいらないツールには `ok` でも、`caption` 自身の `usable` は `"no"` です。
+`doctor` は `ffmpeg -encoders`、`-decoders`、`-filters`、`-bsfs` を読み、契約が宣言するすべての機能を、このマシンのビルドに対して解決します。機能ごとに 3 つの状態があります: `available`、`missing`、`unknown`。必要なものがすべてあれば 0、必要なものが無ければ 1、無いと証明されたものは無いが必要な機能がわからなければ 2 で終わります。検出を有効にしたとき（既定）、`contract --json` も `capabilities` の下に同じ一覧を持ちます。`doctor` はフォントも報告します。drawtext の既定のフォントファミリーと、`fonts.scripts`、つまり文字体系ごと（ar、bn、el、gu、he、hi、ja、km、kn、ko、lo、ml、my、pa、ru、si、ta、te、th、vi、zh）の `available`/`missing`/`unknown` と使うファイルです。「このマシンで韓国語の字幕を描けるか」に、作業のあとではなく前に答えます。`doctor --json` の `tools` はそれをツールごとの 1 つの答えにまとめます。`{"caption": {"usable": "no", "missing": ["filter:subtitles"], "fix": "..."}, ...}`。これで「`doctor` 全体が `ok` か」と「このマシンで `caption.py` を動かせるか」に別々に答えられます。素の Homebrew の `ffmpeg` は `subtitles`/`drawtext`/`zscale` のいらないツールには `ok` でも、`caption` 自身の `usable` は `"no"` です。
 
 `doctor --json` の `gpu_encoders` は、この ffmpeg の *ビルド* に GPU を使うどのエンコーダー（`nvenc`、`videotoolbox`、`qsv`、`vaapi`、`amf`）が組み込まれているかを報告します。`-encoders` だけから読むので、機能が入っていることは示しても、このマシンの GPU やドライバーが実際に作業を受けるかは示しません（それには実際のエンコードが必要で、`doctor` の確認はそれをしません）。`ok` やツールの `usable` には影響しません。ツールが使う GPU の経路は、Apple Silicon の Apple VideoToolbox と、macOS 以外の NVIDIA NVENC（`h264_nvenc`/`hevc_nvenc`。SDR だけで、`ffmpeg -encoders` に載っているとき）で、頼んだときだけです。再エンコードするすべてのツールの `--hw`（VideoToolbox では h264/hevc/prores、NVENC では SDR の h264/hevc。AV1 は SVT-AV1 のまま）、`FFMPEG_SKILL_HW=1` で `export.py` の納品プリセット以外のすべてでこのマシンの既定にできます（プリセットは `--hw` を明示するか、プロジェクト全体なら `render.py --hw`）。VideoToolbox は Apple Silicon でだけ動き、どちらも既定にはなりません。ただし VideoToolbox には例外があり、 `libx264`/`libx265` の無いビルド（`h264_videotoolbox`/`hevc_videotoolbox` しかない LGPL の ffmpeg）は例外で、それが唯一のエンコーダーなので、再エンコードするすべてのツールと `export.py` のプリセットが `--hw` なしで使い、結果は `hw.source: "auto"` と言い、`doctor` は無い x264/x265 をツールを使えないとする代わりに `covered_by` の下に並べます（`--no-hw` なら CPU を頼めます）。CPU のエンコーダーに切り替えるのは、GPU のエンコーダーがビルドに無いときと、VideoToolbox や NVENC 自身が作業を断ったときで（結果の `hw.fallback`/`hw.notes` に報告。`h264_nvenc` を載せていても、ドライバーや GPU がすべての作業を断るマシンがあります）、ほかの ffmpeg の失敗は起きたとおりに報告し、やり直しません。どの結果も実際に動いた `encoder` を名指しし（自分では何もエンコードしない `batch.py` は `results` の各行で）、GPU のエンコードは画質が CRF と同等ではないという `notes` の行を足します。M4 Max で測ると x264/x265 の `medium` より 2–7 倍速く、同じ SSIM（`tests/bench_vt.py`）でのバイト数は SDR で 1.1–2.9 倍、HDR で 1.9–3.5 倍でした。これが既定ではなくフラグである理由です（`docs/design-decisions.md`）。NVENC は貢献者が 1 本のクリップで測りました（#694）。x264 の 2.7 倍速く、SSIM が少し高い代わりにバイト数は 1.28 倍でした。`doctor --json` の `hw` は、このマシンで動かせるか（`platform_ok`。macOS 以外では、ビルドに `h264_nvenc` か `hevc_nvenc` があるか）と、ここで既定か（`default_on`）を示します。
 
@@ -429,7 +429,7 @@ npx ffmpeg-skill doctor --usage  # counts from the local usage record, when FFMP
 
 ## 注意点とよいやり方
 
-人のための短い一覧です。エージェント向けの理由つきの版は、[SKILL.md](SKILL.md) の「Things that look right but are wrong」と「Gotchas」の節にあります。
+人のための短い一覧です。エージェント向けの一覧は [SKILL.md](SKILL.md) の「Things that look right but are wrong」に、その理由は [references/gotchas.md](references/gotchas.md) にあります。
 
 - **可変フレームレート（スマホや画面の録画）。** `probe.py` が見つけ、再エンコードするツールはすべて自動で一定のレートにそろえます。`cut.py` はコピーの前にフレームの時刻を調べ、可変のときや短すぎて判断できないときはフレーム単位で正確なモードに切り替えます。VFR でのコピーのカットは違うフレームに着地するからです（`--vfr-guard average` は、公称と平均のレートが違えば再エンコードする 2.x の決まりに戻し、`--vfr-guard off` はコピーのままにします）。測った平均が半端なときは `fit.py input.mp4 --fps 30` で自分でレートを選びます。
 - **劣化なしのカットはキーフレームに寄る。** ストリームコピーのカットは、頼んだ位置より最大 1 GOP 早く始まることがあります。`cut.py` は寄りが 0.5 秒を超えると再エンコードします（`--tolerance` で上限を変えます）。厳密に劣化なしのファイルにするには `--tolerance -1`（可変フレームレートの素材なら `--vfr-guard off` も）を渡し、カットが直前のキーフレームに着地することを見込んでください。JSON の結果は `nearest_keyframes` にそれを並べます。`--segments` の結合はそれでも切り直されることがあります。オープン GOP の映像、B フレームのある `.mp4`/`.mov` の映像で 2 つ目以降の区間がキーフレームの間から始まるとき（キーフレームから始めるか `.mkv` に書く）、結合が検査に通らないとき。`.mp4`/`.mov` 1 本のコピーは既定でエディットリストを残すので（3.0.0 から）、映像は頼んだ位置から始まります。キーフレームからの前置きの部分は保存されますが MP4 のエディットリストで隠され、エディットリストを無視するプレーヤーではそれが見えます（`--no-edit-list` はファイルをキーフレームから始めます）。
@@ -652,7 +652,7 @@ FFmpeg 8 は `ffmpeg -filters` のフラグの列を短くしました。古い�
 **何をどこでテストしているか。** 契約とテスト一式（`tests/test_contract.py`、
 `tests/test_all.py`。これはツールのグループごとに 1 つのモジュール、`test_analysis.py`、
 `test_editing.py`、`test_audio.py`、`test_picture.py`、`test_delivery.py`、
-`test_orchestration.py`、`test_accel.py`、`test_asr.py`、`test_cut_copy.py` を、`tests/_fixtures.py` の共通の映像の上でまとめます）は、プルリクエストごとに Linux、macOS、Windows で動きます。ただし [Development（英語）](README.md#development) に挙げた、POSIX のシムを使う一部のテストを除きます。実機のメディアのコーパス
+`test_orchestration.py`、`test_accel.py`、`test_asr.py`、`test_cut_copy.py`、`test_guards.py`、`test_benchmarks.py` を、`tests/_fixtures.py` の共通の映像の上でまとめます）は、プルリクエストごとに Linux、macOS、Windows で動きます。ただし [Development（英語）](README.md#development) に挙げた、POSIX のシムを使う一部のテストを除きます。実機のメディアのコーパス
 （`tests/corpus.py`）は Linux と macOS で動かしました。コーパス全体を Windows ではまだ動かしておらず、メンテナー以外の人によるインストールもそこではまだ再現されていません。[issue #143](https://github.com/kajisho5/ffmpeg-skill/issues/143) が両方を追っています。下の数字は、すべての OS のすべての種類のファイルについての主張ではなく、Linux（と、書いてあるところでは macOS）で測ったものとして読んでください。
 
 | 結果 | 測定 |
@@ -783,9 +783,9 @@ codex plugin add ffmpeg-skill@ffmpeg-skill
 
 プラグインは丸ごとインストールしてください。そのスキルのファイルは `scripts/`、`references/`、`templates/` を 2 つ上のディレクトリ（`../../scripts/`）に探すので、`skills/ffmpeg-skill/SKILL.md` だけを複製するスキルマネージャーや、構成を平らにするものでは、それらのパスがどこも指さず、ツールを動かせません。コピーに `scripts/` が無いとき、生成されたスキルのファイルは、エージェントにファイルの隣かプラグインのキャッシュで `scripts/` を探させ、見つからなければ止まってプラグインを丸ごと入れ直すよう頼ませます。スキルのディレクトリを 1 つだけ複製するマネージャーには `npx ffmpeg-skill` を使ってください。その `SKILL.md` の隣に `scripts/` があります。
 
-プラグインはスキルを `ffmpeg-skill:ffmpeg-skill` という名前空間に置きます。マニフェストは、バージョンがリリースごとに自動で追従する [.claude-plugin/plugin.json](.claude-plugin/plugin.json) と、[.claude-plugin/marketplace.json](.claude-plugin/marketplace.json)（と対応する [`.agents/plugins/marketplace.json`](.agents/plugins/marketplace.json)）です。後者は `plugin` ブランチの `ffmpeg-skill/` ディレクトリを名指しします。動いているスキルが読む 2.7 MB で、リリースごとに作り直され、28 MB のリポジトリではありません。`--sparse .claude-plugin` は Claude のマーケットプレイスのチェックアウトも小さく保ちます（3.4.0 で測ると、Claude Code 2.1.322 で 50 MB ではなく 1.1 MB、Codex 0.167 で 66 MB ではなく 2.2 MB）。付けなくてもインストールは同じで、そのチェックアウトが大きくなるだけです。`git-subdir` の出どころには Claude Code 2.1.69 以降が必要です（Ubuntu 22.04 のように git が 2.39 より古いところでは 2.1.288 以降。Claude Code の変更履歴によるもので、ここでは動かしていません）。それより古ければ Claude Code を更新するか `npx ffmpeg-skill` を使ってください。2.17.1 より前の README にあった 1 行の `claude plugin install kajisho5/ffmpeg-skill` は、マーケットプレイスのファイルが無かったので動きませんでした。
+プラグインはスキルを `ffmpeg-skill:ffmpeg-skill` という名前空間に置きます。マニフェストは、バージョンがリリースごとに自動で追従する [.claude-plugin/plugin.json](.claude-plugin/plugin.json) と、[.claude-plugin/marketplace.json](.claude-plugin/marketplace.json)（と対応する [`.agents/plugins/marketplace.json`](.agents/plugins/marketplace.json)）です。後者が指すのは `plugin` ブランチの `ffmpeg-skill/` ディレクトリです。入っているのは、動いているスキルが読むファイルだけ（約 4 MB）で、リリースのたびに作り直されます。その 10 倍を超えるリポジトリ全体ではありません。`--sparse .claude-plugin` は Claude のマーケットプレイスのチェックアウトも小さく保ちます（3.4.0 で測ると、Claude Code 2.1.322 で 50 MB ではなく 1.1 MB、Codex 0.167 で 66 MB ではなく 2.2 MB）。付けなくてもインストールは同じで、そのチェックアウトが大きくなるだけです。`git-subdir` の出どころには Claude Code 2.1.69 以降が必要です（Ubuntu 22.04 のように git が 2.39 より古いところでは 2.1.288 以降。Claude Code の変更履歴によるもので、ここでは動かしていません）。それより古ければ Claude Code を更新するか `npx ffmpeg-skill` を使ってください。2.17.1 より前の README にあった 1 行の `claude plugin install kajisho5/ffmpeg-skill` は、マーケットプレイスのファイルが無かったので動きませんでした。
 
-Gemini CLI はその大きさの例外です。リポジトリの URL での `gemini extensions install` は既定のブランチを複製するので、そのインストールは plugin ブランチではなくリポジトリ全体（約 28 MB: テスト、評価、デモのギャラリー）です。動きますし、ここに挙げた方法でスキルに必要なもの以上をコピーするのはこれだけです。
+Gemini CLI はその大きさの例外です。リポジトリの URL での `gemini extensions install` は既定のブランチを複製するので、そのインストールは plugin ブランチではなくリポジトリ全体（テスト、評価、デモのギャラリーを含む）です。動きますし、ここに挙げた方法でスキルに必要なもの以上をコピーするのはこれだけです。
 
 Node なしで: このリポジトリを複製し、`SKILL.md`、`package.json`、`LICENSE`、`scripts/`、`templates/`、`mcp/`、`references/` と、1 ファイルだけ `docs/contract.md` を、エージェントのスキルのディレクトリにコピーします。これが `npx ffmpeg-skill` の入れるもので、それに、パッケージが入れないメンテナーの記録の `references/process-pitfalls.md` が加わります。`docs/` の残りはコピーしないでください。複製では約 14 MB のデモのギャラリーの GIF で、どのツールも読みません。`templates/` が無いと `--template` はどれも書き出せず、`package.json` が無いと契約はバージョンを unknown と報告します。
 

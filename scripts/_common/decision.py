@@ -1,8 +1,9 @@
-"""Pure choices: given facts (a probe document, a codec name, a path, a flag value), return the
+"""Choices: given facts (a probe document, a codec name, a path, a flag value), return the
 arguments or the value that follows from them.
 
-Nothing here starts a subprocess or touches a media file, which is what makes the copy-vs-re-encode
-and encoder-selection rules testable on their own.
+Nothing here opens a media file or encodes, so the copy-vs-re-encode and encoder-selection rules
+can be tested on their own. A choice may ask what the ffmpeg build has (ffmpeg_encoders(),
+ffmpeg_version()) or read a brand or project file.
 """
 from __future__ import annotations
 
@@ -1513,10 +1514,10 @@ def drawn_chain(colour_chain: str, meta: Optional[Dict[str, Any]], colours: Sequ
 
 def source_codec_video_args(meta: Optional[Dict[str, Any]], crf: int = 18, preset: str = "medium",
                             keep_hevc: bool = False) -> List[str]:
-    """video_args(), except that with `keep_hevc` (cut.py --keep-hevc) an SDR HEVC source re-encodes
+    """video_args(), except that with `keep_hevc` (cut.py's default) an SDR HEVC source re-encodes
     to HEVC (8-bit, BT.709-tagged, on VideoToolbox when --hw asks) instead of H.264: a cut is a trim,
     so a re-encoded segment can come out in the codec the source (and any copied segment beside it)
-    is in. Opt-in within 2.x, where an SDR re-encode stays x264 unless asked. An HDR or BT.2020
+    is in; cut.py --no-keep-hevc turns it off. An HDR or BT.2020
     source always takes video_args()'s Main10 line, and --codec always wins."""
     v = (meta or {}).get("video") or {}
     if keep_hevc and not STATE.codec and v.get("codec") == "hevc" and not v.get("bt2020_or_hdr"):

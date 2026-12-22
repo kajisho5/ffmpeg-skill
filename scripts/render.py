@@ -34,9 +34,9 @@ Project format (all keys optional except clips):
   "chapters": "chapters.txt"            (or [{"at": "0:00", "title": "Intro"}, ...])
 }
 
-Stages run in this order: clips (cut) → join → silence → fit → captions →
+Stages run in this order: clips (cut) → audiogram → join → silence → fit → captions →
 graphics → overlays → audio → loudness → export → chapters → check. Missing stages are
-skipped. "brand" points caption/graphics/overlay at a brand.json (fonts,
+skipped. Every key of every object: references/scripts.md. "brand" points caption/graphics/overlay at a brand.json (fonts,
 colours, logo, safe margin); {"logo": true} in overlays places the brand logo.
 An overlay entry draws one of logo, image, text or video (a picture-in-picture
 layer, overlay.py --video; "chromakey", "chromakey_similarity" and
@@ -55,7 +55,7 @@ missed its loudness) leaves the render verified false, its steps and notes in
 the result.
 
 Examples:
-  python3 render.py --init project.json          # write a commented starter project
+  python3 render.py --init project.json          # write a starter project
   python3 render.py project.json                 # render
   python3 render.py project.json --dry-run       # show every command without rendering
   python3 render.py project.json --fast          # preview quality
@@ -1854,8 +1854,8 @@ def preview_width(current: str, fit: Dict[str, Any], first: str) -> int:
 
 # ------------------------------------------------------------------ the one-pass render (#357)
 #
-# fit, captions and loudness are planned by their own tools (each stops at its encode and prints
-# that command: STAGE_ENV's recipe), against the frame the stage before declares; the export then
+# fit, captions, graphics, still and text overlays and loudness are planned by their own tools
+# (each stops at its encode and prints that command: STAGE_ENV's recipe), against the frame the stage before declares; the export then
 # reads the source through their filters, so the picture and the sound are encoded once.
 def caption_argv(cap: Dict[str, Any], rel: Any) -> List[Any]:
     """caption.py's arguments for a "captions" block, after its input and -o."""
@@ -2113,7 +2113,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("project", nargs="?", help="project.json, or a plan.json written by <tool> --plan")
     ap.add_argument("--init", metavar="FILE", help="write a starter project file and exit")
-    ap.add_argument("--work", help="work directory for intermediates (default: <output>_work)")
+    ap.add_argument("--work", help="work directory for intermediates (default: a new <output>_work_* directory)")
     ap.add_argument("--keep", action="store_true", help="keep intermediates (default: kept only when --work is given)")
     ap.add_argument("--cache", metavar="DIR",
                     help="reuse the artifacts of identical stages from a previous run. Opt-in: "
@@ -2139,7 +2139,7 @@ def main() -> int:
                          "differ by becomes check.py's --expect-changed/--expect-audio-changed/--expect-removed, checked "
                          "after the render; an edit no span states is refused before the first stage")
     ap.add_argument("--staged", action="store_true",
-                    help="one file per stage; else one uncut clip with only fit, captions and loudness before a platform export is encoded once (render_path)")
+                    help="write one file per stage; without it, one uncut clip for a platform export is encoded once where its stages allow (render_path)")
     ap.add_argument("--preview", action="store_true",
                     help="render the whole project as the final is laid out, then a small fast encode of it, the short side at "
                          f"{PREVIEW_LINES} px to <output>_preview.mp4; the final output is not written, the check stage not run")

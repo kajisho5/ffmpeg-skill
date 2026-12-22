@@ -954,15 +954,15 @@ def demo_contact_sheet(ctx):
 
 
 def demo_cut_accurate(ctx):
-    """Two cuts of the same request: the lossless one snaps to the nearest keyframe, the
-    accurate one re-encodes and lands on the asked-for frame."""
+    """Two cuts of the same request: the lossless one, made with --no-edit-list, starts at the
+    keyframe before the start; the accurate one re-encodes and lands on the asked-for frame."""
     src = FIX / "mandel.mp4"
     before = ctx.path("before.mp4")
     after = ctx.path("after.mp4")
-    # --tolerance 5 lets the stream copy keep its keyframe snap instead of quietly re-encoding
-    # (cut.py's "hybrid" mode), which is the behaviour this demo exists to show.
+    # --no-edit-list shows the keyframe snap the default copy hides behind its edit list, and
+    # --tolerance 5 keeps that copy instead of re-encoding it (cut.py's "hybrid" mode).
     out = ctx.script("cut.py", src, "--start", "2.05", "--duration", "3", "--tolerance", "5",
-                     "--json", "-o", before, capture=True)
+                     "--no-edit-list", "--json", "-o", before, capture=True)
     ctx.script("cut.py", src, "--start", "2.05", "--duration", "3", "--accurate",
                "--preset", "veryfast", "-o", after)
     ctx.script("look.py", src, "--at", "2.05", "--compare", after, "--compare-at", "0",
@@ -1004,20 +1004,23 @@ def demo_cut_smart(ctx):
 
 
 def demo_cut_edit_list(ctx):
-    """Two lossless copies of the same request: the default one shifts its timestamps to zero and
-    shows the keyframe's pre-roll, the --edit-list one keeps the MP4 edit list that hides it, so
-    its picture starts where asked. Both are stream copies; neither re-encodes."""
+    """Two lossless copies of the same request: the --no-edit-list one shifts its timestamps to
+    zero and shows the keyframe's pre-roll, the default one keeps the MP4 edit list that hides it,
+    so its picture starts where asked. Both are stream copies; neither re-encodes."""
     src = FIX / "mandel.mp4"
     before = ctx.path("before.mp4")
     after = ctx.path("after.mp4")
     # --tolerance 5 keeps both on the stream copy, which is what this demo compares
     plain = ctx.script("cut.py", src, "--start", "2.05", "--duration", "3", "--tolerance", "5",
-                       "--json", "-o", before, capture=True)
+                       "--no-edit-list", "--json", "-o", before, capture=True)
     listed = ctx.script("cut.py", src, "--start", "2.05", "--duration", "3", "--tolerance", "5",
-                        "--edit-list", "--json", "-o", after, capture=True)
+                        "--json", "-o", after, capture=True)
     if plain and listed:
         a, b = json.loads(plain), json.loads(listed)
-        ctx.note("default: mode=%s, start_snapped=%s; --edit-list: mode=%s, start_snapped=%s, "
+        if not a.get("start_snapped") or b.get("start_snapped"):
+            raise BuildError("cut.py: the two copies do not differ in where they start: %s, %s"
+                             % (a.get("start_snapped"), b.get("start_snapped")))
+        ctx.note("--no-edit-list: mode=%s, start_snapped=%s; default: mode=%s, start_snapped=%s, "
                  "stored_preroll_seconds=%s" % (a.get("mode"), a.get("start_snapped"), b.get("mode"),
                                                 b.get("start_snapped"), b.get("stored_preroll_seconds")))
     return before, after
@@ -1876,8 +1879,8 @@ _ROWS = [
      demo_contact_sheet, "video", None),
 
     ("cut_accurate", PICTURE, "Lossless cut vs. accurate cut",
-     "Both sides asked for the same 2.05 s start. The stream copy could only snap to the nearest keyframe, so its first frame is from earlier in the clip; --accurate re-encodes and starts on the frame that was asked for.",
-     demo_cut_accurate, "video", None, ("LOSSLESS", "--ACCURATE")),
+     "Both sides asked for the same 2.05 s start. A stream copy can only begin at a keyframe, and --no-edit-list shows it from there, so the left side's first frame is from earlier in the clip; --accurate re-encodes and starts on the frame that was asked for.",
+     demo_cut_accurate, "video", None, ("--NO-EDIT-LIST", "--ACCURATE")),
     ("cut_remove", PICTURE, "Cut out a range, keep the rest",
      "cut.py --remove 2-4 drops two seconds from the middle and joins what is left: the 'after' side jumps from 2 s to 4 s of the source and finishes two seconds early.",
      demo_cut_remove, "video", None, ("SOURCE", "--REMOVE 2-4")),
@@ -1885,8 +1888,8 @@ _ROWS = [
      "cut.py --smart cuts 1.3-6.6 s frame-exactly but re-encodes only 1.3-2 s and 6-6.6 s, matched to the source's H.264 parameters; the whole GOPs between are the source's own packets, checked against it before the file is written. The build fails unless the result is a verified smart cut.",
      demo_cut_smart, "video", None, ("SOURCE", "--SMART 1.3-6.6")),
     ("cut_edit_list", PICTURE, "Lossless cut that starts where asked",
-     "Both sides are stream copies of the same 2.05 s request. The default shifts the copy's timestamps to zero, so the keyframe's pre-roll plays first (start_snapped: true); --edit-list keeps the MP4 edit list that hides it, so the picture starts at 2.05 s (start_snapped: false, stored_preroll_seconds says how much is hidden). A player that ignores edit lists shows the pre-roll.",
-     demo_cut_edit_list, "video", None, ("DEFAULT COPY", "--EDIT-LIST")),
+     "Both sides are stream copies of the same 2.05 s request. --no-edit-list shifts the copy's timestamps to zero, so the keyframe's pre-roll plays first (start_snapped: true); the default keeps the MP4 edit list that hides it, so the picture starts at 2.05 s (start_snapped: false, stored_preroll_seconds says how much is hidden). A player that ignores edit lists shows the pre-roll.",
+     demo_cut_edit_list, "video", None, ("--NO-EDIT-LIST", "DEFAULT COPY")),
     ("beats_snap", PICTURE, "Cuts that land on the beat",
      "Both cuts asked for 2.03 s. The right one moved 30 ms to the nearest measured onset, so its first frame lands on a click instead of just after one; the waveform is the evidence. The tempo, the beat list and the confidence are in the JSON -- nothing is snapped to a grid the audio does not support, and below --min-confidence the cut refuses rather than inventing one.",
      demo_beats_snap, "wave", None, ("--snap none", "--snap beats")),

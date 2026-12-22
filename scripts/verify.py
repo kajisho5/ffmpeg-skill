@@ -201,6 +201,7 @@ def main() -> int:
     ap.add_argument("--protect-ranges", help="JSON intervals in source milliseconds to preserve")
     ap.add_argument("--source", help="original media for the independent pacing gate")
     add_common(ap)
+    ap._option_string_actions["--dry-run"].help = "accepted and ignored: the checks run"
     args = ap.parse_args()
     apply_common(args)
     if args.profile or args.protect_ranges or args.source:

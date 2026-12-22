@@ -1,6 +1,5 @@
 """Emoji: cluster detection (ZWJ sequences, keycaps, flags, skin tones), the PNG asset lookup,
 the per-machine support probe and the overlay filter chain that composites the assets.
-Split out of _common.text in the refactor after 1.17.3; every body is byte-identical.
 """
 from __future__ import annotations
 

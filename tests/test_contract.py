@@ -900,7 +900,7 @@ class ContractTests(unittest.TestCase):
 
     def test_plugin_branch_tree_is_the_runtime_set(self):
         """docs/design-decisions.md: a plugin install copies what the marketplace entry points at,
-        which at `./` was the whole 28 MB repository. release.yml publishes the npm tarball's
+        which at `./` was the whole repository. release.yml publishes the npm tarball's
         contents plus the plugin manifest and skills/ to the `plugin` branch instead. The gate is
         on the tree that ships: build it and look, where bash and npm exist (the Windows runner
         cannot spawn `npm`, the debian-trixie job has no npm; see the npm package test)."""
@@ -8031,6 +8031,56 @@ def garbage_payload(p):
             want.append(f"| `{key}` | {lufs} | ±{spec['lufs_tol']:g} LU | {spec['tp']:g} dBTP | {longest} |")
         self.assertEqual(table, want)
 
+    def test_the_script_reference_lists_match_the_code(self):
+        """references/scripts.md restates facts the code holds, and four had drifted: the templates'
+        safe zones, the contents list (12 tools missing), a removed flag in a usage block, and the
+        project keys the docstring left out. Each is held to its source here."""
+        import importlib
+        text = (ROOT / "references" / "scripts.md").read_text(encoding="utf-8")
+
+        def block(name):
+            return text.split(f"<!-- {name}:start -->\n", 1)[1].split(f"<!-- {name}:end -->", 1)[0].strip().splitlines()[2:]
+
+        with self.subTest("contents"):
+            listed = text.split("\n## Contents\n", 1)[1].split("\n## ", 1)[0].strip().splitlines()
+            self.assertEqual(listed, ["- " + h for h in re.findall(r"^### (.+)$", text, re.M)])
+        with self.subTest("templates"):
+            want = []
+            for row in json.loads(tool("render", "--list-templates", "--json").stdout)["templates"]:
+                frame, longest = row["frame"], row["max_duration"]
+                zones = [f"{row['safe'][edge]:g}" if frame else "—" for edge in ("top", "bottom", "left", "right")]
+                want.append("| " + " | ".join([f"`{row['template']}`", f"{frame['width']}x{frame['height']}" if frame else "audio only",
+                                               f"{longest:g} s" if longest else "—", f"{row['lufs']:g} LUFS", *zones]) + " |")
+            self.assertEqual(block("templates"), want)
+        with self.subTest("project keys"):
+            keys = importlib.import_module("render").OBJECT_KEYS
+            self.assertEqual(block("project-keys"),
+                             [f"| `{name}` | " + ", ".join(f"`{k}`" for k in sorted(ks)) + " |" for name, ks in keys.items()])
+        flags = {t["name"]: {f for p in t["input_schema"]["properties"].values() if p["cli"] != "positional" for f in p["cli"]}
+                 for t in self.contract["tools"]}
+        named = None
+        for lang, body in re.findall(r"^```(\w*)\n(.*?)^```", text, re.M | re.S):
+            for line in body.splitlines() if not lang else ():  # a usage block names no language
+                start = re.match(r"(\w+)\.py\b", line)
+                named = start.group(1) if start else named  # a line of its own continues the call above it
+                for flag in re.findall(r"--[a-z][a-z0-9-]*", re.sub(r"\s#\s.*", "", line)) if named in flags else ():
+                    self.assertIn(flag, flags[named], f"references/scripts.md: {named}.py has no {flag}: {line.strip()!r}")
+
+    def test_the_readme_lists_what_doctor_and_the_suite_have(self):
+        """README listed 13 of doctor's 21 writing systems (one of them not reported at all) and left
+        two test modules out; four sentences in the contract still said "unreleased"."""
+        doctor = json.loads(sh(sys.executable, SCRIPTS / "_contract.py", "doctor", "--json", check=False).stdout)
+        modules = {p.name for p in (ROOT / "tests").glob("test_*.py")}
+        for name in ("README.md", "README.ja.md"):
+            text = (ROOT / name).read_text(encoding="utf-8")
+            listed = re.search(r"[（(]((?:[a-z]{2}(?:, |、)){9,}[a-z]{2})[)）]", text)
+            self.assertEqual(re.split(", |、", listed.group(1)), sorted(doctor["fonts"]["scripts"]), name)
+            section = text[text.index('**What is tested where.**' if name == "README.md" else '<a id="tested-on-real-footage">'):]
+            self.assertEqual(modules - set(re.findall(r"`(?:tests/)?(test_\w+\.py)`", section[:section.index("\n|")])), set(), name)
+        for path in [ROOT / "README.md", ROOT / "README.ja.md", ROOT / "SKILL.md", ROOT / "docs" / "contract.md",
+                     *(ROOT / "references").glob("*.md"), *(ROOT / "examples").glob("*.md")]:
+            self.assertNotRegex(path.read_text(encoding="utf-8"), r"(?i)\(unreleased", str(path))
+
     def test_unverified_range_names_real_tools_and_reaches_the_contract(self):
         from _common.emit import UNVERIFIED
         self.assertLessEqual(set(UNVERIFIED), set(self.tools))
@@ -13931,7 +13981,7 @@ class Audit467Tests(unittest.TestCase):
             self.assertEqual(sorted(p.name for p in verify.collect([tmp])), ["a.ts", "b.OGG", "c.wma", "d.gif"])
 
     def test_contract_tool_selects_entries_and_refuses_an_unknown_name(self):
-        """A220: the whole contract is about 950 KB and SKILL.md sends an agent to it for one
+        """A220: the whole contract is over 1 MB and SKILL.md sends an agent to it for one
         tool's `dry_run`. `--tool NAME` keeps the named entries under `tools`, in the order given,
         and every other key; an unknown name is refused before anything is built."""
         whole = json.loads(sh(sys.executable, SCRIPTS / "_contract.py", "--json", "--static").stdout)

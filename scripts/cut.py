@@ -466,8 +466,8 @@ def av_skew(out_meta: dict, edit_list_remedy: bool = False, expected: float = 0.
     picture from a run that exited 0 -- so a skew more than max(2 frames, 0.1 s) away from
     `expected` (the source's own skew at the cut's start: a track that starts late there, by
     design, is not a defect of the cut) is named. It is reported, not repaired:
-    `edit_list_remedy` (a single MP4/MOV copy whose start snapped, cut without --edit-list)
-    names --edit-list as the lossless way to start both streams at --start."""
+    `edit_list_remedy` (a single MP4/MOV copy whose start snapped, cut with --no-edit-list)
+    names dropping that flag as the lossless way to start both streams at --start."""
     v, a = out_meta.get("video") or {}, out_meta.get("audio") or {}
     if v.get("start_time") is None or a.get("start_time") is None:
         return None, None
@@ -481,7 +481,7 @@ def av_skew(out_meta: dict, edit_list_remedy: bool = False, expected: float = 0.
                   + (f" ({abs(expected):.3f}s in the source there)" if abs(expected) > 1e-3 else "")
                   + ": a stream copy began on packets the two streams do not share; re-run with --accurate "
                   "for a cut whose picture and sound start together"
-                  + (", or with --edit-list to keep the lossless copy and hide the keyframe's pre-roll"
+                  + (", or without --no-edit-list to keep the lossless copy and hide the keyframe's pre-roll"
                      if edit_list_remedy else ""))
 
 
@@ -963,8 +963,8 @@ def cut_one(src: str, start: float, end: float, dst: str, reencode: bool, crf: i
     `reasons` lists why THIS segment re-encoded on its own (pcm_container / copy_failed / tolerance);
     the caller adds the reasons that forced every segment (requested, codec, vfr).
 
-    `edit_list_ok` (--edit-list) keeps the edit list a single MP4/MOV copy writes instead of
-    -avoid_negative_ts make_zero; off, the copy is cut and judged as in every 2.x release.
+    `edit_list_ok` (the default) keeps the edit list a single MP4/MOV copy writes; off
+    (--no-edit-list), the copy is shifted with -avoid_negative_ts make_zero and judged by its container.
 
     `copy_t` is a --segments part planned by plan_part: copied for -t copy_t (to its end
     keyframe's dts), keeping the edit list an MP4/MOV copy writes, and not judged by its length
@@ -1041,9 +1041,9 @@ def cut_one(src: str, start: float, end: float, dst: str, reencode: bool, crf: i
         cmd = (ffmpeg_base() + ["-i", src, "-ss", f"{start:.6f}", "-t", f"{dur:.6f}"] + stream_maps(meta, dst, copy=True)
                + copy_args(meta, dst) + ["-avoid_negative_ts", "make_zero", dst])
     else:
-        # With --edit-list a single MP4/MOV output keeps the edit list the plain copy writes: the
+        # By default a single MP4/MOV output keeps the edit list the plain copy writes: the
         # keyframe's pre-roll is stored but hidden, so the picture and the sound start at `start`.
-        # make_zero (the default, as in every 2.x release) shifts the timestamps instead and shows
+        # make_zero (--no-edit-list) shifts the timestamps instead and shows
         # the pre-roll -- on Core Media HEVC, 3.7 s of sound with no picture from a run that exited
         # 0, which av_start_skew_seconds and a note report. A planned concat part keeps it: the concat
         # demuxer ignores where the edit list starts (it shows the pre-roll) but places the next
@@ -1078,7 +1078,7 @@ def cut_one(src: str, start: float, end: float, dst: str, reencode: bool, crf: i
         vdur, fps = (out_meta.get("video") or {}).get("duration"), (meta.get("video") or {}).get("fps")
         if edit_list and not audio_only and vdur and fps and abs(got - vdur) > 1.0 / fps:
             # the container's length counts the longer track; the tolerance is about the picture.
-            # Only under --edit-list: the default judges the container, as every 2.x release did
+            # Only with the edit list: --no-edit-list judges the container
             msg = f"the container is {got:.3f}s but its video {vdur:.3f}s; the cut was judged by the video"
             info(msg)
             notes.append(msg)
@@ -1820,11 +1820,10 @@ def main() -> int:
     for n in join_notes:
         info(n)
 
-    # the VFR guard: a stream copy of variable-frame-rate video cuts unreliably. --vfr-guard average
-    # (the default, as in every 2.x release) trusts probe's nominal-vs-average rate check and
-    # re-encodes on it; the sampled packet timing is then measured only to report whether that
-    # check was right. sampled re-encodes on the sampled timing instead (an iPhone's 30 vs 29.98
-    # fps is not taken for VFR), and off measures and keeps the copy.
+    # the VFR guard: a stream copy of variable-frame-rate video cuts unreliably. --vfr-guard sampled
+    # (the default) re-encodes on the sampled packet timing (an iPhone's 30 vs 29.98 fps is not taken
+    # for VFR); average trusts probe's nominal-vs-average rate check and re-encodes on it, the sampled
+    # timing then only reporting whether that check was right; off measures and keeps the copy.
     vfr_check = None
     vfr_notes: List[str] = []
     could_copy = (bool(video) and not args.accurate and not hold_needed and not is_audio_output(output)
@@ -1988,7 +1987,7 @@ def main() -> int:
                         compatible = False
                     elif checked:
                         # measured, not predicted: the joined file against the source packets its parts hold
-                        # constant frame timing: measured by the sampled guards, and under the default
+                        # constant frame timing: measured by the sampled guards, and under the
                         # average guard a copy is only reached when probe's rate check found it constant
                         cfr = (vfr_check.get("measured") == "sampled_cfr" if vfr_check
                                else args.vfr_guard == "average")
@@ -2142,7 +2141,7 @@ def main() -> int:
     if join_check and join_check["ok"] and not join_reencoded:
         end_snaps = [None if o["reencoded"] or p["end_pts"] is None else round(p["end_pts"] - e, 3) + 0.0
                      for o, p, (_, e) in zip(outcomes, plans, segments)]
-    # a single MP4/MOV copy without --edit-list shows the pre-roll the edit list would hide
+    # a single MP4/MOV copy under --no-edit-list shows the pre-roll the edit list would hide
     remedy = (len(outcomes) == 1 and not reencoded and not single.get("edit_list") and single.get("start_snapped")
               and ext.lower() in EDIT_LIST_EXTS and not is_audio_output(output))
     # the source's own skew where the output's picture starts: at the keyframe the first copy

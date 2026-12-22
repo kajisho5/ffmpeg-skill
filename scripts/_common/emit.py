@@ -1,7 +1,7 @@
-"""Result documents: die(), info(), emit(), the brief and 2.0 shapes, and the plan file.
+"""Result documents: die(), info(), emit(), the --json-brief shape and the plan file.
 
-Every script ends in exactly one of these: emit() on success, die() on failure. Both print a
-single JSON document when --json is on and record the Context the caller passed.
+A script ends in emit() on success and die() on failure (probe.py prints its own document on
+success). Both print a single JSON document when --json is on and record the Context they were passed.
 """
 from __future__ import annotations
 
@@ -102,7 +102,7 @@ def die(msg: str, code: int = 1, kind: str = "input", *, ctx: "Optional[Context]
         extra["hint"] = (ctx or STATE).smpte_hint  # an hh:mm:ss:ff flag read past a timecoded source's end (#411)
     hint = typed_spellings(neutralize(extra.pop("hint", None)))
     msg = typed_spellings(neutralize(msg))
-    ctx = ctx or STATE  # 1.10: the optional per-request Context (2.0 makes it required); STATE is the default instance
+    ctx = ctx or STATE  # the optional per-request Context; STATE is the default instance
     _set_current_ctx(ctx)  # the atexit hook has no argument: it reads the ctx emit()/die() last used
     ctx.plan = None  # a failed run plans nothing (the exit hook must not write a plan for it)
     STATE.plan = None  # the hook falls back to STATE when nothing passed a ctx; a failed run plans nothing there either
@@ -552,10 +552,10 @@ def _video_encoders(commands: Sequence[str]) -> "Tuple[Optional[str], Optional[s
 
 def hw_report(ctx: "Context", enc: Optional[str]) -> Dict[str, Any]:
     """The `hw` object for a run whose last video encoder was `enc` (None: this process recorded
-    no encode -- batch.py, whose stages are child processes). `requested`: VideoToolbox was asked
-    for this run's encodes (by --hw, by $FFMPEG_SKILL_HW where it applies, or for a stage);
-    `source`: flag|env; `used`: the encoder that ran last is VideoToolbox; `fallback`: a job
-    VideoToolbox refused was re-encoded on the CPU, here or in a stage; `notes`: why. Under
+    no encode -- batch.py, whose stages are child processes). `requested`: the GPU encoder
+    (VideoToolbox, or NVENC off macOS) was asked for this run's encodes (by --hw, by
+    $FFMPEG_SKILL_HW where it applies, or for a stage); `source`: flag|env|auto; `used`: the encoder
+    that ran last is a GPU one; `fallback`: a job it refused was re-encoded on the CPU, here or in a stage; `notes`: why. Under
     --dry-run `used` is null and `fallback` false: nothing ran."""
     stages = list(ctx.hw_stages)
     requested = bool(ctx.hw) or any(st.get("requested") for st in stages)
@@ -1052,8 +1052,8 @@ def emit(output: Optional[str], *, ctx: "Optional[Context]" = None,
          verification_paths: Sequence[str] = (), **extra: Any) -> None:
     """Final stdout line: the output path, or a JSON document with --json.
 
-    `ctx` is the optional per-request Context added in 1.10 (2.0 makes it required, issue #189 B);
-    omitted, every read falls back to the process-global STATE as before. A tool with no
+    `ctx` is the optional per-request Context; omitted, every read falls back to the
+    process-global STATE. A tool with no
     single output can name the files its verification steps concern in verification_paths."""
     ctx = ctx or STATE
     _set_current_ctx(ctx)  # so the atexit hook writes (or skips) this ctx's plan, not STATE's

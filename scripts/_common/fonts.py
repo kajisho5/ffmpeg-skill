@@ -1,6 +1,5 @@
 """Fonts and scripts: the per-script font tables, script detection, fontconfig lookups
 (fc-match / fc-list / fc-scan) and the font-for-this-text resolution the drawing tools use.
-Split out of _common.text in the refactor after 1.17.3; every body is byte-identical.
 """
 from __future__ import annotations
 
@@ -547,7 +546,8 @@ def _fontconfig_family_coverage(font_name: str, script: str) -> Optional[bool]:
 
 
 def font_covers_script(font_name: str, script: str) -> bool:
-    """Legacy callers warn only on a confirmed lack of coverage."""
+    """False only on a confirmed lack of coverage; unknown counts as covered (Vietnamese is
+    checked face by face instead, which can say unknown)."""
     return _fontconfig_family_coverage(font_name, script) is not False
 
 

@@ -101,22 +101,33 @@ platforms change it and whoever uploads checks the current one. `check.py` WARNs
 <!-- platforms:end -->
 
 ## Contents
-- verdict thresholds — what passes, and where each number lives
 - probe.py — inspect
 - cut.py — cut / join segments
 - fit.py — target duration and/or aspect, an exact box, rotate/flip
 - crop.py — alias of `fit.py --rect`
-- insert.py — still image to a timed silent clip, with Ken Burns zoom/pan
-- broll.py — cut away to a B-roll clip for a window and come back
-- metadata.py — chapter markers and title/artist/comment tags, streams copied
+- cropdetect.py — measure black bars, report the crop rectangle
+- deinterlace.py — deinterlace interlaced footage
+- denoise.py — reduce video noise/grain
+- redact.py — blur, pixelate, or interpolate away an exact rectangle
+- sphere.py — flat viewport extraction from 360/spherical video
+- straighten.py — rotate by an arbitrary angle (horizon correction)
+- insert.py — still image to a timed silent clip
 - background.py — generate a solid-colour or gradient clip
 - reverse.py — reverse playback
-- stabilize.py — motion stabilisation (vidstab)
+- stabilize.py — motion stabilisation
 - sequence.py — numbered/globbed image sequence to video
+- waveform.py — audio visualization and cut-review PNGs
+- freeze.py — hold a frame for N seconds
+- pad.py — add black/silent padding at the start/end
+- speedramp.py — step through different speeds across a clip
+- loop.py — repeat a clip
+- broll.py — cut away to a B-roll clip and come back
+- metadata.py — chapter markers and container tags, streams copied
+- grid.py — composite clips into a grid
 - silence.py — remove dead air / jump cuts
 - join.py — concatenate with transitions
 - render.py — the whole edit in one project.json
-- delivery templates — one command per destination (`--template`)
+- Delivery templates — one command per destination (1.14)
 - scenes.py — scene changes and highlight candidates
 - check.py — pre-delivery compliance
 - batch.py — same recipe over a folder, cached
@@ -360,9 +371,9 @@ or per clip) to this flag and reports what came back.
 fit.py INPUT [--duration T --method speed|trim [--from-center] [--max-speed 4]]
              [--aspect 16:9|9:16|1:1|4:5|W:H --fit pad|crop|blur [--width W] [--height H] [--pad-color black] [--pad-fill color|blur [--pad-blur 20]]]
              [--rotate 90|180|270] [--flip h|v] [--fps N] [-o OUT]
+             [--zoom in|out [--zoom-amount 1.3] [--zoom-start S] [--zoom-duration S] [--crop-x X] [--crop-y Y]]
 fit.py INPUT --aspect W:H --fit crop --crop-path FILE [--crop-path-interp step|linear] [--width W] [--height H] [--fps N] [-o OUT]
 fit.py INPUT --rect W:H[:X:Y] [--fps N] [-o OUT]
-             [--zoom in|out [--zoom-amount 1.3] [--zoom-start S] [--zoom-duration S] [--crop-x X] [--crop-y Y]]
 ```
 `speed` retimes video and audio together (pitch-preserving `atempo`). For
 factors above 1.15 or below 1/1.15, choose an explicit `--method speed`
@@ -983,7 +994,7 @@ and it is orthographically identical to the pronoun use — so every run that
 removes one warns, and `--filler-keep なんか` takes it back out. Matching is
 case-folded, punctuation-stripped and whole-token only: `umbrella` survives.
 
-Three refusals, all `kind: input`, all before any encode:
+Four refusals, all before any encode:
 
 - `--filler` with neither `--words` nor `--transcribe` → names both flags.
 - `--transcribe` with no engine on PATH → the same message `caption.py` gives,
@@ -1060,10 +1071,11 @@ before its start with an edit list, every clip must lay out its streams as the f
 picture and sound must start, and end (start plus length), within 50 ms of each other (the demuxer starts the next clip where this one's container ends, so the shorter
 stream would leave that gap). Anything else is refused before ffmpeg runs (`kind: input`,
 `reason: join_copy_mismatch`, `details.clips: [{index?, path, differs}]` naming what differs).
-For AAC in MP4/MOV/M4V output, the preflight also measures the leading samples to skip
-on each clip after the first. A copy join can retain that padding at the seams. When the
-marked padding totals more than 50 ms, the copy is refused and `details.aac_priming_ms`
-reports the total. Drop `--copy` to decode each clip before joining independently encoded AAC.
+For AAC clips the preflight also works out how far a copy join would move the sound against the
+picture at each clip: every later clip's priming (the samples its first packet says to skip) plays
+at its seam, and a clip whose sound is longer or shorter than its picture shifts the clips after
+it. More than 50 ms at any clip is refused with `details.aac_drift_ms` and, per clip,
+`aac_priming_ms` and `sound_delay_ms`. Drop `--copy`, which trims each clip's sound to its picture.
 The join is written beside the output and measured before it is renamed into place: its video
 packet count must equal the clips' total and its video length their summed length. `mode` is
 `copy`. `--copy` does not take `--width`, `--height`, `--fps`, `--sample-rate`, `--channels` or a transition, and an
@@ -1119,14 +1131,14 @@ render.py v2.json --compare-project v1.json   # check the render changed only wh
 render.py project.json --staged               # every stage writes its own file (the default before #357)
 render.py project.json --preview              # the whole project as laid out, small and fast: <output>_preview.mp4
 ```
-One encode (#357): a project of one uncut clip whose stages are `fit`, `captions` and `loudness`
-(any of them) before a platform `export`, as every video `--template` with `--cues` and no logo,
-title or graphics, is encoded once. fit, caption and loudness run as themselves up to their encode
+One encode (#357): a project of one uncut clip whose stages are `fit`, `captions`, `graphics`,
+still or text `overlays` and `loudness` (any of them) before a platform `export`, as every platform
+`--template` of an uncut clip, is encoded once. Each stage's tool runs up to its encode
 (captions laid out against the frame fit plans, loudness measured on the source) and the export
 reads the source through their filters: one lossy generation instead of three, and on a 30 s 1080p
 reels render about half the time (docs/design-decisions.md has the measurement). `render_path` says `fused` or `staged`, `render_path_reason` why
-a project was staged (`--staged`, `--cache`, `--stop-after`, `--preview`, a cut, a graphics/overlay/audio/silence
-stage, a VFR, rotated, HDR or multi-track source, a fit that retimes or trims, emoji drawn as overlays).
+a project was staged (`--staged`, `--cache`, `--stop-after`, `--preview`, a cut, an audio, silence or
+audiogram stage, a video or keyed overlay, a VFR, rotated, HDR or multi-track source, a fit that retimes or trims).
 `--preview` (#581) runs every stage at the project's own frame with the `--fast` preset, so captions,
 graphics and overlays sit where the final's do, then `proxy.py` makes the delivered picture small (the
 short side 540, never enlarged) as `<output>_preview.mp4`; the output itself is not written and no
@@ -1380,14 +1392,36 @@ to the clip cut for every clip that has `in`/`out`; the measured grid comes back
 in the render result's `snap`. A project without `"snap"` builds the command
 line 1.16 built.
 
-Stages: clips (cut, optional speed) → join (transition) → silence → fit →
+Stages: clips (cut, optional speed) → audiogram → join (transition) → silence → fit →
 captions → graphics → overlays → audio → loudness → export → chapters → check. Keys mirror the
-CLI flags of each script (see the docstring); a key `render.py` does not read -- at
+CLI flags of each script (table below); a key `render.py` does not read -- at
 the top level or in any stage/clip object -- is refused (`kind: input`) naming the
 key and the nearest valid one, never silently ignored. Use it whenever an edit has
 more than two steps or the user is likely to ask for changes: edit the JSON,
 re-render, and the result is reproducible. `--dry-run --json` prints the
 complete command plan for review.
+
+<!-- project-keys:start -->
+| object | keys |
+|---|---|
+| `project` | `audio`, `audiogram`, `brand`, `captions`, `chapters`, `check`, `clips`, `export`, `fit`, `frame`, `graphics`, `loudness`, `output`, `overlays`, `silence`, `snap`, `template`, `transition` |
+| `clips[]` | `in`, `out`, `snap`, `speed`, `src` |
+| `snap` | `min_confidence`, `source`, `to`, `tolerance` |
+| `frame` | `aspect`, `fit`, `fps`, `height`, `width` |
+| `transition` | `duration`, `type` |
+| `silence` | `margin`, `margin_lead`, `margin_tail`, `min_silence`, `threshold` |
+| `audiogram` | `background`, `color`, `fps`, `height`, `image`, `image_fit`, `opacity`, `platform`, `position`, `style`, `title`, `vis_height`, `width` |
+| `captions` | `animate`, `ass`, `bold`, `box`, `color`, `fit_size`, `fit_size_scope`, `font`, `highlight_color`, `karaoke`, `lang`, `margin`, `max_lines`, `min_duration`, `min_size`, `offset`, `outline`, `position`, `size`, `srt`, `text` |
+| `graphics[]` | `bottom`, `duration`, `end`, `from`, `lang`, `margin`, `name`, `platform`, `position`, `primary`, `scale`, `start`, `subtitle`, `template`, `text`, `text_color`, `title`, `top` |
+| `overlays[]` | `box`, `chromakey`, `chromakey_blend`, `chromakey_similarity`, `end`, `fade`, `font`, `font_file`, `font_size`, `image`, `logo`, `margin`, `opacity`, `platform`, `position`, `scale`, `start`, `text`, `video` |
+| `audio` | `denoise`, `downmix`, `duck`, `duck_amount`, `duck_attack`, `duck_release`, `duck_threshold`, `effects`, `effects_volume`, `fade_in`, `fade_out`, `gain`, `mono`, `music`, `music_fade_out`, `music_loop`, `music_volume`, `replace`, `stems`, `stereo`, `stereo_widen`, `voice` |
+| `audio.stems` | `dialogue`, `effects`, `music` |
+| `chapters[]` | `at`, `title` |
+| `loudness` | `lufs`, `tp` |
+| `fit` | `aspect`, `duration`, `fit`, `fps`, `height`, `method`, `smooth`, `width` |
+| `export` | `crf`, `fit`, `normalize`, `preset` |
+| `check` | `content`, `platform` |
+<!-- project-keys:end -->
 
 ### Delivery templates — one command per destination (1.14)
 ```
@@ -1436,18 +1470,20 @@ the template places captions, graphics **and the `--logo` overlay** clear of the
 `caption.py --platform`, `graphics.py --platform` and `overlay.py --platform` apply them to a
 hand-built step:
 
+<!-- templates:start -->
 | template | frame | max duration | loudness | safe top | safe bottom | safe left | safe right |
 |---|---|---|---|---|---|---|---|
-| `tiktok` | 1080x1920 (9:16) | 600 s | -14 LUFS / -1 dBTP | 0.10 | 0.22 | 0.05 | 0.14 |
-| `reels` | 1080x1920 (9:16) | 90 s | -14 LUFS / -1 dBTP | 0.08 | 0.20 | 0.05 | 0.12 |
-| `shorts` | 1080x1920 (9:16) | 180 s | -14 LUFS / -1 dBTP | 0.06 | 0.18 | 0.05 | 0.12 |
-| `youtube-shorts` | 1080x1920 (9:16) | 180 s | -14 LUFS / -1 dBTP | 0.06 | 0.18 | 0.05 | 0.12 |
-| `youtube` | 1920x1080 (16:9) | 43200 s | -14 LUFS / -1 dBTP | 0.05 | 0.05 | 0.05 | 0.05 |
-| `x` | 1280x720 (16:9) | 140 s | -14 LUFS / -1 dBTP | 0.05 | 0.05 | 0.05 | 0.05 |
-| `linkedin` | 1080x1080 (1:1) | 600 s | -14 LUFS / -1 dBTP | 0.05 | 0.05 | 0.05 | 0.05 |
-| `facebook` | 1920x1080 (16:9) | 14400 s | -14 LUFS / -1 dBTP | 0.05 | 0.05 | 0.05 | 0.05 |
-| `podcast` | audio only | — | -16 LUFS / -1 dBTP | 0.00 | 0.00 | 0.00 | 0.00 |
-| `audiogram` | 1920x1080 (16:9), or `--platform` / `--image` | 43200 s | -14 LUFS / -1 dBTP | 0.05 | 0.05 | 0.05 | 0.05 |
+| `audiogram` | 1920x1080 | 43200 s | -14 LUFS | 0.05 | 0.05 | 0.05 | 0.05 |
+| `facebook` | 1920x1080 | 14400 s | -14 LUFS | 0.05 | 0.05 | 0.05 | 0.05 |
+| `linkedin` | 1080x1080 | 600 s | -14 LUFS | 0.05 | 0.05 | 0.05 | 0.05 |
+| `podcast` | audio only | — | -16 LUFS | — | — | — | — |
+| `reels` | 1080x1920 | 90 s | -14 LUFS | 0.13 | 0.22 | 0.06 | 0.17 |
+| `shorts` | 1080x1920 | 180 s | -14 LUFS | 0.15 | 0.22 | 0.05 | 0.15 |
+| `tiktok` | 1080x1920 | 600 s | -14 LUFS | 0.125 | 0.22 | 0.06 | 0.17 |
+| `x` | 1280x720 | 140 s | -14 LUFS | 0.05 | 0.05 | 0.05 | 0.05 |
+| `youtube` | 1920x1080 | 43200 s | -14 LUFS | 0.05 | 0.05 | 0.05 | 0.05 |
+| `youtube-shorts` | 1080x1920 | 180 s | -14 LUFS | 0.15 | 0.22 | 0.05 | 0.15 |
+<!-- templates:end -->
 
 `podcast` is audio: silence trim, −16 LUFS / −1 dBTP, chapter markers when `--chapters` is given,
 and `check.py --platform podcast`. `--template all` renders `tiktok, reels, shorts, youtube, x,
@@ -1469,7 +1505,7 @@ already has a picture.
 
 ### scenes.py — scene changes and highlight candidates
 ```
-scenes.py INPUT [--threshold 10] [--min-scene 1] [--highlights N [--target SECONDS] [--max-scene 15] [--edl picks.txt]] [--sheet scenes.png] [--json]
+scenes.py INPUT [--threshold 8] [--min-scene 1] [--highlights N [--target SECONDS] [--max-scene 15] [--edl picks.txt]] [--sheet scenes.png] [--json]
 scenes.py INPUT --beats [--beat-step 0.01] [--beat-range 60-200] [--min-confidence 0.5] [--json]   # INPUT may be audio-only
 scenes.py INPUT [--shots] [--audio-peaks] [--speech] [--json]
 scenes.py INPUT --find "TEXT" --words words.json [--nth N] [--json]   # when it is said (#692)
@@ -1518,8 +1554,7 @@ refractory gap, tempo from the autocorrelation of the onset signal inside
 `--beat-range` with its half and double checked, phase chosen to catch the most
 onset strength. `confidence` is half how far the winning lag stands above the
 other lags (in standard deviations) and half the fraction of onsets that land
-on the grid. With `--beats` the file is decoded once, at 22050 Hz, and the
-`supported + unsupported == len(beats)` always, and `supported_beats` is that
+on the grid. `supported + unsupported == len(beats)` always, and `supported_beats` is that
 supported subset — the list `cut.py --snap beats` moves onto.
 
 **Audio-only input and timing (after 3.2.0).** INPUT may be a WAV, FLAC, MP3 or any
@@ -1631,10 +1666,10 @@ compared (another frame size, another frame count, an unreadable frame count or 
 row is FAIL**, since "not measured" must not read as "nothing else changed". The measure: both
 pictures as 8-bit RGB, subtracted, each frame area-scaled to 32x18 tiles; a tile changed when its
 largest channel is above the floor (`--change-floor`, default 24 of 255). `--change-grid 64` or
-`96` (#442) cuts the frame finer, 30 or 20 px tiles at 1080p, with floors of 32 and 48 measured
+`96` (#442) cuts the frame finer, with floors of 32 and 48 measured
 across libx264, libx265, libsvtav1, libaom-av1, libvpx-vp9 and ProRes; it is refused where a tile
-would be under 20 px (64 needs 1280x720, 96 needs 1920x1080). A 24x24 logo at 1080p is under the
-default floor and found at 96. The JSON
+would be under 30 px (64 needs 1920 px across, 96 needs 2880). A 24x24 logo at 1080p can stay under
+the default floor; 64 finds it when it lies inside one tile. The JSON
 `change_scope` document has `declared`, `observed`, `undeclared`, `declared_unchanged`, `floor`,
 `tile` (the grid used), `frames` and `quiet_peak` (the largest tile that stayed under the floor: how close the
 unchanged part came). Limits: a change much smaller than a tile is diluted (a full-contrast
@@ -1862,7 +1897,8 @@ and treat the transcript as a draft to review.
 `python3 mcp/server.py` speaks MCP over stdio; each script is a tool taking
 named args (flags without dashes, underscores for hyphens) or `argv`. Config
 for Claude Desktop / Claude Code:
-`{"mcpServers": {"ffmpeg-skill": {"command": "python3", "args": ["~/.claude/skills/ffmpeg-skill/mcp/server.py"]}}}`.
+`{"mcpServers": {"ffmpeg-skill": {"command": "python3", "args": ["/Users/you/.claude/skills/ffmpeg-skill/mcp/server.py"]}}}`
+(an absolute path: a client starts the server without a shell, so `~` is not expanded).
 Inside this skill, call the scripts directly; the server is for other hosts.
 
 ### graphics.py — motion-graphics templates
@@ -1925,14 +1961,13 @@ is UTF-8, mode 0600, in a private per-run temp directory created with
 (so `--dry-run` and the ASS route write nothing) and removed when the process
 ends. A plan printed by `--dry-run` therefore names a path that does not exist.
 
-All three are usable from a `render.py` project too: a `graphics[]` entry takes `text`, `top`,
-`bottom`, `duration`, `margin` and `platform` alongside the older keys.
-1.14 adds three social templates: `sticker` (`--text`, a filled chip that pops in at
+Three social templates: `sticker` (`--text`, a filled chip that pops in at
 `--position`), `hook` (`--title --duration 3`, the full-width opening card with a thin progress
 bar along the top that empties as the card's time runs out) and `meme` (`--top` / `--bottom`,
 upper-case white with a heavy black outline). `--platform NAME` takes each edge's margin from
 that destination's safe zone (see "Delivery templates" above), so a sticker stays off TikTok's
-like column; `--margin PX` sets all four edges and wins over `--platform`.
+like column; `--margin PX` sets all four edges and wins over `--platform`. A `render.py` project's
+`graphics[]` entry takes all three, with `text`, `top`, `bottom`, `duration`, `margin` and `platform`.
 
 ### brand.json — one file for fonts, colours, logo, margins
 ```json
@@ -2192,8 +2227,8 @@ cue equally (word timing is derived, not transcribed). SRT markup in the cues is
 way ffmpeg's own SRT route styles it: `<i>` `<b>` `<u>` `<s>` and `<font color>` become
 ASS overrides and a `{\anN}` keeps its position, measured as no width; any other tag or `{...}`
 stays text (escaped), and under `--karaoke` `<font color>` is dropped for the highlight's
-colours. The ASS is kept next to the
-user can hand-tune timings and re-run with `--ass`.
+colours. The ASS is kept next to the output (same name, `.ass`; `--write-ass PATH` puts it
+elsewhere), so the user can hand-tune timings and re-run with `--ass`.
 Emoji (1.15): `--emoji-assets DIR` is a directory of PNGs named by code point
 (`1f389.png`, `1f1ef-1f1f5.png`, `1f469-200d-1f4bb.png` — the Twemoji
 convention; Noto Emoji's `emoji_u1f389.png`, `emoji_u0031_20e3.png` are found too), also read from `brand.json` `styles.caption.emoji_assets` and
@@ -2343,7 +2378,7 @@ stream selection would have picked.
 ### overlay.py — logo, image, title, video picture-in-picture, chroma key
 ```
 overlay.py INPUT --image PNG [--scale W | --scale-percent P] | --text "..." [--font-file F.ttf] [--font-size N] [--box]
-                  [--emoji auto|mono|none] [--emoji-assets DIR]
+                  [--emoji auto|mono|none]
                   | --video CLIP [--chromakey COLOR [--chromakey-similarity 0-1] [--chromakey-blend 0-1]]
                     [--place SRC_START-SRC_END@AT ...]
            [--position top-right|bottom-left|center|X,Y] [--margin N] [--platform NAME] [--start T] [--end T] [--fade S] [--opacity 0-1] [-o OUT]
@@ -2610,7 +2645,7 @@ a positive sound offset; extract its sound to WAV or FLAC first. A non-zero star
 Every `--music` / `--effects` / `--replace` file is checked before ffmpeg runs (under
 `--dry-run` too): missing, empty, unreadable or with no audio stream, all of them are named in
 one refusal (`kind: input`, `problems: [{flag, path, reason}]`).
-Each of those files, and under `--duck` the voice, is also measured (whole-file peak, under
+Each of those files, and under `--duck` the voice, is also measured (whole-file peak;
 not under `--dry-run`): at or below `--silence-threshold` (default -50 dBFS) it is silent.
 `--on-silent warn` (default) mixes it anyway and reports `silent: [{flag, path, peak_db}]`
 plus a note; `--on-silent fail` adds it to the same refusal with reason `silent (peak X dBFS)`.
@@ -2858,7 +2893,7 @@ moved into place after the check (the `frames` step: the count against the sourc
 `outputs: [folder]`, `sequence` and `manifest`, and top-level `output` is null. A VP9 source is decoded with libvpx-vp9 (the
 native decoder drops the alpha); a dry run decides from the pixel format and a VP9 stream's
 `alpha_mode` tag without decoding. Under `--hw` these presets stay on the CPU (VideoToolbox's ProRes
-is 422 HQ, with no alpha), and a note says so. PNG/EXR image sequences are not written by `export.py`.
+is 422 HQ, with no alpha), and a note says so. EXR image sequences are not written by `export.py`.
 `--preset key-fill` writes a switcher's key/fill pair from an alpha source in one run: the fill
 (`-o`, the colour; `--alpha-mode premultiplied` premultiplies it) and the key (`<out stem>_key.mov`,
 the alpha as a luma matte: alpha 255 is video white, 0 black), both ProRes 422 HQ with the source's

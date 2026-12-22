@@ -331,7 +331,7 @@ jobs:
           node-version: "24"
           registry-url: "https://registry.npmjs.org"
 
-      # The installable plugin tree (the npm tarball's contents, 2.6 MB instead of the 28 MB
+      # The installable plugin tree (the npm tarball's contents, not the whole
       # repository) goes to the `plugin` branch, one commit per release, for plugin hosts to
       # fetch with git alone. It runs before the npm publish so an npm refusal does not
       # hold it back, and it must not hold the npm publish back either: the tag already exists,

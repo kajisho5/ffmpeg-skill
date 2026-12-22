@@ -317,7 +317,7 @@ def main() -> int:
                     help="write one normalised file per target from this master, each measured after: a comma list of "
                          + ", ".join(f"{n} ({i:g} LUFS / {t:g} dBTP)" for n, (i, t) in VERSION_TARGETS.items())
                          + ", or LUFS/TP pairs such as -16/-1.5; files are <name>_loudnorm_<target>.<ext> (not with -o)")
-    ap.add_argument("--sample-rate", type=int, help="output sample rate (default: 48000; loudnorm upsamples internally to 192k)")
+    ap.add_argument("--sample-rate", type=int, help="output sample rate (default: the source's)")
     add_common(ap)
     args = ap.parse_args()
     apply_common(args)

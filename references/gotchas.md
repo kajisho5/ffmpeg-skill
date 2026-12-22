@@ -1,7 +1,7 @@
 # Gotchas and things that look right but are wrong
 
-The long form of SKILL.md's "Things that look right but are wrong" and "Gotchas"
-bullets. SKILL.md keeps one line per item and points here with the anchors below;
+The long form of SKILL.md's "Things that look right but are wrong" bullets.
+SKILL.md keeps one line per item and points here with the anchors below;
 nothing here is optional reading when the job touches that area — it is the
 detail, not an aside.
 

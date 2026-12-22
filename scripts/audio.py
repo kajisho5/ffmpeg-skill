@@ -671,7 +671,7 @@ def main() -> int:
     music.add_argument("--music", help="music file to mix underneath")
     music.add_argument("--music-start", type=float, default=0.0, metavar="SECONDS",
                        help="start the music at SECONDS on the output timeline, 0..100000 seconds; must be within the main sound (default 0)")
-    music.add_argument("--music-volume", type=float, default=-14.0, help="music level in dB relative to full scale (default -14)")
+    music.add_argument("--music-volume", type=float, default=-14.0, help="gain in dB applied to the music file (default -14)")
     music.add_argument("--duck", action="store_true", help="auto-duck the music by --duck-amount dB while the main track has speech (a sidechain gate keyed by it)")
     music.add_argument("--duck-amount", type=float, default=12.0, help="how many dB the music is lowered under speech, 0..60 (default 12)")
     music.add_argument("--duck-threshold", type=float, default=DUCK_THRESHOLD_DB,
@@ -681,7 +681,7 @@ def main() -> int:
     music.add_argument("--effects", help="a third track (sound effects/atmos) mixed in at --effects-volume; never ducked")
     music.add_argument("--effects-start", type=float, default=0.0, metavar="SECONDS",
                        help="start the effects at SECONDS on the output timeline, 0..100000 seconds; must be within the main sound (default 0)")
-    music.add_argument("--effects-volume", type=float, default=-14.0, help="effects level in dB relative to full scale (default -14)")
+    music.add_argument("--effects-volume", type=float, default=-14.0, help="gain in dB applied to the effects file (default -14)")
     music.add_argument("--music-pan", type=float, default=None, metavar="P", help="--pan (-1 is full left, +1 full right) for the --music bed, before it is mixed and ducked")
     music.add_argument("--effects-pan", type=float, default=None, metavar="P", help="--pan (-1 is full left, +1 full right) for the --effects bed, before it is mixed")
     music.add_argument("--music-loop", action="store_true", help="loop the music if shorter than the video")

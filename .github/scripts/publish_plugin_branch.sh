@@ -2,8 +2,8 @@
 # Publish the installable plugin tree to the `plugin` branch.
 #
 # A plugin host copies whatever its marketplace entry points at. Pointed at this repository's
-# root, that is every tracked file (28 MB: tests, evals, site, brand, docs images), of which a
-# running skill reads about 2.6 MB. The npm tarball is already that runtime set, chosen by
+# root, that is every tracked file (tests, evals, site, brand, docs images), of which a
+# running skill reads less than a tenth. The npm tarball is already that runtime set, chosen by
 # package.json's `files`, so this script commits the tarball's contents plus the plugin manifest
 # and the skills/ copy to an orphan-rooted branch that a marketplace entry can name with `ref`. Git is all a host needs to install it;
 # an npm plugin source would need npm on the user's machine (Claude Code 2.1.322 and Codex

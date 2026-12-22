@@ -400,8 +400,11 @@ class CutJoinTests(unittest.TestCase):
 
     def test_av_skew_names_the_edit_list_only_where_it_would_help(self):
         meta = {"video": {"start_time": 0.0, "fps": 30.0}, "audio": {"start_time": -0.122}}
-        self.assertNotIn("--edit-list", cut.av_skew(meta)[1])
-        self.assertIn("--edit-list", cut.av_skew(meta, True)[1])
+        self.assertNotIn("edit-list", cut.av_skew(meta)[1])
+        # the note is printed only under --no-edit-list, and --edit-list beside it is refused: the
+        # advice is to drop the flag, not to add its opposite
+        self.assertIn("without --no-edit-list", cut.av_skew(meta, True)[1])
+        self.assertNotIn("with --edit-list", cut.av_skew(meta, True)[1])
         self.assertEqual(cut.av_skew(meta, True)[0], -0.122)
 
     def test_a_source_whose_audio_starts_late_is_not_reported_as_a_skewed_cut(self):

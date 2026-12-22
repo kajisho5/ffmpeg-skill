@@ -23,8 +23,9 @@ the description bar. This module is the single table the delivery tools read:
         "check":   the check.py platform name a delivery is verified against.
     }
 
-Read by check.py (SPECS), export.py (PRESETS/PLATFORM_OF), render.py (templates),
-caption.py and graphics.py (--platform margins) and look.py (--safe).
+Read by check.py (SPECS), export.py (PRESETS/PLATFORM_OF), render.py (templates and
+--export-timeline), caption.py, graphics.py, overlay.py and waveform.py (--platform),
+look.py (--safe), loudness.py (the true-peak tolerance) and _review.py.
 
 Safe zones are the app's own overlay on a phone (status bar, header, caption block,
 like/comment column); no app publishes pixel margins for a post, so each edge is at
