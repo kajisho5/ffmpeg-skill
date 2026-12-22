@@ -2186,7 +2186,8 @@ def main() -> int:
         return 0
     if args.init:
         guard_sidecar(args.init)
-        write_sidecar(args.init, json_text(TEMPLATE, indent=2) + "\n")
+        if not STATE.dry_run:
+            write_sidecar(args.init, json_text(TEMPLATE, indent=2) + "\n")
         info(f"wrote {args.init}; edit clips/src and run: render.py {args.init}")
         # the path alone, or under --json the document every other mode prints (A102)
         emit(args.init, stages=[], check=None)
@@ -2248,7 +2249,8 @@ def main() -> int:
         guard_sidecar(args.write_project, args.project, *[str(where / s) for s in srcs],
                       *project_input_files(proj, lambda p: p if os.path.isabs(str(p)) else str(where / str(p))))
         try:
-            write_sidecar(args.write_project, json_text(proj, indent=2) + "\n")
+            if not STATE.dry_run:
+                write_sidecar(args.write_project, json_text(proj, indent=2) + "\n")
         except OSError as exc:
             die(f"cannot write {args.write_project}: {exc}", kind="output")
         info(f"wrote {args.write_project}; edit it and run: render.py {args.write_project}")
