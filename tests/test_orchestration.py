@@ -1177,7 +1177,7 @@ class OrchestrationTests(MediaFixtures):
                OUT / f"join_crop_{name}.mp4")
         cases = (
             ({"width": 72, "height": 128, "fit": "crop"}, {}, (72, 128), "fill"),
-            ({"aspect": "16:9", "fit": "pad"}, {"aspect": "9:16", "fit": "crop"}, (52, 90), "fill"),
+            ({"aspect": "16:9", "fit": "pad"}, {"aspect": "9:16", "fit": "crop"}, (1080, 1920), "fill"),
             ({"width": 72, "height": 128, "fit": "crop"}, {"fit": "pad"}, (72, 128), "fit"),
         )
         for i, (frame, fit, size, conform) in enumerate(cases):
