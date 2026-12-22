@@ -38,6 +38,8 @@ TASK_SETS = {
                     "establishing shot, J-cut, L-cut), the baseline in #675, same scratch harness",
     "common-24": "[benchmarks/tasks.py](../benchmarks/tasks.py): 24 ordinary requests, each output measured; "
                  "the series this repository runs. Its requests are not the scratch-24 ones, so compare its rows with each other",
+    "jobs-8": "[benchmarks/jobs.py](../benchmarks/jobs.py): eight whole jobs of several steps (a Reel from a talk with captions that "
+              "still match, a podcast episode, two cameras lined up, ...); a job is correct when every part of the request holds",
 }
 
 
