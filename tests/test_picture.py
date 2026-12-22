@@ -115,14 +115,13 @@ with patch.object(caption, "require_filter", missing):
         with tempfile.TemporaryDirectory(dir=OUT) as tmp:
             folder = Path(tmp)
             source = tiny_clip(folder / "speech.mp4", "color=black:s=320x180:r=10", seconds=1, audio=True)
-            for lang, shaped in (("th", True), ("en", False)):
+            for lang, shaped, unknown in (("th", True, False), ("mr", True, False), ("en", False, False), (None, False, True)):
                 with self.subTest(lang=lang):
                     out = folder / f"{lang}.mp4"
-                    proc = script("caption.py", source, "--transcribe", "--lang", lang, "--dry-run", "--json", "-o", out)
+                    proc = script("caption.py", source, "--transcribe", *(["--lang", lang] if lang else []), "--dry-run", "--json", "-o", out)
                     doc = json.loads(proc.stdout)
                     self.assertEqual("shaping=complex" in " ".join(doc["commands"]), shaped)
-                    if not shaped:
-                        self.assertIn("after transcription", " ".join(doc.get("notes", [])))
+                    self.assertEqual("the words are not known yet" in " ".join(doc.get("notes", [])), unknown)
                     self.assertFalse(out.exists())
 
     def test_rtl_caption_keeps_punctuation_and_karaoke_in_reading_order(self):

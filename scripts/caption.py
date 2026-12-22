@@ -821,6 +821,10 @@ def shift_words(words: List[Tuple[float, float, str]], offset: float) -> List[Tu
 # the `\{` escape
 SRT_HIDDEN_BRACES_RE = re.compile(r"(?<!\\)\{(?!\\)(?![CcFfoPSsYy]:)[^{}]*\}")
 
+# the languages of --transcribe written in a script that needs complex shaping: the scripts' own
+# codes, and Marathi, Nepali and Sanskrit (Devanagari) and Assamese (Bengali)
+SHAPED_LANGUAGES = SHAPING_SCRIPTS | {"mr", "ne", "sa", "as"}
+
 
 # --animate's envelope in ms (fade in, fade out), and the slide's rise: one table for the ASS
 # below and the emoji PNGs that ride it (plan_emoji)
@@ -2029,10 +2033,13 @@ def main() -> int:
     # the PNG route and --emoji none both change the drawn text, so they need the generated ASS
     force_ass = bool(emoji_plan and (emoji_plan.get("overlays") or emoji_plan.get("mode") == "none"))
     braces = not args.ass and any(SRT_HIDDEN_BRACES_RE.search(t) for _s, _e, t in src_cues)
-    complex_script = (any(char_script(ch) in SHAPING_SCRIPTS for ch in sample) or
-                      bool(args.transcribe and (args.language or "").lower().replace("_", "-").split("-")[0] in SHAPING_SCRIPTS))
-    if args.transcribe and STATE.dry_run and not complex_script:
-        side_notes.append("the burn filter can change after transcription if the words need complex shaping")
+    # any letter of such a script, not the text's main one: a Thai word in a Japanese cue lost its
+    # marks. A plan does not know what a transcription will say, only the language it is told
+    spoken = (args.language or "").lower().replace("_", "-").split("-")[0] if args.transcribe else ""
+    complex_script = any(char_script(ch) in SHAPING_SCRIPTS for ch in sample) or spoken in SHAPED_LANGUAGES
+    if args.transcribe and STATE.dry_run and not args.language:
+        side_notes.append("the words are not known yet: in Thai, Hindi or another script that needs complex shaping they are "
+                          "burned through a generated ASS with shaping=complex (name the language with --lang and the plan shows it)")
     if (not args.ass and not force_ass and args.animate == "none" and not args.karaoke
             and (braces or complex_script)):
         # A68 (#457): ffmpeg's SRT reader hands `{curly}` to libass as an override block, which
@@ -2060,7 +2067,7 @@ def main() -> int:
             args._word_timings = shift_words(whisper_word_timings(
                 args.srt if args.srt and not (args.text or args.transcribe) else srt_path), args.offset)
         ass_path = args.write_ass or os.path.splitext(output)[0] + ".ass"
-        require_filter("ass", "burning captions")
+        require_filter("ass", "burning captions")  # before the sidecar is written, not after
         claim([(ass_path, "ASS")])
         w, h = display_size(meta["video"])
         if not STATE.dry_run:  # the generated ASS is an artifact of this run: a plan writes nothing

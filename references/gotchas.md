@@ -271,12 +271,12 @@ drawtext` with such a script is a refusal, not a wrong frame. Latin, CJK and
 Arabic output is unchanged. `overlay.py --text` has no ASS route yet and refuses
 a shaping script, naming `caption.py`/`graphics.py`.
 
-For a caption containing one of those scripts, `caption.py` generates an ASS
-sidecar beside the output and requests complex shaping from libass; this needs
-libass built with HarfBuzz. Plain SRT burns on some FFmpeg builds otherwise use
-simple shaping and can lose stacked marks even when the font contains them.
-For a transcribed caption, an explicit complex-script `--lang` selects this route
-in the plan as well; without it the route may change after the words are known.
+For a caption that holds any letter of those scripts, also beside another script,
+`caption.py` writes an ASS sidecar beside the output and asks libass for complex
+shaping (libass needs HarfBuzz for it). A plain SRT burn shapes simply on many
+builds and drops or misplaces stacked marks though the font has them. With
+`--transcribe`, `--lang th` selects this route in a dry run too; without `--lang`
+the plan says that the route depends on the words.
 
 ### Emoji
 Colour emoji need **either** a libass that can draw colour glyphs **or** a
