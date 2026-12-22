@@ -704,6 +704,29 @@ class IgnoredFlagGuard(unittest.TestCase):
                   if (t, f) not in unread_options.READ_AT_RUN]
         self.assertEqual(unread, [], "options taken and not read: refuse them with runner.refuse_unread")
 
+    def test_no_tool_reads_a_value_typed_at_its_default_as_left_out(self):
+        """overlay.py read --position top-right, --opacity 1, --margin 24 and --font "DejaVu Sans" as not given,
+        because each equals its default, and drew the brand's value instead: the one value of an option a
+        caller could not ask for. What was typed is runner.given_options(); no source decides it by
+        comparing an argument with its parser default for equality."""
+        import ast
+        found = []
+        for path in sorted((ROOT / "scripts").rglob("*.py")):
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Compare) and any(isinstance(op, ast.Eq) for op in node.ops) \
+                        and any(isinstance(x, ast.Call) and getattr(x.func, "attr", "") == "get_default" for x in [node.left, *node.comparators]):
+                    found.append(f"{path.name}:{node.lineno}")
+        self.assertEqual(found, [])
+        clip = str(ROOT / "demos" / "footage" / "veo_sea.mp4")
+        with tempfile.TemporaryDirectory() as tmp:
+            brand = Path(tmp) / "brand.json"
+            brand.write_text(json.dumps({"logo": clip.replace("veo_sea.mp4", "none.png"), "safe_margin": 60, "font": "DejaVu Serif"}), encoding="utf-8")
+            plan = lambda *typed: json.loads(subprocess.run(
+                [sys.executable, str(ROOT / "scripts" / "overlay.py"), clip, "--text", "Hi", "--brand", str(brand), *typed, "-o", str(Path(tmp) / "o.mp4"),
+                 "--dry-run", "--json"], capture_output=True, text=True, encoding="utf-8", timeout=120).stdout)["commands"]
+            for typed in (("--margin", "24"), ("--font", "DejaVu Sans")):
+                self.assertNotEqual(plan(), plan(*typed), typed)
+
     def test_an_option_with_a_stated_range_is_tried_inside_it(self):
         """color.py --lut-strength (0..1) without --lut was ignored, and the guard above missed it: its
         value (the default times 1.5) was outside the range and refused first. A ranged option is

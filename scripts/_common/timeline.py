@@ -702,11 +702,11 @@ def _xmeml_overlays(tl: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], List[str]
         clip_len = end_frame - start_frame  # 0 or less: a video layer with no frames in the window, left out below
         fade = _number(ov["fade"], f"overlays[{i}].fade", low=0) if ov.get("fade") is not None else 0.0
         dropped = (["chromakey"] if ov.get("chromakey") else []) + (["fade"] if fade > 0 else [])
-        given_opacity = _number(ov["opacity"], f"overlays[{i}].opacity", low=0) if ov.get("opacity") is not None else 1.0
-        given_margin = int(_number(ov["margin"], f"overlays[{i}].margin")) if ov.get("margin") is not None else 24
+        given_opacity = _number(ov["opacity"], f"overlays[{i}].opacity", low=0) if ov.get("opacity") is not None else None
+        given_margin = int(_number(ov["margin"], f"overlays[{i}].margin")) if ov.get("margin") is not None else None
         # overlay.py's own reading (layer_defaults), so the export puts the layer where the render does
         raw_pos, raw_opacity, margin, raw_scale, platform_margins = layer_defaults(
-            kind == "logo", brand, str(ov["position"]) if ov.get("position") is not None else "top-right", given_opacity, given_margin, ov.get("scale"))
+            kind == "logo", brand, str(ov["position"]) if ov.get("position") is not None else None, given_opacity, given_margin, ov.get("scale"))
         opacity = _number(raw_opacity, f"overlays[{i}].opacity", low=0)
         if opacity > 1:
             raise TimelineError(f"overlays[{i}].opacity must be within 0..1, got {raw_opacity!r}")

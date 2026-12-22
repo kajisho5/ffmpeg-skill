@@ -826,6 +826,14 @@ ENCODE_ENV = "FFMPEG_SKILL_ENCODE"
 _ON, _OFF = ("1", "true", "yes", "on"), ("0", "false", "no", "off")
 
 
+def given_options() -> "set[str]":
+    """The dests of the options this command line names, one typed at its default value included (args alone
+    cannot tell it from one left out): a shortened name counts as its option, nothing after `--` counts."""
+    opts = STATE.parser._option_string_actions
+    return {hit[0].dest for a in sys.argv[1:(sys.argv + ["--"]).index("--")] if a.startswith("--") for name in [a.split("=")[0]]
+            for hit in [[opts[name]] if name in opts else [v for o, v in opts.items() if o.startswith(name)]] if len(hit) == 1}
+
+
 def _apply_encode_policy(args: "argparse.Namespace") -> Dict[str, Any]:
     """$FFMPEG_SKILL_ENCODE (#576), the house settings for the encoder flags, e.g.
     `codec=h264,quality=18,preset=medium,hw=0,locked`: a flag this call did not give takes the house
@@ -851,9 +859,7 @@ def _apply_encode_policy(args: "argparse.Namespace") -> Dict[str, Any]:
         else:
             refuse("input", "encode_policy", f"${ENCODE_ENV}: {item!r} is not codec=h264|hevc|av1|prores, quality=N, "
                    "preset=<x264 preset>, hw=0|1 or locked", hint=f"fix or unset ${ENCODE_ENV}", entry=item)
-    opts = STATE.parser._option_string_actions
-    given = {hit[0].dest for a in sys.argv[1:(sys.argv + ["--"]).index("--")] if a.startswith("--") for name in [a.split("=")[0]]
-             for hit in [[opts[name]] if name in opts else [v for o, v in opts.items() if o.startswith(name)]] if len(hit) == 1}
+    given = given_options()
     asked = {"codec": getattr(args, "codec", None), "quality": getattr(args, "quality", None),
              "preset": getattr(args, "preset", None), "hw": hw_flag(args)}
     for key in [k for k in ("codec", "quality", "preset", "hw") if k in policy and k in acts]:

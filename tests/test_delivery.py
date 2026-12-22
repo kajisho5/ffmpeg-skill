@@ -1669,6 +1669,21 @@ raise SystemExit(export.main())
                                 "the logo must clear TikTok's status bar and tab row")
         self.assertLess(int(y), H - round(safe["bottom"] * H))
 
+    def test_template_logo_is_as_wide_as_overlay_draws_a_brand_logo(self):
+        """A template's --logo was drawn at the file's own width: a 1200 px logo covered most of a
+        1920x1080 frame and ran off its bottom edge. It is 160 px, or the brand file's logo_scale."""
+        logo, brand = OUT / "wide_logo.png", OUT / "wide_logo_brand.json"
+        sh("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=red:s=1200x1200", "-frames:v", "1", logo)
+        brand.write_text(json.dumps({"logo_scale": 240}), encoding="utf-8")
+        for argv, width in (((), 160), (("--brand", brand), 240)):
+            with self.subTest(argv=argv):
+                doc = json.loads(script("render.py", self.src, "--template", "youtube", "--logo", logo, *argv, "--dry-run", "--json",
+                                        "-o", OUT / "wide_logo.mp4").stdout)
+                self.assertTrue(any(f"scale={width}:" in c for c in doc["commands"] if "wide_logo.png" in c), doc["commands"])
+        project = OUT / "wide_logo_project.json"
+        script("render.py", self.src, "--template", "youtube", "--logo", logo, "--write-project", project, "--overwrite")
+        self.assertEqual(json.loads(project.read_text(encoding="utf-8"))["overlays"], [{"image": str(logo), "position": "top-left", "scale": 160}])
+
     def test_export_presets_are_the_platform_tables_frame_and_duration(self):
         """docs/contract.md says export.py's PRESETS/PLATFORM_OF come from scripts/_platforms.py.
         Until review 12 only check.py's SPECS did, and the facebook preset had already drifted

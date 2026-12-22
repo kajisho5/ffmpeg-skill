@@ -6685,6 +6685,33 @@ class GeometryAuditPictureTests(unittest.TestCase):
         for y in range(20, 90, 4):
             self.assertLess(max(frame_rgb(out, 0.5, 316, y)), 60, y)
 
+    def test_a_value_typed_at_its_default_wins_over_the_brand_and_the_platform(self):
+        """--position top-right, --opacity 1, --margin 24 and --font "DejaVu Sans" were read as not
+        given, because each equals its default: the brand's value (or the platform's margin) was
+        drawn, with no note, where any other value typed was obeyed. Left out, they still are the
+        brand's."""
+        logo = OUT / "stated_logo.png"
+        sh("ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=red:s=200x100", "-frames:v", "1", logo)
+        brand = OUT / "stated_brand.json"
+        brand.write_text(json.dumps({"logo": logo.name, "logo_position": "bottom-left", "logo_opacity": 0.5, "safe_margin": 60, "font": "DejaVu Serif"}), encoding="utf-8")
+
+        def drawn(*argv):
+            doc = json.loads(script("overlay.py", self.src, *argv, "-o", OUT / "stated.mp4", "--dry-run", "--json").stdout)
+            return " ".join(doc["commands"])
+        branded = ("--logo", "--brand", brand)
+        # a 640x360 frame and a 160x80 logo
+        self.assertRegex(drawn(*branded), r"aa=0\.5.*overlay=60:220:")
+        asked = drawn(*branded, "--position", "top-right", "--opacity", "1", "--margin", "24")
+        self.assertRegex(asked, r"overlay=456:24:")
+        self.assertNotIn("colorchannelmixer", asked)
+        self.assertRegex(drawn(*branded, "--margin=24"), r"aa=0\.5.*overlay=24:256:")
+        image = ("--image", logo, "--platform", "tiktok")
+        self.assertRegex(drawn(*image, "--margin", "24"), r"overlay=416:24:")
+        self.assertNotRegex(drawn(*image), r"overlay=416:24:")
+        text = ("--text", "Hi", "--brand", brand)
+        self.assertIn("Serif", drawn(*text))
+        self.assertNotIn("Serif", drawn(*text, "--font", "DejaVu Sans"))
+
     def test_overlay_text_says_when_it_still_does_not_fit(self):
         """#416 review: the wrap checked only the width, so a block taller than the frame lost
         lines without a word, and a position too near the edge to wrap in was drawn off it."""

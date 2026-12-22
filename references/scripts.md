@@ -1400,7 +1400,8 @@ render.py --template tiktok INPUT --write-project project.json    # fill it, edi
 A template is a `render.py` project shipped in `templates/<name>.json` with `$INPUT`, `$OUTPUT`,
 `$CUES`/`$SRT`, `$LOGO`, `$TITLE`, `$BRAND`, `$CHAPTERS` and `$IMAGE` placeholders. Filling it substitutes
 what the run was given and **drops any block whose placeholder has no value** — no `--logo` means
-no overlay stage at all, not an overlay of nothing. The filled project then renders through the
+no overlay stage at all, not an overlay of nothing. The logo is drawn 160 px wide, or as wide as the
+`--brand` file's `logo_scale`, like `overlay.py --logo`; `"scale"` in the `--write-project` file changes it. The filled project then renders through the
 normal stages, so `--dry-run --json`, `--stop-after` and the work directory behave as always. An
 unknown name is refused (`kind: input`) with the list. Output defaults to
 `<input>_<template>.mp4` **next to the input** (`.m4a` for an audio-only destination such as
@@ -1944,7 +1945,8 @@ like column; `--margin PX` sets all four edges and wins over `--platform`.
  "caption": {"size": 28, "position": "bottom", "animate": "pop", "karaoke": true, "bold": true}}
 ```
 `caption.py --brand`, `overlay.py --brand --logo`, `graphics.py --brand`, and
-`"brand": "brand.json"` in a render project. Explicit flags still win.
+`"brand": "brand.json"` in a render project. Explicit flags still win, one that states a default included
+(`--position top-right`, `--margin 24`).
 `styles.caption` (1.12) is the one caption look every project shares —
 `{font, size, colour, box, position}`, British or American spelling of colour —
 read by `caption.py` and, for `font` and `colour`, by `graphics.py`; it wins
