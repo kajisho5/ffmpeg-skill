@@ -803,7 +803,7 @@ codex plugin marketplace add kajisho5/ffmpeg-skill
 codex plugin add ffmpeg-skill@ffmpeg-skill
 ```
 
-Those hosts find a plugin's skill only at `skills/ffmpeg-skill/SKILL.md`, a generated copy of the root `SKILL.md` (`.github/scripts/build_plugin_skill.py`; a test fails when it is stale). A Cursor plugin manifest (`.cursor-plugin/plugin.json`) is in the repository for the Cursor Marketplace; it follows Cursor's reference and has not been through their review yet. The Codex manifest is [`.codex-plugin/plugin.json`](.codex-plugin/plugin.json); Claude and Cursor manifests are unchanged.
+Those hosts find a plugin's skill only at `skills/ffmpeg-skill/SKILL.md`, a generated copy of the root `SKILL.md` (`.github/scripts/build_plugin_skill.py`; a test fails when it is stale). A Cursor plugin manifest (`.cursor-plugin/plugin.json`) is in the repository for the Cursor Marketplace; it follows Cursor's reference and has not been through their review yet. The Codex manifest is [`.codex-plugin/plugin.json`](.codex-plugin/plugin.json).
 
 Install the plugin as a whole. That skill file reaches `scripts/`, `references/` and `templates/` two directories up (`../../scripts/`), so a skill manager that copies `skills/ffmpeg-skill/SKILL.md` alone, or flattens the layout, leaves those paths pointing nowhere and the tools cannot run. If the copy is missing `scripts/`, the generated skill file tells the agent to look for `scripts/` next to itself or in the plugin cache, and otherwise to stop and ask for a whole-plugin reinstall. For a manager that copies a single skill directory, use `npx ffmpeg-skill`: its `SKILL.md` has `scripts/` beside it.
 

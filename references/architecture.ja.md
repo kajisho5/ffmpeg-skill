@@ -4,7 +4,7 @@
 flowchart TD
     U[利用者の依頼] --> A[AI エージェント<br/>Claude Code · Cursor · Codex]
     A -->|読む| S[SKILL.md<br/>手順、依頼 → ツールの対応、報告の形]
-    A -->|実行| T[構造化されたツール<br/>scripts/&lt;name&gt;.py、型のある argparse のフラグ]
+    A -->|実行| T[構造化されたツール<br/>scripts/&lt;name&gt;.py、引数は argparse で決めたフラグ]
     T --> C[契約<br/>入力スキーマ · 役割 · 必要な機能 · 検証の方針]
     C --> D[機能の検出<br/>doctor: available / missing / unknown]
     D --> F[FFmpeg の実行<br/>シェルなし、できればストリームコピー]
@@ -13,15 +13,15 @@ flowchart TD
     R --> A
 ```
 
-MCP では、同じツールに、自分ではツールの表を持たない通信路を通して届きます。
+MCP からも同じツールを使います。間に入るサーバーは、独自のツール表を持ちません。
 
 ```mermaid
 flowchart LR
-    M[MCP クライアント<br/>Claude Desktop · Cursor · どのクライアントでも] --> P[mcp/server.py<br/>stdio JSON-RPC]
+    M[MCP クライアント<br/>Claude Desktop · Cursor · ほかのクライアント] --> P[mcp/server.py<br/>stdio JSON-RPC]
     P -->|tools/list| C[契約から作る ToolSpec<br/>名前 · 順番 · inputSchema]
     P -->|tools/call| T[scripts/&lt;name&gt;.py]
-    C -.作られる元.-> K[scripts/_contract.py]
-    T -.記述される.-> K
+    C -.ここから作る.-> K[scripts/_contract.py]
+    T -.ここに記述.-> K
 ```
 
-`tools/list` の名前、順番、`inputSchema` は、起動時に各ツールの argparse のパーサーから変換されます。新しいフラグや新しいスクリプトは `mcp/` を編集しなくても MCP に現れます。テストがスキルをコピーし、スクリプトを足し、消し、書き換えてから `tools/list` を読み直して、それを確かめています。
+`tools/list` の名前、順番、`inputSchema` は、起動時に各ツールの argparse のパーサーから作ります。フラグやスクリプトを足せば、`mcp/` を編集しなくても MCP に出ます。テストでは、スキルのコピーでスクリプトを追加、削除、変更し、`tools/list` を読み直して確かめています。

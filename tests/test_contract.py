@@ -1540,12 +1540,10 @@ class ContractTests(unittest.TestCase):
         compared without reading Japanese: every heading of README.md, in order and at its level,
         has its translation behind an anchor with the English heading's GitHub id (so #install
         and the other links work in both files); every bash and JSON block is README's, with the
-        comments translated and the commands not; every inline code span is one README uses; the
-        tool count is the contract's; and each file links to the other.
-        Exempt, with the reason: the "Development" section (maintainers only; README.ja.md links to
-        the English one), and the rows of the agent-eval history in "Tested on real footage"
-        (prose with per-iteration numbers; the translation points to the English table). Neither
-        holds a heading other than Development or a command block the test would compare."""
+        comments translated and the commands not; the two files use the same inline code spans, so an
+        option, key or file that only one of them names fails here; the tool count is the
+        contract's; and each file links to the other. Exempt: the "Development" section
+        (maintainers only; README.ja.md links to the English one)."""
         en = (ROOT / "README.md").read_text(encoding="utf-8")
         ja = (ROOT / "README.ja.md").read_text(encoding="utf-8")
         exempt = {"Development"}
@@ -1572,9 +1570,11 @@ class ContractTests(unittest.TestCase):
         ja_heads = [(len(h), a) for a, h in re.findall(r'^<a id="([^"]+)"></a>\n\n(#{2,4}) ', ja, re.M)]
         self.assertEqual(ja_heads, en_heads, "README.ja.md's anchors and heading levels must follow README.md's headings")
         self.assertEqual(len(re.findall(r"^#{2,4} ", prose(ja), re.M)), len(ja_heads), "a README.ja.md heading without its anchor")
-        dev = en.split("\n## Development\n", 1)[1].split("\n## ", 1)[0]
+        before, dev = en.split("\n## Development\n", 1)
+        dev, after = dev.split("\n## ", 1)
         self.assertEqual(commands(ja), commands(en) - commands(dev), "README.ja.md's command blocks differ from README.md's")
         self.assertEqual(spans(ja) - spans(en), set(), "inline code in README.ja.md that README.md does not have")
+        self.assertEqual(spans(before + after) - spans(ja), set(), "inline code in README.md that README.ja.md does not have")
         counts = {int(n) for n in re.findall(r"(\d+)\s*個のツール", ja)}
         # an alias (#683: crop, folded into fit) is described but not counted, as in README.md
         self.assertEqual(counts, {len([t for t in self.contract["tools"] if "alias_of" not in t])})
@@ -1706,8 +1706,8 @@ class ContractTests(unittest.TestCase):
             self.assertIn(needle, ja_requirements)
         ja_gpu = section(ja, '<a id="does-it-encode-on-the-gpu"></a>\n\n### ', "\n## ")
         self.assertIn("(#requirements)", ja_gpu.split("\n\n", 2)[1])
-        self.assertIn("`FFMPEG_SKILL_HW=1`", ja_gpu.split("\n\n", 2)[1].split("ツールが実際に使う", 1)[0])
-        self.assertIn("`FFMPEG_SKILL_ENCODE`", ja_gpu.split("\n\n", 2)[1].split("ツールが実際に使う", 1)[0])
+        self.assertIn("`FFMPEG_SKILL_HW=1`", ja_gpu.split("\n\n", 2)[1])
+        self.assertIn("`FFMPEG_SKILL_ENCODE`", ja_gpu.split("\n\n", 2)[1])
         self.assertNotIn("`libx264` も `libx265` も", ja_requirements, "the exception is per codec, not both missing")
         # the FAQ paragraphs (the whole entry, not only the opener) say the same, per codec
         self.assertNotIn("no `libx264` and no `libx265`", gpu)
@@ -1725,7 +1725,7 @@ class ContractTests(unittest.TestCase):
             for needle in (*pacing_tools, "request `libx264` directly"):
                 self.assertIn(needle, text)
         for text in (ja_gpu, ja_requirements):
-            for needle in (*pacing_tools, "`libx264` を直接求めます"):
+            for needle in (*pacing_tools, "`libx264` を直接使います"):
                 self.assertIn(needle, text)
         # the GPU opt-in claim is scoped to video encoding: optional speech engines (other than faster-whisper) may use a GPU automatically
         asr_src = (SCRIPTS / "_common" / "asr.py").read_text(encoding="utf-8")

@@ -31,7 +31,7 @@ The contract is derived from the code that runs, not maintained beside it:
 A release that adds a tool or a flag keeps `contract_version`; a breaking change to the
 ToolSpec shape bumps it. Consumers pin on `contract_version` and read `skill.version`
 for provenance. Consumers should also pin `ffmpeg-skill` itself by npm version or git
-tag, not by tracking `main` — see README, "Development", "Releasing".
+tag, not by tracking `main` — see CONTRIBUTING.md, "Releasing".
 
 The prose tool count in this file, README, `SKILL.md` and `package.json`'s description is
 not generated (it reads naturally in a sentence), so `tests/test_contract.py`'s
