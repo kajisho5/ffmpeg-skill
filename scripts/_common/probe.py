@@ -568,7 +568,8 @@ def probe(path: str, role: str = "input", *, required: bool = True, advise_deint
         STATE.audio_inputs.add(os.path.realpath(path))
     if role == "input" and getattr(STATE, "first_input", None) is None:
         STATE.first_input = (path, len(out.get("audio_streams") or []),
-                             (out.get("video") or {}).get("hdr10_static"), (out.get("video") or {}).get("bit_depth"))
+                             (out.get("video") or {}).get("hdr10_static"), (out.get("video") or {}).get("bit_depth"),
+                             track_layouts(out.get("audio_streams")))
     if role == "input" and out["timecode"].get("value") and getattr(STATE, "source_timecode", None) is None:
         STATE.source_timecode = (out["timecode"]["value"], duration)
     # what a source carries besides its picture and sound, for emit()'s source_carry comparison:
@@ -612,6 +613,11 @@ def probed_maps(meta: Optional[Dict[str, Any]], *, video: bool = True, audio: bo
     if audio and (meta or {}).get("audio"):
         out += ["-map", f"{input_index}:a:{audio_stream}"]
     return out
+
+
+def track_layouts(streams: "Optional[Sequence[Dict[str, Any]]]") -> str:
+    """"mono, stereo": the channel layout of each of probe()'s audio_streams, in file order."""
+    return ", ".join(s.get("channel_layout") or ("mono" if s.get("channels") == 1 else f"{s.get('channels') or '?'} channels") for s in streams or ())
 
 
 def several_av_streams(meta: Optional[Dict[str, Any]]) -> bool:

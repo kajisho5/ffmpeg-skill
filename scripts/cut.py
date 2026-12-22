@@ -61,7 +61,7 @@ from typing import List, Optional, Tuple
 from _common.runner import ffmpeg_failure_extra, JsonTooDeep, fail_if_classified, read_json
 from _common import (beat_grid, snap_points, decode_pcm_mono, rms_envelope, BEAT_MIN_CONFIDENCE)
 from _common import require_tool
-from _common.probe import PROBED_AUDIO, PROBED_VIDEO, TS_EXTS, probed_maps, sound_clock, several_av_streams, signatures_match, stream_signature
+from _common.probe import PROBED_AUDIO, PROBED_VIDEO, TS_EXTS, probed_maps, sound_clock, several_av_streams, signatures_match, stream_signature, track_layouts
 from _common.runner import subtitle_codec_for, subtitle_container_holds, declare_time_map, segments_map, with_mapped_chapters
 from _common.decision import PAD_SOUND_FROM_ZERO, seek_margin, delivered_rate, frame_rate, grid_at_or_after, stream_starts, on_frame as decision_on_frame
 from _common.timeline import output_timecode_args
@@ -2173,8 +2173,9 @@ def main() -> int:
     dropped_audio = len(src_audio) - len(out_audio) if src_audio else 0
     if dropped_audio > 0:
         kept = len(out_audio)
-        msg = (f"the source has {len(src_audio)} audio tracks; this cut kept {kept} and left {dropped_audio} out "
-               f"(cut writes one audio track, on a stream copy as on a re-encode)")
+        msg = (f"the source has {len(src_audio)} audio tracks ({track_layouts(src_audio)}); this cut kept {kept} "
+               f"({track_layouts(out_audio)}) and left {dropped_audio} out "
+               f"(cut writes one audio track, the first, on a stream copy as on a re-encode)")
         warn(msg, "audio_tracks_dropped", source=len(src_audio), kept=kept, dropped=dropped_audio)
         notes.append(msg)
     # a copied audio extraction that starts with the sound, not where it sat after --start (#515); an

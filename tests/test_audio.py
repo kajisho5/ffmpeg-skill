@@ -2965,6 +2965,72 @@ class SilentOutputLoudnessTests(unittest.TestCase):
                 self.assertFalse(doc["verified"], doc)
 
 
+class LoudnessChannelsTests(unittest.TestCase):
+    """#935: a loudness pass "turned stereo into mono" and said verified. A stereo track keeps both
+    its sides on every path that normalises; the mono result is a file whose first track is mono
+    (the track the tools read, whatever the default flag says), and each path says so."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls._tmp.cleanup)
+        work = cls.work = Path(cls._tmp.name)
+        cls.stereo, cls.two = work / "stereo.mp4", work / "two.mp4"
+        make = ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=160x90:r=10:d=3", "-f", "lavfi", "-i",
+                "aevalsrc=0.1*sin(2*PI*440*t)|0.1*sin(2*PI*1760*t):s=48000:c=stereo:d=3", "-f", "lavfi", "-i", "sine=f=300:d=3:r=48000",
+                "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-map", "0:v"]
+        sh(*make, "-map", "1:a", cls.stereo)
+        sh(*make, "-map", "2:a", "-map", "1:a", "-disposition:a:0", "0", "-disposition:a:1", "default", cls.two)
+
+    def paths(self, src):
+        """(name, document, file written) for every path that normalises loudness."""
+        project = self.work / f"{src.stem}.json"
+        project.write_text(json.dumps({"output": f"{src.stem}_render.mp4", "clips": [{"src": src.name}], "loudness": {"lufs": -14}}))
+        calls = {"loudness": ("loudness.py", src, "-o", self.work / f"{src.stem}_l.mp4"),
+                 "loudness .wav": ("loudness.py", src, "-o", self.work / f"{src.stem}_l.wav"),
+                 "loudness --versions": ("loudness.py", src, "--versions", "streaming,ebu-r128"),
+                 "export --normalize": ("export.py", src, "--preset", "youtube", "--no-scale", "--normalize", "-o", self.work / f"{src.stem}_e.mp4"),
+                 "render": ("render.py", project)}
+        for name, call in calls.items():
+            doc = json.loads(script(*call, "--overwrite", "--json").stdout)
+            for out in doc.get("outputs") or [doc["output"]]:
+                yield name, doc, self.work / out
+
+    @staticmethod
+    def levels(path):
+        """Each channel's level at 440 Hz and at 1760 Hz, in dB."""
+        import array
+        channels = probe(str(path), role="inspect")["audio"]["channels"]
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", "1", "-t", "1", "-i", str(path), "-map", "0:a:0", "-ar", "8000", "-f", "s16le", "-"],
+                             capture_output=True, check=True).stdout
+        pcm = array.array("h", raw)
+        out = []
+        for c in range(channels):
+            x = pcm[c::channels]
+            out.append([20 * math.log10(max(1.0, math.hypot(*(sum(v * f(2 * math.pi * hz * i / 8000) for i, v in enumerate(x))
+                                                              for f in (math.sin, math.cos))) * 2 / len(x))) for hz in (440, 1760)])
+        return out
+
+    def test_every_loudness_path_keeps_a_stereo_track_stereo_935(self):
+        for name, doc, out in self.paths(self.stereo):
+            with self.subTest(path=name, out=out.name):
+                self.assertTrue(doc["verified"])
+                left, right = self.levels(out)
+                self.assertGreater(left[0] - left[1], 30, "the left side holds the right one's tone")
+                self.assertGreater(right[1] - right[0], 30, "the right side holds the left one's tone")
+                self.assertNotIn("audio_tracks_dropped", json.dumps(doc))
+
+    def test_every_loudness_path_says_the_first_track_was_mono_and_a_stereo_one_was_left_out_935(self):
+        self.assertEqual([t["channel_layout"] for t in probe(str(self.two), role="inspect")["audio_streams"]], ["mono", "stereo"])
+        for name, doc, out in self.paths(self.two):
+            with self.subTest(path=name, out=out.name):
+                self.assertEqual(probe(str(out), role="inspect")["audio"]["channels"], 1)
+                said = [w["message"] for w in (doc.get("diagnostics") or {}).get("warnings", []) if w["code"] == "audio_tracks_dropped"]
+                self.assertEqual(len(said), 1, doc.get("diagnostics"))
+                self.assertIn("2 audio tracks (mono, stereo); this output kept 1 (mono)", said[0])
+                self.assertTrue(any(said[0] in n for n in doc["notes"]), doc["notes"])
+
+
 class BandLevelTests(unittest.TestCase):
     """#805: loudness.py --measure-only --bands/--stereo-width, each acceptance criterion measured on a
     signal made here with ffmpeg. Every test states its fixture's own property first (the sine's
