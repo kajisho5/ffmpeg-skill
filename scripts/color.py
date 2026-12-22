@@ -492,9 +492,7 @@ def main() -> int:
     ap.add_argument("--levels-out-white", type=int, default=LEVELS["levels_out_white"][0], help="--correct: colorlevels output white point, 0..255 (default 255, unchanged)")
     ap.add_argument("--curves", choices=CURVES_PRESETS, default=None, help="--correct: curves filter built-in preset (default: none, no curves term added)")
     ap.add_argument("--audio-stream", type=int, default=0,
-                     help="which audio stream of the input to keep, 0-based in file order (probe.py lists them under "
-                          "audio_streams) -- matters on a multi-track input (dubbed languages, M&E stems); default 0, "
-                          "the first track, same as leaving it unset always did. Only affects modes that re-encode "
+                     help="which audio stream of the input to keep, 0-based in file order (default 0). Only affects modes that re-encode "
                           "audio (--to-sdr, --lut, --correct, and --retag's re-encode fallback) -- --strip-dovi and "
                           "a successful --retag stream-copy all streams untouched, so the flag has nothing to select there.")
     ap.set_defaults(crf=18)  # --quality's default (the --crf alias was removed in 2.0)
@@ -603,7 +601,7 @@ def main() -> int:
     elif args.correct:
         if v.get("bt2020_or_hdr") and not args.force:
             die(f"{args.input} is HDR ({v.get('hdr_format')}); --correct works on SDR pixels and would tag PQ/HLG data as BT.709 "
-                f"without a tone map (sweep F10). Run --to-sdr first, or --force to grade the raw values anyway")
+                f"without a tone map. Run --to-sdr first, or --force to grade the raw values anyway")
         vf = ("" if args.legalize and correction_is_identity(args)
               else correction_chain(args, out_fmt, working_matrix(meta) or "bt601", working_matrix(meta) is not None))
         output = args.output or default_output(args.input, "correct", ext)
@@ -614,7 +612,7 @@ def main() -> int:
     else:
         if v.get("bt2020_or_hdr") and not args.force:
             die(f"{args.input} is HDR ({v.get('hdr_format')}); a LUT made for SDR applied to PQ/HLG pixels gives a wrong picture "
-                f"tagged BT.709 (sweep F10). Run --to-sdr first (or chain it), or --force if the LUT expects HDR input")
+                f"tagged BT.709. Run --to-sdr first (or chain it), or --force if the LUT expects HDR input")
         if not os.path.exists(args.lut):
             die(f"LUT {absent_word(args.lut)}: {args.lut}")
         refuse_outside_roots(args.lut)  # read by lut3d inside the graph, not as an -i (#572)

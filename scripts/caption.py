@@ -1233,9 +1233,7 @@ def main() -> int:
                      help="'burn' renders subtitles into the picture (default); "
                           "'mux' copies video/audio untouched and adds the SRT as a soft, toggleable subtitle stream")
     ap.add_argument("--audio-stream", type=int, default=0,
-                     help="which audio stream of the input to keep, 0-based in file order (probe.py lists them under "
-                          "audio_streams) -- matters on a multi-track input (dubbed languages, M&E stems); default 0, "
-                          "the first track, same as leaving it unset always did")
+                     help="which audio stream of the input to keep, 0-based in file order (default 0)")
     src = ap.add_argument_group("subtitle source")
     src.add_argument("--srt", action=AppendPath, metavar="FILE[:LANG]",
                      help="SRT to burn or (with --mode mux) add as a subtitle track. Repeat FILE:LANG per language "
@@ -1284,7 +1282,7 @@ def main() -> int:
                      help="keep the captions out of this destination's UI: the margin becomes the platform's safe "
                           "zone (TikTok's description bar, the Reels/Shorts chrome). An explicit --margin/--position wins")
     sty.add_argument("--box", action="store_true", help="draw an opaque box behind text instead of an outline")
-    emo = ap.add_argument_group("emoji (1.15)")
+    emo = ap.add_argument_group("emoji")
     emo.add_argument("--emoji", choices=["auto", "color", "png", "mono", "none"], default="auto",
                      help="how emoji in the cues are drawn: 'auto' picks the best this machine can do "
                           "(doctor --json .fonts.emoji), 'color' insists on a colour-capable libass, "
@@ -1316,7 +1314,7 @@ def main() -> int:
     anim.add_argument("--animate", choices=["none", "fade", "pop", "slide"], default=None, help="per-cue entrance animation (default none, or brand caption.animate)")
     anim.add_argument("--karaoke", action="store_true", help="word-by-word highlight (fills from --color to --highlight-color across each cue)")
     anim.add_argument("--karaoke-style", choices=["sweep", "word"], default="sweep",
-                      help="'sweep' (default): today's \\kf colour fill, one Dialogue event per cue -- unchanged. "
+                      help="'sweep' (default): a \\kf colour fill, one Dialogue event per cue. "
                            "'word': one Dialogue event per word, the active word scaled by --karaoke-scale and "
                            "emboldened, past words in --color, upcoming words in --upcoming-color -- \\k/\\kf can only "
                            "interpolate colour, so this is the only way to also scale/embolden the active word")

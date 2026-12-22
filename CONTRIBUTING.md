@@ -171,8 +171,33 @@ would have caught the original bug isn't done yet.
   then publishes the plugin branch only when its tip is an older version and the MCP Registry
   entry only for a `latest` version: a backport fills in neither. A tag from before the job
   existed (up to v3.6.3) cannot be recovered this way. Do not
-  publish by hand: a local publish has no provenance and, without `--tag`, moves `latest`. README's "Releasing" and
-  the job's comments say why it is built this way.
+  publish by hand: a local publish has no provenance and, without `--tag`, moves `latest`. The
+  job's comments say why it is built this way.
+
+## Releasing
+
+A merge to `main` is released by `.github/workflows/release.yml`, the version number included. A PR
+does not touch `package.json` or the version in `docs/contract.md`.
+
+- **The version.** `.github/scripts/resolve_version.py` takes it from the merged PRs' labels; its
+  docstring holds the rules, and two tests pin them (`test_release_version_resolver_rules`,
+  `test_release_version_resolver_does_not_depend_on_a_pr_title`). `release-drafter.yml` labels a PR
+  when it is opened, from its title and changed files (`Fix ...` is `fix`, `feat ...` is `feature`,
+  docs and `.github/` changes are `chore`); add a label only to override that.
+- **A major is never chosen automatically.** No label gives one, and the workflow refuses to cross a
+  major. A major is a hand bump of `package.json` in a PR, which may also write its own
+  `CHANGELOG.md` section; the automation fills in only what nobody wrote.
+- **The bump commit** moves `package.json`, `.claude-plugin/plugin.json`, `docs/contract.md` and the
+  roadmap's released-version sentence, folds `changelog.d/` into `CHANGELOG.md` with one line per
+  merged PR, and is pushed to `main`. A PR that closes an issue names it in its fragment
+  (`test_changelog_mentions_every_closed_issue_since_last_tag`). When another PR merged meanwhile the
+  push is refused and that run releases nothing: the newer merge's run, queued behind it, releases
+  both.
+- **Then** the `vX.Y.Z` tag, the GitHub Release (notes from `CHANGELOG.md`), npm through trusted
+  publishing (no stored token), the `plugin` branch, the MCP Registry entry and a rebuild of the site.
+  If npm refuses, the tag and the release stay: finish that version with the `recover` job above. A
+  push with nothing to release publishes nothing; it only fills in a registry entry that is missing
+  for a version npm already has.
 
 ## Documentation size pilot
 

@@ -592,7 +592,7 @@ def hw_quality_note(enc: Optional[str], line: Optional[str], no_cpu_encoder: boo
         # #694: -cq is NVENC's own constant-quality scale, set at CRF+1 from one measured clip
         m = _re.search(r"(?:^|\s)-cq\s+(\d+)", line or "")
         return (f"{enc}{' -cq ' + m.group(1) if m else ''} is not CRF-equivalent: --quality (or the preset's CRF) is set as "
-                "NVENC's constant quality at CRF+1, so size and detail differ from the x264/x265 encode (one clip in #694: "
+                "NVENC's constant quality at CRF+1, so size and detail differ from the x264/x265 encode (one clip measured: "
                 "1.28x the bytes at SSIM 0.990 against 0.988); `verified` covers the output's measured properties, not "
                 "quality parity with the CPU encode; --no-hw for the CRF encode")
     if enc == "prores_videotoolbox":

@@ -42,17 +42,12 @@ twelve tool additions while the other three files were correct.)
 
 ## Stability guarantee (4.x)
 
-1.0.0 was published on 2026-09-11 (by accident: see CHANGELOG.md's 1.0.0 entry; the number
-is kept rather than burned). From 1.0.3 on, the number is treated as the promise it implies;
-2.0.0 (2026-09-22) is the first deliberate break, listed under "What 2.0 changed" below,
-3.0.0 the second ("What 3.0 changed") and 4.0.0 the third ("What 4.0 changed").
-
 4.x splits the promise by tool. Each tool's `stability` in `contract --json` says which half it is
 under:
 
 - **`stable`**: the 12 core tools (`render`, `look`, `caption`, `export`, `check`, `fit`, `cut`,
   `audio`, `loudness`, `graphics`, `silence`, `probe`; the MCP server's default `tools/list`). The
-  table below holds for them for the whole of 4.x, as it held for every tool in 3.x.
+  table below holds for them for the whole of 4.x.
 - **`beta`**: the other 29 (and the `crop` alias). The same table holds, except that an argument or an output key may be
   removed, renamed or made required in a minor release after it has been listed in `deprecated`
   for one minor release (not the three steps below). Tool names and script names are not
@@ -105,54 +100,24 @@ CHANGELOG line, and if the old behaviour was something a caller could reasonably
 on, the line says so.
 
 `contract --json` carries a top-level `deprecated` list, next to `contract_version`: one entry per
-thing the next major removes (or, for a beta tool's argument, the next minor), `{"what", "since", "replacement", "removed_in", "where"}` with `where`
-naming the surface (`cli`, `json`, `mcp`, `behaviour`). It was empty in 2.0.0, and it is empty again
-in 3.0.0: its two 2.x entries, **running on Python 3.9** (`since: 2.10.9`) and **running on
-FFmpeg 5.x** (`since: 2.14.0`), were settled by 3.0.0 and moved to `removed`
-(`removed_in: 3.0.0`). The 2.x warning lines are gone with them. From 4.20.2 to 4.22.0 it listed `overlay.py --emoji-assets`,
-`--emoji-scale` and `--emoji-max` (the beta rule): overlay draws text with drawtext and never read them, so
-each parsed, did nothing and said so with the warning `deprecated_option` (#749); 4.22.3 removes them, and
-overlay.py now refuses them as unknown options. Since 4.38.0 it lists **running on Python 3.10**
-(`removed_in: 5.0.0`, #838): a 3.10 interpreter keeps working through 4.x, and `doctor` and the `npx`
-installer print one warning line naming Python 3.11+. 3.0.0 requires Python 3.10+ and
-FFmpeg 6.1+: every tool refuses an `ffmpeg`/`ffprobe` whose version it can read as older than 6.1
-(`kind: missing_tool`, `error.reason: ffmpeg_unsupported`; a git or vendor build whose version is
-unreadable is not refused), `doctor` names an unsupported Python or FFmpeg in `unsupported` and
-reports `ok: false`, and the `npx` installer skips a Python older than 3.10 and prints the same
-"not supported" line for an older FFmpeg.
-`tests/test_contract.py` refuses a package.json major bump that still lists an entry that major should remove, or that
-comes before step 2's two further minor releases.
+thing the next major removes (or, for a beta tool's argument, the next minor), `{"what", "since",
+"replacement", "removed_in", "where"}` with `where` naming the surface (`cli`, `json`, `mcp`,
+`behaviour`). What is already gone is in `removed`, in the same shape. Coming from 1.x or 2.x, read
+"What 2.0 changed" and "What 3.0 changed" in [the 4.40.0 copy of this page](https://github.com/kajisho5/ffmpeg-skill/blob/v4.40.0/docs/contract.md#what-20-changed).
 
-## What 2.0 changed
+`deprecated` holds one entry: **running on Python 3.10** (`since: 4.38.0`, `removed_in: 5.0.0`,
+#838). A 3.10 interpreter keeps working through 4.x, and `doctor` and the `npx` installer print one
+warning line naming Python 3.11+.
 
-`contract --json`'s `removed` list is the machine-readable form of this table, one entry per
-change with the version that deprecated it.
+The floors are Python 3.10 and FFmpeg 6.1. Every tool refuses an `ffmpeg`/`ffprobe` whose version it
+can read as older than 6.1 (`kind: missing_tool`, exit 127, `error.reason: ffmpeg_unsupported`,
+`details: {version, required}`); a git or vendor build whose version is unreadable is not refused.
+`doctor` names an unsupported Python or FFmpeg in `unsupported` and reports `ok: false`, and the
+`npx` installer skips a Python older than 3.10 and prints the same "not supported" line for an older
+FFmpeg.
 
-| What changed in 2.0.0 | Deprecated in | 2.0 behaviour | Migrating from 1.x |
-|---|---|---|---|
-| `--crf` as an alias of `--quality` on every re-encoding tool that takes `--quality` (`export.py` keeps `--crf`: its preset chooses the encoder) | 1.10.0 | removed; `--quality N` defaults to what `--crf` did (18, `proxy.py` 30) | Pass `--quality` where you passed `--crf`; `--crf` is now an unknown argument |
-| `json` and `progress` in the MCP `inputSchema` | 1.10.0 | left out of every schema (as `FFMPEG_SKILL_MCP_LEAN=1` did); the transport sets them itself | Nothing: a client that still sends them is not refused |
-| `hdr` in `probe` meaning "BT.2020 primaries *or* a PQ/HLG transfer" | 1.10.0 | `hdr` is true only for PQ / HLG / Dolby Vision, equal to `hdr_signal` (kept); `bt2020_or_hdr` carries the 1.x meaning, and every editing tool still routes on it | Key on `bt2020_or_hdr` where you meant the old `hdr` (e.g. "needs the 10-bit path"); `hdr_format` still names `BT.2020 SDR` |
-| Overwriting an existing output with only a warning | 1.10.0 | refused (`kind: input`, before anything runs, dry runs included) unless `--overwrite` | Pass `--overwrite` where a replacement is intended; `FFMPEG_SKILL_NO_OVERWRITE` no longer does anything |
-| The `result_v2` preview key and `FFMPEG_SKILL_RESULT_V2` | 1.10.0 (the v1 keys it was to replace) | removed; the top-level keys are the 2.0 shape, unchanged | Read the top-level keys; `--json-brief` for a short document |
-
-The v1 success keys were deprecated in 1.10.0 in favour of `result_v2`. 2.0 withdrew that
-deprecation instead: `result_v2` decided whether a key landed in `metrics` or in `details` by its
-value (a number went to `metrics`, the same key holding `null` went to `details`), so a caller
-could not know where to look without knowing the value first, and every consumer of every tool's
-JSON would have been rewritten for that. The flat keys, typed per tool in `output_schema`, stay.
-
-## What 3.0 changed
-
-`contract --json`'s `removed` list carries the two floor changes (`removed_in: 3.0.0`); the
-`cut.py` rows were decided in 2.x and recorded in `docs/design-decisions.md` ("Decided for 3.0").
-
-| What changed in 3.0.0 | Deprecated in | 3.0 behaviour | Migrating from 2.x |
-|---|---|---|---|
-| Running on FFmpeg 5.x (`requirements.ffmpeg` `>=5.0`) | 2.14.0 | `requirements.ffmpeg`/`ffprobe` are `>=6.1`. Every tool refuses an `ffmpeg`/`ffprobe` whose version it can read as older than 6.1 (`kind: missing_tool`, exit 127, `error.reason: ffmpeg_unsupported`, `details: {version, required}`); a git/vendor build whose version is unreadable is not refused. `doctor` lists it in `unsupported` with `ok: false`; the `npx` installer prints the same "not supported" line. CI dropped its 5.1.1 job | Install FFmpeg 6.1 or later (Ubuntu 24.04's apt package is 6.1) |
-| Running on Python 3.9 (`requirements.python` `>=3.9`) | 2.10.9 | `requirements.python` is `>=3.10 (standard library only)`. The `npx` installer skips an older interpreter (and warns when none is found); `doctor` lists it in `unsupported` with `ok: false`. CI's floor is 3.10 | Run the scripts with Python 3.10 or later |
-| `cut.py` defaults: `-avoid_negative_ts make_zero` on a single `.mp4`/`.mov` stream copy; x264 for an SDR HEVC source's re-encode; `--vfr-guard average` | decided in 2.x (`docs/design-decisions.md`) | the edit list is kept by default (`edit_list: true`, the picture starts at `--start`); an SDR HEVC source's re-encode stays HEVC; `--vfr-guard` defaults to `sampled`. `--edit-list` and `--keep-hevc` are still accepted | `--no-edit-list`, `--no-keep-hevc` and `--vfr-guard average` restore the 2.x behaviour |
-| `cut.py`'s `precision` and `keyframe_snapped` | decided in 2.x (`docs/design-decisions.md`) | `precision` is the least exact segment's, equal to `least_exact_precision` (which stays); `keyframe_snapped` equals `start_snapped`: a copied start really moved (boolean, or `null` under `--dry-run`). `contract_version` is `2.0` | Read `start_snapped`/`keyframe_snapped` for "did the start move"; a 2.x "stream copy end to end" test is `reencoded: false` |
+`tests/test_contract.py` refuses a package.json major bump that still lists an entry that major
+should remove, or that comes before step 2's two further minor releases.
 
 ## What 4.0 changed
 
@@ -925,7 +890,7 @@ says "output audio is silent" instead of recommending `loudness.py`.
 Per-tool keys added in 1.13: `audio` (`audio.py`) reports the mix it built — the
 `--voice` level, `stereo_widen`, whether an `--effects` bed was mixed, and with
 `--music` the `music_volume` plus a `duck` object naming the threshold (dB and
-linear), ratio (the sidechain gate's 9000 since A134), attack, release and `amount_db`
+linear), ratio (the sidechain gate's 9000), attack, release and `amount_db`
 (the depth in dB the bed is lowered under speech) actually used, or `null` when `--duck` was not
 given. Since #486 `audio.py` also reports `timing`, `{tempo, atempo, length_samples, sample_rate}`:
 the `--tempo` factor and the atempo stages (each 0.5..2.0) it was built from, `--length-samples`,
@@ -1064,7 +1029,7 @@ Per-tool keys added after 2.2.2, all additive:
 | `encode`, `preview` (#576) | every re-encoding tool, `export.py`, `render.py`, `batch.py`'s rows | `encode`: the settings the last video encode ran with, read off its command line as `encoder` is (absent when nothing encoded video): `{codec, crf, preset, hw, policy}`, `crf` and `preset` `null` where the encoder takes none (ProRes, VideoToolbox, whose `-q:v` is in `commands`), `policy` `{locked, applied}` (the keys `FFMPEG_SKILL_ENCODE` set for this tool's own flags, the call not giving them) or `null` when the variable is unset. Two runs whose `encode` differs drifted. `preview: true` when `--fast` made the output a preview (absent otherwise): it is not a final |
 | `encoder`, `hw`, `notes` | every re-encoding tool, `export.py`, `render.py`, `batch.py` (and its rows), `waveform.py` | `encoder`: the video encoder the last command ran (after any GPU→CPU fallback; under `--dry-run`, the planned one), `copy` for a stream copy; absent when no command encoded video. A tool that runs other tools reports its stages': `render.py` its stages and an executed plan's tool, `waveform.py` the title/caption stage that writes its file (its `commands` include that stage's). `hw` is present when the GPU (VideoToolbox; NVENC off macOS) was asked for (`--hw`, `FFMPEG_SKILL_HW=1`, or a stage or `batch.py` item that reported it), on `export.py` when `FFMPEG_SKILL_HW=1` is set but its delivery preset does not take it, and when an encode ran on VideoToolbox because the build has no `libx264`/`libx265`: `{requested, source: flag\|env\|auto, used, fallback, notes}`. `requested` says whether this run's encodes were asked onto VideoToolbox (`false` for that export, and for `source: "auto"`, where nobody asked: `notes` names the missing CPU encoder and the one that ran, and `--no-hw` is not offered as a remedy since there is no CPU encoder to go back to; a job VideoToolbox refuses there is a plain `kind: ffmpeg` failure, not retried), `used` whether the encoder that ran last is a GPU one, VideoToolbox or NVENC (`null` under `--dry-run`, which ran nothing, and when the tool encoded nothing itself: `batch.py`, whose top-level `hw` gathers its items' `requested`/`source`/`fallback`/`notes` while each `results` row carries the item's own `encoder`, and `hw`/`notes` when VideoToolbox was asked for), `fallback` whether a job VideoToolbox refused was re-encoded on the CPU, and `notes` why. Only a VideoToolbox failure (the encoder could not open, or its compression session failed) is retried on the CPU; any other failure is reported as it happened, once. Every VideoToolbox encode adds a top-level `notes` line: its quality is not CRF-equivalent (`--quality` / a preset's CRF maps to `-q:v` approximately), and `verified` stays what it is for every tool, the measured properties of the output. A `kind: ffmpeg` failure under `--hw` / `FFMPEG_SKILL_HW` carries `encoder` and `hw` for the command that ran last (a stage's, when `render.py`/`waveform.py` re-raise it); when the command itself failed inside the run (not a tool's own check afterwards, such as `cut.py`'s), its message also names that encoder |
 | `transcription` | `caption.py --transcribe` (every `--mode`); inside `filler` for `silence.py --filler --transcribe` | `{routing, detected_language?, engine, model, language}`: the engine and model that made the transcript; `language` is the language the engine was told -- the one named (`--language`, `--filler-lang`), else the one auto's detector named -- and, when nothing was named, the language the engine decoded where it reports one (whisper.cpp's word-timing JSON, faster-whisper, openai-whisper's word-timing JSON), else `null`; `detected_language` is present when auto's whisper.cpp detector named one; `routing` says why `--engine auto` chose the engine (`"requested"` for a named engine), ending `, no Parakeet engine transcribed it` when auto chose Parakeet and a Whisper engine made the transcript after every Parakeet engine failed |
-| `reencode_reason`, `segment_precision`, `least_exact_precision`, `start_snapped` | `cut.py` (every run) | `reencode_reason`: why anything was re-encoded, distinct values in first-seen order, `[]` for a clean copy: `requested` (`--accurate`), `codec` (`--codec`), `vfr`, `vfr_inconclusive`, `pcm_container`, `copy_failed`, `stream_lost` (the copy wrote no video or no audio: an MPEG-TS copy whose window holds no video keyframe, #367), `tolerance`, `concat_fallback` (a `--segments` join that could not stay a stream copy, which now also sets `reencoded: true` and `mode: hybrid`; it reported `copy` before). `segment_precision`: each `--segments` segment's precision (`null` for one segment); `least_exact_precision`: the least exact of them, on every run. Since 3.0.0 `precision` is the least exact segment's, equal to `least_exact_precision`, and `keyframe_snapped` equals `start_snapped` (2.x: `precision` was the whole run's, `packet` only when nothing re-encoded, and `keyframe_snapped` was `precision == "packet"`, a stream copy end to end; see "What 3.0 changed"). `start_snapped`: measured, `true` when a copied segment's picture starts more than one frame from its requested start (or its start could not be measured: an unknown start is never claimed exact), `false` when every start is where asked or everything re-encoded, `null` under `--dry-run`. `requested_segments`/`requested_duration` keep their meaning, the request clamped to the media's duration: a segment ended with the video (less than a frame of sound trimmed) shows in `duration_delta_seconds` and a `notes` line |
+| `reencode_reason`, `segment_precision`, `least_exact_precision`, `start_snapped` | `cut.py` (every run) | `reencode_reason`: why anything was re-encoded, distinct values in first-seen order, `[]` for a clean copy: `requested` (`--accurate`), `codec` (`--codec`), `vfr`, `vfr_inconclusive`, `pcm_container`, `copy_failed`, `stream_lost` (the copy wrote no video or no audio: an MPEG-TS copy whose window holds no video keyframe, #367), `tolerance`, `concat_fallback` (a `--segments` join that could not stay a stream copy, which now also sets `reencoded: true` and `mode: hybrid`; it reported `copy` before). `segment_precision`: each `--segments` segment's precision (`null` for one segment); `least_exact_precision`: the least exact of them, on every run. `precision` is the least exact segment's, equal to `least_exact_precision`, and `keyframe_snapped` equals `start_snapped`; "a stream copy end to end" is `reencoded: false`. `start_snapped`: measured, `true` when a copied segment's picture starts more than one frame from its requested start (or its start could not be measured: an unknown start is never claimed exact), `false` when every start is where asked or everything re-encoded, `null` under `--dry-run`. `requested_segments`/`requested_duration` keep their meaning, the request clamped to the media's duration: a segment ended with the video (less than a frame of sound trimmed) shows in `duration_delta_seconds` and a `notes` line |
 | `snapped_segments`, `copy_drift_large`; step `copy_span` | `cut.py` (a stream copy of video) | `snapped_segments`: `[[in, out], ...]`, one pair per segment on the source's clock, where the copy can land, from the source's keyframes: `in` is the keyframe it begins at (the first picture at or after the start when an MP4 edit list hides the pre-roll, so `in` is then the start), `out` the end keyframe of a `--segments` part on B-frame `.mp4`/`.mov`, else the requested end; read it against `requested_start`/`requested_end`/`requested_segments`. `null` for a re-encode, an audio-only copy and `--dry-run`. `verification[]` step `copy_span` holds the written picture's length (the container's, plus 0.05 s, where the format states no stream length) to the sum of the spans, within one frame plus the source's reorder depth per part (`provenance: input_premeasurement`); a miss is `ok: false`, `verified: false`, exit 0, the file kept, with a note suggesting `--accurate`. A copy whose in or out sits more than 0.25 s from the request (half the default `--tolerance`) also adds the warning `copy_drift_large` `{seconds, threshold}`. The older step `cut_total_duration` (a `--segments`/`--remove` copy's total against the request, within `--tolerance`, `provenance: user_specified`) stays beside it, and an audio-only copy has only that one |
 | `caption_srt` | `render.py` | the SRT the captions stage generated from a `captions.text` cue file, delivered as `<output>.srt` beside the output and guarded with it before the first stage (an existing one is refused without `--overwrite`, an input is never replaced); the planned path under `--dry-run`; `null` with no such stage, captions from `srt`/`ass`, `--stop-after` before the export, or when it was not delivered: a `caption_srt_not_delivered` skip says why (`cached`: the stage came from `--cache`, which keeps its video only; `timeline_changed`: the export trimmed the delivery, so the cue times are not its own) (#510) |
 | `compare_project`; step `compare_project` | `render.py NEW.json --compare-project OLD.json` (#442 phase 4) | `{project, reference, differences, expect_changed, expect_audio_changed, expect_removed, check, ok}`. The reference is OLD's own output, the previous render (refused when it is missing, and as `output_is_input` when it is the new output). Each project key that differs is mapped to check.py's declaration: a caption cue that changed (or every cue, when the captions' style changed or the cues are an ASS file) and an overlay or graphic entry whose definition or window changed are their own spans; `brand` and `template` are the whole picture, `audio` and `loudness` the whole sound, `export` both; a later `in` on the first clip and an earlier `out` on the last are removed spans of the previous render's time (and move every later cue and layer by the head's length, so one that moved with them is unchanged, while a video layer, a graphic that runs to the clip's end and a fading whole-clip overlay are changed; a cut under an `audio` block, a `loudness` stage or a normalising export is the whole sound); `output`, `check` and `chapters` change no frame. Any other difference (a clip added, removed or re-timed otherwise, `transition`, `silence`, `fit`, `frame`, `audiogram`, `snap`) is refused before the first stage, dry runs included (`error.reason: project_diff_not_derivable`, `details.not_derivable`): the check is never run against a guessed scope. After the last stage `check.py OUTPUT --compare REFERENCE` runs with the derived flags; `ok` is whether its `change_scope` and `audio_change_scope` rows passed, and `ok: false` fails the render (`kind: verification`, the file kept). Under `--dry-run` the declaration is reported and `check`/`ok` are `null` (a `check_dry_run` skip). It does not combine with `--stop-after`, `--export-timeline`, `--write-project`, a pack or a plan |

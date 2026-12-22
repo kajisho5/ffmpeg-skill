@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Crop a video to an exact pixel rectangle (an alias of fit.py --rect since 4.19).
+"""Crop a video to an exact pixel rectangle (an alias of fit.py --rect).
 
 {x, y, width, height} are literal pixel offsets and dimensions in the SOURCE
 frame, not aspect-ratio-relative -- for cropping to a target aspect ratio

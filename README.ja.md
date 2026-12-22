@@ -130,7 +130,7 @@ npx ffmpeg-skill
 - **シェルの文字列ではなく、構造化されたツール。** どの操作も型のある引数を持つスクリプトです。シェルを通るものはなく、呼び出し側からフィルターグラフは受け取りません。
 - **エージェントが読める契約。** `contract --json` は、ツールごとに、何を受け取り、何を書き出し、どの FFmpeg の部品が必要で、結果をどう確かめるかを記述します。MCP の面はそこから作られます。
 - **実行のあとに確かめる。** 結果を調べ、出す先の仕様と照らし合わせ、映像が変わったときはコンタクトシートとして目で見ます。
-- **ローカルが基本。** クラウドも API キーも Python の依存パッケージもありません。音声認識エンジン（Parakeet か whisper）が入っていれば、手元での文字起こしを使いますが、必須ではありません。使うのは `caption.py --transcribe` と、1.17 からの `silence.py --transcribe`（`--filler` と一緒に、または 3.6 から `--sentence-min-silence` / `--sentence-margin-tail` と一緒に）です。どちらも手元の文字起こしを代わりに受け取れ、エンジンが無ければ推測せずにインストール方法を示して断ります。どちらも `--engine` と `--model` を受け取り、`FFMPEG_SKILL_ASR_ENGINE` と `FFMPEG_SKILL_ASR_MODEL` でこのマシンの既定を決められます（たとえば whisper.cpp のそのモデルが入っていれば `large-v3-turbo`。どちらも無ければ auto と `base`）。エンジンはこのマシンで動き、音声はアップロードされません。parakeet-mlx、faster-whisper、openai-whisper は初回の実行時にモデルの重みをダウンロードします（parakeet-mlx の既定は Hugging Face から）。
+- **ローカルが基本。** クラウドも API キーも Python の依存パッケージもありません。音声認識エンジン（Parakeet か whisper）が入っていれば、手元での文字起こしを使いますが、必須ではありません。使うのは `caption.py --transcribe` と `silence.py --transcribe`（`--filler`、`--sentence-min-silence`、`--sentence-margin-tail` のどれかと一緒に）です。どちらも手元の文字起こしを代わりに受け取れ、エンジンが無ければ推測せずにインストール方法を示して断ります。どちらも `--engine` と `--model` を受け取り、`FFMPEG_SKILL_ASR_ENGINE` と `FFMPEG_SKILL_ASR_MODEL` でこのマシンの既定を決められます（たとえば whisper.cpp のそのモデルが入っていれば `large-v3-turbo`。どちらも無ければ auto と `base`）。エンジンはこのマシンで動き、音声はアップロードされません。parakeet-mlx、faster-whisper、openai-whisper は初回の実行時にモデルの重みをダウンロードします（parakeet-mlx の既定は Hugging Face から）。
 
 <a id="paper"></a>
 
@@ -189,7 +189,7 @@ S=~/.claude/skills/ffmpeg-skill/scripts    # インストーラーがツール�
 python3 $S/render.py talk.mp4 --template tiktok --cues cues.txt
 ```
 
-これは同梱の `templates/tiktok.json` を埋めます。9:16 のクロップ、TikTok の説明欄より *上* で、いいねの列にかからない位置に 1 語ずつ出る字幕、−14 LUFS、`tiktok` の書き出しプリセット、書き出したファイルへの `check.py --platform tiktok` です。字幕の大きさは納品の表から来るので、1.17.1 からは埋めたプロジェクトに `"fit_size": "on"` も書かれます。誰も指定していない大きさなら、文を 2 つの字幕に分けるのではなく、字幕に収まるまで小さくします。テンプレートが自分の `fit_size` を書いている場合と、`--brand` が字幕の大きさを書いている場合はそちらが優先され、`"fit_size": "off"` のプロジェクトは 1.17.0 と同じ字幕を描きます。テンプレートは `tiktok`、`reels`、`shorts`、`youtube-shorts`、`youtube`、`x`、`linkedin`、`facebook`、`podcast`、`audiogram` の分があります。`--template all`（またはカンマ区切りのリスト）は、同じ編集から 7 つの動画の届け先（`tiktok`、`reels`、`shorts`、`youtube`、`x`、`linkedin`、`facebook`）を書き出し、それぞれ何ができたかの表を `<name>_pack.md` に書きます。`-o` で指定しなければファイルは入力の隣にでき、`--dry-run` は結果の代わりに予定しているすべてのコマンドを示します。`render.py --list-templates` は、テンプレートをフレーム、制限、セーフゾーンとともに表示します。プラットフォーム名を書くところではどこでも別名が使えます（`youtube-shorts` = `shorts`、`ig` = `reels`、`twitter` = `x`、`fb` = `facebook`）。
+これは同梱の `templates/tiktok.json` を埋めます。9:16 のクロップ、TikTok の説明欄より *上* で、いいねの列にかからない位置に 1 語ずつ出る字幕、−14 LUFS、`tiktok` の書き出しプリセット、書き出したファイルへの `check.py --platform tiktok` です。字幕の大きさは納品の表から決まり、長い文は 2 つの字幕に分けずに、収まるまで文字を小さくします（埋めたプロジェクトの `"fit_size": "on"`）。テンプレートに独自の `fit_size` があるときや、`--brand` で字幕の大きさを決めているときは、そちらを使います。テンプレートは `tiktok`、`reels`、`shorts`、`youtube-shorts`、`youtube`、`x`、`linkedin`、`facebook`、`podcast`、`audiogram` の分があります。`--template all`（またはカンマ区切りのリスト）は、同じ編集から 7 つの動画の届け先（`tiktok`、`reels`、`shorts`、`youtube`、`x`、`linkedin`、`facebook`）を書き出し、それぞれ何ができたかの表を `<name>_pack.md` に書きます。`-o` で指定しなければファイルは入力の隣にでき、`--dry-run` は結果の代わりに予定しているすべてのコマンドを示します。`render.py --list-templates` は、テンプレートをフレーム、制限、セーフゾーンとともに表示します。プラットフォーム名を書くところではどこでも別名が使えます（`youtube-shorts` = `shorts`、`ig` = `reels`、`twitter` = `x`、`fb` = `facebook`）。
 
 ツールは単独でも、どのシェルからでも使えます。
 
@@ -218,7 +218,7 @@ Windows の Git Bash では、Python を Microsoft Store から入れた場合�
 1. **編集の前に測る。** ファイル名から判断するツールはありません。どのツールも、まず入力の長さ、fps（可変フレームレートの検出つき）、解像度、回転、ビット深度、Dolby Vision を含む HDR の形式、色のタグ、すべての音声ストリームを読みます。計画のために同じ数値を見たいときは `probe.py` を使います。
 2. **できるだけ劣化なしで。** `cut.py` と `loudness.py` は、触る必要のないものをストリームコピーします（`join.py` はクロスフェードと、合わないクリップをそろえるために再エンコードします。`--copy --transition none` は、すでに合っているクリップをストリームコピーでつなぎます）。再エンコードは必要なときだけです。フレーム単位で正確なカット、フィルター、形式の変更、許容範囲より遠いキーフレーム。
 3. **書き出す前に計画する。** どのツールも `--dry-run`（ffmpeg のコマンドを表示し、何も書かない。`verify` は無視します）、`--plan FILE`（ドライランを、入力の指紋つきの計画として保存し、あとで `render.py FILE` が実行する。入力が変わっていれば断る。`render` と `verify` は受け付けません）、`--json`（出力を調べた結果つきの構造化された結果）、`--fast`（プレビュー品質）、`--progress`（進み具合と残り時間）、`--timeout`（止まった ffmpeg を終了させて報告し、いつまでも待たない。Ctrl-C や SIGTERM も同じく実行中の ffmpeg を止め、途中までの出力を消し、`kind: interrupted` を報告します）、`--overwrite`（既存の出力を置き換える前の明示的な同意）を受け取ります。あるテストは、契約がドライランで ffmpeg を動かさないとしているすべてのツール（`ffmpeg_execution: none` と、測定のフラグを付けない `cut` と `metadata`）を、偽の ffmpeg の後ろで `--dry-run` で動かし、ffmpeg が呼ばれず、ファイルもできなかったことを確かめます。別のテストは、契約が `--dry-run` に対応するとしているすべてのツール（`verify` 以外）を、デコードのたびに記録する ffmpeg の後ろで動かし、ファイルができなかったこと、デコードしたツールがすべて契約で `analysis_only` とされているものだったことを確かめます。
-4. **機械が読める契約。** `contract --json` は 41 個のツールすべて（と、4.19 から `fit --rect` の別名で `alias_of` の印が付いた `crop`）を記述します。パーサーから作った入力スキーマ、出力スキーマ、役割、常に必要な FFmpeg の機能と条件つきで必要な機能、ドライランへの対応、あとで実行する検証のツール、目での確認が必要か、`mutates_input: false`。`provides` は、[`kajisho5/AI-video-production-OS`](https://github.com/kajisho5/AI-video-production-OS) の `CapabilityContract.provides` のために、それらをリポジトリをまたぐ Capability の id（`ffmpeg-skill.cut`、`ffmpeg-skill.loudness` など）で並べます。`docs/contract.md` を見てください。
+4. **機械が読める契約。** `contract --json` は 41 個のツールすべて（と、`fit --rect` の別名で `alias_of` の印が付いた `crop`）を記述します。パーサーから作った入力スキーマ、出力スキーマ、役割、常に必要な FFmpeg の機能と条件つきで必要な機能、ドライランへの対応、あとで実行する検証のツール、目での確認が必要か、`mutates_input: false`。`provides` は、[`kajisho5/AI-video-production-OS`](https://github.com/kajisho5/AI-video-production-OS) の `CapabilityContract.provides` のために、それらをリポジトリをまたぐ Capability の id（`ffmpeg-skill.cut`、`ffmpeg-skill.loudness` など）で並べます。`docs/contract.md` を見てください。
 5. **契約から作る MCP。** `mcp/server.py` は `tools/list` を契約から作ります。ツールの名前、順番、`inputSchema` がスクリプトとずれることはなく、テストが両者をバイト単位で同じに保ちます。
 6. **機能の検出。** `doctor` は `ffmpeg -encoders / -decoders / -filters / -bsfs` を読み、ツールが必要とする部品（libx264、libass、zscale、loudnorm、xfade など）のどれがこのビルドにあるかを、作業が ffmpeg の中で失敗する前に報告します。
 7. **わからないことは、無いことではない。** 一覧が読めないとき（パーサーの知らない並び、ffmpeg が 0 以外で終わった）、影響を受ける機能は `unknown` になります。`missing` にはせず、黙って `available` にもしません。入っているフィルターを無いと報告せず、検出の失敗を合格にもしません。
@@ -230,7 +230,7 @@ Windows の Git Bash では、Python を Microsoft Store から入れた場合�
 
 ## ツール
 
-公開ツールは 41 個で、すべて Python 3.10 以上の標準ライブラリだけで書かれ、どれも `--help`、`--dry-run`、`--json`、`--plan FILE`（あとで `render.py` が実行する計画として書いたドライラン）を持ち、失敗すると 0 以外で終わって stderr に理由を書きます。`--json-brief`（1.11.0）は同じ結果の文書を、呼び出し側が使う部分だけに絞って出します。status、output、`verified`、出力を調べた結果の短い `summary`、ツール自身のキー、そしてコマンドの行の代わりにコマンドの数で、バイト数はおよそ 3 分の 1 です。`--json` 自体は変わりません。`export.py`、`render.py`、`batch.py`（プリセットかプロジェクトが決める）以外の再エンコードするツールはすべて `--codec h264|hevc|av1|prores` と `--quality N`（1.8）を受け取り、`export.py` と同じく `--hw`/`--no-hw`（Apple Silicon の Apple VideoToolbox、明示したときだけ。下の `doctor` を参照）も受け取ります。`audio.py --music-start` / `--effects-start` 以外の時間フラグは、秒、`mm:ss`、`hh:mm:ss.fff`、SMPTE の `hh:mm:ss:ff` を受け付け、`@fps` を付けられます（1.9）。この 2 つのフラグは数値の秒だけを受け付けます。
+公開ツールは 41 個で、すべて Python 3.10 以上の標準ライブラリだけで書かれ、どれも `--help`、`--dry-run`、`--json`、`--plan FILE`（あとで `render.py` が実行する計画として書いたドライラン）を持ち、失敗すると 0 以外で終わって stderr に理由を書きます。`--json-brief` は同じ結果の文書を、呼び出し側が使う部分だけに絞って出します。status、output、`verified`、出力を調べた結果の短い `summary`、ツール自身のキー、そしてコマンドの行の代わりにコマンドの数で、バイト数はおよそ 3 分の 1 です。`export.py`、`render.py`、`batch.py`（プリセットかプロジェクトが決める）以外の再エンコードするツールはすべて `--codec h264|hevc|av1|prores` と `--quality N` を受け取り、`export.py` と同じく `--hw`/`--no-hw`（Apple Silicon の Apple VideoToolbox、明示したときだけ。下の `doctor` を参照）も受け取ります。`audio.py --music-start` / `--effects-start` 以外の時間フラグは、秒、`mm:ss`、`hh:mm:ss.fff`、SMPTE の `hh:mm:ss:ff` を受け付け、`@fps` を付けられます。この 2 つのフラグは数値の秒だけを受け付けます。
 
 **Analysis and inspection**（分析と確認）
 
@@ -244,7 +244,7 @@ Windows の Git Bash では、Python を Microsoft Store から入れた場合�
 
 | ツール | すること |
 |---|---|
-| `cut.py` | イン/アウトや複数区間のカット。まず劣化なしの `-c copy`、だめなら再エンコード。`--accurate` で映像はフレーム単位、音声はサンプル単位で正確に切ります。`--smart` は H.264 をフレーム単位で正確に切り、カット点の途中の GOP だけを再エンコードし（素材に合わせ、そのパケットとフレームで確かめます）残りはコピーします。SDR の HEVC の素材は HEVC で再エンコードし（x264 にするなら `--no-keep-hevc`）、`.mp4`/`.mov` 1 本のコピーはエディットリストを残すので、キーフレームがあとにずれない限り映像は `--start` から始まります（ずれたときは `start_snapped` がそう言います。2.x と同じずれた始まりにするなら `--no-edit-list`）。`snapped_segments` はコピーがどこに着地しうるかを、切り出したキーフレームと照らして示します（`copy_drift_large` は `--accurate` を勧めます）。VFR の確かめ方は `--vfr-guard` で選びます（既定は `sampled`）。`precision` を報告します。`--snap beats` はイン/アウト点を測ったビートに動かし、測れる拍が無ければ断ります。`--remove A-B,...` は区間を落として残りを残します |
+| `cut.py` | イン/アウトや複数区間のカット。まず劣化なしの `-c copy`、だめなら再エンコード。`--accurate` で映像はフレーム単位、音声はサンプル単位で正確に切ります。`--smart` は H.264 をフレーム単位で正確に切り、カット点の途中の GOP だけを再エンコードし（素材に合わせ、そのパケットとフレームで確かめます）残りはコピーします。SDR の HEVC の素材は HEVC で再エンコードし（x264 にするなら `--no-keep-hevc`）、`.mp4`/`.mov` 1 本のコピーはエディットリストを残すので、キーフレームがあとにずれない限り映像は `--start` から始まります（ずれたときは `start_snapped` に出ます。`--no-edit-list` ならキーフレームから始まります）。`snapped_segments` はコピーがどこに着地しうるかを、切り出したキーフレームと照らして示します（`copy_drift_large` は `--accurate` を勧めます）。VFR の確かめ方は `--vfr-guard` で選びます（既定は `sampled`）。`precision` を報告します。`--snap beats` はイン/アウト点を測ったビートに動かし、測れる拍が無ければ断ります。`--remove A-B,...` は区間を落として残りを残します |
 | `join.py` | クリップを端と端でつなぎ（既定。`--transition fade` などの xfade トランジションならクロスフェードします）、サイズ、fps、サンプルレート、チャンネルのレイアウトをそろえます（いちばん広いクリップのもの、または `--channels`）。音声だけの入力は音声としてつなぎます。`--list parts.txt` は生成した部品（TTS の行など）を読み、まずすべてを確かめます。無い、空、読めない部品は 1 回の断りですべて名指しするか、`--on-missing skip` で飛ばして報告します。`--copy --transition none` はストリームが合うクリップをストリームコピーでつなぎ、あとで測り、合わなければ名指しして断ります。`--transition none --audio-lead S` / `--audio-lag S` は J カット / L カットを作ります（次の音が映像より S 秒早く始まる / 最後の音が映像の切り替わりのあと S 秒続く。同期は保たれます） |
 | `silence.py` | 無音（デッドエア）を見つけて取り除きます（ジャンプカット）。話し声の前後に余白を残し（`--margin`、前後に 0.2 秒）、カットリストを表示・書き出すか、素材から出力への時刻の対応を書きます（`--timemap`、JSON か CSV）。すべてのカット点のレベルを報告し、息や語尾にかかりそうなところに警告を出します。`--filler` はフィラー（言いよどみ）も取り除きますが、音声認識エンジンが時刻を付けたところだけです。`--speech-aware` は文の中の息つぎを残し、文の切れ目の間だけを切ります。`--filler` とは同じ `keep_ranges()` で組み合わさります。`--margin-lead` / `--margin-tail` は話し声の前と後に残す量を変え、単語の時刻があれば `--sentence-min-silence` / `--sentence-margin-tail` で、文の終わり（文字起こしの句読点）のあとの間に独自の下限と余白を与えます |
 | `fit.py` | 尺（大きな速度変化には方法を選ぶ）、縦横比（パッド、クロップ、ぼかしの塗り）、正確なサイズに合わせます。`--rect W:H:X:Y` は正確なピクセルの箱を拡大縮小なしで切ります（`W:H` だけなら中央。`crop.py --x --y --width --height` は同じコードを動かす別名です）。`picture` は書き出したフレームを測ります。`crop_check` は捨てた部分の動きや細部に印を付け、`--crop-x`/`--crop-y` を提案できます。90/180/270 度の回転、上下左右の反転、固定 fps への変換も。 |
@@ -280,7 +280,7 @@ Windows の Git Bash では、Python を Microsoft Store から入れた場合�
 
 | ツール | すること |
 |---|---|
-| `caption.py` | フォント、サイズ、色、縁取り、位置を指定して SRT/ASS を焼き込みます。時刻つきのプレーンテキストから SRT を作ります。セーフエリアに収まるように折り返します。`--platform` を付けると届け先自身の左右のセーフゾーンに合わせ、1.17.2 からは焼き込む ASS の左右の余白もそれになります。句を意識した改行（`--wrap phrase\|measured`）と `--max-lines`/`--min-duration`/`--offset`。`--mode mux` は `--srt file:lang` を繰り返し受け取り、言語のタグつきで切り替えられる複数のトラックを 1 ファイルに入れます。ラテン文字以外は文字体系でフォントを選びます（`--lang`）。話し声の大きさか実際の単語の時刻に合わせた、アニメーションと 1 語ずつのカラオケ。`--fit-size` は、文を分ける代わりに、字幕が `--max-lines` に収まるまでサイズを小さくします（1.17.1 から、サイズがプラットフォームの表から来る納品テンプレートの経路では既定で有効）。字幕を渡されたとおりに焼き込んだときは `caption text unchanged` と言います。手元での文字起こしは任意です |
+| `caption.py` | フォント、サイズ、色、縁取り、位置を指定して SRT/ASS を焼き込みます。時刻つきのプレーンテキストから SRT を作ります。セーフエリアに収まるように折り返します。`--platform` を付けると届け先自身の左右のセーフゾーンに合わせます。句を意識した改行（`--wrap phrase\|measured`）と `--max-lines`/`--min-duration`/`--offset`。`--mode mux` は `--srt file:lang` を繰り返し受け取り、言語のタグつきで切り替えられる複数のトラックを 1 ファイルに入れます。ラテン文字以外は文字体系でフォントを選びます（`--lang`）。話し声の大きさか実際の単語の時刻に合わせた、アニメーションと 1 語ずつのカラオケ。`--fit-size` は、文を分ける代わりに、字幕が `--max-lines` に収まるまでサイズを小さくします（サイズをプラットフォームの表から決める納品テンプレートでは、既定で有効です）。字幕を渡されたとおりに焼き込んだときは `caption text unchanged` と言います。手元での文字起こしは任意です |
 | `overlay.py` | ロゴ、ウォーターマーク、タイトルを、位置、時間の範囲、不透明度、フェードを指定して重ねます。`--platform NAME` はその届け先の UI にかからないようにします。`--video` はピクチャーインピクチャー、`--chromakey` はグリーンバックの合成、`--place` はレイヤーの範囲を選んだ時刻に置きます。`--keep-alpha` は透明なキャンバスやアルファつきのクリップに合成し、結果をアルファつきで書きます。アルファつきの VP9 のレイヤーは透明さを保ちます |
 | `graphics.py` | ブランドキットから FFmpeg が描く、ロワーサード、タイトルカード、チャプターのチップ、プログレスバー、カウントダウン、コーナーのバグ、SNS のステッカー、冒頭のフックカード、ミームのキャプション。`--platform NAME` はその届け先のセーフゾーンの内側に収めます。`--text-render` は字形の整形が必要な文字を libass に通し、`--emoji-assets` はカラーの絵文字を合成します。`--keep-alpha` はテンプレートを透明なキャンバスに描き、要素ごとのアルファのレイヤーにします |
 | `color.py` | HDR10 / HLG / Dolby Vision → SDR BT.709 のトーンマッピング、DV のレイヤーの除去、3D LUT（.cube）、色のタグの書き換え、型のある一次補正（露出/コントラスト/彩度/ガンマ/ホワイトバランス/リフト・ゲイン/レベル/カーブ）。`--keep-alpha` はアルファつきのクリップをグレーディングしてアルファを残し、フレームごとに確かめます。`--legalize bt709\|ebu-r103`: 4:2:0 への変換のあとで法定範囲に収め、書き出したファイルで測ります |
@@ -298,7 +298,7 @@ Windows の Git Bash では、Python を Microsoft Store から入れた場合�
 
 | ツール | すること |
 |---|---|
-| `render.py` | 宣言的な `project.json`（クリップ、トランジション、字幕、SNS のステッカー/フック/ミームのグラフィックスや、最終のフレームに合わせたピクチャーインピクチャーやクロマキーの `video` レイヤーを含む重ね合わせ、音楽とステムのレベル、ラウドネス、書き出し、チャプターマーカー、検査）から編集全体を書き出します。`--init`、`--dry-run`、`--stop-after`、`--cache DIR`/`--from STAGE`（変わっていない段を使い回す）。字幕のブロックは大きさの調整の方針（`fit_size`、`min_size`、`fit_size_scope`）を受け取り、実行は字幕の段の数を `caption` として報告します。`--template NAME INPUT` は同梱の納品テンプレートを書き出します（`--template all` は SNS パック全体とその表を書きます）。`--export-timeline edit.fcpxml\|.xml\|.edl\|.otio` (2.1) は書き出す代わりに、カットを Final Cut、DaVinci Resolve、Premiere 用の編集タイムラインとして書きます（`.xml` は Premiere がそのまま読み込める Final Cut Pro 7 XML / XMEML）。クリップ、速度、ディゾルブ、リンクされたクリップ音声、音楽のベッド、チャプターマーカーが引き継がれます。`.xml` では、映像ディゾルブの片側だけに音声がある場合、その音声はクロスフェードされずカットされ、タイムラインの `notes` がそれを報告します。また `.xml` は `overlays[]` の `image`・`logo`・`video` 項目をそれぞれの映像トラック上にタイミング・`position`・`scale`・`opacity` つきで書き出します。残ったものは `not_exported` が名指しします |
+| `render.py` | 宣言的な `project.json`（クリップ、トランジション、字幕、SNS のステッカー/フック/ミームのグラフィックスや、最終のフレームに合わせたピクチャーインピクチャーやクロマキーの `video` レイヤーを含む重ね合わせ、音楽とステムのレベル、ラウドネス、書き出し、チャプターマーカー、検査）から編集全体を書き出します。`--init`、`--dry-run`、`--stop-after`、`--cache DIR`/`--from STAGE`（変わっていない段を使い回す）。字幕のブロックは大きさの調整の方針（`fit_size`、`min_size`、`fit_size_scope`）を受け取り、実行は字幕の段の数を `caption` として報告します。`--template NAME INPUT` は同梱の納品テンプレートを書き出します（`--template all` は SNS パック全体とその表を書きます）。`--export-timeline edit.fcpxml\|.xml\|.edl\|.otio` は書き出す代わりに、カットを Final Cut、DaVinci Resolve、Premiere 用の編集タイムラインとして書きます（`.xml` は Premiere がそのまま読み込める Final Cut Pro 7 XML / XMEML）。クリップ、速度、ディゾルブ、リンクされたクリップ音声、音楽のベッド、チャプターマーカーが引き継がれます。`.xml` では、映像ディゾルブの片側だけに音声がある場合、その音声はクロスフェードされずカットされ、タイムラインの `notes` がそれを報告します。また `.xml` は `overlays[]` の `image`・`logo`・`video` 項目をそれぞれの映像トラック上にタイミング・`position`・`scale`・`opacity` つきで書き出します。残ったものは `not_exported` が名指しします |
 | `batch.py` | 手順のレシピかプロジェクトを、内容のハッシュによるキャッシュつきでフォルダに適用します。`--watch`。`--jobs N` は共通の `--timeout` 1 つの下で複数のファイルを同時に処理します。書き出す手順は `{out}` か自分の `-o`/`--output` を名指しする必要があります。代わりに既定の出力に書く手順は断ります（`step_writes_without_out`） |
 | `multicam.py` | 何台のカメラや録音機でも音声でそろえ（ズレ補正つき）、切り替えのリストに沿ってカメラを切り替えます。`--switch energy` は手で作ったリストの代わりに、その瞬間いちばん音の大きいカメラに自動で切り替えます（誰が話しているかの代わりに音のレベルを使います。話者の識別は無いので、話す人それぞれが自分のカメラのマイクに入っている必要があります）。`--min-shot`（ショットの最短の長さ）と `--edl`（CMX の EDL ではなく単純な START-END のカットリストを書きます。Premiere/Resolve 用には `--write-project` のあと `render.py --export-timeline`） |
 | `verify.py` | 実機のファイルでツール一式を動かし、手順ごとに PASS / FAIL を報告します |
@@ -334,7 +334,7 @@ WAV、FLAC、MP3、M4A/AAC、OGG、Opus、Matroska の音声（MKA）は、動�
 具体的には、`scripts/_contract.py` の `_capture_parser()` がすべてのツールのスクリプトを読み込み、その `parse_args()` の呼び出しを横取りして、組み上がった生きたパーサーのオブジェクトを手に入れます。フラグ、型、選択肢、既定値、必須/位置引数、同時に使えないグループ、そのすべてです。`input_schema` はそのオブジェクトからそのまま作られます。（`ToolSpec` の残り、`role`、`capabilities`、`inputs`、`outputs`、`output_schema` は手書きの表 `TOOL_META` から来ます。パーサーが表せる事実ではないからで、パーサーから作られるのは `input_schema` だけです。）
 
 - **契約** の各ツールの `input_schema` は、生きたパーサーから直接作られます。
-- **SKILL.md は 2 段構え**（1.11.0）: エージェントが毎回読み込むファイルには、手順、依頼 → スクリプトの表、注意点ごとに 1 行を置き、長い説明は `references/gotchas.md` とほかの `references/` のファイルにあって、作業に必要なときだけ読まれます。
+- **SKILL.md は 2 段構え**: エージェントが毎回読み込むファイルには、手順、依頼 → スクリプトの表、注意点ごとに 1 行を置き、長い説明は `references/gotchas.md` とほかの `references/` のファイルにあって、作業に必要なときだけ読まれます。
 - **MCP サーバー**（`mcp/server.py`）は自分のスキーマを持ちません。`tools/list` は `input_schema` を含め、契約からそのまま変換されます。
 - **ドキュメント**（`docs/contract.md` のフィールドの説明、この README のツールの表）は同じ形を記述します。`tests/test_contract.py` は CI のたびに動き、それらがコードの実際の動きとずれたらビルドを失敗させます。ずれを見つけるもので、直してはくれません。
 
@@ -363,7 +363,7 @@ npx ffmpeg-skill contract --json --tool cut # `tools` の下の 1 ツール分�
 | `requires_visual_verification` | 映像が変わった。コンタクトシートを見ること |
 | `audio_only`, `video_required` | 音声だけの入力を受け付けるか断るか |
 | `mutates_input` | 常に `false` |
-| `stability` | コアの 12 個は `stable`、残りの 29 個は `beta`（4.0.0 から） |
+| `stability` | コアの 12 個は `stable`、残りの 29 個は `beta` |
 | `idempotency_hint` | `bit_exact`、`content_equivalent`、`cached`、`environment_dependent` |
 
 ツールの一覧と並んで、トップレベルに `deprecated` の一覧があります。これから消すもの、予告した時期、代わりに使うもの、どこに関わるもの（CLI、JSON、MCP、動作）かが書かれています。すでに消したものは、同じ形で `removed` にあります。
@@ -385,7 +385,7 @@ Windows では、Python を Microsoft Store から入れた場合にだけ `pyth
 
 `mcp/server.py` は自分のツールの表を持たない stdio の JSON-RPC の通信路です。`tools/list` は起動時に契約から、契約の順番で作られ、`inputSchema` は各ツールの `input_schema` から変換されます。既定ではコアの 12 個（`render`、`look`、`caption`、`export`、`check`、`fit`、`cut`、`audio`、`loudness`、`graphics`、`silence`、`probe`）だけを並べるので、クライアントはめったに直接呼ばない 29 個のスキーマのためにコンテキストを払わずに済みます。41 個すべてを並べるには `FFMPEG_SKILL_MCP_FULL=1` を設定します（`crop` のような別名は呼べますが、並びません）。並んでいてもいなくても、どのツールも `tools/call` で呼べます。これは構造化された引数を argv に対応させ、名指ししたスクリプトを実行します。生の `argv` の形も互換のために受け付け、正式ではないものとして印を付けます。`python3 mcp/server.py --list` はツールを表示し、`--call probe '{"inputs": ["a.mp4"]}'` はシェルから 1 つ実行します。
 
-`json` や `progress` を並べる `inputSchema` はありません。これらはサーバーが自分で付ける通信路のフラグで、ツールの引数ではありません（2.0。1.x では `FFMPEG_SKILL_MCP_LEAN=1` でなければ並べていました）。まだ送ってくるクライアントも断りません。
+`json` や `progress` を並べる `inputSchema` はありません。これらはサーバーが自分で付ける通信路のフラグで、ツールの引数ではありません。まだ送ってくるクライアントも断りません。
 
 `tools/call` の最中にエンコードの進み具合を受け取るには、`params._meta.progressToken` に文字列か整数を送ります。サーバーはそのトークンと、わかるときは今の FFmpeg の段の進み具合と残り時間を付けて `notifications/progress` を送ります。ツールの最終結果は別に届きます。ドライランとトークンの無い呼び出しは、進み具合の通知なしで結果を返します。
 
@@ -398,12 +398,12 @@ Windows では、Python を Microsoft Store から入れた場合にだけ `pyth
 にします。クリップを調べ、切り、組み直し、書き出し、検査するツールが並びます。字幕には `caption` を足すか、`prompts/list` のレシピを使います。ツールの名前はカンマで区切り、応答は契約の順番を保ちます。`FFMPEG_SKILL_MCP_FULL=1` が優先され、すべてのツールを並べます。並んでいないツールも名前で呼べます。[名前のリストの契約](docs/contract.md#default-toolslist-surface-core-12-opt-in-for-all-41) を見てください。
 プロジェクトファイルで編集するエージェントには、いちばん小さい `render,probe,look,check` で足ります。プロジェクトに書いた段は `render.py` がすべて実行します。
 
-| `tools/list` の設定（4.40.25 で測定） | JSON-RPC の応答 | 1 トークン 4 バイトとしたおよそのトークン数 |
+| `tools/list` の設定（4.40.43 の後に測定） | JSON-RPC の応答 | 1 トークン 4 バイトとしたおよそのトークン数 |
 | --- | ---: | ---: |
-| 既定の 12 個 | 81.4 kB | 20,000 |
-| 全 41 個 | 200.2 kB | 50,000 |
-| 上の 5 つのツールの編集用リスト | 27.4 kB | 6,800 |
-| `render,probe,look,check` | 17.6 kB | 4,400 |
+| 既定の 12 個 | 80.2 kB | 20,000 |
+| 全 41 個 | 198.0 kB | 49,500 |
+| 上の 5 つのツールの編集用リスト | 26.9 kB | 6,700 |
+| `render,probe,look,check` | 17.5 kB | 4,400 |
 
 バイト数は JSON-RPC の外側と最後の改行を含みます。トークン数はクライアントとトークナイザーによります。
 
@@ -419,11 +419,11 @@ npx ffmpeg-skill doctor --usage  # counts from the local usage record, when FFMP
 
 `doctor` は `ffmpeg -encoders`、`-decoders`、`-filters`、`-bsfs` を読み、契約が宣言するすべての機能を、このマシンのビルドに対して解決します。機能ごとに 3 つの状態があります: `available`、`missing`、`unknown`。必要なものがすべてあれば 0、必要なものが無ければ 1、無いと証明されたものは無いが必要な機能がわからなければ 2 で終わります。検出を有効にしたとき（既定）、`contract --json` も `capabilities` の下に同じ一覧を持ちます。`doctor` はフォントも報告します。drawtext の既定のフォントファミリーと、`fonts.scripts`、つまり文字体系ごと（ar、bn、el、gu、he、hi、ja、km、kn、ko、lo、ml、my、pa、ru、si、ta、te、th、vi、zh）の `available`/`missing`/`unknown` と使うファイルです。「このマシンで韓国語の字幕を描けるか」に、作業のあとではなく前に答えます。`doctor --json` の `tools` はそれをツールごとの 1 つの答えにまとめます。`{"caption": {"usable": "no", "missing": ["filter:subtitles"], "fix": "..."}, ...}`。これで「`doctor` 全体が `ok` か」と「このマシンで `caption.py` を動かせるか」に別々に答えられます。素の Homebrew の `ffmpeg` は `subtitles`/`drawtext`/`zscale` のいらないツールには `ok` でも、`caption` 自身の `usable` は `"no"` です。
 
-`doctor --json` の `gpu_encoders` は、この ffmpeg の *ビルド* に GPU を使うどのエンコーダー（`nvenc`、`videotoolbox`、`qsv`、`vaapi`、`amf`）が組み込まれているかを報告します。`-encoders` だけから読むので、機能が入っていることは示しても、このマシンの GPU やドライバーが実際に作業を受けるかは示しません（それには実際のエンコードが必要で、`doctor` の確認はそれをしません）。`ok` やツールの `usable` には影響しません。ツールが使う GPU の経路は、Apple Silicon の Apple VideoToolbox と、macOS 以外の NVIDIA NVENC（`h264_nvenc`/`hevc_nvenc`。SDR だけで、`ffmpeg -encoders` に載っているとき）で、頼んだときだけです。再エンコードするすべてのツールの `--hw`（VideoToolbox では h264/hevc/prores、NVENC では SDR の h264/hevc。AV1 は SVT-AV1 のまま）、`FFMPEG_SKILL_HW=1` で `export.py` の納品プリセット以外のすべてでこのマシンの既定にできます（プリセットは `--hw` を明示するか、プロジェクト全体なら `render.py --hw`）。VideoToolbox は Apple Silicon でだけ動き、どちらも既定にはなりません。ただし VideoToolbox には例外があり、 `libx264`/`libx265` の無いビルド（`h264_videotoolbox`/`hevc_videotoolbox` しかない LGPL の ffmpeg）は例外で、それが唯一のエンコーダーなので、再エンコードするすべてのツールと `export.py` のプリセットが `--hw` なしで使い、結果は `hw.source: "auto"` と言い、`doctor` は無い x264/x265 をツールを使えないとする代わりに `covered_by` の下に並べます（`--no-hw` なら CPU を頼めます）。CPU のエンコーダーに切り替えるのは、GPU のエンコーダーがビルドに無いときと、VideoToolbox や NVENC 自身が作業を断ったときで（結果の `hw.fallback`/`hw.notes` に報告。`h264_nvenc` を載せていても、ドライバーや GPU がすべての作業を断るマシンがあります）、ほかの ffmpeg の失敗は起きたとおりに報告し、やり直しません。どの結果も実際に動いた `encoder` を名指しし（自分では何もエンコードしない `batch.py` は `results` の各行で）、GPU のエンコードは画質が CRF と同等ではないという `notes` の行を足します。M4 Max で測ると x264/x265 の `medium` より 2–7 倍速く、同じ SSIM（`tests/bench_vt.py`）でのバイト数は SDR で 1.1–2.9 倍、HDR で 1.9–3.5 倍でした。これが既定ではなくフラグである理由です（`docs/design-decisions.md`）。NVENC は貢献者が 1 本のクリップで測りました（#694）。x264 の 2.7 倍速く、SSIM が少し高い代わりにバイト数は 1.28 倍でした。`doctor --json` の `hw` は、このマシンで動かせるか（`platform_ok`。macOS 以外では、ビルドに `h264_nvenc` か `hevc_nvenc` があるか）と、ここで既定か（`default_on`）を示します。
+`doctor --json` の `gpu_encoders` は、この ffmpeg の *ビルド* に GPU を使うどのエンコーダー（`nvenc`、`videotoolbox`、`qsv`、`vaapi`、`amf`）が組み込まれているかを報告します。`-encoders` だけから読むので、機能が入っていることは示しても、このマシンの GPU やドライバーが実際に作業を受けるかは示しません（それには実際のエンコードが必要で、`doctor` の確認はそれをしません）。`ok` やツールの `usable` には影響しません。ツールが使う GPU の経路は、Apple Silicon の Apple VideoToolbox と、macOS 以外の NVIDIA NVENC（`h264_nvenc`/`hevc_nvenc`。SDR だけで、`ffmpeg -encoders` に載っているとき）で、頼んだときだけです。再エンコードするすべてのツールの `--hw`（VideoToolbox では h264/hevc/prores、NVENC では SDR の h264/hevc。AV1 は SVT-AV1 のまま）、`FFMPEG_SKILL_HW=1` で `export.py` の納品プリセット以外のすべてでこのマシンの既定にできます（プリセットは `--hw` を明示するか、プロジェクト全体なら `render.py --hw`）。VideoToolbox は Apple Silicon でだけ動き、どちらも既定にはなりません。ただし VideoToolbox には例外があり、 `libx264`/`libx265` の無いビルド（`h264_videotoolbox`/`hevc_videotoolbox` しかない LGPL の ffmpeg）は例外で、それが唯一のエンコーダーなので、再エンコードするすべてのツールと `export.py` のプリセットが `--hw` なしで使い、結果は `hw.source: "auto"` と言い、`doctor` は無い x264/x265 をツールを使えないとする代わりに `covered_by` の下に並べます（`--no-hw` なら CPU を頼めます）。CPU のエンコーダーに切り替えるのは、GPU のエンコーダーがビルドに無いときと、VideoToolbox や NVENC 自身が作業を断ったときで（結果の `hw.fallback`/`hw.notes` に報告。`h264_nvenc` を載せていても、ドライバーや GPU がすべての作業を断るマシンがあります）、ほかの ffmpeg の失敗は起きたとおりに報告し、やり直しません。どの結果も実際に動いた `encoder` を名指しし（自分では何もエンコードしない `batch.py` は `results` の各行で）、GPU のエンコードは画質が CRF と同等ではないという `notes` の行を足します。M4 Max で測ると x264/x265 の `medium` より 2–7 倍速く、同じ SSIM（`tests/bench_vt.py`）でのバイト数は SDR で 1.1–2.9 倍、HDR で 1.9–3.5 倍でした。これが既定ではなくフラグである理由です（`docs/design-decisions.md`）。NVENC は貢献者が 1 本のクリップで測りました。x264 の 2.7 倍速く、SSIM が少し高い代わりにバイト数は 1.28 倍でした。`doctor --json` の `hw` は、このマシンで動かせるか（`platform_ok`。macOS 以外では、ビルドに `h264_nvenc` か `hevc_nvenc` があるか）と、ここで既定か（`default_on`）を示します。
 
 `doctor` はまた、FFmpeg のバージョンを、深刻度の高い FFmpeg の CVE の小さな日付つきの表と比べます（`doctor --json` の `ffmpeg_security`。出典は [ffmpeg.org/security.html](https://ffmpeg.org/security.html)、2026-10-22 に確認）。ffmpeg-skill は FFmpeg を同梱しないので、手元のビルドのデコーダーの不具合は、更新するまでそのままです。バージョンが、そのブランチで修正を含む最初の上流のリリースより古いとき（現在は CVE-2026-8461、MagicYUV デコーダーのヒープへの書き込み。8.0.3、8.1.2、9.0 で修正）、`doctor` は更新のコマンドつきで stderr に `warning:` の行を 1 つ出し、`ffmpeg_security.warnings` に並べます。助言であって失敗ではありません。`ok`、各ツールの `usable`、終了コードは変わりません。ディストリビューションのパッケージ（Ubuntu の `8.0.1-3ubuntu2`、Debian の `+deb13u1`）は古いバージョン番号のまま修正を取り込んでいることがあるので、その行はビルドが修正より古いと言うだけで、影響を受けるとは言いません。読めないバージョン（`N-12345-g…` のような git のスナップショット）には警告を出さず、何も取得しません。表はスキルに同梱されています。
 
-**ローカルの使用記録。既定では無効です（#689）。** `FFMPEG_SKILL_USAGE_LOG=1`（または絶対パスのファイル）にすると、ツールを動かすたびに `~/.local/state/ffmpeg-skill/usage.jsonl`（`$XDG_STATE_HOME`。Windows では `%LOCALAPPDATA%`）へ JSON の行を 1 つ足します。中身はちょうど `{tool, version, status, kind, reason, flags, seconds, ffmpeg_major}` です。ツール、スキルのバージョン、`completed` か `failed`、失敗の `error.kind` と `error.reason` のコード、渡したオプションの名前（値は残しません）、かかった時間、FFmpeg のメジャーバージョンです。パス、ファイル名、引数の値、文章は記録せず、マシンの外には何も出ません。`npx ffmpeg-skill doctor --usage` は件数を JSON で出すので、望めばそれを issue に貼れます。消すにはファイルを削除します。書き込めない記録は stderr の警告になるだけで、実行は失敗しません。詳しくは [PRIVACY.md](PRIVACY.md#the-usage-record-off-unless-you-turn-it-on)。
+**ローカルの使用記録。既定では無効です。** `FFMPEG_SKILL_USAGE_LOG=1`（または絶対パスのファイル）にすると、ツールを動かすたびに `~/.local/state/ffmpeg-skill/usage.jsonl`（`$XDG_STATE_HOME`。Windows では `%LOCALAPPDATA%`）へ JSON の行を 1 つ足します。中身はちょうど `{tool, version, status, kind, reason, flags, seconds, ffmpeg_major}` です。ツール、スキルのバージョン、`completed` か `failed`、失敗の `error.kind` と `error.reason` のコード、渡したオプションの名前（値は残しません）、かかった時間、FFmpeg のメジャーバージョンです。パス、ファイル名、引数の値、文章は記録せず、マシンの外には何も出ません。`npx ffmpeg-skill doctor --usage` は件数を JSON で出すので、望めばそれを issue に貼れます。消すにはファイルを削除します。書き込めない記録は stderr の警告になるだけで、実行は失敗しません。詳しくは [PRIVACY.md](PRIVACY.md#the-usage-record-off-unless-you-turn-it-on)。
 
 <a id="gotchas-and-best-practices"></a>
 
@@ -431,8 +431,8 @@ npx ffmpeg-skill doctor --usage  # counts from the local usage record, when FFMP
 
 人のための短い一覧です。エージェント向けの一覧は [SKILL.md](SKILL.md) の「Things that look right but are wrong」に、その理由は [references/gotchas.md](references/gotchas.md) にあります。
 
-- **可変フレームレート（スマホや画面の録画）。** `probe.py` が見つけ、再エンコードするツールはすべて自動で一定のレートにそろえます。`cut.py` はコピーの前にフレームの時刻を調べ、可変のときや短すぎて判断できないときはフレーム単位で正確なモードに切り替えます。VFR でのコピーのカットは違うフレームに着地するからです（`--vfr-guard average` は、公称と平均のレートが違えば再エンコードする 2.x の決まりに戻し、`--vfr-guard off` はコピーのままにします）。測った平均が半端なときは `fit.py input.mp4 --fps 30` で自分でレートを選びます。
-- **劣化なしのカットはキーフレームに寄る。** ストリームコピーのカットは、頼んだ位置より最大 1 GOP 早く始まることがあります。`cut.py` は寄りが 0.5 秒を超えると再エンコードします（`--tolerance` で上限を変えます）。厳密に劣化なしのファイルにするには `--tolerance -1`（可変フレームレートの素材なら `--vfr-guard off` も）を渡し、カットが直前のキーフレームに着地することを見込んでください。JSON の結果は `nearest_keyframes` にそれを並べます。`--segments` の結合はそれでも切り直されることがあります。オープン GOP の映像、B フレームのある `.mp4`/`.mov` の映像で 2 つ目以降の区間がキーフレームの間から始まるとき（キーフレームから始めるか `.mkv` に書く）、結合が検査に通らないとき。`.mp4`/`.mov` 1 本のコピーは既定でエディットリストを残すので（3.0.0 から）、映像は頼んだ位置から始まります。キーフレームからの前置きの部分は保存されますが MP4 のエディットリストで隠され、エディットリストを無視するプレーヤーではそれが見えます（`--no-edit-list` はファイルをキーフレームから始めます）。
+- **可変フレームレート（スマホや画面の録画）。** `probe.py` が見つけ、再エンコードするツールはすべて自動で一定のレートにそろえます。`cut.py` はコピーの前にフレームの時刻を調べ、可変のときや短すぎて判断できないときはフレーム単位で正確なモードに切り替えます。VFR でのコピーのカットは違うフレームに着地するからです（`--vfr-guard average` は公称と平均のレートが違えば必ず再エンコードし、`--vfr-guard off` はコピーのままにします）。測った平均が半端なときは `fit.py input.mp4 --fps 30` で自分でレートを選びます。
+- **劣化なしのカットはキーフレームに寄る。** ストリームコピーのカットは、頼んだ位置より最大 1 GOP 早く始まることがあります。`cut.py` は寄りが 0.5 秒を超えると再エンコードします（`--tolerance` で上限を変えます）。厳密に劣化なしのファイルにするには `--tolerance -1`（可変フレームレートの素材なら `--vfr-guard off` も）を渡し、カットが直前のキーフレームに着地することを見込んでください。JSON の結果は `nearest_keyframes` にそれを並べます。`--segments` の結合はそれでも切り直されることがあります。オープン GOP の映像、B フレームのある `.mp4`/`.mov` の映像で 2 つ目以降の区間がキーフレームの間から始まるとき（キーフレームから始めるか `.mkv` に書く）、結合が検査に通らないとき。`.mp4`/`.mov` 1 本のコピーは既定でエディットリストを残すので、映像は頼んだ位置から始まります。キーフレームからの前置きの部分は保存されますが MP4 のエディットリストで隠され、エディットリストを無視するプレーヤーではそれが見えます（`--no-edit-list` はファイルをキーフレームから始めます）。
 - **全体を再エンコードせずにフレーム単位で正確に（H.264）。** `cut.py --smart` は各カット点から次のキーフレームまでだけを再エンコードし、その間の GOP はコピーします。素材のプロファイル、レベル、ピクセル形式、B フレームの深さ、色のタグに合わせます。結果を素材と照らします（フレームの並び、コピーしたパケット、デコードしたフレーム）。合わせられない素材（HEVC、10 ビット、インターレース、VFR、オープン GOP）は全体を再エンコードし、`smart.reason` が理由を言います。`probe.py --keyframes-near T` はキーフレームの位置を示します。
 - **HDR は HDR のまま。** probe が HDR（HDR10、HLG、Dolby Vision、BT.2020）と報告したとき、ツールは平らにせずに残します。H.264 の納品物や LUT の作業の前に、`color.py --to-sdr` で意図して変換します。`export.py` のプラットフォームのプリセットは SDR で、HDR の入力には警告を出します。
 - **ラウドネスの目標。** YouTube と SNS には −14 LUFS / −1 dBTP（`loudness.py` の既定）、ポッドキャストには `-I -16 --tp -1.5`、放送には `-I -23`。−40 LUFS 以下と測ったクリップは内容ではなく部屋の音で、上げるとノイズが上がります。LUFS と一緒にトゥルーピークも確かめます。`check.py file --platform podcast` が両方を測ります。
@@ -440,16 +440,16 @@ npx ffmpeg-skill doctor --usage  # counts from the local usage record, when FFMP
 - **放送の法定レベルは、決めつけずに測る。** `check.py final.mxf --levels ebu-r103`（または `bt709`）は法定範囲の外にある輝度と色差のサンプルをすべて数え、範囲外が 1 % を超えるフレームが 1 つでもあれば FAIL にします（`--levels-tolerance`）。JSON の `levels` は `--levels-window` ごとの Y/U/V の最小/最大を足します。`color.py --correct --legalize ebu-r103` は 4:2:0 への変換のあとで範囲に収め、エンコードが残したものを測ります。非可逆のエンコーダーは収めた縁の周りのサンプルをいくつか押し戻すことがあるので、結果はその数を言います。
 - **フレームの変更が先、文字はあと。** クロップやリサイズの前に焼き込んだ字幕や重ね合わせは、フレームの外に出てしまいます。組み直してから字幕です。
 - **16:9 を 9:16 にクロップすると幅の 70 % を捨てます。** `fit.py --fit crop` は既定で中央を残します。被写体の方へ `--crop-x`/`--crop-y` を渡すか、`--fit pad --pad-fill blur` でパッドします。決める前にコンタクトシートを見てください。
-- **句を意識した字幕の改行（1.16）。** `caption.py`/`graphics.py --wrap phrase`（既定）は、単語の途中やハイフンの悪い側で改行せず、数字 1 つ、かな 1 つ、句読点の組だけの行を残さず、日本語では単語の途中より文の終わりや助詞を選び、冠詞や前置詞で行を終えません。4 つとも、すでに収まる改行位置への罰点なので、行が広がることも行数が変わることもありません。`--wrap measured` は 1.15 の幅だけの折り返しに戻します。文そのものは書き換えも短縮もしません。1.16.1 からは、タイ語の並びとカタカナの単語の途中では改行しません（タイ語は句の中に空白を書かず、辞書も無いので、改行はあなたが空白か `|` を置いたところに入ります）。安全な幅より広い行は、直し方つきで `overlong` として報告します。
-- **字幕の大きさを字幕に合わせる（1.17、1.17.1 からテンプレートでも）。** プラットフォームの字幕の大きさでは 1 行におよそ 6 em しか入らないので、ふつうの文は 4 行必要になり、`--max-lines 2` は以前それを続けて出る字幕に切っていました。文の半分が遅れて出ます。`caption.py --fit-size`（既定 `auto`）は、字幕を並べる *前に*、すべての字幕が収まるまでサイズを下げます。読める下限はフレームの高さの 4.5 %（`--min-size`、既定 13 ASS 単位）です。明示した `--size` や `brand.json` のサイズは見た目についての指定なので、決して上書きしません。1.17.0 ではこれが `render.py --template` のすべての実行でも調整を止めていました。テンプレートはプラットフォームの表からサイズを埋めるからです。1.17.1 はそのサイズを本来の既定値として印を付け（埋めたプロジェクトの `"fit_size": "on"`）、文字は小さくなり、字幕は分かれません。`--fit-size off` はそれ以前の動きをバイト単位で戻し、収めるために字幕の文を書き換えることはやはりありません。
-- **ビートに合わせたカット（1.17）。** `scenes.py --beats` は測った格子を報告します。テンポ、ビートの時刻、そして勝った自己相関のラグがほかよりどれだけ抜けているかと、そこに乗るオンセットの数から作る確からしさです。`cut.py --snap beats`（と `render.py` のプロジェクトの `"snap"` のブロック）は、イン/アウト点を `--snap-tolerance` の中でいちばん近いビートに動かします。それも、測ったオンセットが実際に印を付けた格子点だけで、音楽の無いところに続く規則的な格子の延長には動かしません。`--min-confidence` を下回ると **断ります**。カット点は測ったビートに動いてもよいが、ビートから生まれてはいけないので、話し声や環境音には、作り物の格子ではなく正直な「ここには一定の拍が無い」が返ります。音楽のベッドは届いたとおりの WAV/FLAC/MP3（映像なし）で測ります。90 と 120 BPM の合成したクリックの音では、どのビートもクリックから 1 ms（WAV/FLAC）か 9 ms（MP3）以内で、`tests/test_analysis.py` は 20 ms 以内を求めています。
-- **フィラー（1.17）。** `silence.py --filler --words transcript.json` は「um」や「uh」を、無音と同じカットのグラフで取り除きます。測った単語の時刻なしでは決して行いません。時刻なしで「um」を見つけ、本当の話し言葉を切らない推測の方法は無いからです。`like`、`tipo`、`cioè` はあえて組み込みのリストに入れていません。談話標識は内容のある言葉だからです。組み込みのリスト（2.19 から）: 英語、日本語、韓国語、中国語、スペイン語、ドイツ語、フランス語、ポルトガル語、イタリア語、オランダ語、ポーランド語、ロシア語、トルコ語。ほかの言語は `--filler-words FILE` を使います。Whisper は任意のままです。エンジンが入っていなければ `--transcribe` は断り、5 つのインストール方法を名指しします。
-- **処理量（1.17）。** `batch.py --jobs N` は複数のファイルを同時に処理し、`min(N, cpu_count, 8)` を上限に、1 件ごとではなく 1 つの `--timeout` の予算を分け合います。1 件ごとの表は順番を保ちます。`render.py --cache DIR` は入力と引数が変わらなかった段を使い回すので、書き出しのプリセットを替えても書き出しだけをやり直します。キャッシュは明示したときだけで既定のディレクトリは無く、ffmpeg、スキル、契約のバージョンがすべてのキーに入るので、それをまたいでキャッシュを使い回すことはありません。
-- **オーディオグラム（1.16）。** `waveform.py --image cover.png`（または `render.py --template audiogram`）は、映像の無いエピソードのために、静止画の上に波形を置きます。フレームには `--platform`、ほかに `--title` と焼き込み字幕。画像はあなたが渡すローカルのファイルで、何も取得せず、カバーアートを作り出すこともありません。
+- **句を意識した字幕の改行。** `caption.py`/`graphics.py --wrap phrase`（既定）は、単語の途中やハイフンの悪い側で改行せず、数字 1 つ、かな 1 つ、句読点の組だけの行を残さず、日本語では単語の途中より文の終わりや助詞を選び、冠詞や前置詞で行を終えません。4 つとも、すでに収まる改行位置への罰点なので、行が広がることも行数が変わることもありません。`--wrap measured` は幅だけで折り返します。文そのものは書き換えも短縮もしません。タイ語の並びとカタカナの単語の途中では改行しません（タイ語は句の中に空白を書かず、辞書も無いので、改行はあなたが空白か `|` を置いたところに入ります）。安全な幅より広い行は、直し方つきで `overlong` として報告します。
+- **長い文に合わせて字幕を小さくする。** プラットフォームの字幕の大きさでは、1 行におよそ 6 em しか入りません。ふつうの文でも 4 行必要になり、そのままでは `--max-lines 2` に収まらず、文の後半が次の字幕に回って遅れて出ます。`caption.py --fit-size`（既定 `auto`）は、字幕を並べる *前に*、すべての字幕が収まるまでサイズを下げます。読める下限はフレームの高さの 4.5 %（`--min-size`、既定 13 ASS 単位）です。明示した `--size` や `brand.json` のサイズは見た目についての指定なので、上書きしません。納品テンプレートが入れるサイズは既定値なので、テンプレートでも文字は小さくなります（埋めたプロジェクトの `"fit_size": "on"`）。`--fit-size off` ではサイズを変えずに字幕を分けます。収めるために字幕の文を書き換えることはありません。
+- **ビートに合わせたカット。** `scenes.py --beats` は測った格子を報告します。テンポ、ビートの時刻、そして勝った自己相関のラグがほかよりどれだけ抜けているかと、そこに乗るオンセットの数から作る確からしさです。`cut.py --snap beats`（と `render.py` のプロジェクトの `"snap"` のブロック）は、イン/アウト点を `--snap-tolerance` の中でいちばん近いビートに動かします。それも、測ったオンセットが実際に印を付けた格子点だけで、音楽の無いところに続く規則的な格子の延長には動かしません。`--min-confidence` を下回ると **断ります**。カット点は測ったビートに動いてもよいが、ビートから生まれてはいけないので、話し声や環境音には、作り物の格子ではなく正直な「ここには一定の拍が無い」が返ります。音楽のベッドは届いたとおりの WAV/FLAC/MP3（映像なし）で測ります。90 と 120 BPM の合成したクリックの音では、どのビートもクリックから 1 ms（WAV/FLAC）か 9 ms（MP3）以内で、`tests/test_analysis.py` は 20 ms 以内を求めています。
+- **フィラー。** `silence.py --filler --words transcript.json` は「um」や「uh」を、無音と同じカットのグラフで取り除きます。測った単語の時刻なしでは決して行いません。時刻なしで「um」を見つけ、本当の話し言葉を切らない推測の方法は無いからです。`like`、`tipo`、`cioè` はあえて組み込みのリストに入れていません。談話標識は内容のある言葉だからです。組み込みのリスト: 英語、日本語、韓国語、中国語、スペイン語、ドイツ語、フランス語、ポルトガル語、イタリア語、オランダ語、ポーランド語、ロシア語、トルコ語。ほかの言語は `--filler-words FILE` を使います。Whisper は任意のままです。エンジンが入っていなければ `--transcribe` は断り、5 つのインストール方法を名指しします。
+- **処理量。** `batch.py --jobs N` は複数のファイルを同時に処理し、`min(N, cpu_count, 8)` を上限に、1 件ごとではなく 1 つの `--timeout` の予算を分け合います。1 件ごとの表は順番を保ちます。`render.py --cache DIR` は入力と引数が変わらなかった段を使い回すので、書き出しのプリセットを替えても書き出しだけをやり直します。キャッシュは明示したときだけで既定のディレクトリは無く、ffmpeg、スキル、契約のバージョンがすべてのキーに入るので、それをまたいでキャッシュを使い回すことはありません。
+- **オーディオグラム。** `waveform.py --image cover.png`（または `render.py --template audiogram`）は、映像の無いエピソードのために、静止画の上に波形を置きます。フレームには `--platform`、ほかに `--title` と焼き込み字幕。画像はあなたが渡すローカルのファイルで、何も取得せず、カバーアートを作り出すこともありません。
 - **カットの確認。** `waveform.py clip.mp4 --at 12.4 --window 2 -o cut.png` は、選んだカットの時刻に印を付けた波形の PNG を書きます。`--at` を繰り返せば番号つきの画像になり、編集したファイルを見るときは、書き出したカット自身の時刻を使います。
-- **字幕とタイトルの絵文字（1.15）。** `caption.py`/`graphics.py --emoji-assets DIR` は、絵文字ごとの PNG（Twemoji の名前 `1f389.png`、または Noto の `emoji_u1f389.png`）を文字の上に合成します。drawtext はカラー絵文字のフォントをそもそも読めず、入っているフォントがあっても libass がカラーで描く保証にはならないからです。それには `doctor --json` の `fonts.emoji` が描画の試験から答えます。素材が無いとき、結果の `emoji.mode` は 3 つのどれが起きたかを言います。このビルドの libass がカラーの字形を描くときは `color`（そういうビルドでの `--emoji mono` も、警告つきで）、単色の字形を描くときは `mono`、絵文字が文から除かれたときは `none` です。ここにはその字形を描けるものが無いために除いたときは `emoji_not_drawn` の警告が付き、`--emoji none` で頼んだときは情報の行だけです（絵文字だけの `graphics.py` のタイトルは断ります）。何もダウンロードしません。
-- **タイトルとロワーサードでのインドの文字とタイ文字の正しい字形（1.15）。** `graphics.py` はデーヴァナーガリー、ベンガル、タミル、タイ、ラオの文字を自動で libass で描きます（`text_renderer: "ass"`）。drawtext は母音記号の並べ替えや記号のまとめ直しをしないからです。アラビア文字とヘブライ文字は fribidi のあるビルドならもとから正しく描けます。こうした文字に `--text-render drawtext` を指定すると、間違った形で描くのではなく断ります。
-- **ラテン文字以外は文字体系でフォントを選ぶ（1.12）。** 日本語、中国語、韓国語、アラビア語、ヘブライ語、デーヴァナーガリー、タイ語、キリル文字、ギリシャ文字の字幕、タイトル、重ね合わせは、それを含むフォントファイルを自動で見つけ、そういうフォントの無いマシンでは豆腐の四角を描く代わりに作業を失敗させます（`kind: input`）。`doctor --json` の `fonts.scripts` が、このマシンでどの言語を描けるかを言います。`--lang ja|ko` は漢字だけの文の言語を決め、`--lang zh-TW`（または `zh-HK`、`zh-Hant`）は繁体字の書体を選びます（2.19）。明示した `--font`/`--font-file` は常にそのまま使います。
+- **字幕とタイトルの絵文字。** `caption.py`/`graphics.py --emoji-assets DIR` は、絵文字ごとの PNG（Twemoji の名前 `1f389.png`、または Noto の `emoji_u1f389.png`）を文字の上に合成します。drawtext はカラー絵文字のフォントをそもそも読めず、入っているフォントがあっても libass がカラーで描く保証にはならないからです。それには `doctor --json` の `fonts.emoji` が描画の試験から答えます。素材が無いとき、結果の `emoji.mode` は 3 つのどれが起きたかを言います。このビルドの libass がカラーの字形を描くときは `color`（そういうビルドでの `--emoji mono` も、警告つきで）、単色の字形を描くときは `mono`、絵文字が文から除かれたときは `none` です。ここにはその字形を描けるものが無いために除いたときは `emoji_not_drawn` の警告が付き、`--emoji none` で頼んだときは情報の行だけです（絵文字だけの `graphics.py` のタイトルは断ります）。何もダウンロードしません。
+- **タイトルとロワーサードでのインドの文字とタイ文字の正しい字形。** `graphics.py` はデーヴァナーガリー、ベンガル、タミル、タイ、ラオの文字を自動で libass で描きます（`text_renderer: "ass"`）。drawtext は母音記号の並べ替えや記号のまとめ直しをしないからです。アラビア文字とヘブライ文字は fribidi のあるビルドなら正しく描けます。こうした文字に `--text-render drawtext` を指定すると、間違った形で描くのではなく断ります。
+- **ラテン文字以外は文字体系でフォントを選ぶ。** 日本語、中国語、韓国語、アラビア語、ヘブライ語、デーヴァナーガリー、タイ語、キリル文字、ギリシャ文字の字幕、タイトル、重ね合わせは、それを含むフォントファイルを自動で見つけ、そういうフォントの無いマシンでは豆腐の四角を描く代わりに作業を失敗させます（`kind: input`）。`doctor --json` の `fonts.scripts` が、このマシンでどの言語を描けるかを言います。`--lang ja|ko` は漢字だけの文の言語を決め、`--lang zh-TW`（または `zh-HK`、`zh-Hant`）は繁体字の書体を選びます。明示した `--font`/`--font-file` は常にそのまま使います。
 - **無音が見つからない？** 既定のしきい値は −35 dBFS です。ツールはいちばん静かな区間のピークと、その間（ま）を見つける 3 dB 上の `--threshold`（`silence.py --threshold -26`）をヒントに出します。切る前に `--list` で間を確かめるか、`--min-silence` を短くします。
 - **同期の結果には確からしさが付く。** 0.3 未満か、ずれが分析の窓の端に近いときは、おそらく間違いです。`--analyze-seconds` を広げるか、拍手を探してください。別々の機器で 10 分を超えて録ったものには `sync.py --fix-drift` が必要です。
 - **変わった名前のファイルや使えない入力は、ffmpeg に渡さずに名指しする。** `a%20b.png` や `logo%d.png` という名前の静止画はその 1 ファイルとして読みます。コロンを含む相対パスの字幕、LUT、フォントも動きます（`--srt ./a:b.srt`）。`-` で始まる名前の入力はファイルとして読みます（`--` のあとか、`./-name.mp4` として渡す）。空、ディレクトリ、メディアではない、利用者が読めない入力は、それぞれの `error.reason`（`input_empty`、`input_is_directory`、`input_not_media`、`input_permission_denied`）とヒントつきで断ります。この FFmpeg のビルドにマルチプレクサの無い出力の拡張子（`out.xyz`）は、何かを動かす前に断ります（`output_extension_unknown`）。ドライランでも同じです。
@@ -499,7 +499,7 @@ npx ffmpeg-skill doctor --usage  # counts from the local usage record, when FFMP
 - `join.py` は、サイズ、フレームレート、音声のレイアウトの違うクリップの間にトランジションを入れます。手でやるなら、まずそれらをそろえないと xfade が失敗します。
 - `sync.py` と `multicam.py` は 2 つの収録のずれを音声の相互相関で見つけます。それを測る ffmpeg のフィルターはありません。
 
-ツールが実行したと記録するコマンドはすべて、その `--json` の `commands` にあります（`batch.py` は手順のコマンドを並べず、測定のパスはツールが記録したところだけに並びます）。シェルの引用つきなので、貼り付けてもう一度実行できます。ただし、ツールが実行のために書いて終わるときに消したファイル（concat のリスト、ffmetadata のファイル、drawtext の文字のファイル、2 パスのログ、段の中間ファイルなど）を名指しする行は除きます。書き出すツールの `--dry-run` は、出力を書かずにコマンドを表示します（測定を動かすドライランもあり、`verify.py` は `--dry-run` を無視します。下を参照）。100 件のプロンプトによるエージェントの評価（1.17.0、[実際の映像でのテスト](#tested-on-real-footage)）では、エージェントは生の ffmpeg を一度も呼ばず、偽りの成功も報告しませんでした。
+ツールが実行したと記録するコマンドはすべて、その `--json` の `commands` にあります（`batch.py` は手順のコマンドを並べず、測定のパスはツールが記録したところだけに並びます）。シェルの引用つきなので、貼り付けてもう一度実行できます。ただし、ツールが実行のために書いて終わるときに消したファイル（concat のリスト、ffmetadata のファイル、drawtext の文字のファイル、2 パスのログ、段の中間ファイルなど）を名指しする行は除きます。書き出すツールの `--dry-run` は、出力を書かずにコマンドを表示します（測定を動かすドライランもあり、`verify.py` は `--dry-run` を無視します。下を参照）。
 
 <a id="are-the-41-tools-fixed-commands"></a>
 
@@ -554,7 +554,7 @@ python3 scripts/export.py vertical.mp4 --preset reels -o reels.mp4
 python3 scripts/check.py reels.mp4 --platform reels
 ```
 
-書き出しが `loudness` のブロックを返すとき、`lufs` は書き出したファイルの測定値で、測れなければ `null` です。`loudness.normalized` は書き出しが補正したかを記録します。`loudness.ok` は目標を評価できれば true か false、できなければ `null` です。4.0.0 からは、プラットフォームのプリセットは既定で外れを補正します（`--no-normalize` は 3.x と同じく測って報告するだけ）。`--no-normalize` のときは、警告にある `loudness.py` のコマンドを使ってください。
+書き出しが `loudness` のブロックを返すとき、`lufs` は書き出したファイルの測定値で、測れなければ `null` です。`loudness.normalized` は書き出しが補正したかを記録します。`loudness.ok` は目標を評価できれば true か false、できなければ `null` です。プラットフォームのプリセットは、外れていれば既定で補正します（`--no-normalize` は測って報告するだけです）。`--no-normalize` のときは、警告にある `loudness.py` のコマンドを使ってください。
 無音のトラックは、レベルを補正する前に使える素材の音声が必要です。
 
 <a id="are-silence-removal-and-captions-stable"></a>
@@ -634,7 +634,7 @@ GPU は要りません。頼まない限り（`--hw`、`FFMPEG_SKILL_HW=1`、`FF
 
 ## FFmpeg との互換性
 
-ツールには FFmpeg 6.1 以上と Python 3.10 以上（標準ライブラリだけ）が必要です。3.0.0 で FFmpeg 5.x と Python 3.9 の対応をやめました。どのツールも、バージョンが 6.1 より古いと読める `ffmpeg`/`ffprobe` を断り（`kind: missing_tool`、`error.reason: ffmpeg_unsupported`。バージョンがリリース番号でない git のビルドは断りません）、`doctor` は対応外の FFmpeg や Python を `unsupported` に並べて `ok: false` にします。CI がプルリクエストごとに実際に動かしているのは、FFmpeg 6.1（Ubuntu 24.04 の apt）、7.1（Debian trixie の apt）、8.x（macOS の Homebrew）、9.x（Windows の gyan.dev）、8.0.1（Ubuntu 26.04 の apt）で、Python は 3.10 と 3.13（対応範囲の両端）です。機能のパーサーは、次のビルドの一覧に対して動かしてあります。
+ツールには FFmpeg 6.1 以上と Python 3.10 以上（標準ライブラリだけ）が必要です。どのツールも、バージョンが 6.1 より古いと読める `ffmpeg`/`ffprobe` を断り（`kind: missing_tool`、`error.reason: ffmpeg_unsupported`。バージョンがリリース番号でない git のビルドは断りません）、`doctor` は対応外の FFmpeg や Python を `unsupported` に並べて `ok: false` にします。CI がプルリクエストごとに実際に動かしているのは、FFmpeg 6.1（Ubuntu 24.04 の apt）、7.1（Debian trixie の apt）、8.x（macOS の Homebrew）、9.x（Windows の gyan.dev）、8.0.1（Ubuntu 26.04 の apt）で、Python は 3.10 と 3.13（対応範囲の両端）です。機能のパーサーは、次のビルドの一覧に対して動かしてあります。
 
 | FFmpeg | `-filters` の行の並び | 出どころ |
 |---|---|---|
@@ -643,7 +643,7 @@ GPU は要りません。頼まない限り（`--hw`、`FFMPEG_SKILL_HW=1`、`FF
 | 8.1.2 | フラグが 2 文字: `TS aap AA->A`、3 文字の凡例、`------` の区切り | macOS の CI ランナーの Homebrew、取得したもの |
 | 9.0.1 | 8.x と同じ、CRLF | Windows の CI ランナーの gyan.dev のビルド、取得したもの |
 
-FFmpeg 8 は `ffmpeg -filters` のフラグの列を短くしました。古い幅に合わせたパーサーは FFmpeg 8 では何にも一致せず、「何も一致しない」を「何も入っていない」と読めば、すべてのフィルターを無いと報告します。0.9.0 が macOS と Windows でしたのがそれです。0.9.1 からは行を入出力の指定（`A->A`、`AA->A`、`|->V`、`N->N`）で見分けるので、フラグの幅、凡例、区切りは関係なく、それでも読めない一覧は `missing` ではなく `unknown` になります。取得した一覧は出どころとともに [tests/fixtures/](tests/fixtures/README.md) にあり、CI は各ランナーの一覧と `doctor --json` を成果物としてアップロードするので、新しい並びは問題になる前に見えます。
+FFmpeg 8 は `ffmpeg -filters` のフラグの列を短くしました。行は入出力の指定（`A->A`、`AA->A`、`|->V`、`N->N`）で見分けるので、フラグの幅、凡例、区切りは関係なく、それでも読めない一覧は `missing` ではなく `unknown` になります。取得した一覧は出どころとともに [tests/fixtures/](tests/fixtures/README.md) にあり、CI は各ランナーの一覧と `doctor --json` を成果物としてアップロードするので、新しい並びは問題になる前に見えます。
 
 <a id="tested-on-real-footage"></a>
 
@@ -657,14 +657,12 @@ FFmpeg 8 は `ffmpeg -filters` のフラグの列を短くしました。古い�
 
 | 結果 | 測定 |
 |---|---|
-| **92 / 92** | 10 ファイルの実機のコーパス（GoPro、DJI、Dolby Vision を含む iPhone、Android の画面録画、HDR10、24p、Tears of Steel）での検証の手順、0.8.0、手元の ffmpeg 6.1 |
+| **92 / 92** | 10 ファイルの実機のコーパス（GoPro、DJI、Dolby Vision を含む iPhone、Android の画面録画、HDR10、24p、Tears of Steel）での検証の手順。0.8.0、ffmpeg 6.1 で測定 |
 | **40 / 40 が 10 ms 以内** | `sync.py` のずれの検出。実際の会話と音楽で、±30 秒のずれに音量、ノイズ、EQ の変化を加え、120 秒の窓（最大の誤差 1.1 ms）。60 秒の厳しい窓では 95 % が 10 ms 以内で、5 つの外れのうち 4 つは確からしさで印が付きました（3.8.8 以前の確からしさ。2 位の候補の扱いが変わってからは測り直していません） |
 | **見逃した間は 0** | `silence.py`、間がわかっている 20 のケース、残った無音は 1 ms 以下 |
 | **F1 0.97** | `scenes.py`、1 テイクどうしの間の 53 のハードカット、既定のしきい値で適合率 0.95、再現率 1.00 |
-| **サンプル単位で正確** | WAV、FLAC（44.1 kHz）、AAC → WAV での `cut.py --accurate`。WAV のストリームコピーは 2 ms 以内。AAC の出力はエンコーダーの前置きの +21 ms で、`codec_frame` として報告します（0.9.1） |
-| **72 / 72** | 24 のプロンプト（英語の編集 12、日本語 8、断らなければならないもの 4）を 3 回ずつ、独立したモデルが採点したエージェントの実行: 振り分け、正直な断り、利用者の言語が 72/72、報告の形が 71/72、映像が変わったときの目での確認が 24/24（0.8.4） |
-
-エージェントの評価の版ごとの記録（0.9.1 から 1.18.3 までの各回の行）は、英語版の [README.md](README.md#tested-on-real-footage) の同じ表にあります。数字と注記が多く、版ごとに英語の評価の結果のファイル（`evals/results/`）を指しているので、訳さずに英語のままにしています。
+| **サンプル単位で正確** | WAV、FLAC（44.1 kHz）、AAC → WAV での `cut.py --accurate`。WAV のストリームコピーは 2 ms 以内。AAC の出力はエンコーダーの前置きの +21 ms で、`codec_frame` として報告します |
+| **72 件中 71 件** | スキルを使った小型モデル 3 つが、ふつうの依頼 24 件を処理した結果（4.4.1、2026-11-21）。ツールの呼び出しは 1 件あたり 6.5 回。FFmpeg だけでは 66 件、7.0 回でした。どの依頼も 1 回だけの実行なので、1、2 件の差は誤差です: [ベンチマークのページ](docs/benchmark.md) |
 
 ```bash
 python3 tests/corpus.py --fetch --verify     # 約 1.4 GB をダウンロードしてから検証（4K では遅い）
@@ -679,7 +677,7 @@ python3 tests/bench_scenes.py
 
 ### スマートフォンで撮った素材と 29.97 の対照での字幕
 
-`tests/caption_delivery.py`（#729）は、始まり近く、中ほど、終わり近くに 3 つのキューを置いたクリップで `cut.py --accurate`、`caption.py --mode mux`、`export.py --preset copy` を動かし、納品したキューを 1 つずつ頼んだものと比べます。開始が納品のフレーム 1 つ以内か、画面に初めて出るフレームが 1 フレームより遅れないか、終わりが `--min-duration` の与えた終わりと合うかです。素材の出どころと ffprobe のパケットの時刻、各段階のサンプルレート、カットが選んだ CFR の格子、納品の長さを記録します。自分で作る 30000/1001 の CFR の対照を必ず動かします。[その報告](docs/caption-delivery/cfr-30000-1001-control.md)（600 秒、FFmpeg 6.1.1）は合格で、0.4 秒の最後のキューは既定の最小値で 1 秒に延びています。このリポジトリにスマートフォンの映像は入っていません。自分の素材を確かめるには、ファイルを置いたまま次を実行します。
+`tests/caption_delivery.py` は、始まり近く、中ほど、終わり近くに 3 つのキューを置いたクリップで `cut.py --accurate`、`caption.py --mode mux`、`export.py --preset copy` を動かし、納品したキューを 1 つずつ頼んだものと比べます。開始が納品のフレーム 1 つ以内か、画面に初めて出るフレームが 1 フレームより遅れないか、終わりが `--min-duration` の与えた終わりと合うかです。素材の出どころと ffprobe のパケットの時刻、各段階のサンプルレート、カットが選んだ CFR の格子、納品の長さを記録します。自分で作る 30000/1001 の CFR の対照を必ず動かします。[その報告](docs/caption-delivery/cfr-30000-1001-control.md)（600 秒、FFmpeg 6.1.1）は合格で、0.4 秒の最後のキューは既定の最小値で 1 秒に延びています。このリポジトリにスマートフォンの映像は入っていません。自分の素材を確かめるには、ファイルを置いたまま次を実行します。
 
 ```bash
 python3 tests/caption_delivery.py ~/Movies/IMG_0001.MOV --report-dir ~/caption-report
@@ -783,7 +781,7 @@ codex plugin add ffmpeg-skill@ffmpeg-skill
 
 プラグインは丸ごとインストールしてください。そのスキルのファイルは `scripts/`、`references/`、`templates/` を 2 つ上のディレクトリ（`../../scripts/`）に探すので、`skills/ffmpeg-skill/SKILL.md` だけを複製するスキルマネージャーや、構成を平らにするものでは、それらのパスがどこも指さず、ツールを動かせません。コピーに `scripts/` が無いとき、生成されたスキルのファイルは、エージェントにファイルの隣かプラグインのキャッシュで `scripts/` を探させ、見つからなければ止まってプラグインを丸ごと入れ直すよう頼ませます。スキルのディレクトリを 1 つだけ複製するマネージャーには `npx ffmpeg-skill` を使ってください。その `SKILL.md` の隣に `scripts/` があります。
 
-プラグインはスキルを `ffmpeg-skill:ffmpeg-skill` という名前空間に置きます。マニフェストは、バージョンがリリースごとに自動で追従する [.claude-plugin/plugin.json](.claude-plugin/plugin.json) と、[.claude-plugin/marketplace.json](.claude-plugin/marketplace.json)（と対応する [`.agents/plugins/marketplace.json`](.agents/plugins/marketplace.json)）です。後者が指すのは `plugin` ブランチの `ffmpeg-skill/` ディレクトリです。入っているのは、動いているスキルが読むファイルだけ（約 4 MB）で、リリースのたびに作り直されます。その 10 倍を超えるリポジトリ全体ではありません。`--sparse .claude-plugin` は Claude のマーケットプレイスのチェックアウトも小さく保ちます（3.4.0 で測ると、Claude Code 2.1.322 で 50 MB ではなく 1.1 MB、Codex 0.167 で 66 MB ではなく 2.2 MB）。付けなくてもインストールは同じで、そのチェックアウトが大きくなるだけです。`git-subdir` の出どころには Claude Code 2.1.69 以降が必要です（Ubuntu 22.04 のように git が 2.39 より古いところでは 2.1.288 以降。Claude Code の変更履歴によるもので、ここでは動かしていません）。それより古ければ Claude Code を更新するか `npx ffmpeg-skill` を使ってください。2.17.1 より前の README にあった 1 行の `claude plugin install kajisho5/ffmpeg-skill` は、マーケットプレイスのファイルが無かったので動きませんでした。
+プラグインはスキルを `ffmpeg-skill:ffmpeg-skill` という名前空間に置きます。マニフェストは、バージョンがリリースごとに自動で追従する [.claude-plugin/plugin.json](.claude-plugin/plugin.json) と、[.claude-plugin/marketplace.json](.claude-plugin/marketplace.json)（と対応する [`.agents/plugins/marketplace.json`](.agents/plugins/marketplace.json)）です。後者が指すのは `plugin` ブランチの `ffmpeg-skill/` ディレクトリです。入っているのは、動いているスキルが読むファイルだけ（約 4 MB）で、リリースのたびに作り直されます。その 10 倍を超えるリポジトリ全体ではありません。`--sparse .claude-plugin` は Claude のマーケットプレイスのチェックアウトも小さく保ちます（3.4.0 で測ると、Claude Code 2.1.322 で 50 MB ではなく 1.1 MB、Codex 0.167 で 66 MB ではなく 2.2 MB）。付けなくてもインストールは同じで、そのチェックアウトが大きくなるだけです。`git-subdir` の出どころには Claude Code 2.1.69 以降が必要です（Ubuntu 22.04 のように git が 2.39 より古いところでは 2.1.288 以降。Claude Code の変更履歴によるもので、ここでは動かしていません）。それより古ければ Claude Code を更新するか `npx ffmpeg-skill` を使ってください。
 
 Gemini CLI はその大きさの例外です。リポジトリの URL での `gemini extensions install` は既定のブランチを複製するので、そのインストールは plugin ブランチではなくリポジトリ全体（テスト、評価、デモのギャラリーを含む）です。動きますし、ここに挙げた方法でスキルに必要なもの以上をコピーするのはこれだけです。
 
@@ -872,8 +870,8 @@ npx ffmpeg-skill doctor --json              # checks the invoked npm package, no
 
 ## 動作環境
 
-- FFmpeg 6.1 以上（3.0.0 で 5.x をやめ、古いビルドは断ります）。少なくとも 1 つのツールが必要とするもの（なので `doctor` の `ok` にはすべてが必要）: `libx264`、`aac`、そして `drawtext`、`subtitles`（libass）、`loudnorm`、`xfade`、`acrossfade`、`amix`、`overlay`、`scdet`、`silencedetect`、`cropdetect`、`tile`、`tpad`、`boxblur`、`hqdn3d`、`yadif`、`reverse`、`rotate`、`showwaves`、`v360`、`xstack`、`vidstabdetect`/`vidstabtransform`（libvidstab、`stabilize.py` だけ）のフィルター。`doctor --json` はこれらを `capabilities.required` に並べます。使うフラグのときだけ必要なもの: `libx265`、`prores_ks`、`libzimg` / `zscale`、`libmp3lame`、`libopus`、`libvorbis`、`ass` フィルター。どれがあるかは `doctor` が言います。apt と gyan.dev のビルドにはすべて入っています。Homebrew のボトルには `libass` / `libfreetype` / `libzimg` の無いものがあり、`doctor` は無いと報告します。
-- Python 3.10 以上、標準ライブラリだけ（3.0.0 で 3.9 をやめました）
+- FFmpeg 6.1 以上（古いビルドはエラーになります）。少なくとも 1 つのツールが必要とするもの（なので `doctor` の `ok` にはすべてが必要）: `libx264`、`aac`、そして `drawtext`、`subtitles`（libass）、`loudnorm`、`xfade`、`acrossfade`、`amix`、`overlay`、`scdet`、`silencedetect`、`cropdetect`、`tile`、`tpad`、`boxblur`、`hqdn3d`、`yadif`、`reverse`、`rotate`、`showwaves`、`v360`、`xstack`、`vidstabdetect`/`vidstabtransform`（libvidstab、`stabilize.py` だけ）のフィルター。`doctor --json` はこれらを `capabilities.required` に並べます。使うフラグのときだけ必要なもの: `libx265`、`prores_ks`、`libzimg` / `zscale`、`libmp3lame`、`libopus`、`libvorbis`、`ass` フィルター。どれがあるかは `doctor` が言います。apt と gyan.dev のビルドにはすべて入っています。Homebrew のボトルには `libass` / `libfreetype` / `libzimg` の無いものがあり、`doctor` は無いと報告します。
+- Python 3.10 以上、標準ライブラリだけ
 - GPU、VRAM、ローカルの LLM は要りません。ffmpeg-skill は言語モデルを含まず、既定では CPU で FFmpeg を動かします。映像のエンコードで GPU を使うのは `--hw`、`FFMPEG_SKILL_HW=1`、`FFMPEG_SKILL_ENCODE` の `hw=1` のいずれかで頼んだときだけです。例外は 1 つで、コーデックごとに決まります。Apple Silicon で、`libx264`（または `libx265`）が無くて対応する VideoToolbox のエンコーダーがある ffmpeg のビルドでの H.264（または HEVC）のエンコードは、選べる CPU のエンコーダーが無いので、頼まなくても VideoToolbox を使います（`silence.py --profile` / `verify.py --profile` による pacing `.mp4` の納品と検証は対象外で、`libx264` を直接求めます。`--no-hw` なら CPU を頼めます。[GPU でエンコードしますか？](#does-it-encode-on-the-gpu)）。呼び出すコーディングエージェント（Claude Code、Cursor、Codex など）はクラウドのサービスでもローカルのモデルでも構いません。その選択は映像の処理とは別で、あなたが決めます。文字起こしは、頼んだときだけローカルの音声エンジンを使います。FFmpeg の映像エンコードとは異なり、一部のローカル音声エンジン（openai-whisper、whisper.cpp、parakeet-mlx など。faster-whisper は CPU で動きます）は、自身の既定により CUDA や Metal などの GPU を自動で使うことがあります。
 - Node 16 以上は `npx` のインストーラーにだけ必要です
 
@@ -883,7 +881,7 @@ npx ffmpeg-skill doctor --json              # checks the invoked npm package, no
 
 ## 安定性
 
-4.x はツールごとに約束を分けます。コアの 12 個（`contract --json` の `stability: stable`）は、3.x ですべてのツールがそうだったように、ツールの名前、CLI の引数、JSON の出力のキー、終了コードを 5.0 まで動くまま保ちます。残りの 29 個（`beta`）は、`deprecated` で 1 マイナーの予告のあと、マイナーリリースで引数や出力のキーを落としたり名前を変えたりすることがあります。何を約束し何を約束しないかの全体と、3 段階の非推奨の方針は [docs/contract.md](docs/contract.md#stability-guarantee-4x) にあります。すべてのツールの引数の名前をスナップショットに固定するテストがこれを守らせるので、壊す変更はパッチにまぎれ込まずに CI を失敗させます。リリースはまとめて出します。関係する修正と機能は、マージしたプルリクエストごとに 1 バージョンではなく、1 つのバージョンとして一緒に出すので、依存するプロジェクトから見ると段の数が少なく、1 段が大きくなります。`main` ではなく、タグの付いたバージョンに固定してください。2.0.0 は 1.10.0 から予告していた 5 つの変更を行いました。`--crf` を消して `--quality` に（プリセットがエンコーダーを選ぶ `export.py` を除く）、`--overwrite` なしでは既存の出力を断る、`probe` の `hdr` を本物の HDR の信号に絞る、`json`/`progress` を MCP のスキーマから外す、`result_v2` のプレビューの取り下げ。何を変えればよいかとともに [docs/contract.md](docs/contract.md#what-20-changed) と `contract --json` の `removed` に並んでいます。3.0.0 は 2 回目の破壊的な変更です。FFmpeg 5.x と Python 3.9 の対応をやめ（2.14.0 と 2.10.9 で予告）、`cut.py` が `.mp4`/`.mov` のコピーのエディットリストを残し、SDR の HEVC の素材を HEVC のままにし、既定で `--vfr-guard sampled` を使うようにし（`--no-edit-list`、`--no-keep-hevc`、`--vfr-guard average` で 2.x に戻ります）、`cut.py` の `precision`（今はいちばん不正確な区間のもの）と `keyframe_snapped`（今は `start_snapped` と同じ）の意味を変えました（`contract_version` 2.0）。[docs/contract.md](docs/contract.md#what-30-changed) を見てください。4.0.0 は 3 回目です。約束をツールごとに分け（上記）、動画の納品が必要な性質を満たさないとき `export.py` が 0 以外で終わるようにし、`fit.py --duration` が 1.15 倍を超える時間の変更の前に `--method` を求めるようにし、納品テンプレートで内容の検査を有効にし、使えない入力にそれぞれの `error.reason` を与えました。[docs/contract.md](docs/contract.md#what-40-changed) を見てください。
+4.x では、約束の内容がツールによって違います。コアの 12 個（`contract --json` で `stability: stable`）は、ツールの名前、CLI の引数、JSON の出力のキー、終了コードを 5.0 まで変えません。残りの 29 個（`beta`）は、`deprecated` で 1 マイナー前に予告したうえで、マイナーリリースで引数や出力のキーを消したり、名前を変えたりすることがあります。すべてのツールの引数の名前はテストで固定してあるので、互換性を壊す変更は、パッチにまぎれ込む前に CI で止まります。約束すること、しないこと、廃止の手順は [docs/contract.md](docs/contract.md#stability-guarantee-4x) に、4.0 で変わったことは [What 4.0 changed](docs/contract.md#what-40-changed) にあります。`main` ではなく、タグの付いたバージョンに固定して使ってください。
 
 <a id="docs"></a>
 
@@ -894,7 +892,7 @@ npx ffmpeg-skill doctor --json              # checks the invoked npm package, no
 | [docs/use-cases/](docs/use-cases/README.md) | 6 つの依頼を最初から最後まで: 何と頼むか、コマンド、結果、確かめること（英語） |
 | [README.md](README.md) | この README の英語版（開発者向けの「Development」の節を含む） |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | 範囲、開発環境、テスト、プルリクエストに求めること |
-| [docs/roadmap.md](docs/roadmap.md) | 1.8.0 からのリリースの歴史。マイナーごとに 1 つのテーマで、出して評価済み、出して評価待ち、予定のどれかの印つき。2.0.0 でそこから何を消すか |
+| [docs/roadmap.md](docs/roadmap.md) | 4.x のあとに残っていることと、5.0 で変えるかもしれないこと。これまでの変更は CHANGELOG.md にあります |
 | [docs/design-decisions.md](docs/design-decisions.md) | 不具合に見えて実は判断である動きと、その理由と固定するテスト。不具合を報告する前に読んでください。4.26.5 より後のものは [docs/design-decisions.d/](docs/design-decisions.d/) に 1 件 1 ファイルで置きます |
 | [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | Contributor Covenant 2.1。報告は SECURITY.md の窓口を通します |
 | [SECURITY.md](SECURITY.md) | 問題を非公開で報告する方法 |

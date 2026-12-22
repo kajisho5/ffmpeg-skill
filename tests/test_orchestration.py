@@ -4808,7 +4808,7 @@ class Issue458Tests(MediaFixtures):
             self.assertNotIn("whose `-o` names the directory", ref)
             self.assertIn("**directory of** `-o`", ref)
         with self.subTest("A103: normalize is on for every platform preset, and render has no --codec"):
-            sentence = ref[ref.index("Since\n1.9.0 it is on by default"):][:400]
+            sentence = ref[ref.index("It is\non by default when the preset"):][:400]
             for preset in PLATFORM_OF:
                 self.assertIn(f"`{preset}`", sentence)
             self.assertNotIn("--codec`), the output's", ref)

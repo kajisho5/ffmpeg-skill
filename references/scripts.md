@@ -1,6 +1,6 @@
 # Script reference
 
-Every script prints the same information with `--help`; this file exists so the agent can read several at once. All scripts accept `--dry-run`, `--json`, `--json-brief` (since 1.11.0: the same JSON result trimmed to `status`, `output`, `dry_run`, `verified`, a compact `summary` of the output probe -- duration_s, width, height, fps, vcodec, acodec, channels, and lufs when measured -- the tool's own keys, and the count of commands instead of the command lines; it implies `--json`, leaves `--json`'s own output untouched, and failures print the usual full failure document), `--fast`, `--progress`, `--timeout SECONDS`, `--overwrite`, `--plan FILE` (the dry run written as a plan document that `render.py FILE` executes later; see render.py; `render.py` and `verify.py` refuse it), `-o OUT` (except `probe`, `check`, `cropdetect`, `scenes`, `batch` and `verify`, which take none); every re-encoding tool and `export.py` also take `--hw`/`--no-hw` (h264/hevc/prores on Apple VideoToolbox, Apple Silicon only, CRF mapped to `-q:v`; off macOS SDR h264/hevc on NVIDIA NVENC when `ffmpeg -encoders` lists `h264_nvenc`/`hevc_nvenc`, CRF+1 as `-cq`; AV1 stays on the CPU; a job VideoToolbox or NVENC itself refuses -- the encoder cannot open (an NVENC driver too old, no NVIDIA GPU) or its compression session fails -- is re-encoded on the CPU and reported in `hw.fallback`/`hw.notes`, any other failure is not retried; a GPU encode adds a `notes` line that its quality is not CRF-equivalent; `FFMPEG_SKILL_HW=1` makes it the default for every tool except `export.py`, whose delivery presets need `--hw` itself; `render.py`/`batch.py --hw`/`--no-hw` apply to every stage, export included; results name the `encoder` that ran); every editing tool that re-encodes (not `export.py`, whose preset decides the codec) also takes `--codec h264|hevc|av1|prores` (the encoder for the re-encode; default x264 for SDR, x265 Main10 for HDR, unchanged) and `--quality N` (CRF scale, default 18 -- 30 for `proxy.py`; up to 63 for av1; ignored by prores). 2.0 removed `--crf` from these tools (it was `--quality`'s alias); `export.py` keeps its own `--crf`, which is not an alias. Every tool refuses (`kind: input`, `error.reason: output_exists`, before anything runs) to replace an existing output unless `--overwrite` is given. Refusals carry `error.reason` and `error.details` (the facts behind the message; `contract --json` → `json_output.error_reasons`), and what a run decided on its own -- a stale output lock taken over, no lock possible, a plan input nobody fingerprinted, an odd-sized frame scaled to even, subtitle streams dropped on a retry (with the first attempt's error), a font substituted, a measurement skipped under `--dry-run`, an encoder list that could not be read, an invalid `FFMPEG_SKILL_TIMEOUT`, and every `warning:` line -- is in `diagnostics: {warnings, fallbacks, skipped}` as well as on stderr (codes: `contract --json` → `json_output.diagnostic_codes`). `--codec av1`/`prores` with no encoder for it refuses `kind: missing_tool`, `error.reason: encoder_missing`; when the encoder list could not be read at all, `kind: ffmpeg`, `encoder_list_unreadable`. Tools that draw text (`overlay.py --text`, `graphics.py`, `caption.py`, `grid.py --label auto`) report `font_used: {asked, file, family, how, substituted}`. `--codec hevc` on SDR writes 8-bit BT.709 HEVC (`hvc1`), `av1` uses SVT-AV1 (libaom fallback), `prores` is 422 HQ and needs an explicit `-o NAME.mov` (or `.mkv`), `h264` refuses an HDR source (`kind: input`, run `color.py --to-sdr` first). `export.py` keeps choosing the codec from its preset and has neither `--codec` nor `--quality`; a `render.py` project cannot choose a codec either -- but `--dry-run` only guarantees nothing is written for writing tools: `probe` (read-only, `--dry-run` changes nothing) still runs ffprobe, and with `--analyze` ffmpeg to sample picture levels, `check`/`sync`/`multicam`/`scenes`/`cropdetect`/`report`/`silence`/`loudness`/`stabilize` still run their ffmpeg/ffprobe measurements (a dry-run plan rests on real numbers; they just don't write the final artifact), `overlay` measures a multi-line `--text`'s lines on FFmpeg 8.0, 8.0.1 and 8.1.0 (one drawtext on a generated frame), `metadata` with `--auto-chapters` and `cut` with `--snap beats` decode the input for their measurement, `render` and `batch` run each stage or step as its own dry run (so a measuring stage measures an input that exists), and `verify` accepts the flag but ignores it entirely (its document says `dry_run: false` and a note says so). Exact per-tool semantics: `contract --json`'s `dry_run` field (or `docs/contract.md`).
+Every script prints the same information with `--help`; this file exists so the agent can read several at once. All scripts accept `--dry-run`, `--json`, `--json-brief` (the same JSON result trimmed to `status`, `output`, `dry_run`, `verified`, a compact `summary` of the output probe -- duration_s, width, height, fps, vcodec, acodec, channels, and lufs when measured -- the tool's own keys, and the count of commands instead of the command lines; it implies `--json`, leaves `--json`'s own output untouched, and failures print the usual full failure document), `--fast`, `--progress`, `--timeout SECONDS`, `--overwrite`, `--plan FILE` (the dry run written as a plan document that `render.py FILE` executes later; see render.py; `render.py` and `verify.py` refuse it), `-o OUT` (except `probe`, `check`, `cropdetect`, `scenes`, `batch` and `verify`, which take none); every re-encoding tool and `export.py` also take `--hw`/`--no-hw` (h264/hevc/prores on Apple VideoToolbox, Apple Silicon only, CRF mapped to `-q:v`; off macOS SDR h264/hevc on NVIDIA NVENC when `ffmpeg -encoders` lists `h264_nvenc`/`hevc_nvenc`, CRF+1 as `-cq`; AV1 stays on the CPU; a job VideoToolbox or NVENC itself refuses -- the encoder cannot open (an NVENC driver too old, no NVIDIA GPU) or its compression session fails -- is re-encoded on the CPU and reported in `hw.fallback`/`hw.notes`, any other failure is not retried; a GPU encode adds a `notes` line that its quality is not CRF-equivalent; `FFMPEG_SKILL_HW=1` makes it the default for every tool except `export.py`, whose delivery presets need `--hw` itself; `render.py`/`batch.py --hw`/`--no-hw` apply to every stage, export included; results name the `encoder` that ran); every editing tool that re-encodes (not `export.py`, whose preset decides the codec) also takes `--codec h264|hevc|av1|prores` (the encoder for the re-encode; default x264 for SDR, x265 Main10 for HDR, unchanged) and `--quality N` (CRF scale, default 18 -- 30 for `proxy.py`; up to 63 for av1; ignored by prores). `export.py` has its own `--crf` instead. Every tool refuses (`kind: input`, `error.reason: output_exists`, before anything runs) to replace an existing output unless `--overwrite` is given. Refusals carry `error.reason` and `error.details` (the facts behind the message; `contract --json` → `json_output.error_reasons`), and what a run decided on its own -- a stale output lock taken over, no lock possible, a plan input nobody fingerprinted, an odd-sized frame scaled to even, subtitle streams dropped on a retry (with the first attempt's error), a font substituted, a measurement skipped under `--dry-run`, an encoder list that could not be read, an invalid `FFMPEG_SKILL_TIMEOUT`, and every `warning:` line -- is in `diagnostics: {warnings, fallbacks, skipped}` as well as on stderr (codes: `contract --json` → `json_output.diagnostic_codes`). `--codec av1`/`prores` with no encoder for it refuses `kind: missing_tool`, `error.reason: encoder_missing`; when the encoder list could not be read at all, `kind: ffmpeg`, `encoder_list_unreadable`. Tools that draw text (`overlay.py --text`, `graphics.py`, `caption.py`, `grid.py --label auto`) report `font_used: {asked, file, family, how, substituted}`. `--codec hevc` on SDR writes 8-bit BT.709 HEVC (`hvc1`), `av1` uses SVT-AV1 (libaom fallback), `prores` is 422 HQ and needs an explicit `-o NAME.mov` (or `.mkv`), `h264` refuses an HDR source (`kind: input`, run `color.py --to-sdr` first). `export.py` keeps choosing the codec from its preset and has neither `--codec` nor `--quality`; a `render.py` project cannot choose a codec either -- but `--dry-run` only guarantees nothing is written for writing tools: `probe` (read-only, `--dry-run` changes nothing) still runs ffprobe, and with `--analyze` ffmpeg to sample picture levels, `check`/`sync`/`multicam`/`scenes`/`cropdetect`/`report`/`silence`/`loudness`/`stabilize` still run their ffmpeg/ffprobe measurements (a dry-run plan rests on real numbers; they just don't write the final artifact), `overlay` measures a multi-line `--text`'s lines on FFmpeg 8.0, 8.0.1 and 8.1.0 (one drawtext on a generated frame), `metadata` with `--auto-chapters` and `cut` with `--snap beats` decode the input for their measurement, `render` and `batch` run each stage or step as its own dry run (so a measuring stage measures an input that exists), and `verify` accepts the flag but ignores it entirely (its document says `dry_run: false` and a note says so). Exact per-tool semantics: `contract --json`'s `dry_run` field (or `docs/contract.md`).
 
 ## File names and unusable inputs (every tool)
 
@@ -19,7 +19,7 @@ For the output, before ffmpeg runs: `output_extension_missing` and
 `output_extension_unknown` (an extension the installed FFmpeg has no muxer for, such as
 `out.xyz`; a command that names its format with `-f` is exempt).
 
-## Time grammar (time-taking flags except audio bed starts, 1.9)
+## Time grammar (time-taking flags except audio bed starts)
 
 One parser, `time_arg()`, behind every `--start`, `--end`, `--at`, `--from`,
 `--duration`, `--segments`, cue file and project field: seconds (`12.5`),
@@ -36,7 +36,7 @@ read as FFmpeg reads them). Nothing else about times differs between tools. `aud
 ## Verdict thresholds (what passes)
 
 The numbers behind `verified`, `check.py`'s PASS/WARN/FAIL rows and the cuts the tools make. A
-result also carries the tolerance it used in each `verification[]` step (`tolerance`, since 2.18).
+result also carries the tolerance it used in each `verification[]` step (`tolerance`).
 Every row names the constant or flag it comes from, and a test holds the table to it
 (`test_the_thresholds_table_matches_the_code`).
 
@@ -127,7 +127,7 @@ platforms change it and whoever uploads checks the current one. `check.py` WARNs
 - silence.py — remove dead air / jump cuts
 - join.py — concatenate with transitions
 - render.py — the whole edit in one project.json
-- Delivery templates — one command per destination (1.14)
+- Delivery templates — one command per destination
 - scenes.py — scene changes and highlight candidates
 - check.py — pre-delivery compliance
 - batch.py — same recipe over a folder, cached
@@ -158,7 +158,7 @@ probe.py INPUT... [--compact] [--field duration|video.fps|...] [--keyframes-near
 seconds, and the nearest of those at or before it (`before`) and at or after it (`after`; either is
 `null` when none is within the window), in seconds from the file's start. These are where a stream copy can start, and where `cut.py --smart` stops re-encoding.
 JSON with `duration`, `video{codec,width,height,fps,pix_fmt,color_space,rotation,variable_frame_rate_suspected,hdr,hdr_signal,bt2020_or_hdr,hdr_format,start_time}`
-(`hdr`, and `hdr_signal` equal to it, is true only for a PQ / HLG transfer or Dolby Vision -- since 2.0;
+(`hdr`, and `hdr_signal` equal to it, is true only for a PQ / HLG transfer or Dolby Vision;
 `bt2020_or_hdr` also counts BT.2020 primaries on an SDR transfer, which `hdr_format` names "BT.2020 SDR"),
 `audio{codec,channels,sample_rate,start_time}` (`start_time`: where the stream starts on the file's
 own clock, `null` when unknown). `--compact` gives one line per file. `--field` prints one line
@@ -178,19 +178,18 @@ keyframes, instant, lossless); if the snapped result deviates more than
 `--tolerance` (0.5 s) from the request, that segment is re-encoded automatically
 (CRF 18: x264, or x265 Main10 with the source's own tags for an HDR or BT.2020 source;
 an SDR HEVC source (not BT.2020: that keeps its Main10 line and colour tags) stays HEVC as x265 8-bit BT.709, on VideoToolbox or NVENC under `--hw`,
-by default since 3.0.0 (`--keep-hevc`; `--no-keep-hevc` uses x264 as 2.x did);
+by default (`--no-keep-hevc` uses x264);
 `--codec` overrides all of them). `--accurate` always re-encodes; `--tolerance -1` never does for a keyframe snap
 (a `--segments` join of open-GOP video, one whose later B-frame `.mp4`/`.mov` segment starts
 between keyframes, or one that fails its check, still re-cuts).
 A still picture is refused (`kind: input`): it has no length to cut, and `insert.py` makes a clip of it.
-Multiple segments are concatenated in the order given. `--remove A-B,...` (2.24) is the inverse: the ranges are dropped (overlaps merged, clamped to the file) and what is left is cut as `--segments` would cut it; a leftover shorter than one frame is not kept, nor (to a video output) one that holds less than one frame of picture, such as sound that runs past the last frame (a note names it), and a removal that leaves nothing is refused. It does not combine with `--segments`, `--start` (even `--start 0`), `--end`, `--duration` or `--snap beats` (a snapped edge could move into a dropped range). Since 2.17.2 every join the re-encode makes fades the sound for `--declick-ms` (20 ms) on each side, so butted cuts do not click; `--no-declick` butts them as before, and a stream-copy join (sound copied) is not faded. The result reports `declick_ms` (null when there was no re-encoded join). stderr reports whether
+Multiple segments are concatenated in the order given. `--remove A-B,...` is the inverse: the ranges are dropped (overlaps merged, clamped to the file) and what is left is cut as `--segments` would cut it; a leftover shorter than one frame is not kept, nor (to a video output) one that holds less than one frame of picture, such as sound that runs past the last frame (a note names it), and a removal that leaves nothing is refused. It does not combine with `--segments`, `--start` (even `--start 0`), `--end`, `--duration` or `--snap beats` (a snapped edge could move into a dropped range). Every join the re-encode makes fades the sound for `--declick-ms` (20 ms) on each side, so butted cuts do not click; `--no-declick` butts them, and a stream-copy join (sound copied) is not faded. The result reports `declick_ms` (null when there was no re-encoded join). stderr reports whether
 the result was "lossless stream copy" or "re-encoded"; when the snap forced a
 re-encode, the result's `lossless_alternative` names the nearest keyframe
 `--start` that would stream-copy instead, so the trade can be offered.
-A single `.mp4`/`.mov` stream copy keeps its MP4 edit list by default since
-3.0.0 (`--edit-list`), so the picture starts at `--start`; `--no-edit-list`
-shifts its timestamps to zero instead (`-avoid_negative_ts make_zero`, 2.x's
-default), so the picture starts at the keyframe. With the edit list: `edit_list` and `stored_preroll_seconds` say so, `notes` warns that a
+A single `.mp4`/`.mov` stream copy keeps its MP4 edit list by default, so the
+picture starts at `--start`; `--no-edit-list` shifts its timestamps to zero
+instead (`-avoid_negative_ts make_zero`), so the picture starts at the keyframe. With the edit list: `edit_list` and `stored_preroll_seconds` say so, `notes` warns that a
 player which ignores edit lists shows the pre-roll, and the copy's length is
 judged by its video (a copy that starts where asked but ends past `--tolerance`
 re-encodes without offering another `--start`). `av_start_skew_seconds` is
@@ -210,8 +209,7 @@ that offset. An audio-only `--accurate` cut
 still uses `make_zero`; that priming is what `precision: codec_frame` counts
 in the length, and it pads a sound that starts after `--start` with silence. A stream copy to an audio output
 cannot: it starts at the sound's first packet, and an `audio_lead_dropped` warning (`{seconds,
-segments}`) says how much silence it left out (from one frame of the picture on). Since 3.0.0 `keyframe_snapped` equals `start_snapped` (2.x: true
-for every stream copy, `precision` `packet`); `start_snapped` is measured: true when a copied picture starts more
+segments}`) says how much silence it left out (from one frame of the picture on). `keyframe_snapped` equals `start_snapped`, which is measured: true when a copied picture starts more
 than a frame from `--start`, or when its start could not be measured (an unknown start is
 never claimed exact); `null` under `--dry-run`.
 `--smart` is the keyframe-aware cut for H.264. A cut point between keyframes is re-encoded only
@@ -249,8 +247,7 @@ time.
 `smart`, `smart_fallback`); under `--dry-run`, which does not write or measure the output cut (a `--segments` dry run reads the source's packets), `possible_reencode_reason`
 lists the ones a real run may still add to a plan of `mode: copy` or `smart` (`tolerance`: where a
 copy lands is measured only from the written file), and a `notes` line says so;
-`--segments` adds `segment_precision`; `precision` and `least_exact_precision` are the least exact one
-(since 3.0.0; 2.x's `precision` was the whole run's, `packet` only when nothing re-encoded).
+`--segments` adds `segment_precision`; `precision` and `least_exact_precision` are the least exact one.
 A `--segments` video copy join adds `join_check` (`packets`, `expected_packets`,
 `max_step_seconds`, `audio_offset_ms` per part, `audio_parts_checked`, `ok`: the
 written file measured against the source) and `segment_end_snap_seconds` (where
@@ -276,19 +273,19 @@ text, the transcript's times, the onset (`transcript`, `measured` or `reason`) a
 measures and writes nothing. `silence.py --margin-lead/--margin-tail` and `--sentence-*` already cut
 dead air with a lead and a tail of their own.
 
-**VFR guard (`--vfr-guard`).** `sampled` (default since 3.0.0): `cut.py` samples
+**VFR guard (`--vfr-guard`).** `sampled` (default): `cut.py` samples
 the packet timestamps before every copy (up to five 6 s windows; no decoding) into
 `vfr_check` (`measured`: `sampled_cfr`, `vfr` or `inconclusive`, plus `guard`) and
 re-encodes only on `vfr` / `inconclusive` (reasons `vfr` / `vfr_inconclusive`), so a
-phone clip at 29.98 against a nominal 30 copies. `average` (2.x's default): a source
+phone clip at 29.98 against a nominal 30 copies. `average`: a source
 whose nominal and average frame rates differ (`variable_frame_rate_suspected`)
 re-encodes as `--accurate` (reason `vfr`), and is then sampled into `vfr_check`; a
 `sampled_cfr` there adds a note naming `--vfr-guard sampled`. `off` samples and
 keeps the copy with a note.
 Irregular timing between the windows is not seen; `--accurate` is always available.
 
-A source with no B-frames (iPhone "Most Compatible" H.264) cuts its parts as
-every 2.x release did: from the keyframe at (or before) each start to the end
+A source with no B-frames (iPhone "Most Compatible" H.264) cuts its parts
+from the keyframe at (or before) each start to the end
 asked for, each part within `--tolerance`. A stream copy of video is also checked against the span its keyframes allow
 (`copy_span`, #620): `snapped_segments` is `[[in, out], ...]`, where each copy can land (the
 keyframe it begins at, the end keyframe or the requested end), and the written length is held to the sum of
@@ -323,7 +320,7 @@ ended with the video when it runs less than a frame past it, and otherwise keeps
 its sound with the last frame held -- which forces the re-cut (`concat_fallback`,
 named in `notes`). The last segment keeps the source's own sound-only tail.
 
-**`--snap beats` (1.17)** moves each in/out point to the nearest *measured*
+**`--snap beats`** moves each in/out point to the nearest *measured*
 beat within `--snap-tolerance` seconds (default 0.12, about a quarter of a beat
 at 120 BPM). The grid comes from the input's own audio, or from
 `--snap-source` — either a `scenes.py --beats --json` document (no second
@@ -360,7 +357,7 @@ entry's keys are repeated at the top level for a single-clip project. A clip
 served from `--cache` was snapped when it was first rendered, and says so
 (`source: "cache"`) rather than reporting `snap: null`. A `--snap-source`
 document that does
-not carry `beat_grid.supported_beats` (one written before 1.17) is refused
+not carry `beat_grid.supported_beats` (one an old version wrote) is refused
 rather than treated as if every grid point were supported, as is one whose
 `tempo_bpm` is null while it lists beats.
 `render.py` forwards a project's `"snap": {"to": "beats", ...}` (project-wide
@@ -394,7 +391,7 @@ automatically even without it.
 `--pad-fill blur` fills the letterbox/pillarbox bars with a blurred, scaled-to-cover copy
 of the frame (the look every phone editor gives landscape footage posted as a Short/Reel)
 instead of the solid `--pad-color`; `--pad-blur` is the blur radius. `export.py --fit pad`
-takes the same two flags. `--fit blur` (1.14) is the same fill named in one word and with the
+takes the same two flags. `--fit blur` is the same fill named in one word and with the
 background dimmed (`eq brightness=-0.15`) so the picture in front reads as the subject: the
 whole frame is kept (nothing cropped), the borders are a blurred copy of it rather than black.
 A delivery template asks for it as `"frame": {"aspect": "9:16", "fit": "blur"}`, or
@@ -445,7 +442,7 @@ the source's packets; it is `measured: false` when the run also trims, retimes o
 crop.py INPUT --width W --height H [--x X --y Y | --center] [-o OUT]
 crop.py INPUT --rect W:H[:X:Y] [-o OUT]
 ```
-Since 4.19 (#683) an alias: it runs the code `fit.py --rect W:H:X:Y` runs and writes the same
+An alias: it runs the code `fit.py --rect W:H:X:Y` runs and writes the same
 file, and is left out of the tool count and `tools/list` (`alias_of: fit` in the contract).
 Without `--x/--y` (or with `--center`, or `--rect W:H`) the box is centred: x = (source width -
 W) / 2, rounded down. `fit.py --rect` takes no other reframe option in the same run.
@@ -486,7 +483,7 @@ a `kind: ffmpeg` failure). `--limit` is a fraction of the top pixel code, 0..1;
 `--limit 1` is written to FFmpeg as that top code (255 for an 8-bit source), since
 FFmpeg reads a bare `1` as code 1.
 
-`--motion-centre` (1.18) reports the motion centroid once per second, sampled
+`--motion-centre` reports the motion centroid once per second, sampled
 across the same windows: `motion_centre: [{time, x, y, x_frac, y_frac, motion}]`,
 `x`/`y` in source pixels and `x_frac`/`y_frac` as a 0..1 fraction of
 `source_width`/`source_height`. A frame with no measured motion in a window
@@ -680,7 +677,7 @@ Use `--audio-stream` to choose the track. The JSON lists the written paths and w
 `waveforms`, or planned paths and windows in `planned_waveforms` on a dry run.
 Listen to the cut when deciding whether it interrupted speech.
 
-**Audiogram (1.16).** `--image PATH` puts a local still behind the
+**Audiogram.** `--image PATH` puts a local still behind the
 visualisation, which is what turns a podcast episode into something postable.
 `--image-fit cover` (default) scales to cover and centre-crops; `contain` pads
 with `--background`; `blur` uses fit.py's blurred-pad plate. `--position`
@@ -699,8 +696,7 @@ re-implemented here. `--image` must be a readable local file: a URL is refused
 (`kind: input`), nothing is fetched, and the skill never invents cover art --
 give an image or a colour. The title and caption stages receive `--overwrite`, `--timeout`,
 `--fast` and `--dry-run`, and a failed stage reports that tool's own error kind; a missing
-`--srt`/`--text` file is refused (`kind: input`) before anything is encoded. Without any of
-these flags the command line is byte-identical to 1.15's. Every run's result carries an `audiogram` object (style,
+`--srt`/`--text` file is refused (`kind: input`) before anything is encoded. Every run's result carries an `audiogram` object (style,
 background, image, position, vis_height, platform, captions, title, stages,
 verified). A real run peak-measures the input audio: at or below `--silence-threshold`
 (default -50 dBFS) the render is a flat line, so `--on-silent warn` (default) renders it with
@@ -831,7 +827,7 @@ container (the default output does), or change it first with `export.py --preset
 converts a text track. An audio-only extension for a source with a picture is refused too
 (reason `output_extension_audio_only`).
 
-**Proposed chapters (1.16).** `--auto-chapters` measures the file's own
+**Proposed chapters.** `--auto-chapters` measures the file's own
 structure instead of reading a file: silencedetect for the pauses (`--from
 silence`), scdet for the scene cuts (`--from scenes`), both by default. A
 chapter starts where speech resumes; a scene cut within 1 s of one is the same
@@ -893,8 +889,8 @@ so the user can edit the list by hand (written once the cut is, as `--timemap` i
 to `-45`; noisy ones `-30`. Always tell the user how many seconds were removed.
 
 **Breaths and weak word endings.** `--margin` is the padding kept on each side of every cut
-(default 0.2 s since 2.22, 0.15 s before; 0.3 s for a speaker who trails off). It is kept around
-silences only: a filler word's cut is the word plus `--filler-pad` (since 3.1.6). `--margin-tail`
+(default 0.2 s; give 0.3 s for a speaker who trails off). It is kept around
+silences only: a filler word's cut is the word plus `--filler-pad`. `--margin-tail`
 is what is kept after speech ends and `--margin-lead` what is kept before it starts again; each
 defaults to `--margin`, and the result's `margins` gives the two values used. A last syllable that
 is mostly breath wants more tail than the next word wants lead (`--margin-lead 0.1 --margin-tail
@@ -919,7 +915,7 @@ which takes a sentence boundary from the pause's length instead; without a trans
 are refused. With `--filler` they turn silence removal on as well (`--filler` alone removes
 only the words), reading the same transcript.
 
-**Cut levels (2.22).** Every run measures the RMS level 50 ms either side of each cut on the
+**Cut levels.** Every run measures the RMS level 50 ms either side of each cut on the
 source (`cut_points`: `source_time`, `output_time`, `edge` out/in, `rms_dbfs` of the loudest
 channel, `null` for digital silence; the whole key is `null`, with a `cut_levels_unmeasured`
 warning, when the source could not be decoded for it) and lists in `cut_warnings` the cuts whose level is within 10 dB of `--threshold`,
@@ -927,7 +923,7 @@ with a `cut_near_sound` warning. Room tone sits well below the threshold; a brea
 weak tail sits just under it. This is a pointer for listening, not a verdict: `verified` is
 unchanged, and filler-word cuts (which sit in sound by design) are measured but not flagged.
 
-**`--timemap FILE` (2.22)** writes the source-to-output time map: every kept range with its
+**`--timemap FILE`** writes the source-to-output time map: every kept range with its
 source and output times, and every removed range with the output time it was cut at. `.csv`
 gives `type,source_start,source_end,output_start,output_end` rows (a removed row's two output
 columns are its cut point); any other path must end in `.json`. Use it to re-time subtitles
@@ -950,14 +946,14 @@ refused without `--overwrite`. The clips come before the cut; under `--list` the
 are heard before anything is cut; a range removed at the file's start or end joins nothing and
 has no clip. A dry run plans the commands and writes nothing.
 
-**`--filler` (1.17)** removes filler words as well, through the same
+**`--filler`** removes filler words as well, through the same
 `keep_ranges()` graph with more, shorter ranges. It is **never**
 applied without measured word timings: pass `--words` (a whisper JSON carrying
 per-word `start`/`end`, or whisper.cpp's `--output-json-full` document) or `--transcribe` (the same local engine `caption.py`
 uses, never required). There is no heuristic fallback — finding an "um" by
 looking for short quiet blips would cut real speech, so the tool refuses
 instead. `--filler-list` reports what would go and writes nothing.
-Built-in lists (2.19): en, ja, ko, zh, es, de, fr, pt, it, nl, pl, ru, tr. They hold
+Built-in lists: en, ja, ko, zh, es, de, fr, pt, it, nl, pl, ru, tr. They hold
 hesitation sounds only; words that are as often content (`like`, 저, 那个, 啊, ну) are
 `--filler-extra` material. Chinese and Japanese are cut only where the transcript shows
 a word boundary on each side (punctuation or a 0.1 s pause), because whisper splits them
@@ -1025,7 +1021,7 @@ additive sibling covering everything that went. A filler word quiet enough to
 sit inside a detected silence is merged into it rather than counted twice, so
 the two figures can be equal.
 
-**`--speech-aware` (1.18)** keeps breaths shorter than `--min-silence` when
+**`--speech-aware`** keeps breaths shorter than `--min-silence` when
 they sit inside a sentence, and only cuts at sentence-boundary pauses
 (`--min-silence` or longer). It re-runs silence detection at a much shorter
 floor to measure the short gaps at all, then classifies each one: shorter than
@@ -1044,7 +1040,7 @@ join.py CLIP1 CLIP2 [...] --copy --transition none [-o OUT]
 join.py CLIP1 CLIP2 [...] --transition none --audio-lead S | --audio-lag S [-o OUT]
 join.py --list parts.txt [--on-missing fail|skip] [--on-silent warn|fail|skip] [--allow-silent N[,N]] [--silence-threshold -50] [...]
 ```
-The default is `--transition none` (after 4.17.0, #681): the clips play end to end and the join is their
+The default is `--transition none`: the clips play end to end and the join is their
 summed length (`expected_duration`). A crossfade is asked for by name, `--transition fade` (or
 `dissolve`, `fadeblack`, ...), with `--duration` its length (default 0.5 s); `--duration` with no
 `--transition` is refused (`kind: input`) rather than ignored, and with `--transition none`
@@ -1061,7 +1057,7 @@ sum less S per boundary (`expected_duration`), and the result carries `audio_lea
 `audio_lag_seconds`. Refused (`error.reason`): with a transition (`audio_cut_transition`), with
 `--copy` (`audio_cut_copy`), both together (`audio_cut_both_flags`), S under one frame or not
 shorter than a clip (`audio_cut_too_long`); an audio-only join has no picture to move against.
-`--copy --transition none` (2.24) joins by stream copy (the concat demuxer, `-c copy`), no
+`--copy --transition none` joins by stream copy (the concat demuxer, `-c copy`), no
 re-encode, for clips that already match: the first video and first audio stream of every clip must
 have the same codec, profile, size, pixel format, frame rate, time base, sample aspect, colour
 tags (matrix, range, transfer, primaries), sample rate and channels (cover art is not the video
@@ -1080,7 +1076,7 @@ The join is written beside the output and measured before it is renamed into pla
 packet count must equal the clips' total and its video length their summed length. `mode` is
 `copy`. `--copy` does not take `--width`, `--height`, `--fps`, `--sample-rate`, `--channels` or a transition, and an
 audio-only join (which resamples every clip to one format) is refused with it.
-`--list FILE` (2.2) reads the clips from a file, one per line in order, paths relative to the
+`--list FILE` reads the clips from a file, one per line in order, paths relative to the
 file (blank lines and `#` comments ignored; ffmpeg's `file 'x.wav'` lines and the `ffconcat version` header accepted,
 any other concat directive -- `inpoint`, `outpoint`, `duration`, the argument-free `stream` -- refused, since join.py
 applies none, unless the line names a file that is there), for the
@@ -1185,19 +1181,18 @@ names a file it had already written there as kept, unverified; a file that was t
 that the stage left alone is not claimed, and the work directory's files are not called kept when
 the directory goes at exit. A stage's `--cache` key also covers the logo and font file its
 `--brand` file names.
-`--intermediate-preset` (2.15; default `superfast` since 2.16, `veryfast` in 2.15): when the project has an export stage that
+`--intermediate-preset` (default `superfast`): when the project has an export stage that
 re-encodes (any preset but `copy`) and the run goes that far (no `--stop-after` before it), the
 stages before it that encode with x264 or x265 (clips, fit, join, silence, captions, graphics,
 overlays, audiogram; x265 on the HDR path) encode with this preset instead of `medium`. export.py re-encodes their output and its own
 preset sets the delivered quality, so the earlier `medium` passes cost time the file does not
-keep: a 30 s 1080p reels render took 41.7 s instead of 51.8 s on FFmpeg 8.0.1 (SSIM 0.997
-between the two deliveries); `superfast` (2.16) took it to 30 s from veryfast's 33 s on 8.0.1, the
-same time on 6.1, at the same quality. Without an export, a project of two or more clips still re-encodes
+keep: on FFmpeg 8.0.1 a 30 s 1080p reels render took 41.7 s at `veryfast` against 51.8 s at `medium`
+(SSIM 0.997 between the two), and in a later run 30 s at `superfast` against 33 s at `veryfast`. Without an export, a project of two or more clips still re-encodes
 every clip in the join, so the clip cuts alone take this preset (the join keeps `medium`): two 4 s 1080p
 clips rendered in 25.0 s instead of 37.4 s at the same quality. `medium` restores the stages' default; `--fast` still overrides
 everything; a stage given its own `--preset` keeps it. The result names it as
 `intermediate_preset` (`null` when not applied, and on a one-encode render, which has no intermediate).
-`--export-timeline FILE` (2.1) writes the project's cut as an editor timeline instead of
+`--export-timeline FILE` writes the project's cut as an editor timeline instead of
 rendering it: `.xml` (Final Cut Pro 7 XML / XMEML v5: Premiere Pro and Resolve natively),
 `.fcpxml` (FCPXML 1.10: Final Cut Pro, DaVinci Resolve), `.edl` (CMX 3600: Premiere, Resolve,
 Avid) or `.otio` (OpenTimelineIO JSON: Resolve natively, others through
@@ -1212,7 +1207,7 @@ track; inline `chapters` are markers. Times take the render's own grammar (`"0:0
 cuts it, with a note; a chapter metadata.py would refuse is refused). Source positions count
 from each source's start timecode (EDL source timecodes at the source rate, drop-frame where the source's is;
 the FCPXML asset's `start`; OTIO's `available_range`), so a conform
-finds the frames (3.1.6). XMEML can state only an integer timebase plus an NTSC flag, so `.xml`
+finds the frames. XMEML can state only an integer timebase plus an NTSC flag, so `.xml`
 keeps the sequence rate strict: each `<file>` uses the source rate labelled as the nearest whole rate or, for the
 24/30/48/60/120 family only, the nearest NTSC rate, in either case strictly within 0.1%,
 while clipitem in/out are counted at the sequence rate; otherwise it refuses the source by name with `.fcpxml` and
@@ -1270,8 +1265,8 @@ rows, youtube's spec assumed, as `check.py --content` without `--platform`); und
 `--dry-run` the check is a `check_dry_run` entry in `diagnostics.skipped`.
 
 `"export": {"preset": "reels", "normalize": true}` forwards `export.py --normalize`
-so the rendered file meets the platform's loudness without a separate pass. Since
-1.9.0 it is on by default when the preset is a platform's (`youtube`, `youtube4k`,
+so the rendered file meets the platform's loudness without a separate pass. It is
+on by default when the preset is a platform's (`youtube`, `youtube4k`,
 `youtube-hdr`, `youtube-av1`, `reels`, `tiktok`, `shorts`, `x`, `linkedin`, `facebook`:
 `export.PLATFORM_OF`) and the project has no `loudness` stage; `"normalize": false` opts out.
 
@@ -1334,7 +1329,7 @@ records them), is replaced without `--overwrite`, while any other existing file
 is refused as before. A `--dry-run` writes nothing there and removes a `--work`
 directory it had to create.
 
-**`--cache DIR` (1.17)** reuses the artifact of a stage that already ran with
+**`--cache DIR`** reuses the artifact of a stage that already ran with
 exactly the same arguments and the same inputs. Opt-in only: **there is no
 default cache directory** — one appearing on someone's disk unasked would
 contradict this tool's "a plan leaves nothing behind" posture. The key is a
@@ -1370,7 +1365,7 @@ before the stage ends is not seen.
 A stage whose flags changed misses the cache, so editing the captions block (for
 example to `"fit_size": "off"`) re-runs captions and everything after it and
 serves the earlier stages from the cache. A file is keyed by its name, size,
-modification time (in nanoseconds; in whole seconds up to 3.8.4) and
+modification time (in nanoseconds) and
 first and last MiB, the batch cache's key (`batch.file_key()`); a file whose
 mtime was set back to the old value keeps its key. The chapters file an inline
 `chapters` list is written to is new every run, so it is keyed by its content
@@ -1389,8 +1384,7 @@ what it promised to skip. An unwritable cache directory is `kind: output`.
 `"snap": {"to": "beats", "tolerance": 0.12, "min_confidence": 0.5, "source":
 "music.mp3"}` at the project root (or inside one clip) forwards `--snap beats`
 to the clip cut for every clip that has `in`/`out`; the measured grid comes back
-in the render result's `snap`. A project without `"snap"` builds the command
-line 1.16 built.
+in the render result's `snap`.
 
 Stages: clips (cut, optional speed) → audiogram → join (transition) → silence → fit →
 captions → graphics → overlays → audio → loudness → export → chapters → check. Keys mirror the
@@ -1423,7 +1417,7 @@ complete command plan for review.
 | `check` | `content`, `platform` |
 <!-- project-keys:end -->
 
-### Delivery templates — one command per destination (1.14)
+### Delivery templates — one command per destination
 ```
 render.py --template tiktok INPUT [--cues cues.txt | --srt subs.srt] [--logo logo.png] [--title "..."]
           [--brand brand.json] [--chapters chapters.txt] [--image cover.png] [--fit crop|pad|blur] [-o OUT]
@@ -1447,15 +1441,14 @@ Alias spellings are accepted everywhere one name is: `youtube-shorts`/`yt-shorts
 (`check.py --platform`, `export.py --preset`, `caption.py`/`graphics.py`/`overlay.py
 --platform`, `look.py --safe`, `render.py --template`).
 
-**Caption size on the template path (1.17.1).** A template's caption `size` and
+**Caption size on the template path.** A template's caption `size` and
 `margin` come from the delivery table, not from a literal in the JSON, so the
 filled project also states `"fit_size": "on"`: a size nobody asked for must not
-switch off the size fitter the way a stated `--size` does (before 1.17.1 a long
-cue was split across two consecutive cues on every `--template` run). A template
+switch off the size fitter the way a stated `--size` does. A template
 file that states its own `fit_size`, and a `--brand` whose caption block states a
 size, both win. A project may state the policy itself — `"captions": {"fit_size":
 "auto"|"on"|"off", "min_size": N, "fit_size_scope": "file"|"cue"}` — and
-`"fit_size": "off"` renders the captions 1.17.0 rendered, byte for byte. The
+`"fit_size": "off"` keeps the size and splits a long cue. The
 render result carries the caption stage's own block as `caption`.
 
 Under `--dry-run` a pack prints every child's planned commands and its table reads `planned`
@@ -1493,7 +1486,7 @@ destination; `report.py --pack <stem>_pack.md` renders that table (and refuses a
 table has other columns) as a single HTML page. A pack
 whose destinations did not all pass exits non-zero with the per-destination rows in `pack`.
 
-`audiogram` (1.16) is the one-call form of the podcast-to-video job: an `audiogram` stage runs
+`audiogram` is the one-call form of the podcast-to-video job: an `audiogram` stage runs
 **first** (it makes the picture the rest of the chain works on, through `waveform.py --image`),
 then captions, a `--title` lower third (graphics, as the youtube template draws it), loudness,
 export and check, with `--brand` reaching the audiogram, caption and graphics stages. It needs `--image` (a local file) or a `background`
@@ -1537,7 +1530,7 @@ first); `count` still says how many there were. Not said is an answer: `status: 
 `matches: []` and a `notes` line. Turning "right after X" into a cut point is the caller's (`end`).
 "Where X is shown" has no search here: look with `look.py --tiles`.
 
-**`--beats` (1.17)** measures the music's beat grid and reports it:
+**`--beats`** measures the music's beat grid and reports it:
 
 ```json
 "beats": [0.0, 0.5, 1.0, ...],            // 25 of them over a 12 s click track
@@ -1557,12 +1550,12 @@ other lags (in standard deviations) and half the fraction of onsets that land
 on the grid. `supported + unsupported == len(beats)` always, and `supported_beats` is that
 supported subset — the list `cut.py --snap beats` moves onto.
 
-**Audio-only input and timing (after 3.2.0).** INPUT may be a WAV, FLAC, MP3 or any
+**Audio-only input and timing.** INPUT may be a WAV, FLAC, MP3 or any
 file with no video stream: no scene detection runs, the file is one scene from 0 to
 its duration, and the document carries `"audio_only": true`. `--beats`,
 `--audio-peaks`, `--speech` and `--highlights` measure the sound; `--sheet` and
 `--shots` need a picture and are refused (`kind: input`). Three things set how close
-the grid is to the music, each of which was off by tens of ms before:
+the grid is to the music:
 `beat_grid.step_s` is the envelope's real step (220 samples at 22050 Hz = 9.977 ms
 for `--beat-step 0.01`; timing it as 10 ms stretched every time by 0.23 %, 68 ms over
 30 s); the tempo and phase are refitted by weighted least squares to the strongest
@@ -1592,7 +1585,7 @@ would change a file on the strength of it (`cut.py --snap beats`). `--edl` with
 `--beats` is unchanged: beats are never written as an EDL, because a beat is
 not a cut. No audio stream is a `kind: input` refusal.
 
-**`--shots`, `--audio-peaks`, `--speech` (1.18)** are three independent
+**`--shots`, `--audio-peaks`, `--speech`** are three independent
 measurements that combine with each other and with `--beats`/`--highlights`:
 
 - `--shots` labels each already-detected scene `static`/`pan`/`motion` by a
@@ -1603,11 +1596,8 @@ measurements that combine with each other and with `--beats`/`--highlights`:
   the same spirit as `--rank-by`: it reports what a coarse block match saw,
   not what is interesting about the shot.
 - `--audio-peaks` reports loudness peaks as measured dBFS: `audio_peaks_db:
-  [{time, level}]`. This is a new key, kept separate from the pre-existing
-  (always-on) `audio_peaks` list, whose entries are an unrelated unitless RMS
-  figure used for `--highlights` scoring — a different unit needed a
-  different key so `audio_peaks`'s meaning does not change underneath a
-  caller reading it since 1.0.
+  [{time, level}]`. It is separate from the always-on `audio_peaks` list, whose
+  entries are a unitless RMS figure used for `--highlights` scoring.
 - `--speech` reports a per-second zero-crossing-rate ratio,
   `speech: [{time, speech_music_ratio}]` — speech's rapid consonant
   transients raise the zero-crossing rate; sustained tones (music, room
@@ -1638,7 +1628,7 @@ including `custom`: those rows are `requirement` and FAIL when over or not measu
 stereo, WARN above — podcast players downmix 5.1 unpredictably) and `chapters`
 (PASS when the container carries at least one marker, WARN `none` otherwise —
 write them with `metadata.py --chapters`). Neither can FAIL a delivery, and
-neither appears for another platform. Since 1.14 the per-platform numbers (duration, aspects,
+neither appears for another platform. The per-platform numbers (duration, aspects,
 minimum height, fps, codecs, size, LUFS, true peak, SDR-only) come from the one delivery table
 in `scripts/_platforms.py`, which `export.py` and the `render.py` templates read too -- so the
 loudness a preset normalises to and the loudness this tool checks are the same value by
@@ -1646,11 +1636,11 @@ construction, not by two lists agreeing.
 The `audio` row FAILs (under a loudness target; WARN without one) on a present-but-silent track (peak <= -50 dBFS, the join/audio
 `--silence-threshold` default): measured from the loudness pass, or with one volumedetect
 pass when `--no-loudness` (or a spec with no loudness target) skips it.
-`--expect-identity SIZE:MTIME_NS` (2.24) ties the check to one run's output: every writing tool
+`--expect-identity SIZE:MTIME_NS` ties the check to one run's output: every writing tool
 reports `output_identity: {size, mtime_ns}` for the file it wrote, and check.py reports the file it
 graded as `input_identity`. With the flag an `identity` row FAILs when they differ, so a check after
 a run that failed (leaving an older file at the path) or that another run overwrote does not pass
-someone else's file. `--compare REF` (2.24) measures the picture against a reference in one pass
+someone else's file. `--compare REF` measures the picture against a reference in one pass
 (ffmpeg's `ssim` and `psnr`, frames paired in decode order): a `similarity` row with the mean SSIM,
 the worst frame and its time, and the mean PSNR (`identical` when every pixel matches); WARN under a
 mean SSIM of 0.98. Frames of another size are not compared (WARN, "not compared"); a different frame
@@ -1708,10 +1698,10 @@ changed throughout on noise-like sound; check the sound of a re-encoded (`cut.py
 `--content` (opt-in, one decode pass) adds three rows: `black` (share of the duration that is
 black: WARN > 10%, FAIL >= 95%), `frozen` (longest frozen span: WARN > max(3 s, 30% of the
 duration), FAIL when it covers >= 95%, i.e. the whole video) and `silence` (share below
--50 dBFS: WARN > 50%, FAIL >= 95%); since 2.17 one more audio-only pass adds `dropouts`
+-50 dBFS: WARN > 50%, FAIL >= 95%); one more audio-only pass adds `dropouts`
 (gaps of digital silence, <= -80 dBFS for 20 ms to 1 s with sound on both sides -- lost audio
 at a join, a glitched decode; WARN when there is any, never FAIL, because a noise gate makes
-them on purpose); since 2.23 one more video pass adds `flashes` (single frames that differ from
+them on purpose); one more video pass adds `flashes` (single frames that differ from
 both neighbours by >= 12/255 mean luma while the neighbours differ by at most a quarter of that
 -- a stray frame at a cut, a decode glitch; WARN when there is any, with the first five times,
 never FAIL, because a camera flash or a strobe is real) and a one-frame decode adds `first frame`
@@ -1782,7 +1772,7 @@ copy may still re-encode in a real run: each row then carries `cut_possible_reen
 dry run too (`cached: true`): its calls are what the run that stored it measured, and the summary
 line counts them apart from the plans.
 
-**`--jobs N` (1.17)** processes N files at once (threads: the work is
+**`--jobs N`** processes N files at once (threads: the work is
 subprocess waiting). Capped at `min(N, cpu_count, 8)` — every item is itself an
 ffmpeg that already threads across cores, so beyond a few concurrent encodes
 the jobs contend and wall-clock stops improving while memory does not. A number
@@ -1794,8 +1784,8 @@ above the cap is clamped with a note, not refused, and both `jobs` and
   124 `kind: timeout` with the items that never started marked
   `"skipped": "timeout"`. That shared budget applies when a `--timeout` was
   actually given, or when `--jobs > 1` asked for the batch to be treated as one
-  piece of work; the default sequential path with the default timeout is 1.16's
-  behaviour exactly, where a long folder was never cut off part-way.
+  piece of work; the default sequential path with the default timeout never
+  cuts a long folder off part-way.
 - **Determinism**: every item is written into its own slot in one list indexed
   by position in the sorted file list — cached hits included, which is what keeps
   the table in file order when the cache is only partially warm — and each item's
@@ -1819,15 +1809,15 @@ above the cap is clamped with a note, not refused, and both `jobs` and
 - **The cache serves an output only while it is the file the batch wrote**: an
   entry keeps the output's size and mtime, and an output replaced or edited since
   is processed again (`cache_miss: {reason: output_changed, expected, actual}` on
-  the row, a `batch_cache_output_changed` warning; an entry from 2.10.11 or
-  earlier has no such record and is processed again once, `entry_unverifiable`).
+  the row, a `batch_cache_output_changed` warning; an old
+  entry without such a record is processed again once, `entry_unverifiable`).
   A `.ffskill_cache.json` that does not parse is started empty with a
   `batch_cache_reset` warning and a line in `output_dir/.ffskill-audit.jsonl`.
 - Each item's intermediates go in a new directory of its own under the work
   directory (`<workdir>/<index>-<random>/`), removed with them when the item
-  ends, whatever the outcome (3.1.6, #415): step file names are stem-derived, so
+  ends, whatever the outcome: step file names are stem-derived, so
   `clip.mp4` and `clip.mov` sharing a directory, or a rerun meeting an earlier
-  run's files, were refused as someone else's. A step that names no `{out}`
+  run's files, would be refused as someone else's. A step that names no `{out}`
   (`check.py`) passes its input on; when the last step writes nothing, the last
   file written is delivered as the item's output, under its own extension (`.mp4`
   for a video source) unless the recipe sets `ext`. A recipe in which no step names
@@ -1922,7 +1912,7 @@ did not go opaque in every frame the source was transparent in. Without `--keep-
 whose alpha is used, the output is opaque and the `alpha` step fails (`alpha_dropped`);
 `--drop-alpha` says an opaque output is wanted. `--codec` with `--keep-alpha` is refused.
 
-Since 1.16 a label too wide for the frame is broken into lines by the same phrase-aware wrap
+A label too wide for the frame is broken into lines by the same phrase-aware wrap
 caption.py uses (`--wrap phrase|measured`; see caption.py above) instead of running off the edge —
 the hook card, the meme lines and the sticker chip. A label that already fits is untouched.
 
@@ -1936,13 +1926,11 @@ same way `caption.py` does (`--lang XX` disambiguates Han-only text; no font for
 the script fails the job). Arabic and Hebrew are already correct through drawtext
 on a build with `--enable-libfribidi` (bidi + joining). What drawtext cannot do on
 any build is reorder and re-cluster — Devanagari matras, Thai/Lao mark stacking —
-because it does not use harfbuzz. Since 1.15 `--text-render auto` (the default)
+because it does not use harfbuzz. `--text-render auto` (the default)
 therefore routes those scripts through libass: the template's geometry is written
 as a generated `<output>_gfx.ass` (`--write-ass PATH` names it) and burned with
 `ass=`, reported as `text_renderer: "ass"` with `script` and `ass` in the JSON.
-Latin/CJK/Arabic frames are pixel-identical to 1.14 (the drawtext command
-line is not: since 1.15 every drawn label is passed as `textfile=<tmp>:expansion=none`
-rather than `text=`, so a `--dry-run` compared against 1.14 differs by design). `--text-render ass` forces the
+`--text-render ass` forces the
 route; `--text-render drawtext` with a shaping script is refused by name rather
 than rendering a wrong frame. See `references/gotchas.md#fonts-by-script`.
 `--emoji*` works as on `caption.py` below; a template whose text is *only* emoji
@@ -1980,7 +1968,7 @@ like column; `--margin PX` sets all four edges and wins over `--platform`. A `re
 ```
 `caption.py --brand`, `overlay.py --brand --logo`, `graphics.py --brand`, and
 `"brand": "brand.json"` in a render project. Explicit flags still win.
-`styles.caption` (1.12) is the one caption look every project shares —
+`styles.caption` is the one caption look every project shares —
 `{font, size, colour, box, position}`, British or American spelling of colour —
 read by `caption.py` and, for `font` and `colour`, by `graphics.py`; it wins
 over the older top-level `caption` block where both set the same key, and that
@@ -2026,14 +2014,14 @@ the camera actually rendered: a range whose camera has not started yet plays
 camera 0, and a `camera_not_started` entry in `diagnostics.fallbacks` names the
 camera that was asked for.
 
-**`--switch energy` (1.18)** auto-switches to whichever camera (of those with
+**`--switch energy`** auto-switches to whichever camera (of those with
 a video stream) measures the loudest audio at each 0.25 s window on the
 reference timeline, then folds any run shorter than `--min-shot` (default
 1.5 s) into its neighbour so the cut never lingers on a shot too short to
 read. A measured loudest-camera pick, the same spirit as `scenes.py
 --rank-by audio`: a proxy for who is talking, not a judgement — a loud crowd
 or a hot mic wins over a quiet subject exactly like the scene ranking does.
-`--edl` (1.18, any switch mode) writes the resulting cut list as `cut.py
+`--edl` (any switch mode) writes the resulting cut list as `cut.py
 --segments`-format `START-END` lines; the camera index for each cut is
 already in the JSON `cuts` field (`[[start, end, camera], ...]`), which is
 what `--edl` leaves out on purpose — one file for an NLE's cut list, one
@@ -2085,7 +2073,7 @@ checked against its own file's duration (`kind: input` if past the end). A still
 has one seek position, at zero. `comparisons`
 pairs each PNG with its two requested seek times. Inspect the frames to judge the cut.
 Outputs PNG. View it with the Read tool (or any image viewer) and judge the
-frame like an editor would. Use `--compare` to show before/after to the user. `--safe NAME` (1.14) shades the zones that
+frame like an editor would. Use `--compare` to show before/after to the user. `--safe NAME` shades the zones that
 destination's own UI covers -- TikTok's description block and like column, the Reels/Shorts
 chrome -- on the sheet or the frame, so "is the caption readable" can be answered about the app
 rather than about the file. The "wrong aspect" note compares the displayed frame, so a phone
@@ -2106,14 +2094,14 @@ caption.py --text CUES.txt --write-srt OUT.srt        # generate the SRT only
 ```
 
 A burned caption's `placement` is the union of its cues' boxes (rendered at the middle of each, at most 12 cues and always the longest), `touches_edge` included: a caption that runs off the frame reaches left and right (#547). `legibility` stays in `unverified`.
-**Side files and `--overwrite` (2.2.4).** The files caption.py writes besides the
+**Side files and `--overwrite`.** The files caption.py writes besides the
 video -- the `.srt` from `--text`/`--transcribe` (or `--write-srt`), the generated
 `.ass` (or `--write-ass`), `<output>_adjusted.srt`, `<output>_offset.ass` -- are
 refused like the video when they already exist, all named together, before speech
 recognition and before the first write, dry runs included; `--overwrite` replaces
 them. A hand-corrected transcript next to the output is never replaced silently.
 
-**Caption margins (1.17.2).** `--margin` is the **vertical** distance from the
+**Caption margins.** `--margin` is the **vertical** distance from the
 edge, in ASS units against the 288-line script grid (default 30; with
 `--platform` it becomes that destination's `safe.top`/`safe.bottom`, e.g. 22 %
 of the frame height = 63 units for TikTok's description bar). It is the ASS
@@ -2125,24 +2113,18 @@ like/share rail — and with no `--platform` from the conventional
 measure against exactly that column (`play_w - MarginL - MarginR`), so the line
 breaks the ASS states are the line breaks libass draws.
 
-Before 1.17.2 `--margin` was written into `MarginL` and `MarginR` too: at TikTok
-geometry that left a 240 px column on a 1080-wide frame and libass stacked one
-word per line while the tool reported no wrap at all. The `subtitles`/
-`force_style` burn path (no `--animate`/`--karaoke`) only ever set `MarginV` and
-is unchanged.
+The `subtitles`/`force_style` burn path (no `--animate`/`--karaoke`) sets `MarginV` only.
 
-**`--fit-size` (1.17): the size is fitted before a cue is split.** At the TikTok
+**`--fit-size`: the size is fitted before a cue is split.** At the TikTok
 caption size (24 ASS units against the 288-line script grid) a line has about
-six em, so an ordinary sentence needs four lines — and `--max-lines 2` then cut
-it into consecutive cues, so half of it arrived late. That was the size, not the
-breaker. `--fit-size` walks the size down until every cue wraps within
+six em, so an ordinary sentence needs four lines, and `--max-lines 2` alone would cut
+it into consecutive cues, half of it arriving late. `--fit-size` walks the size down until every cue wraps within
 `--max-lines`, and only then lays the cues out.
 
 - `auto` (default) shrinks only a size the *skill* chose. An explicit `--size`,
   or a `brand.json` `styles.caption.size`, is a statement about the look and is
   never overridden.
-- `on` always fits, `--size` or not. **`off` is 1.16.1 exactly, byte for byte**
-  (a pinned ASS fixture asserts it).
+- `on` always fits, `--size` or not; `off` never does.
 - `--min-size` is the floor, default `ass_units(0.045) = 13` — **4.5 % of the
   frame height**, one floor for every destination (87 px of type on a 1920-tall
   frame, above the ~3.5 % where mobile legibility and the platforms' own caption
@@ -2156,12 +2138,12 @@ breaker. `--fit-size` walks the size down until every cue wraps within
   lines off the side of the frame.
 
 The text is **never** touched: this skill does not rewrite, shorten or
-paraphrase a caption to make it fit. Below the floor the cue is split exactly as
-before and `fit_exhausted: true` says so, with `--min-size` named as the flag
+paraphrase a caption to make it fit. Below the floor the cue is split
+and `fit_exhausted: true` says so, with `--min-size` named as the flag
 that would go smaller and `|` as the manual break. `--min-size` above `--size`
 is a `kind: input` refusal. `--mode mux` is unaffected: soft subtitles carry no
 size, so a muxed track is neither fitted, wrapped nor split (a player wraps it at
-the size it draws it; through 3.8.7 it was wrapped at the burn-in size), and
+the size it draws it), and
 `--max-lines` or `--wrap measured` with `--mode mux` is refused.
 
 Results, alongside the existing caption stats:
@@ -2169,7 +2151,7 @@ Results, alongside the existing caption stats:
 `shrunk`, `fit_scope`, `fit_exhausted`, and `size_source` (`input` or
 `platform-frame`).
 
-**"caption text unchanged" (1.17.1).** When the drawn text equals the cues that
+**"caption text unchanged".** When the drawn text equals the cues that
 were handed in — nothing transcribed, no cue dropped, no cue *split* across two
 consecutive cues and no glyph stripped by `--emoji none` — the summary says
 `caption text unchanged: the cues were burned exactly as given (line breaks,
@@ -2178,7 +2160,7 @@ the honest sentence for a report, made automatic: only the line breaks, the
 timing and the type size ever move, and those do not count as a change. The key
 is burn mode only; `--mode mux` never touches the text and omits it.
 
-**Cues that can be seen (2.2.6).** A burn counts the cues it actually draws:
+**Cues that can be seen.** A burn counts the cues it actually draws:
 `cues_burned` (non-blank, overlapping `[0, duration]`) and `cues_outside`
 (non-blank, wholly after the end or before 0) in the `caption` block, with a
 warning note naming the outside count. When no cue is visible — the only cue
@@ -2229,7 +2211,7 @@ ASS overrides and a `{\anN}` keeps its position, measured as no width; any other
 stays text (escaped), and under `--karaoke` `<font color>` is dropped for the highlight's
 colours. The ASS is kept next to the output (same name, `.ass`; `--write-ass PATH` puts it
 elsewhere), so the user can hand-tune timings and re-run with `--ass`.
-Emoji (1.15): `--emoji-assets DIR` is a directory of PNGs named by code point
+Emoji: `--emoji-assets DIR` is a directory of PNGs named by code point
 (`1f389.png`, `1f1ef-1f1f5.png`, `1f469-200d-1f4bb.png` — the Twemoji
 convention; Noto Emoji's `emoji_u1f389.png`, `emoji_u0031_20e3.png` are found too), also read from `brand.json` `styles.caption.emoji_assets` and
 `FFMPEG_SKILL_EMOJI_ASSETS`. With one, the cue text keeps its place in the ASS
@@ -2242,7 +2224,7 @@ symbol such as `♪ ✓ ★` is never one, and `♥ ✔ ☺` only with VS16 (`�
 after them; the font draws the rest. Nothing is ever downloaded. What this machine can
 do: `doctor --json` → `.fonts.emoji`. Details: `references/gotchas.md#emoji`.
 
-Readable by default (1.12, rebalanced in 1.15): every cue is wrapped to the safe area — the
+Readable by default: every cue is wrapped to the safe area — the
 frame width minus the two side margins below, 90 % of it without a `--platform` — at the chosen
 `--size`, measured per script — CJK and Thai count a
 full em per character, Latin per character from a table read off DejaVu Sans (so
@@ -2251,7 +2233,7 @@ Arabic/Hebrew 0.6, Devanagari 0.7, and a combining mark nothing at all —
 breaking between characters for Chinese and Japanese (a katakana word stays whole) and at
 spaces otherwise (Korean included: it is written with spaces between words, and a space
 that stood at a break is kept when a later pass moves the break), but never between a
-character and the combining marks that belong to it (Devanagari matras, Arabic and Hebrew points). Thai (1.16.1) is never
+character and the combining marks that belong to it (Devanagari matras, Arabic and Hebrew points). Thai is never
 broken inside a run: it writes no space inside a phrase and the wrapper has no
 dictionary, so the break goes where you put a space or a `|`, and a run with
 none stays long on its own line — `caption.py` counts such lines as `overlong`
@@ -2271,7 +2253,7 @@ comes from, but nothing is written until the real run. `--min-duration` and
 `--offset` also work with `--write-srt` alone; `--max-lines` does not, because
 wrapping needs the input video's real frame size.
 
-Phrase-aware breaking (1.16), `--wrap phrase` (default) — four rules over the
+Phrase-aware breaking, `--wrap phrase` (default) — four rules over the
 break positions that already fit, so a line is never widened and the line count
 never changes: **R1** never inside a word, and a hyphenated token may break only
 after its hyphen (never after a non-breaking `‑`, nor a leading/trailing
@@ -2288,8 +2270,8 @@ ends; **R4**
 for en/es/pt/fr/de/it, an article or preposition is kept with the phrase it
 governs: the break before it is preferred and the break after it penalised (a
 frozen table, matched case-folded; `--lang`, else the script detector, picks the
-set, and with no language the union of the six is used). `--wrap measured` is 1.15's
-width-only wrap exactly, kept so an older split can be reproduced. The result's
+set, and with no language the union of the six is used). `--wrap measured` wraps
+by width only. The result's
 `caption` object carries the layout counts plus `wrap` and `phrase_breaks`.
 For Chinese cues, phrase wrapping keeps a short list of common two-character words,
 including `视频`/`視頻`, `效果` and `功能`, on the same line when they fit.
@@ -2300,7 +2282,7 @@ graphics.py takes the same flag for the labels that can hold more than one line
 shortens or translates the text: a cue that cannot fit `--max-lines` is split
 into consecutive cues, as it always was.
 
-Several languages in one file (1.16): `--srt` is repeatable and each file may
+Several languages in one file: `--srt` is repeatable and each file may
 carry a `:lang` suffix — `--mode mux --srt en.srt:en --srt ja.srt:ja --srt
 es.srt:es -o ep.mkv` writes one deliverable with three language-tagged,
 toggleable streams and copies the video and audio bit for bit. The suffix splits
@@ -2331,7 +2313,7 @@ prints an informational `subtitles` row (WARN for an untagged stream, never
 counted in `failed`). The skill never translates and never generates a second
 language.
 
-Fonts by script (1.12): with no `--font` and no font named in your brand file, the
+Fonts by script: with no `--font` and no font named in your brand file, the
 script of the cue text (Japanese, Chinese, Korean, Arabic, Hebrew, Devanagari,
 Bengali, Gurmukhi, Gujarati, Tamil, Telugu, Kannada, Malayalam, Sinhala, Thai,
 Lao, Khmer, Myanmar, Cyrillic, Greek) picks a font file
@@ -2395,7 +2377,7 @@ RGB layer (qtrle, PNG in .mov, e.g. a `graphics.py --keep-alpha` element) is con
 its alpha plane. Before, both covered the picture as an opaque rectangle. Without
 `--keep-alpha` on an input whose alpha is used, the `alpha` step fails (`alpha_dropped`) unless
 `--drop-alpha` is given.
-`--platform NAME` (1.14) takes each edge's margin from that destination's safe zone
+`--platform NAME` takes each edge's margin from that destination's safe zone
 (`scripts/_platforms.py`), so a template's top-left logo clears TikTok's status bar instead of
 sitting 24 px into it; an explicit `--margin` (or a brand `safe_margin`) wins.
 `--scale-percent` and those margins use the displayed frame width and height:
@@ -2426,9 +2408,8 @@ piece starting after the main video ends, `--place` without `--video`, and
 `--fade S` fades the overlay in at `--start` (or 0); the fade-out happens
 only at `--end`, so a logo with no `--end` stays to the last frame.
 
-Since 1.15 the drawn text goes to drawtext in a **file** (`textfile=`,
-`expansion=none`), so `'` and `%` survive verbatim — `--text "it's 100% done"`
-used to lose both. `overlay.py` still draws through drawtext, which cannot shape
+The drawn text goes to drawtext in a **file** (`textfile=`,
+`expansion=none`), so `'` and `%` survive verbatim. `overlay.py` draws through drawtext, which cannot shape
 Devanagari/Thai-class scripts and cannot load a colour emoji font: a shaping
 script is refused by name pointing at `caption.py`/`graphics.py`, and
 `--emoji png|color` is refused the same way (`--emoji mono`, the default here,
@@ -2464,19 +2445,18 @@ could not be measured is skipped and says why: `drift_skipped_reason` is
 (top level for one source, and in each `sources` entry; null when applied).
 Check `confidence`
 (0–1, normalised correlation with a runner-up penalty: the best other peak more than five
-steps from the winner); below 0.3 the match is doubtful. Since A126 the runner-up is never the
-winner's own neighbour, which held an exact match at 0.59, so a clean match can read near 1.0 and a
-tie between two offsets reads at most 0.5. The benchmark below was measured with the earlier runner-up and has
-not been re-run since; on real dialogue/music (±30 s offsets, gain, noise, EQ):
+steps from the winner); below 0.3 the match is doubtful. A clean match can read near 1.0 and a
+tie between two offsets reads at most 0.5. The benchmark below was measured at 3.8.8, whose
+confidence read lower; on real dialogue/music (±30 s offsets, gain, noise, EQ):
 with the default 120 s window 40/40 within 10 ms (max 1.1 ms); with a 60 s
 window 95 %, misses flagged below 0.3. Keep `--analyze-seconds` at least 4×
 `--max-offset` (default 120 s vs 30 s): lags with under 35 % overlap are
 ignored, so an offset larger than ~60 % of the window cannot be found.
 
-**One reference, 1+ SOURCE (1.18).** With exactly one SOURCE the CLI keeps its
-original shape byte for byte -- `second`, `offset_seconds`, `confidence`,
+**One reference, 1+ SOURCE.** With exactly one SOURCE the result has
+`second`, `offset_seconds`, `confidence`,
 `meaning`, `drift` at the top level, `--replace-audio`/`--trim-second`
-available -- with the same measurement additively mirrored under a new
+available, and the same measurement under
 `sources: [{path, offset_s, confidence, drift_ppm}]` list. With 2+ SOURCEs the
 result is one offsets JSON, `{reference, sources: [...]}`, and no flat
 `second`/`offset_seconds` (there is no single pair to put there);
@@ -2620,9 +2600,7 @@ default is not seen as given).
 `--duck-threshold`, and leaves it at its level in the pauses: a sidechain gate keyed by the
 speech passes the bed under speech, and that part, scaled by `-(1 - 10^(-amount/20))`, is added
 back to the bed (`sidechaingate=threshold=0.05:ratio=9000:range=0:knee=1:attack=20:release=400`, then
-`volume=-0.748811` for 12 dB, by default). Through 3.8.8 it was a sidechain compressor whose
-ratio was `amount/3` (at least 2), so the depth followed the speech's level, not the flag
-(audit A134). `--duck-threshold DB` (default −26.02 dBFS, i.e. the 0.05 linear),
+`volume=-0.748811` for 12 dB, by default). `--duck-threshold DB` (default −26.02 dBFS, i.e. the 0.05 linear),
 `--duck-attack MS` (20) and `--duck-release MS` (400) move each one; a lower
 threshold ducks on quieter speech, a shorter release brings the bed back faster.
 `--json`'s `audio` block reports the settings the run actually used.
@@ -2680,10 +2658,10 @@ when the container can hold it (`dropped_non_av_streams` says when it could not)
 look-ahead is compensated, so the limited sound starts on the input's own sample instead of
 `--limit-attack` (5 ms, 240 samples at 48 kHz) late against the picture (#476). With `--music`
 or `--effects` both limiters run on the mix, after the beds are added: the combined mix is
-limited before it is encoded (A129). A lossy output (`.m4a`, `.mp3`, `.opus`, AAC beside a
+limited before it is encoded. A lossy output (`.m4a`, `.mp3`, `.opus`, AAC beside a
 picture) can then peak over the ceiling, since the encoder works after the limiter; use
 `loudness.py` for final levels, which measures the written file. Without a bed they run on the
-main track, where they always ran.
+main track.
 `--limit-mode true-peak` (#806; `sample`, the default, is the limiter above, byte for byte) holds
 `--limit-ceiling` in dBTP: the limiter runs between `aresample` to 4x the sample rate and back
 (`aresample=192000:filter_size=128:cutoff=0.995,alimiter=...,aresample=48000:...` on 48 kHz sound; the
@@ -2744,11 +2722,11 @@ full scale in a 16-bit file is a clip: the `eq_peak` step measures the written f
 with `loudness.py` for final levels. Result: `eq` (the bands applied), `eq_curve` (a curve only).
 The typed dynamics flags speak dB where the filter takes a linear value: a knee
 (`--comp-knee`, `--gate-knee`) is 0..18.06 dB, the filters' linear 1..8, default 9.03 dB
-(2.82843); the defaults `--help` gives are ffmpeg's own, in the flag's unit (A135).
+(2.82843); the defaults `--help` gives are ffmpeg's own, in the flag's unit.
 `--bitrate` is the AAC rate beside a picture (192k) and the rate of a lossy audio output's
 codec (`.m4a`/`.aac` 256k, `.mp3` `-q:a 0`, `.ogg` `-q:a 6`, `.opus` 128k when it is not given);
-`.wav`, `.aif`/`.aiff` and `.caf` (PCM), and `.flac` and `.mka` (FLAC), refuse it (A143). A `--music-fade-out` on a bed shorter than the output (and
-not `--music-loop`ed) ends where the bed ends (A142).
+`.wav`, `.aif`/`.aiff` and `.caf` (PCM), and `.flac` and `.mka` (FLAC), refuse it. A `--music-fade-out` on a bed shorter than the output (and
+not `--music-loop`ed) ends where the bed ends.
 With `--replace`, `--music` or a kept picture the sound is padded with silence or trimmed to the
 source's length counted in samples at the track's rate (`apad=whole_len=N,atrim=end_sample=N`),
 so it is exact to the sample, not to the millisecond (#478). Sound that starts after the picture
@@ -2837,7 +2815,7 @@ ceiling loudnorm held (ffmpeg's AAC at 192k turned one transient from -2.4 to
 did not pass `--audio-bitrate` (an `.m4a`/`.aac` output starts at its 256k, so only 320k is
 left), then with the loudnorm ceiling lowered by the overshoot -- until the file itself meets
 `--tp`. A pinned `--audio-bitrate` reaches an audio output's codec as well as a video
-container's AAC (through 3.8.8 an `.m4a` was 256k whatever was asked, and its retries too);
+container's AAC;
 `.wav`/`.flac`/`.aif`/`.aiff`/`.caf`/`.mka` refuse it. `result` reports
 `tp_ceiling_used`, `audio_bitrate_used`, `encodes`, and a `note` when the
 integrated loudness ended more than 1 LU from the target because of it.
@@ -2902,7 +2880,7 @@ and the key's level against the source's alpha over every frame (`key_level`), a
 SHA-256 hashes (`fill_sha256`, `key.sha256`). Both paths are guarded like `-o` (not the input, not
 an existing file without `--overwrite`, written through a temp file); the source's subtitle/data
 streams are not written (`non_av_streams.dropped`, `reason: key_fill`); `--max-mb` is refused.
-`--repair` (2.24, `--preset copy` only) remuxes a damaged file: timestamps are regenerated
+`--repair` (`--preset copy` only) remuxes a damaged file: timestamps are regenerated
 (`-fflags +genpts`), packets flagged corrupt are dropped (`+discardcorrupt`), demuxing goes on past
 errors (`-err_detect ignore_err`) and negative timestamps are shifted to zero. The input is read,
 never written. Both files are decoded once at `-v warning` and the lines counted:
@@ -2911,7 +2889,7 @@ step that fails when the output has more timestamp warnings than the input (deco
 lines whose count changes with the container, so they are reported, not compared). A remux cannot
 rebuild a damaged frame, so decode errors that remain are a `repair_incomplete` warning and a `notes` line (a
 re-encoding preset decodes past them).
-`--max-mb MB` (2.24) fits the file under MB MiB: the preset's x264 line gets the video bitrate the
+`--max-mb MB` fits the file under MB MiB: the preset's x264 line gets the video bitrate the
 running time leaves after the preset's audio bitrate (97% of the budget; the rest is container
 overhead) in place of its CRF, and the encode runs in two passes. The written size is measured: a
 `file_size` verification step. If the encoder overshoots, the export exits nonzero and
@@ -2922,16 +2900,16 @@ Scales into the preset frame (pad by default), tags BT.709 (a BT.601-matrix or R
 trims to the table's platform maximums (Reels 90 s, X 140 s; the table's as of its date, and
 platforms change them) unless `--allow-long`, and says
 so: `trimmed: {from, to}` and a `notes` line. For every platform preset (youtube, youtube4k, youtube-hdr, youtube-av1, reels, tiktok,
-shorts, linkedin, facebook, x) the written file is measured and, since 4.0.0,
+shorts, linkedin, facebook, x) the written file is measured, and
 a usable measurement outside the platform's LUFS / true-peak spec runs
 `loudness.py` on it by default (audio re-encoded, video copied;
 `loudness.normalized: true`), so a platform export is one command instead of
 export, loudness, export again. That pass can still leave the file outside the
 spec (`loudness_outside_spec` beside `normalized: true`), and silent sound is
 not corrected (`silent: true`); `loudness.ok` and `verified` say what was
-achieved. `--no-normalize` keeps 3.x's behaviour: the
+achieved. With `--no-normalize` the
 level is measured and only reported, the result's `loudness` (and a `notes`
-line) naming the `loudness.py` call that fixes it; `--normalize` is still accepted. A
+line) naming the `loudness.py` call that fixes it. A
 measurement that cannot be read is `loudness.measured: false` (values null) with
 a failing `{step: loudness, ok: false, reason: not_measured}` and a
 `loudness_not_measured` warning, so the export is `verified: false` rather than
@@ -2951,7 +2929,7 @@ is true when any was dropped, with a `notes` line. A GIF holds none. When the so
 stream, the picture and the sound are mapped explicitly: the first video stream that is not a
 cover picture and the first audio stream, the ones `probe` describes.
 
-Since 1.14 each social destination is its own preset rather than an alias: `tiktok`
+Each social destination is its own preset: `tiktok`
 (1080x1920, max 600 s), `shorts` (1080x1920, max 180 s), `reels` (1080x1920, max 90 s),
 `linkedin` (1080x1080), `facebook` (1920x1080), each with its platform's loudness spec from the
 same table `check.py` reads, so `--normalize` and the check agree. `youtube-hdr` writes HEVC

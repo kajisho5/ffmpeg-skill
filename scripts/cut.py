@@ -14,15 +14,14 @@ picture (mp4 -> wav extraction). The result reports `precision`
 (packet / sample / codec_frame / frame) and the measured duration error, plus
 `mode` (copy / accurate / hybrid -- "hybrid" means a lossless cut silently
 re-encoded because the keyframe snap exceeded --tolerance), `keyframe_snapped` and
-`start_snapped` (measured: a copied start moved past a frame; equal since 3.0.0),
+`start_snapped` (measured: a copied start moved past a frame; the two are equal),
 `reencode_reason`, `requested_start`/`requested_end` (or `requested_segments` for --segments),
 `requested_duration`, `output_duration` and `duration_delta_seconds` -- so a
 caller never has to trust "it probably cut where I asked" on faith.
 
-A single-segment .mp4/.mov copy keeps the MP4 edit list (the default since 3.0.0),
-which hides the keyframe's pre-roll so the picture starts at --start; --no-edit-list
-shifts its timestamps to zero instead (-avoid_negative_ts make_zero, every 2.x
-release's default), so the picture starts at the keyframe.
+A single-segment .mp4/.mov copy keeps the MP4 edit list, which hides the keyframe's
+pre-roll so the picture starts at --start; --no-edit-list shifts its timestamps to
+zero instead (-avoid_negative_ts make_zero), so the picture starts at the keyframe.
 An --accurate re-encode of a video does not: make_zero moved the picture by the
 AAC priming (about 21 ms, and further when a B-frame's decode time is negative)
 while the sound stayed at 0. A start that lands on a frame keeps that frame at 0.
@@ -30,15 +29,14 @@ A start between frames begins on the next frame and may keep up to one frame of
 timestamp. The MP4 edit list hides the encoder priming, and a source whose audio
 starts late keeps that offset.
 
-A re-encode keeps an SDR HEVC source HEVC (x265 8-bit BT.709, or the GPU under --hw;
-the default since 3.0.0), so a trimmed phone clip keeps its codec; --no-keep-hevc uses x264
-as every 2.x release did. Other SDR sources get x264 and an HDR or BT.2020 one x265 Main10,
+A re-encode keeps an SDR HEVC source HEVC (x265 8-bit BT.709, or the GPU under --hw),
+so a trimmed phone clip keeps its codec; --no-keep-hevc uses x264. Other SDR sources get x264 and an HDR or BT.2020 one x265 Main10,
 as every editing tool does. --codec overrides all of these.
 
 The VFR guard samples a video's packet timing (`vfr_check`) and re-encodes, as --accurate,
-only when it is variable or too short to judge (--vfr-guard sampled, the default since
-3.0.0). --vfr-guard average is every 2.x release's: a source whose nominal and average frame
-rates differ is taken for variable-frame-rate and re-encoded. --vfr-guard off keeps the copy
+only when it is variable or too short to judge (--vfr-guard sampled, the default). With
+--vfr-guard average a source whose nominal and average frame rates differ is taken for
+variable-frame-rate and re-encoded. --vfr-guard off keeps the copy
 with a note.
 
 Examples:
@@ -1598,21 +1596,20 @@ def main() -> int:
     el = ap.add_mutually_exclusive_group()
     el.add_argument("--edit-list", action="store_true",
                     help="a single-segment .mp4/.mov stream copy keeps the MP4 edit list that hides the keyframe's pre-roll, "
-                         "so the picture starts at --start (the default since 3.0.0); a player that ignores edit lists shows the pre-roll")
+                         "so the picture starts at --start (default); a player that ignores edit lists shows the pre-roll")
     el.add_argument("--no-edit-list", action="store_true",
-                    help="shift the copy's timestamps instead (-avoid_negative_ts make_zero, every 2.x release's default): "
+                    help="shift the copy's timestamps instead (-avoid_negative_ts make_zero): "
                          "the picture starts at the keyframe before --start")
     kh = ap.add_mutually_exclusive_group()
     kh.add_argument("--keep-hevc", action="store_true",
                     help="a re-encode of an SDR HEVC source stays HEVC (x265 8-bit BT.709; the GPU under --hw); "
-                         "the default since 3.0.0; --codec overrides it")
+                         "default; --codec overrides it")
     kh.add_argument("--no-keep-hevc", action="store_true",
-                    help="re-encode an SDR HEVC source with x264, as every 2.x release did (HDR still gets x265 Main10)")
+                    help="re-encode an SDR HEVC source with x264 (HDR still gets x265 Main10)")
     ap.add_argument("--vfr-guard", choices=["average", "sampled", "off"], default="sampled",
-                    help="what keeps a variable-frame-rate source from a stream copy (default sampled since 3.0.0: re-encode "
-                         "only when sampled packet timestamps are variable or too few to judge; average, every 2.x "
-                         "release's default: a nominal rate that differs from the average re-encodes, as --accurate, "
-                         "and the sampled timing is reported; off: measure and keep the copy, with a note)")
+                    help="what keeps a variable-frame-rate source from a stream copy: sampled (default) re-encodes, as "
+                         "--accurate, only when sampled packet timestamps are variable or too few to judge; average "
+                         "re-encodes when the nominal and average rates differ; off keeps the copy, with a note")
     ap.add_argument("--tolerance", type=float, default=0.5, help="max seconds a lossless cut may deviate before re-encoding kicks in (default 0.5, -1 = never for a "
                          "keyframe snap; a --segments join is still re-cut for open GOPs, a later B-frame .mp4/.mov "
                          "segment starting between keyframes, or a failed join check)")
@@ -1632,7 +1629,7 @@ def main() -> int:
                            "this media file) instead of measuring the input again")
     snap.add_argument("--min-confidence", type=float, default=BEAT_MIN_CONFIDENCE,
                       help=f"refuse to snap below this measured beat confidence (default {BEAT_MIN_CONFIDENCE})")
-    wd = ap.add_argument_group("word-timed cuts (#449)")
+    wd = ap.add_argument_group("word-timed cuts")
     wd.add_argument("--words", metavar="FILE", help="whisper JSON with word timings, for --word-segments")
     wd.add_argument("--word-segments", metavar="FIRST-LAST[,...]", help="keep these 0-based word-index ranges of --words, e.g. 0-4,7-12")
     wd.add_argument("--onset-search", type=float, metavar="SECONDS", help="start each range at the sound's measured rise within this many seconds of the word's time")

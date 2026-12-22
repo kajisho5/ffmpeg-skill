@@ -524,9 +524,7 @@ def main() -> int:
     ap.add_argument("input")
     ap.add_argument("-o", "--output", help="output file (default: <name>_fit.<ext>)")
     ap.add_argument("--audio-stream", type=int, default=0,
-                     help="which audio stream of the input to keep, 0-based in file order (probe.py lists them under "
-                          "audio_streams) -- matters on a multi-track input (dubbed languages, M&E stems); default 0, "
-                          "the first track, same as leaving it unset always did")
+                     help="which audio stream of the input to keep, 0-based in file order (default 0)")
     d = ap.add_argument_group("duration")
     d.add_argument("--duration", help="target duration (seconds or mm:ss)")
     d.add_argument("--method", choices=["speed", "trim"],
@@ -539,7 +537,7 @@ def main() -> int:
     a.add_argument("--aspect", help="target aspect ratio, e.g. 16:9, 9:16, 1:1, 4:5")
     a.add_argument("--fit", choices=["pad", "crop", "blur"], default="pad",
                    help="the fit mode, how to reach the aspect: pad (letterbox), crop, or blur -- the whole picture centred on a "
-                        "blurred, darkened copy of itself filling the rest (the phone-editor vertical, 1.14). "
+                        "blurred, darkened copy of itself filling the rest (the phone-editor vertical). "
                         "The darkening is applied to SDR sources only: on an HDR source the background is blurred "
                         "but left at its own levels, since an eq on PQ/HLG code values is not a -15%% perceptual dim")
     a.add_argument("--width", type=int, help="output width in px, 1..16384 (default: keep source width or the width implied by the aspect); with --height also given, both are used directly")

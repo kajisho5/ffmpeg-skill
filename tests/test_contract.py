@@ -531,7 +531,7 @@ class ContractTests(unittest.TestCase):
                         self.assertEqual(int(declared), count, f"{name}: {key}")
 
         roadmap = (ROOT / "docs/roadmap.md").read_text(encoding="utf-8")
-        # The earlier release-by-release history correctly describes older tool counts.
+        # above it, "lists 12 tools" is the MCP default, not the count
         _, heading, guidance = roadmap.partition("\n## Not planned\n")
         self.assertTrue(heading)
         for declared in claims.findall(guidance):
@@ -1940,6 +1940,29 @@ class ContractTests(unittest.TestCase):
                 for flag in flag_re.findall(code):
                     self.assertIn(flag, cli_by_tool[name], f"{name}.py's own docstring example uses {flag}, which its parser does not have: {line!r}")
 
+    def test_no_help_text_or_message_carries_its_history(self):
+        """--help and the MCP schemas said which release or issue an option came from ("emoji (1.15)",
+        "(#805)", "same as leaving it unset always did"), and two refusals named a line of an
+        internal review ("sweep F10"). A caller reads these texts in every session; the history is
+        in CHANGELOG.md. A version a caller must act on ("since 4.38.0" in a deprecation) stays."""
+        import ast
+        history = re.compile(r"#\d{2,4}\b|\bsweep F\d|\(\d\.\d+(?:\.\d+)?\)|\b[1-3]\.x\b|\balways did\b")
+        found = []
+        for script in sorted(SCRIPTS.glob("*.py")):
+            if not script.name.startswith("_"):
+                parser = _contract._capture_parser(script)
+                texts = [parser.description, *(g.title for g in parser._action_groups), *(a.help for a in parser._actions)]
+                found += [f"{script.name} --help: {m.group(0)}" for t in texts if t for m in history.finditer(t)]
+        for path in script_sources():
+            if path.name == "_contract.py":
+                continue  # its tables describe result keys and codes, not a message
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            docs = {id(n.body[0].value) for n in ast.walk(tree) if isinstance(n, (ast.Module, ast.ClassDef, ast.FunctionDef))
+                    and n.body and isinstance(n.body[0], ast.Expr)}
+            found += [f"{path.name}:{n.lineno}: {m.group(0)}" for n in ast.walk(tree)
+                      if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in docs for m in history.finditer(n.value)]
+        self.assertEqual(found, [])
+
     def test_every_tool_executable_exists_and_internal_scripts_are_hidden(self):
         for t in self.contract["tools"]:
             self.assertTrue((ROOT / t["executable"]).is_file(), t["executable"])
@@ -3338,7 +3361,7 @@ sys.exit(fit.main())
                          ["--start", "1", "--end", "2", "--json", "--", "-x.mp4"])
 
     def test_contract_lists_what_the_next_major_removes_and_what_2_0_removed(self):
-        """docs/contract.md, "Deprecation policy" step 1 and "What 2.0 changed": everything a major
+        """docs/contract.md, "Deprecation policy" step 1: everything a major
         removes is announced in the contract itself (`deprecated`), and what 2.0.0 removed stays
         listed with the version that deprecated it (`removed`), so a caller can diff the lists
         instead of reading a CHANGELOG."""
@@ -3371,22 +3394,11 @@ sys.exit(fit.main())
         for surface in ("cli", "json", "mcp", "behaviour"):
             self.assertIn(surface, [e["where"] for e in removed])
 
-    def test_contract_md_2_0_table_matches_removed(self):
-        """docs/contract.md's "What 2.0 changed" table restates `removed`, row for row, with the
-        version each was deprecated in. release.yml's auto-bump used to replace every occurrence
-        of the old version in that file, so by 1.26.0 that column read "1.26.0" for deprecations
-        made in 1.10.0 -- the date 2.0's window is counted from. Pin the column, in order."""
+    def test_contract_md_removed_example_is_a_real_entry(self):
+        """docs/contract.md's example of `removed` names a version that deprecated something. The
+        release's auto-bump used to replace every occurrence of the old version in that file, so by
+        1.26.0 the 1.10.0 deprecations read as made in 1.26.0."""
         text = (ROOT / "docs" / "contract.md").read_text(encoding="utf-8")
-        section = text.split("| What changed in 2.0.0 | Deprecated in |", 1)[1].split("\n\n", 1)[0]
-        rows = [r for r in section.splitlines()[1:] if r.startswith("| ")]
-        removed_2 = [e for e in _contract.REMOVED if e["removed_in"] == "2.0.0"]
-        self.assertEqual(len(rows), len(removed_2))
-        for row, entry in zip(rows, removed_2):
-            self.assertTrue(row.split(" | ")[1].strip().startswith(entry["since"]), row[:80])
-        # "What 3.0 changed" names each 3.0.0 removal with the version that deprecated it
-        section3 = text.split("## What 3.0 changed", 1)[1].split("\n## ", 1)[0]
-        for entry in (e for e in _contract.REMOVED if e["removed_in"] == "3.0.0"):
-            self.assertTrue(any(entry["since"] in r for r in section3.splitlines() if r.startswith("| ")), entry["what"])
         example = re.search(r'"removed": \[\{"what": "\.\.\.", "since": "([^"]+)"', text)
         self.assertIsNotNone(example, "docs/contract.md: removed example not found")
         self.assertIn(example.group(1), {e["since"] for e in _contract.REMOVED})

@@ -13,7 +13,7 @@ The one-line form each section below starts from (SKILL.md keeps a shorter line 
 - Log footage (S-Log/V-Log/C-Log) is tagged SDR and looks grey: `probe.py --analyze`, then `color.py --lut` first. -> [#log-footage](#log-footage)
 - Re-encodes write opaque H.264: an alpha source needs `--keep-alpha` (color/graphics/overlay), or the `alpha` step fails; `background.py --transparent` is the canvas. -> [#alpha-channels](#alpha-channels)
 - A `-c copy` cut can start on a wrong/frozen frame; `cut.py` re-encodes past a 0.5 s snap, respect it; an .mp4/.mov copy's edit list hides the pre-roll (`--no-edit-list` off). -> [#keyframe-cuts](#keyframe-cuts)
-- VFR phone/screen clips: re-encodes go CFR; `cut.py` re-encodes measured VFR (`--vfr-guard average`: 2.x rule); odd rate: `fit.py --fps`. -> [#variable-frame-rate](#variable-frame-rate)
+- VFR phone/screen clips: re-encodes go CFR; `cut.py` re-encodes measured VFR (`--vfr-guard sampled`); odd rate: `fit.py --fps`. -> [#variable-frame-rate](#variable-frame-rate)
 - Sync/multicam `confidence` under 0.3 (or a huge offset) is suspect — check every camera; these align audio, never lip sync. -> [#sync-multicam-and-drift](#sync-multicam-and-drift)
 - "Normalised" audio can still clip (check true peak); ambience at -40 LUFS or below must never be raised to a speech target. -> [#loudness-and-ambience](#loudness-and-ambience)
 - Captions burned before a crop/resize land off-frame; burned small then upscaled by `export.py` come out soft; a source's own burned-in subtitles survive a reframe and no check sees them (look first). -> [#captions-fonts-and-text-order](#captions-fonts-and-text-order)
@@ -29,23 +29,21 @@ The one-line form each section below starts from (SKILL.md keeps a shorter line 
 ### HDR and colour
 SDR outputs are H.264 tagged BT.709 `yuv420p`. A source tagged with a BT.601 matrix
 (`smpte170m`, `bt470bg`; also `fcc`, `smpte240m`) has its pixels converted to that BT.709 matrix
-by every re-encode (through 2.10.0 only the label changed); `color.py --retag bt709` is a
-stream copy and still only relabels. Untagged sources are taken as BT.709 and left alone. An RGB
+by every re-encode; `color.py --retag bt709` only relabels. Untagged sources are taken as BT.709 and left alone. An RGB
 picture (PNG/JPEG still, logo, emoji PNG, PNG sequence, qtrle clip) is converted to BT.709 YUV
-explicitly (through 2.10.1 FFmpeg's BT.601 default did it), and `grid.py` converts each cell by its
+explicitly, and `grid.py` converts each cell by its
 own tags. A colour the tools draw (pad and background colours, text, boxes, captions, waveform
-colours) is drawn in BT.709 too; through 2.10.2 it was BT.601 under the BT.709 tag (pure red
-showed as (255,24,0)). When `probe.py` reports
+colours) is drawn in BT.709 too. When `probe.py` reports
 `bt2020_or_hdr: true` (HDR10/PQ, HLG, Dolby Vision, or BT.2020 SDR), every editing script keeps
 the output on the 10-bit path (HEVC Main10, source colour tags) so nothing is silently
 flattened. Decide with the user: keep HDR (fine for YouTube/phones) or run
 `color.py --to-sdr` first for SDR-only destinations, LUT work or H.264
-deliverables. Since 2.0 `hdr: true` (and its 1.9 twin `hdr_signal`) is the narrow
+deliverables. `hdr: true` (and `hdr_signal`, equal to it) is the narrow
 fact — a real PQ / HLG / Dolby Vision transfer; `bt2020_or_hdr` also counts a
-wide-gamut SDR file (1.x's `hdr`), and `hdr_format` names that in-between case
+wide-gamut SDR file, and `hdr_format` names that in-between case
 (`BT.2020 SDR`). "Not HDR" is not "ready for a BT.709 deliverable": a BT.2020 SDR file
 still carries wide-gamut primaries, so an SDR-only client or platform expecting BT.709 needs
-`color.py --to-sdr` first -- `export.py` only retags BT.709, it does not convert (eval 24 h1).
+`color.py --to-sdr` first -- `export.py` only retags BT.709, it does not convert.
 `export.py` platform presets are SDR and warn on HDR input.
 iPhone `.mov` files also carry timecode/metadata tracks; the editing tools keep one
 audio track (most map the first; `cut.py` takes ffmpeg's default pick, the one with the
@@ -93,7 +91,7 @@ S-Log, V-Log and C-Log look grey and low-contrast but are tagged SDR. Run
 A lossless `cut.py` result may start up to one GOP (often 1–10 s) earlier than
 requested (`start_snapped: true`); the script re-encodes automatically when the
 deviation exceeds 0.5 s. A single-segment `.mp4`/`.m4v`/`.mov` copy keeps the MP4
-edit list by default (since 3.0.0; `--no-edit-list` starts the file at the keyframe
+edit list by default (`--no-edit-list` starts the file at the keyframe
 instead): the pre-roll back to the keyframe is stored but hidden, so the picture
 starts at the requested time (`edit_list`, `stored_preroll_seconds`, and
 `start_snapped: false`). A player or tool that ignores edit lists shows that
@@ -132,9 +130,9 @@ average, written as the nearest whole number when it is within 0.02 of one (29.9
 conformed to 30, 29.97 stays 29.97), and 30 when no average was probed. That flag is a
 whole-file average, and a phone clip at 29.98 against a nominal 30 trips it, so
 `cut.py` decides on packet timestamps sampled in up to five windows (`vfr_check`)
-instead: by default (`--vfr-guard sampled`, since 3.0.0) it switches to
+instead: by default (`--vfr-guard sampled`) it switches to
 `--accurate` only when they are irregular or too few to judge;
-`--vfr-guard average` restores 2.x's re-encode on the flag alone, and
+`--vfr-guard average` re-encodes on the flag alone, and
 `--vfr-guard off` keeps the copy anyway. Pick the rate
 explicitly with `fit.py --fps 30|60` when the average is odd (e.g. 23.4 fps from
 dropped frames).
@@ -188,13 +186,13 @@ come out soft (a 1280x720 source fit to 9:16 is 406x720 until export scales it t
 
 A source that already has burned-in subtitles keeps them through a reframe. They are pixels,
 not a track, so `probe.py` and `check.py`'s `subtitles` row (which reads subtitle tracks) do not
-see them, and new captions burned on top show the same line twice while every check passes
-(#902). Look at a frame first (`look.py IN --at T`). If a band at the bottom holds old text,
+see them, and new captions burned on top show the same line twice while every check passes.
+Look at a frame first (`look.py IN --at T`). If a band at the bottom holds old text,
 crop it away before reframing when the framing allows (`crop.py IN --x 0 --y 0 --width W
 --height H`, then `fit.py`), or cover a known, still box with `redact.py --mode blur` or
 `--mode delogo`. Then caption.
 
-Cue length and timing are handled for you since 1.12: `caption.py` wraps every
+Cue length and timing are handled for you: `caption.py` wraps every
 cue to the safe area by measured width at the chosen `--size`, splits a cue past
 `--max-lines` (default 2) into consecutive cues, holds a cue shorter than
 `--min-duration` (default 1.0 s) — never past the next cue or the picture's end — and shifts
@@ -210,9 +208,9 @@ concrete `--font-file` by default, which avoids it; if one still crashes, pass
 ### Fonts by script
 libass and drawtext draw an empty box per character they have no glyph for, and
 ffmpeg still exits 0 — a video full of tofu is the classic "it worked" failure.
-Since 1.12 `caption.py`, `graphics.py` and `overlay.py --text` detect the script
+`caption.py`, `graphics.py` and `overlay.py --text` detect the script
 of the text they are about to draw (Japanese, Chinese, Korean, Arabic, Hebrew,
-Devanagari, Bengali, Tamil, Thai, Lao, Cyrillic, Greek; after 3.8.7 also Gurmukhi, Gujarati,
+Devanagari, Bengali, Tamil, Thai, Lao, Cyrillic, Greek, Gurmukhi, Gujarati,
 Telugu, Kannada, Malayalam, Sinhala, Khmer and Myanmar) and resolve a font file that covers it,
 printing one line — `font: /usr/share/fonts/.../wqy-zenhei.ttc (covers ko)`.
 **No font for the script is a failed job** (`kind: input`), not a warning.
@@ -261,9 +259,9 @@ printing one line — `font: /usr/share/fonts/.../wqy-zenhei.ttc (covers ko)`.
 **Shaping is a second problem, and it is not the same one.** A font that covers
 the script still has to be *shaped*: Devanagari matras are reordered, Thai and
 Lao marks re-cluster. drawtext does bidi and Arabic joining correctly on a build
-compiled with fribidi (so Arabic and Hebrew are already right today), but it
+compiled with fribidi (so Arabic and Hebrew are right), but it
 never reorders or re-clusters, because it does not use harfbuzz on any build.
-libass does. Since 1.15 `graphics.py` therefore renders a shaping script
+libass does. `graphics.py` therefore renders a shaping script
 (`hi bn ta te kn ml gu pa si th lo km my`) through libass automatically — one
 generated `<output>_gfx.ass` next to the file, `text_renderer: "ass"` in the
 JSON — and `--text-render auto|ass|drawtext` overrides it; `--text-render
@@ -333,8 +331,7 @@ directory of PNGs — and on most builds only the second one exists.
 - **`--animate` moves the PNG too.** The overlay gets a matching alpha fade, so
   the emoji arrives and leaves with the line instead of popping in.
 - `overlay.py --text` has no PNG route: `--emoji png|color` there names
-  `caption.py`/`graphics.py` instead. It took `--emoji-assets`, `--emoji-scale` and `--emoji-max`
-  without reading them; 4.22.3 removed them, and it refuses them as unknown options.
+  `caption.py`/`graphics.py` instead.
 
 ### Reframing, fps and duration
 `--fit crop` to reach 9:16 from 16:9 throws away 70 % of the width: a wide shot
@@ -392,12 +389,12 @@ Anything chained by hand through three re-encodes should be one `render.py`
 project instead, so the plan is one file and the user can change one number.
 Re-encodes use x264 `medium`; for long files add `--preset veryfast` to
 intermediates and keep the default for the final export. `render.py` encodes its intermediates at
-`superfast` by itself since 2.16 (veryfast in 2.15) when its project ends in an encoding export,
+`superfast` by itself when its project ends in an encoding export,
 and its clip cuts when two or more clips are joined
 (`--intermediate-preset medium` turns it off). On Apple Silicon,
 `--hw` (or `FFMPEG_SKILL_HW=1` for the machine) moves h264/hevc/prores encodes to
 VideoToolbox: 2–7× faster, 1.1–2.9× the bytes at the same quality (1.9–3.5× on HDR). Off macOS
-the same flag moves SDR h264/hevc to NVENC where the build lists it (one clip measured, #694:
+the same flag moves SDR h264/hevc to NVENC where the build lists it (one clip measured:
 2.7× faster, 1.28× the bytes); an HDR source stays on the CPU. The variable
 leaves `export.py`'s delivery presets on the CPU, which is the usual split (GPU
 intermediates, CPU delivery); `render.py --hw` puts the export on the GPU too. A build with no

@@ -1847,7 +1847,7 @@ def _capability_fix_hint(cap: str, drawtext_crashed: bool = False) -> str:
     if cap == "filter:drawtext":
         return ("drawtext crashed instead of rendering a frame (see errors[] for the exit detail) -- "
                  "every drawtext tool already resolves a concrete font file automatically when one can "
-                 "be found (#100); if it still crashes, use --no-timecode with look.py or scenes.py "
+                 "be found; if it still crashes, use --no-timecode with look.py or scenes.py "
                  "--sheet to skip drawtext entirely, or pass --font-file explicitly to overlay.py/"
                  "graphics.py (the two that accept it) rather than relying on font= resolution")
     if cap.startswith("filter:"):
@@ -2070,7 +2070,7 @@ DEPRECATED: List[Dict[str, str]] = [  # overlay.py's three emoji options (#749) 
 
 # What each major removed or changed, with the version that deprecated each: the "Removed" half of
 # the policy's step 3, kept in the contract so a caller migrating can diff it instead of reading a
-# CHANGELOG. docs/contract.md's "What 2.0 changed" and "What 3.0 changed" tables are written from it.
+# CHANGELOG. docs/contract.md's example entry is one of them.
 REMOVED: List[Dict[str, str]] = [
     {"what": "--crf as an alias of --quality on every re-encoding tool that takes --quality (export.py keeps --crf: its preset chooses the encoder)",
      "since": "1.10.0", "removed_in": "2.0.0", "where": "cli",
@@ -2480,7 +2480,7 @@ def main() -> int:
     ap.add_argument("--json", action="store_true", help="JSON on stdout (the contract is always JSON)")
     ap.add_argument("--static", action="store_true", help="omit environment detection (available / missing capabilities)")
     ap.add_argument("--usage", action="store_true",
-                    help="doctor only: counts from the local usage record FFMPEG_SKILL_USAGE_LOG turns on (#689), as JSON")
+                    help="doctor only: counts from the local usage record FFMPEG_SKILL_USAGE_LOG turns on, as JSON")
     ap.add_argument("--tool", action="append", metavar="NAME",
                     help="only this tool's entry under `tools` (repeatable; `cut` or `cut.py`); every other key is "
                          "unchanged. The whole contract is over 1 MB; with one tool, about a tenth of that")

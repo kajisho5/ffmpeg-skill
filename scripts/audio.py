@@ -655,11 +655,10 @@ def main() -> int:
     clean.add_argument("--voice", nargs="?", const="medium", choices=["light", "medium", "strong"], default=None,
                        help="speech preset (default medium when the flag is given bare): light = highpass 80 Hz + gentle compression; "
                             "medium = highpass, de-esser, denoise, gentle compression; strong = medium plus a harder de-esser, a second "
-                            "compressor and a soft limiter at -1 dBFS. MCP/JSON callers may still send the 1.12 boolean true, "
-                            "which is the bare flag and so means medium")
+                            "compressor and a soft limiter at -1 dBFS. Over MCP, true means medium")
     clean.add_argument("--mute", action="store_true", help="write the picture with no sound track at all (the picture is copied, not re-encoded); nothing else is done")
     clean.add_argument("--gain", type=float, help="gain in dB applied to the main track, -96..96 (added to --gain-envelope's, which runs after it)")
-    clean.add_argument("--gain-envelope", metavar="FILE", help='level automation, a gain that changes over time (#808), applied per sample: JSON {"interpolation": "linear_db", '
+    clean.add_argument("--gain-envelope", metavar="FILE", help='level automation, a gain that changes over time, applied per sample: JSON {"interpolation": "linear_db", '
                        '"points": [{"t": 12.0, "gain_db": 0}, {"t": 12.2, "gain_db": -6}]}; t in seconds on the input\'s clock, strictly increasing, '
                        'gain_db -96..24; before the first point and after the last the end values hold. Fades come after it')
     clean.add_argument("--gain-point", action="append", metavar="T=DB", help="one point of the level automation (the envelope), as 12.2=-6 (repeatable; the same as --gain-envelope's file, refused beside it)")

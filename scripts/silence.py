@@ -610,7 +610,7 @@ def main() -> int:
     ap.add_argument("-o", "--output", help="output file (default: <name>_tight.<ext>)")
     ap.add_argument("--threshold", type=float, default=-35.0, help="silence level in dBFS (default -35; use -40 to -45 for quiet rooms)")
     ap.add_argument("--min-silence", "--min-duration", type=float, default=0.6, help="the min duration of a pause: only remove gaps at least this long in seconds (default 0.6)")
-    ap.add_argument("--margin", "--padding", type=float, default=0.2, help="the padding: seconds of silence to keep on each side of speech (default 0.2; 0.15 before 2.22)")
+    ap.add_argument("--margin", "--padding", type=float, default=0.2, help="the padding: seconds of silence to keep on each side of speech (default 0.2)")
     ap.add_argument("--margin-lead", type=float, default=None, metavar="SECONDS",
                     help="seconds of silence to keep before speech starts, when it should differ from --margin "
                          "(default: --margin)")
@@ -642,7 +642,7 @@ def main() -> int:
                          "exist); with --list, before anything is cut")
     ap.add_argument("--audition-seconds", type=float, default=None, metavar="SECONDS",
                     help="--audition: seconds on each side of a join, 0.5..10 (default 2)")
-    fil = ap.add_argument_group("filler words (1.17)")
+    fil = ap.add_argument_group("filler words")
     fil.add_argument("--filler", action="store_true",
                      help="also remove filler words. Needs measured word timings: pass --words or "
                           "--transcribe. There is no heuristic fallback -- a word is cut only where "
