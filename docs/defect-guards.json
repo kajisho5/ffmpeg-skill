@@ -14,7 +14,7 @@
     },
     "claim": {
       "test": "test_guards.SweepGuards.test_a_result_never_says_less_than_the_output_lost",
-      "how": "every tool and the multi-input ones run on a 16:9, 5.1, chaptered, subtitled clip; fewer channels, or a frame that keeps or fills less than half of the picture, with no warning or source_carry entry saying it, fails"
+      "how": "every tool and the multi-input ones run on a 16:9, 5.1, chaptered, subtitled clip with a second, stereo track; fewer channels, a sound track left out, or a frame that keeps or fills less than half of the picture, with no warning or source_carry entry saying it, fails"
     },
     "not_measured": {
       "test": "test_guards.NotMeasuredGuard.test_a_dry_run_reports_nothing_about_an_output_it_did_not_write",

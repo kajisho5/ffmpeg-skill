@@ -153,29 +153,39 @@ def internal_error(exc_type: Any, exc: BaseException, tb: Any) -> None:
         + (f"written by this run and left on disk: {', '.join(left)}" if left else "nothing was written"), kind="internal")
 
 
-def _report_dropped_audio_tracks(meta: Dict[str, Any], ctx: "Context") -> None:
+def _several_sources(output: str, *names: str) -> bool:
+    """Two or more inputs of a kind (STATE.video_inputs, STATE.audio_inputs): which one the output
+    should be compared with is the tool's own choice. A tool that measures the file it wrote
+    (cut.py's length, loop.py's seam) probed it as an input too, and that is not a second source."""
+    own = os.path.realpath(output)
+    return any(len(set(getattr(STATE, name, None) or ()) - {own}) > 1 for name in names)
+
+
+def _report_dropped_audio_tracks(output: str, meta: Dict[str, Any], ctx: "Context") -> None:
     """The tools write one audio track: a source with several must say how many did not come
     along (#397, every tool, not only cut.py). Only when the output kept sound at all: a tool told
     to drop it (--no-audio, a picture-only output) left nothing out by surprise."""
     first = getattr(STATE, "first_input", None)
     if not first or first[1] < 2 or not meta:
         return
-    if len(getattr(STATE, "audio_inputs", None) or ()) > 1:
-        return  # several sources with sound: which one's tracks the output carries is the tool's own choice
+    if _several_sources(output, "audio_inputs"):
+        return
     kept = len(meta.get("audio_streams") or [])
     if not kept or kept >= first[1]:
         return
     if any(w.get("code") == "audio_tracks_dropped" for w in ctx.warnings):
         return  # the tool said it already (cut.py, with its own field)
-    warn(f"the source has {first[1]} audio tracks; this output kept {kept} and left {first[1] - kept} out "
-         "(the tools write one audio track; --audio-stream N picks which, where a tool takes it)",
+    # the layouts, because a mono first track beside a stereo one reads as a downmix (#935)
+    from .probe import track_layouts
+    warn(f"the source has {first[1]} audio tracks ({first[4]}); this output kept {kept} ({track_layouts(meta['audio_streams'])}) "
+         f"and left {first[1] - kept} out (the tools write one audio track: the first, or --audio-stream N where a tool takes it)",
          "audio_tracks_dropped", ctx=ctx, source=first[1], kept=kept, dropped=first[1] - kept)
     note_line = ctx.warnings[-1]["message"] if ctx.warnings else None
     if note_line and note_line not in ctx.notes:
         ctx.notes.append(note_line)
 
 
-def _report_dropped_hdr10_metadata(meta: Dict[str, Any], ctx: "Context") -> None:
+def _report_dropped_hdr10_metadata(output: str, meta: Dict[str, Any], ctx: "Context") -> None:
     """A PQ source's mastering-display / content-light metadata that a PQ output came out without
     (#401): measured on the written file, so whatever encoder or FFmpeg version dropped it is said.
     An output that is no longer PQ (color.py --to-sdr, an HLG conversion) was converted on purpose."""
@@ -184,7 +194,7 @@ def _report_dropped_hdr10_metadata(meta: Dict[str, Any], ctx: "Context") -> None
     v = (meta or {}).get("video") or {}
     if not src or v.get("color_transfer") != "smpte2084":
         return
-    if len(getattr(STATE, "video_inputs", None) or ()) > 1:
+    if _several_sources(output, "video_inputs"):
         return  # several pictures: the first input's metadata need not be the output's source
     have = v.get("hdr10_static") or {}
     lost = [k for k in ("mastering_display", "content_light") if src.get(k) and not have.get(k)]
@@ -206,7 +216,7 @@ def _report_reduced_bit_depth(output: str, meta: Dict[str, Any], ctx: "Context")
     from .probe import MEDIA_EXT, _STILL_EXT
     src, out = (list(getattr(STATE, "first_input", None) or ()) + [None] * 4)[3], ((meta or {}).get("video") or {}).get("bit_depth")
     ext = os.path.splitext(output)[1].lower()
-    if src and out and out < src and src > 8 and ext in MEDIA_EXT and ext not in _STILL_EXT and len(STATE.video_inputs or ()) <= 1:
+    if src and out and out < src and src > 8 and ext in MEDIA_EXT and ext not in _STILL_EXT and not _several_sources(output, "video_inputs"):
         ctx.notes.append(f"the source picture is {src}-bit and this output is {out}-bit: the encoder writes {out} bits "
                          f"(a ProRes master, --codec prores where the tool offers it, keeps the depth)")
 
@@ -235,10 +245,7 @@ def source_carry(output: Optional[str], ctx: "Context", extra: Dict[str, Any]) -
     first = getattr(STATE, "first_input", None)
     if not first or not output:
         return None
-    # a tool that reads its own output back (cut.py measures the cut it wrote) probed it as an
-    # input too: that is not a second source
-    own = os.path.realpath(output)
-    if any(len(set(getattr(STATE, name, None) or ()) - {own}) > 1 for name in ("video_inputs", "audio_inputs")):
+    if _several_sources(output, "video_inputs", "audio_inputs"):
         return None
     ext = os.path.splitext(output)[1].lower()
     if ext not in MEDIA_EXT or ext in _STILL_EXT:
@@ -1061,10 +1068,15 @@ def emit(output: Optional[str], *, ctx: "Optional[Context]" = None,
     meta: Dict[str, Any] = {}
     if output and not ctx.dry_run:
         meta = verify_output(output)  # dies (status: failed, kind: output) if the artifact is unusable
-        _report_dropped_audio_tracks(meta, ctx)
-        _report_dropped_hdr10_metadata(meta, ctx)
-        _report_reduced_bit_depth(output, meta, ctx)
-        carry = source_carry(output, ctx, extra)
+    # what the source had and the file lost is said for every tool. One that writes a file per target
+    # has no single output (loudness.py --versions): its first file is compared, all are made alike
+    compared = output or next((p for p in extra.get("outputs") or () if os.path.splitext(p)[1].lower() in MEDIA_EXT), None)
+    if compared and not ctx.dry_run:
+        found = meta or probe(compared, role="output", required=False)
+        _report_dropped_audio_tracks(compared, found, ctx)
+        _report_dropped_hdr10_metadata(compared, found, ctx)
+        _report_reduced_bit_depth(compared, found, ctx)
+        carry = source_carry(compared, ctx, extra)
         if carry and "source_carry" not in extra:
             extra["source_carry"] = carry
     if ctx.json:

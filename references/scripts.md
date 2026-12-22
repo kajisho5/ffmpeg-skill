@@ -2777,6 +2777,9 @@ verification steps carry a `version` key, and `verified` holds only when every
 version met its own target. An empty list (`--versions=`) is refused, and so is a `--plan` path
 that is one of the version files.
 
+The channel layout is kept: stereo stays stereo. Only the first audio track is normalised and
+written; a source with more gets an `audio_tracks_dropped` warning naming their layouts.
+
 For Japanese broadcast audio, take the output path from the `broadcast-jp` entry in
 `versions` and run `check.py FILE --platform broadcast --lufs -24 --tp -1 --json`.
 The explicit target matters: the broadcast platform defaults to EBU −23 LUFS.

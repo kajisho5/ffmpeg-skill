@@ -48,10 +48,11 @@ still carries wide-gamut primaries, so an SDR-only client or platform expecting 
 `color.py --to-sdr` first -- `export.py` only retags BT.709, it does not convert (eval 24 h1).
 `export.py` platform presets are SDR and warn on HDR input.
 iPhone `.mov` files also carry timecode/metadata tracks; the editing tools keep one
-audio track (most map the first; `cut.py` takes ffmpeg's default pick, the one with the
-most channels; `color.py --strip-dovi` copies every track), so extra tracks are dropped,
-on a stream copy as on a re-encode
-(`cut.py` reports it: `dropped_audio_streams`, an `audio_tracks_dropped` warning). Keep ProRes masters
+audio track, the first whatever its default flag says (`color.py --strip-dovi` copies every
+track), so extra tracks are dropped, on a stream copy as on a re-encode. The
+`audio_tracks_dropped` warning gives each track's layout: "(mono, stereo); this output kept 1
+(mono)" is a mono first track, not a downmix. To use another track, write it out first
+(`audio.py IN --audio-stream 1 -o OUT.mp4`). Keep ProRes masters
 at source colour: `export.py --preset prores` does not retag.
 
 What else the source carried is compared on every write: `source_carry: {kept, dropped}` lists

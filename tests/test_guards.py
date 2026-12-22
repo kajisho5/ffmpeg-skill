@@ -215,9 +215,9 @@ class TimeGuard(unittest.TestCase):
 
 
 def awkward_clip(path: Path) -> None:
-    """The source the sweep guards run every tool on: 320x180 (16:9), 4 s, 5.1 sound, two
-    chapters and a mov_text subtitle track, MP4. Each property is one a tool has lost or
-    misreported before (#470 5.1 folded, #696 chapters, #539 subtitles)."""
+    """The source the sweep guards run every tool on: 320x180 (16:9), 4 s, 5.1 sound, a
+    second, stereo track marked default, two chapters and a mov_text subtitle track, MP4. Each property is one a tool has lost or
+    misreported before (#470 5.1 folded, #696 chapters, #539 subtitles, #935 a track left out)."""
     work = path.parent
     meta = work / "awkward.ffmeta"
     meta.write_text(";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=2000\ntitle=A\n"
@@ -226,7 +226,8 @@ def awkward_clip(path: Path) -> None:
     srt.write_text("1\n00:00:00,500 --> 00:00:01,500\nhello\n", encoding="utf-8")
     subprocess.run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=25:d=4",
                     "-f", "lavfi", "-i", "sine=f=440:d=4:r=48000", "-i", str(srt), "-f", "ffmetadata", "-i", str(meta),
-                    "-filter_complex", "[1]pan=5.1|FL=c0|FR=c0|FC=c0|LFE=c0|BL=c0|BR=c0[a]", "-map", "0:v", "-map", "[a]", "-map", "2",
+                    "-filter_complex", "[1]pan=5.1|FL=c0|FR=c0|FC=c0|LFE=c0|BL=c0|BR=c0,asplit[a][b];[b]pan=stereo|c0=c0|c1=c1[s]",
+                    "-map", "0:v", "-map", "[a]", "-map", "[s]", "-disposition:a:0", "0", "-disposition:a:1", "default", "-map", "2",
                     "-map_chapters", "3", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac",
                     "-c:s", "mov_text", "-t", "4", str(path)], check=True)
 
@@ -266,10 +267,12 @@ class SweepGuards(unittest.TestCase):
                    "export reels crop": ["export", cls.src, "--preset", "reels", "--fit", "crop", "--no-normalize"],
                    "fit 9:16 crop": ["fit", cls.src, "--aspect", "9:16", "--fit", "crop"],
                    "fit 9:16 pad": ["fit", cls.src, "--aspect", "9:16"],
+                   # no single output: the files are the result's outputs (#935)
+                   "loudness versions": ["loudness", cls.src, "--versions", "streaming,ebu-r128"],
                    # a font folder without the asked face: nothing about the face is established (#663)
                    "caption fonts-dir": ["caption", cls.src, "--text", facts["cues"], "--fonts-dir", str(work), "--font", "Nowhere Sans"]}
         for name, argv in by_hand.items():
-            calls[name] = (argv, str(work / f"g_{name.replace(' ', '_').replace(':', '')}.mp4"))
+            calls[name] = (argv, None if "--versions" in argv else str(work / f"g_{name.replace(' ', '_').replace(':', '')}.mp4"))
         cls.runs = {}
         for name, (argv, out) in calls.items():
             cmd = [sys.executable, str(ROOT / "scripts" / f"{argv[0]}.py"), *argv[1:], *(["-o", out] if out else []), "--overwrite", "--json"]
@@ -365,18 +368,21 @@ class SweepGuards(unittest.TestCase):
         self.assertEqual({n: f for n, f in found.items() if f}, {})
 
     def test_a_result_never_says_less_than_the_output_lost(self):
-        """claim (#665 bars, #688 a crop, #470 a 5.1 A-roll folded, #620 a length miss): every
+        """claim (#665 bars, #688 a crop, #470 a 5.1 A-roll folded, #620 a length miss, #935 a second track): every
         output is compared with the awkward clip, and a loss the result does not state fails --
-        fewer sound channels, or a picture whose frame is another shape, with no warning,
+        fewer sound channels, a sound track left out, or a picture whose frame is another shape, with no warning,
         source_carry entry or note that says it. The single-input tools say it through
         source_carry; this is what holds the multi-input ones and any tool written later to it."""
         src = ffprobe(self.src)
         s_ch = max(int(s.get("channels") or 0) for s in src["streams"] if s.get("codec_type") == "audio")
+        s_tracks = sum(s.get("codec_type") == "audio" for s in src["streams"])
+        self.assertEqual(s_tracks, 2, "fixture")
         s_v = next(s for s in src["streams"] if s.get("codec_type") == "video")
         s_ar = int(s_v["width"]) / int(s_v["height"])
         unsaid = {}
         for name, r in self.completed().items():
-            doc, out = r["doc"], r["out"]
+            doc = r["doc"]
+            out = r["out"] or next(iter(doc.get("outputs") or ()), None)
             if not out or not os.path.exists(out) or os.path.splitext(out)[1] in (".png", ".jpg", ".gif"):
                 continue
             o = ffprobe(out)
@@ -385,6 +391,9 @@ class SweepGuards(unittest.TestCase):
             # sync --replace-audio puts the other file's sound in by request: its channels are the point
             if a and max(a) < s_ch and name != "sync" and "audio_channels" not in said and "channel" not in said:
                 unsaid[name] = f"{s_ch} channels became {max(a)}"
+            # join, broll and sync read a second file with sound: which tracks they carry is their choice
+            if a and len(a) < s_tracks and name not in ("join", "broll", "sync") and "audio_tracks_dropped" not in said:
+                unsaid[name] = f"{s_tracks} audio tracks became {len(a)}"
             v = [s for s in o.get("streams", []) if s.get("codec_type") == "video" and not (s.get("disposition") or {}).get("attached_pic")]
             # a frame of another shape keeps min(r, 1/r) of the picture (a crop) or fills that much of
             # the frame (a pad); below one half the result names it by its warning code
