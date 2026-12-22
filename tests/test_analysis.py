@@ -2232,14 +2232,60 @@ class AnalysisTests(MediaFixtures):
                 result = json.loads(script("scenes.py", path, "--beats", "--json").stdout)
                 self.assertAlmostEqual(result["beat_grid"]["tempo_bpm"], primary, delta=0.15)
                 self.assertAlmostEqual(result["beat_grid"]["phase"], phase, delta=0.005)
-                notes = "\n".join(result.get("notes", []))
-                reported = re.findall(r"(\d+\.\d+) BPM at (\d+\.\d+) s \(strength (\d+\.\d+)\)", notes)
-                expected = [tuple(map(float, peak)) for peak in reported if abs(float(peak[0]) - secondary) < 0.2]
-                self.assertEqual(len(expected), 1, notes)
-                _, reported_phase, strength = expected[0]
-                self.assertAlmostEqual(reported_phase, secondary_phase, delta=0.01)
-                self.assertGreaterEqual(strength, 0.2)
-                self.assertLessEqual(strength, 1.0)
+                reported = result["beat_grid"]["alternatives"]
+                expected = [peak for peak in reported if abs(peak["tempo_bpm"] - secondary) < 0.2]
+                self.assertEqual(len(expected), 1, reported)
+                self.assertAlmostEqual(expected[0]["phase"], secondary_phase, delta=0.01)
+                self.assertGreaterEqual(expected[0]["strength"], 0.15)
+                self.assertLessEqual(expected[0]["strength"], 1.0)
+
+    def test_beat_alternatives_hold_the_true_tempo_of_played_patterns(self):
+        """#887: drum patterns with a person's timing (4 ms), on which the chosen grid is a multiple of
+        the beat or sits on the off-beat. The beat a listener counts is in `alternatives`, with its
+        phase (a pattern of sixteenths leaves that open), at most five, no tempo twice; the grid
+        itself is the one chosen without asking."""
+        import math
+        import random
+        from _common.decision import beat_grid
+        from _common.probe import rms_envelope
+        rate, rnd = 22050, random.Random(7)
+        noise = [rnd.uniform(-1, 1) for _ in range(rate)]
+        sound = {"k": (0.35, lambda t, k: math.sin(math.tau * (50 * t + 0.75 * (1 - math.exp(-40 * t)))) * math.exp(-18 * t)),
+                 "s": (0.2, lambda t, k: (0.6 * noise[k % rate] + 0.4 * math.sin(math.tau * 190 * t)) * math.exp(-25 * t)),
+                 "h": (0.06, lambda t, k: noise[int(k * 1.7) % rate] * math.exp(-90 * t))}
+        eighths = [("h", i / 2, 0.25) for i in range(1, 6, 2)]
+        cases = {"waltz": (90, 3, 20, [("k", 0, 1), ("s", 1, 0.5), ("s", 2, 0.5)] + eighths),
+                 "off-beat": (100, 4, 16, [("k", i, 0.5) for i in range(4)] + [("s", i + 0.5, 1) for i in range(4)]),
+                 "funk": (105, 4, 18, [("k", 0, 1), ("k", 0.75, 0.7), ("s", 1, 0.8), ("k", 1.75, 0.5), ("k", 2.5, 0.8), ("s", 3, 0.8)]
+                          + [("h", i / 4, 0.2) for i in range(16)])}
+        for name, (bpm, bar, seconds, pattern) in cases.items():
+            with self.subTest(pattern=name):
+                pcm = [0.05 * (math.sin(math.tau * 110 * k / rate) + 0.7 * math.sin(math.tau * 165 * k / rate)) for k in range(seconds * rate)]
+                for b in range(seconds * bpm // 60 // bar + 1):
+                    for kind, at, level in pattern:
+                        start = max(0, round(((b * bar + at) * 60 / bpm + rnd.gauss(0, 0.004)) * rate))
+                        length, wave = sound[kind]
+                        for k in range(min(int(length * rate), len(pcm) - start)):
+                            pcm[start + k] += level * wave(k / rate, k)
+                envelope = rms_envelope(pcm, 220)
+                plain = beat_grid(envelope, 220 / rate, duration=seconds, pcm=pcm, pcm_rate=rate)
+                grid = beat_grid(envelope, 220 / rate, duration=seconds, pcm=pcm, pcm_rate=rate, report_alternatives=True)
+                others = grid.pop("alternatives")
+                self.assertEqual(grid, plain)
+                self.assertNotIn("alternatives", plain)
+                beat = 60 / bpm
+                on_the_beat = lambda o: abs(o["tempo_bpm"] - bpm) < 0.3 and (name == "funk" or abs((o["phase"] + beat / 2) % beat - beat / 2) < 0.015)
+                self.assertEqual(sum(map(on_the_beat, others)), 1, (grid["tempo_bpm"], grid["phase"], others))
+                self.assertFalse(on_the_beat(grid), "the pattern no longer has a grid beside the beat: pick another")
+                self.assertTrue(all(0.15 <= o["strength"] <= 1 for o in others), others)
+                self.assertLessEqual(len(others), 5)
+                self.assertEqual([o["strength"] for o in others], sorted((o["strength"] for o in others), reverse=True))
+                tempos = sorted(o["tempo_bpm"] for o in others)  # the chosen one at most once, on another phase
+                self.assertTrue(all(b / a > 1.02 for a, b in zip(tempos, tempos[1:])), tempos)
+                same = [o["phase"] for o in others if o["tempo_bpm"] == grid["tempo_bpm"]]
+                self.assertTrue(all(abs((p - grid["phase"] + grid["interval"] / 2) % grid["interval"] - grid["interval"] / 2) >= grid["interval"] / 5
+                                    for p in same), (grid["phase"], same))
+        self.assertEqual(beat_grid([0.0] * 400, 0.01, report_alternatives=True)["alternatives"], [])
 
     def _assert_every_click_within(self, data, times, tol):
         """Every click time has a grid point within `tol`, and the grid has exactly one point per

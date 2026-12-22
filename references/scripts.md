@@ -1549,7 +1549,8 @@ first); `count` still says how many there were. Not said is an answer: `status: 
               "supported_beats": [0.0, 0.5, 1.0, ...],   // the 24 an onset marks
               "phase": 0.0, "onsets": 24, "supported": 24, "unsupported": 1,
               "method": "rms-flux-autocorrelation", "step_s": 0.01,
-              "range_bpm": [60, 200], "usable": true}
+              "range_bpm": [60, 200], "usable": true,
+              "alternatives": [{"tempo_bpm": 60.0, "phase": 0.0, "strength": 0.96}]}
 ```
 
 Method: onset strength as the half-wave-rectified first difference of
@@ -1561,11 +1562,15 @@ other lags (in standard deviations) and half the fraction of onsets that land
 on the grid. `supported + unsupported == len(beats)` always, and `supported_beats` is that
 supported subset — the list `cut.py --snap beats` moves onto.
 
-A `notes` line reports competing tempo peaks with their fitted phase in seconds and strength
-relative to the strongest autocorrelation peak. A competing peak must reach at least 0.2 of that
-strength. The phase estimate weights each onset by evidence of recurrence at the candidate period.
-These estimates describe the mixed audio. The selected grid still governs beat snapping, and
-`confidence` still describes that grid.
+`beat_grid.alternatives` lists what else the audio repeats at, at most five, strongest first:
+`{tempo_bpm, phase, strength}`, each a grid of its own (`phase + k * 60 / tempo_bpm`). Music has
+several periods at once, so the tempo chosen can be a half, a double or 4:3 of the beat a listener
+counts, or sit on the off-beat; look here before cutting real music to the grid, and when a tempo
+you know is not the one reported. `strength` is 0.15 to 1: another tempo's autocorrelation against
+the strongest one's, or, for the chosen tempo on another phase, the onset strength there against
+the chosen phase's (from 0.5). Over a track of minutes a listed tempo is good to about 1%, a hint
+and not a grid to cut on. Noise and speech have such periods too, beside a low `confidence`.
+`beats`, `supported_beats`, `confidence` and `cut.py --snap beats` stay on the chosen grid.
 
 **Audio-only input and timing.** INPUT may be a WAV, FLAC, MP3 or any
 file with no video stream: no scene detection runs, the file is one scene from 0 to

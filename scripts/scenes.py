@@ -338,13 +338,9 @@ def main() -> int:
         grid = beat_grid(fine, beat_block / beat_rate, bpm_range=beat_range,
                          min_confidence=args.min_confidence, duration=dur,
                          pcm=fine_samples, pcm_rate=beat_rate, report_alternatives=True)
-        alternatives = grid.pop("alternatives", [])
         result["beats"] = grid.pop("beats")
         grid["onsets"] = len(grid["onsets"])
         result["beat_grid"] = grid
-        if alternatives:
-            note("--beats: other tempo peaks (strength relative to strongest autocorrelation): "
-                 + ", ".join(f"{bpm:.2f} BPM at {phase:.4f} s (strength {value:.2f})" for bpm, phase, value in alternatives))
         if pending:
             info("--beats: [dry-run] the input does not exist yet, nothing measured")
         elif grid["tempo_bpm"] is None:
@@ -355,6 +351,9 @@ def main() -> int:
                  f"{grid['confidence']:.2f} ({grid['supported']} of {len(result['beats'])} grid points "
                  f"have a measured onset)"
                  + ("" if grid["usable"] else f" -- below --min-confidence {args.min_confidence}, usable: false"))
+            if grid["alternatives"]:
+                info("--beats: also measured, by strength: " + ", ".join(
+                    f"{o['tempo_bpm']:g} BPM from {o['phase']:g} s ({o['strength']:g})" for o in grid["alternatives"]))
 
     if args.highlights:
         if args.rank_by == "duration":

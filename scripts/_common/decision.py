@@ -1978,6 +1978,9 @@ BEAT_MIN_CONFIDENCE = 0.5   # the default below which a tool that CHANGES a file
 BEAT_OCTAVE_MARGIN = 1.2    # a half/double-tempo grid must explain this much more onset strength
 BEAT_Z_FLOOR = 2.0          # autocorrelation z-score at which periodicity starts counting
 BEAT_Z_SPAN = 4.0           # ... and the span over which it reaches 1.0
+BEAT_ALTERNATIVE_MIN = 0.15  # another tempo is reported from this share of the strongest one's autocorrelation
+BEAT_ALTERNATIVES_MAX = 5   # ... and at most this many, the same tempo on another phase included
+BEAT_SAME_TEMPO = 0.03      # two tempos closer than this are one tempo
 
 
 def _onset_strength(envelope: "Sequence[float]") -> "List[float]":
@@ -2027,6 +2030,12 @@ def _autocorrelation_peak(strength: "Sequence[float]", step_s: float,
     The spread matters as much as the peak: every signal's autocorrelation has a maximum
     somewhere, so "the peak is above the mean" says nothing. How far above it stands relative to
     the spread of the other lags is what separates a pulse from noise.
+
+    `peaks`, when given, receives every local peak as (lag, strength relative to the strongest),
+    strongest first. They are read over two lags to either side (20 ms at the default step), the
+    lag as the centre of what lies there: a person's timing spreads one period over neighbouring
+    lags, and read singly one tempo came back as two (122.48 beside 120.02), a waltz's own was
+    missed, and a fast pulse started further off than _refine_grid() can recover.
     """
     n = len(strength)
     hi_bpm, lo_bpm = max(bpm_range), min(bpm_range)
@@ -2036,29 +2045,41 @@ def _autocorrelation_peak(strength: "Sequence[float]", step_s: float,
         return (None, 0.0, 0.0, 0.0)
     mean = sum(strength) / n if n else 0.0
     centred = [s - mean for s in strength]
-    values = [sum(centred[i] * centred[i + lag] for i in range(n - lag)) / (n - lag)
-              for lag in range(lag_min, lag_max + 1)]
+    lags = range(lag_min, lag_max + 1)
+    at = lambda lag: sum(centred[i] * centred[i + lag] for i in range(n - lag)) / (n - lag)
+    values = [at(lag) for lag in lags]
     best = max(values)
     if peaks is not None and best > 0:
-        local = [(i + lag_min, value) for i, value in enumerate(values) if value >= 0.2 * best
-                 and (i == 0 or value > values[i - 1]) and (i + 1 == len(values) or value >= values[i + 1])]
-        peaks.extend(sorted(local, key=lambda item: item[1], reverse=True)[:4])
+        # three lags past each end: a slope that climbs out of the range is not a peak at its edge
+        near = {lag: values[lag - lag_min] if lag in lags else at(lag)
+                for lag in range(max(1, lag_min - 3), min(n - 1, lag_max + 3) + 1)}
+        around = {lag: [(k, 3 - abs(k - lag), near[k]) for k in range(lag - 2, lag + 3) if k in near] for lag in near}
+        smooth = {lag: sum(w * v for _, w, v in part) / sum(w for _, w, _ in part) for lag, part in around.items()}
+        top = max(smooth[lag] for lag in lags)
+        for lag in lags:
+            if top > 0 and smooth[lag] >= BEAT_ALTERNATIVE_MIN * top and smooth.get(lag - 1, 0.0) < smooth[lag] >= smooth.get(lag + 1, 0.0):
+                mass = [(k, max(0.0, v)) for k, _, v in around[lag]]
+                peaks.append((sum(k * v for k, v in mass) / sum(v for _, v in mass), smooth[lag] / top))
+        peaks.sort(key=lambda item: item[1], reverse=True)
     mean_acc = sum(values) / len(values)
     var = sum((v - mean_acc) ** 2 for v in values) / len(values)
     return (lag_min + values.index(best), best, mean_acc, math.sqrt(var))
 
 
 def _grid_score(onset_times: "Sequence[float]", strengths: "Sequence[float]",
-                interval: float, phase: float) -> float:
-    """Total onset strength landing within interval/BEAT_ALIGN_DIVISOR of the grid."""
+                interval: float, phase: float, centred: bool = False) -> float:
+    """Total onset strength landing within interval/BEAT_ALIGN_DIVISOR of the grid; `centred`
+    counts an onset less the further it lies from its grid point, so that weak onsets beside a
+    strong one do not pull the grid off it."""
     if interval <= 0:
         return 0.0
     tol = interval / BEAT_ALIGN_DIVISOR
     total = 0.0
     for t, strength in zip(onset_times, strengths):
         off = (t - phase) % interval
-        if min(off, interval - off) <= tol:
-            total += strength
+        off = min(off, interval - off)
+        if off <= tol:
+            total += strength * (1 - off / tol) if centred else strength
     return total
 
 
@@ -2169,6 +2190,9 @@ def beat_grid(envelope: "Sequence[float]", step_s: float, *,
              "supported": int, "unsupported": int, "usable": bool,
              "method": "rms-flux-autocorrelation", "step_s": step_s, "range_bpm": [lo, hi],
              "onset_refinement": "pcm-window-ratio" | None}
+    and with report_alternatives=True "alternatives": [{"tempo_bpm", "phase", "strength"}, ...], the
+    other tempos the onsets repeat at and the same tempo on another phase, strongest first (the grid
+    itself is the same either way).
 
     `step_s` must be the envelope's real step (block samples / rate), not the one asked for:
     every time below is index * step_s. `pcm` and `pcm_rate`, when given, are the samples the
@@ -2214,6 +2238,8 @@ def beat_grid(envelope: "Sequence[float]", step_s: float, *,
         "method": "rms-flux-autocorrelation", "step_s": step_s, "range_bpm": [lo_bpm, hi_bpm],
         "onset_refinement": None,
     }
+    if report_alternatives:
+        out["alternatives"] = []
     if len(env) < 4 or step_s <= 0:
         return out
     total_s = float(duration) if duration else len(env) * step_s
@@ -2238,10 +2264,10 @@ def beat_grid(envelope: "Sequence[float]", step_s: float, *,
     interval = best_lag * step_s
     onset_strengths = [strength[j] for j in idx]
 
-    def best_phase(iv: float, weights: "Sequence[float]" = onset_strengths) -> "tuple":
+    def best_phase(iv: float, weights: "Sequence[float]" = onset_strengths, centred: bool = False) -> "tuple":
         steps = max(4, int(round(iv / step_s)))
         phases = (k * iv / steps for k in range(steps))
-        return max(((ph, _grid_score(onset_times, weights, iv, ph)) for ph in phases),
+        return max(((ph, _grid_score(onset_times, weights, iv, ph, centred)) for ph in phases),
                    key=lambda candidate: candidate[1])
 
     # The winner is the grid that explains the most measured onset strength -- "more onsets fall
@@ -2263,19 +2289,29 @@ def beat_grid(envelope: "Sequence[float]", step_s: float, *,
     # (40-90 ms over 30 s). Refit interval and phase to the onsets themselves (_refine_grid).
     interval, phase = _refine_grid(onset_times, onset_strengths, interval, phase, lo_bpm, hi_bpm)
     if peaks:
-        out["alternatives"] = []
-        for lag, correlation in peaks:
-            # A loud hit alone does not locate a competing phase. Weight it by the weaker
-            # evidence in a pair one candidate lag apart, allowing one envelope step on each side.
-            weights = [min(strength[j], max(strength[max(0, j - lag - 1):max(0, j - lag + 2)]
-                                            + strength[j + lag - 1:j + lag + 2], default=0.0)) for j in idx]
-            if sum(w > 0 for w in weights) < 4:
-                continue
-            iv = min(max(lag * step_s, 60.0 / hi_bpm), 60.0 / lo_bpm)
-            ph, _ = best_phase(iv, weights)
-            iv, ph = _refine_grid(onset_times, weights, iv, ph, lo_bpm, hi_bpm)
-            if abs(iv - interval) > step_s:
-                out["alternatives"].append((60.0 / iv, ph, correlation / peak))
+        # the same tempo on another phase, when the onsets there are at least half as strong: a grid
+        # on the off-beat catches the louder hits and says nothing of the beat beside it
+        away = [s if abs((t - phase + interval / 2) % interval - interval / 2) > interval / 4 else 0.0
+                for t, s in zip(onset_times, onset_strengths)]
+        other, there = best_phase(interval, away, True)
+        share = there / (_grid_score(onset_times, onset_strengths, interval, phase, True) or 1.0)
+        if share >= 0.5:
+            out["alternatives"].append({"tempo_bpm": round(60.0 / interval, 2), "phase": round(other, 4), "strength": round(min(1.0, share), 2)})
+    for centre, relative in peaks or []:
+        others, lag = out["alternatives"], round(centre)
+        # A loud hit alone does not locate a competing phase: each onset counts by what it adds to
+        # the autocorrelation at this lag, its strength times that of the strongest onset one lag
+        # away (two envelope steps on each side, as the peak was read)
+        weights = [strength[j] * max(strength[max(0, j - lag - 2):max(0, j - lag + 3)]
+                                     + strength[j + lag - 2:j + lag + 3], default=0.0) for j in idx]
+        if len(others) == BEAT_ALTERNATIVES_MAX or sum(w > 0 for w in weights) < 4:
+            continue
+        iv = min(max(centre * step_s, 60.0 / hi_bpm), 60.0 / lo_bpm)
+        iv, ph = _refine_grid(onset_times, weights, iv, best_phase(iv, weights, True)[0], lo_bpm, hi_bpm)
+        if all(abs(iv / known - 1) >= BEAT_SAME_TEMPO for known in [interval, *(60.0 / o["tempo_bpm"] for o in others)]):
+            others.append({"tempo_bpm": round(60.0 / iv, 2), "phase": round(ph, 4), "strength": round(relative, 2)})
+    if peaks:
+        out["alternatives"].sort(key=lambda o: -o["strength"])
 
     beats = []
     # The first grid point at or after 0, where "at" allows BEAT_ZERO_TOL_S (one 10 ms envelope
