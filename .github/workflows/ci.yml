@@ -1,4 +1,5 @@
-# Runs on every pull request and on pushes to main (workflow_dispatch stays for manual runs).
+# Runs on every pull request (every system), on pushes to main (Linux) and on main every night (every
+# system); workflow_dispatch stays for manual runs.
 # The OSes give several FFmpeg majors: Ubuntu 24.04 apt = 6.1, Ubuntu 26.04 apt = 8.0.1, Homebrew = 8.x,
 # gyan.dev on Windows = 9.x (plus the 7.1 Debian job below).
 # The "ffmpeg listings" artifact holds each runner's `ffmpeg -filters / -encoders / -bsfs` output
@@ -10,13 +11,17 @@ on:
   pull_request:
   push:
     branches: [main]
+  schedule:
+    # 18:17 UTC, night in Japan: main on every system once a day (stage 2 below)
+    - cron: "17 18 * * *"
 
 # A push while this is still running on the same PR/branch makes the old run pointless -- its
 # result is about to be superseded anyway. Cancelling it saves real money here: this matrix
 # includes macOS (10x the Ubuntu minute cost) and Windows (2x), so a few stacked pushes without
 # this can burn many times the minutes of the one push that actually mattered.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # the event too: a merge must not cancel the nightly run of main
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 
@@ -49,6 +54,8 @@ jobs:
     # the newest image that has it (24.04, which also gives apt's FFmpeg 6.1, the FFmpeg floor)
     runs-on: ${{ matrix.python == '3.10' && startsWith(matrix.os, 'ubuntu') && 'ubuntu-24.04' || matrix.os }}
     name: test (${{ matrix.os }}, py${{ matrix.python }}, ${{ matrix.part }}/3)
+    outputs:
+      text_only: ${{ steps.scope.outputs.text_only }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -58,6 +65,14 @@ jobs:
           # latest tag to check CHANGELOG.md against "Closes #N" in commit bodies -- a shallow
           # clone would make that check silently a no-op (no tag reachable to diff against).
           fetch-depth: 0
+      # a pull request that changes only text is read the same on every system: stage 2 is skipped.
+      # HEAD^1 is the base in a pull request's merge commit; every part answers the same.
+      - name: Does the change hold anything but text
+        id: scope
+        if: github.event_name == 'pull_request'
+        run: |
+          other=$(git diff --name-only HEAD^1 HEAD | grep -vE '^(docs|changelog\.d|references|skills|site|assets|\.claude)/|^[^/]+\.md$' || true)
+          echo "text_only=$([ -z "$other" ] && echo true || echo false)" | tee -a "$GITHUB_OUTPUT"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
@@ -109,11 +124,13 @@ jobs:
           python3 -m unittest discover -s tests -k font -k fonts_dir -k frozen_1x
           python3 -m unittest tests.test_picture tests.test_analysis -k fontfile -k font_flag_escapes
 
-  # Stage 2. On a pull request it waits for a green stage 1 and is skipped after a red one; on main
-  # and on a manual run it runs whatever stage 1 said, so a broken main is seen on every OS.
+  # Stage 2. On a pull request it waits for a green stage 1 and is skipped after a red one, or when the
+  # change holds only text. On main it runs every night and on a manual run, whatever stage 1 said,
+  # and not on every merge: the pull request had just run it on the same tree, the release does not
+  # wait for it, and few macOS jobs run at once, so each merge kept the open pull requests waiting.
   test-macos-windows:
     needs: [test, test-ffmpeg-7]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || (needs.test.result == 'success' && needs.test-ffmpeg-7.result == 'success')) }}
+    if: ${{ !cancelled() && github.event_name != 'push' && (github.event_name != 'pull_request' || (needs.test.result == 'success' && needs.test-ffmpeg-7.result == 'success' && needs.test.outputs.text_only != 'true')) }}
     timeout-minutes: 75
     strategy:
       fail-fast: false
