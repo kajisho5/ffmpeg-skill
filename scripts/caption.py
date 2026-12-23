@@ -59,7 +59,7 @@ from _common.emit import file_origin, note, own_end, warn
 from _common.placement import measure_placement, sample_cues
 from _common.probe import display_size, sound_clock, square_pixels, square_pixels_note
 from _common.runner import carried_stream_maps, refuse_output_is_input, same_file, subtitle_codec_for, subtitle_container_holds
-from _common.fonts import font_choice, fonts_dir_face, record_font_choice, require_font_file
+from _common.fonts import font_choice, fonts_dir_face, record_font_choice, require_font_file, script_in_text
 from _common import (ASR_INSTALL_HINT, die_no_engine, parse_srt, transcribe, whisper_word_timings,
                      write_srt)
 from _common.asr import srt_file_blocks
@@ -2036,7 +2036,7 @@ def main() -> int:
     # any letter of such a script, not the text's main one: a Thai word in a Japanese cue lost its
     # marks. A plan does not know what a transcription will say, only the language it is told
     spoken = (args.language or "").lower().replace("_", "-").split("-")[0] if args.transcribe else ""
-    complex_script = any(char_script(ch) in SHAPING_SCRIPTS for ch in sample) or spoken in SHAPED_LANGUAGES
+    complex_script = script_in_text(sample, SHAPING_SCRIPTS.__contains__) or spoken in SHAPED_LANGUAGES
     if args.transcribe and STATE.dry_run and not args.language:
         side_notes.append("the words are not known yet: in Thai, Hindi or another script that needs complex shaping they are "
                           "burned through a generated ASS with shaping=complex (name the language with --lang and the plan shows it)")

@@ -5456,6 +5456,24 @@ class ShapingTests(unittest.TestCase):
         self.assertIn("caption.py", doc["error"]["message"])
         self.assertIn("graphics.py", doc["error"]["message"])
 
+    def test_one_word_that_needs_shaping_decides_the_renderer_beside_another_script_877(self):
+        """The text's main script decided, so a Thai word in a Japanese title was drawn by drawtext,
+        which shapes nothing and has one font: a row of empty boxes in a completed job."""
+        def run(tool, *args, fails=False):
+            out = OUT / "shape_mixed.mp4"
+            return json.loads(script(tool, self.src, *args, "--font", "DejaVu Sans", "--dry-run", "--json", "-o", out,
+                                     expect_fail=fails).stdout)
+        title = ("--template", "title", "--start", "0", "--end", "3", "--title")
+        for text, name in (("\u65e5\u672c\u8a9e\u65e5\u672c\u8a9e \u0e17\u0e35\u0e48", "Thai"),
+                           ("\u65e5\u672c\u8a9e\u65e5\u672c\u8a9e \u0915\u093f", "Devanagari")):
+            with self.subTest(text=text):
+                self.assertEqual(run("graphics.py", *title, text)["text_renderer"], "ass")
+                for call in (("graphics.py", *title, text, "--text-render", "drawtext"), ("overlay.py", "--text", text)):
+                    self.assertIn(name, run(*call, fails=True)["error"]["message"])
+        price = "\u65e5\u672c\u8a9e \u0e3f120"  # the baht sign is in the Thai block and is no letter
+        self.assertEqual(run("graphics.py", *title, price)["text_renderer"], "drawtext")
+        self.assertIn("drawtext=", " ".join(run("overlay.py", "--text", price)["commands"]))
+
 
 class ApostropheAndPercentTests(unittest.TestCase):
     """1.15: `'` and `%` reach the picture. They used to be dropped outright by escape_drawtext."""

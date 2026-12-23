@@ -48,7 +48,7 @@ from _common.emit import note, warn
 from _common.placement import measure_placement
 from _common.alpha import (add_alpha_args, audio_line, check_alpha_args, decoder_args_for, default_ext, finish_chain,
                            report as alpha_report, source_alpha, source_format, tag_args, video_line)
-from _common.fonts import font_choice, record_font_choice, require_font_file
+from _common.fonts import font_choice, record_font_choice, require_font_file, script_in_text
 from _common.probe import display_size, square_pixels, square_pixels_note
 from _ass_overlay import text_overlay_ass, EMOJI_SENTINEL
 from _common import drawtext_fontfile  # noqa: E402
@@ -296,7 +296,7 @@ def main(force_route: Optional[str] = None) -> int:
     # every build. Those scripts -- and any run that has to reserve a gap for an emoji PNG -- go
     # through libass instead; everything else keeps the exact drawtext graph 1.14 produced.
     all_text = " ".join(t for t in (args.name, args.title, args.subtitle, args.text, args.top, args.bottom) if t)
-    shaping = needs_shaping(_script)
+    shaping = script_in_text(all_text, needs_shaping)
     emoji_assets = resolve_emoji_assets(args.emoji_assets, None, brand if args.brand else None)
     emoji_mode = None
     emoji_overlays: List[dict] = []
@@ -314,7 +314,7 @@ def main(force_route: Optional[str] = None) -> int:
                 f"({support['detail']}), so they would come out as empty boxes -- pass --emoji-assets DIR "
                 "for colour, or --emoji none", kind="input")
     if args.text_render == "drawtext" and shaping:
-        die(f"{LANGUAGE_NAMES.get(_script, _script)} text {shaping_refusal(_script)}: drop "
+        die(f"{LANGUAGE_NAMES.get(shaping, shaping)} text {shaping_refusal(shaping)}: drop "
             "--text-render drawtext to render it through libass, or draw it with caption.py",
             kind="input")
     route = "ass" if (args.text_render == "ass" or

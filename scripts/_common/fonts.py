@@ -10,7 +10,7 @@ import struct
 import subprocess
 import unicodedata
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 from _common.emit import die, info, record_fallback, warn
 from _common.emoji import _is_emoji_char
 from _common.runner import safe_which as _safe_which
@@ -376,6 +376,14 @@ def detect_script(text: str, lang: "Optional[str]" = None) -> str:
     if not kana and best == "zh" and hint in ("ja", "zh", "ko"):
         return hint  # Han-only text: only the caller knows whether it is Chinese, Japanese or hanja
     return best
+
+
+def script_in_text(text: str, wanted: "Callable[[str], bool]") -> "Optional[str]":
+    """The script in `text` that `wanted` says yes to, or None: its main script (detect_script()), or
+    that of any letter beside it, for what one word decides (a Thai word in a Japanese title). A
+    digit or a sign beside another script does not count: a price in baht needs no Thai shaping."""
+    letters = (char_script(ch) for ch in text or "" if unicodedata.category(ch)[0] in "LM")
+    return next((s for s in (detect_script(text), *letters) if wanted(s)), None)
 
 
 # 2.19: Han-only text is Chinese, and Chinese is written in two standard forms whose glyphs differ

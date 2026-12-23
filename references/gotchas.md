@@ -263,7 +263,7 @@ the script still has to be *shaped*: Devanagari matras are reordered, Thai and
 Lao marks re-cluster. drawtext does bidi and Arabic joining correctly on a build
 compiled with fribidi (so Arabic and Hebrew are right), but it
 never reorders or re-clusters, because it does not use harfbuzz on any build.
-libass does. `graphics.py` therefore renders a shaping script
+libass does. `graphics.py` therefore renders a text with any letter of a shaping script
 (`hi bn ta te kn ml gu pa si th lo km my`) through libass automatically — one
 generated `<output>_gfx.ass` next to the file, `text_renderer: "ass"` in the
 JSON — and `--text-render auto|ass|drawtext` overrides it; `--text-render

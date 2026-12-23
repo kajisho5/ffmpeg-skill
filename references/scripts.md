@@ -1950,7 +1950,8 @@ the script fails the job). Arabic and Hebrew are already correct through drawtex
 on a build with `--enable-libfribidi` (bidi + joining). What drawtext cannot do on
 any build is reorder and re-cluster — Devanagari matras, Thai/Lao mark stacking —
 because it does not use harfbuzz. `--text-render auto` (the default)
-therefore routes those scripts through libass: the template's geometry is written
+therefore routes a text with any letter of those scripts, also beside another
+script, through libass: the template's geometry is written
 as a generated `<output>_gfx.ass` (`--write-ass PATH` names it) and burned with
 `ass=`, reported as `text_renderer: "ass"` with `script` and `ass` in the JSON.
 `--text-render ass` forces the
@@ -2436,8 +2437,8 @@ only at `--end`, so a logo with no `--end` stays to the last frame.
 
 The drawn text goes to drawtext in a **file** (`textfile=`,
 `expansion=none`), so `'` and `%` survive verbatim. `overlay.py` draws through drawtext, which cannot shape
-Devanagari/Thai-class scripts and cannot load a colour emoji font: a shaping
-script is refused by name pointing at `caption.py`/`graphics.py`, and
+Devanagari/Thai-class scripts and cannot load a colour emoji font: any letter of a
+shaping script is refused by name pointing at `caption.py`/`graphics.py`, and
 `--emoji png|color` is refused the same way (`--emoji mono`, the default here,
 draws whatever glyph the text font has; `--emoji none` strips them).
 A multi-line `--text` is one block: the lines are left-aligned and the block is
