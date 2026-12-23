@@ -1186,7 +1186,7 @@ class NumericGuard(unittest.TestCase):
                 self.assertEqual(self._dry(tool, clip, *args).returncode, 0, (tool, args))
 
     def test_a_range_a_shared_type_states_is_refused_on_every_tool_that_takes_it(self):
-        """--fps is one type (decision.fps_value) in fifteen tools; fourteen refused 0 by hand and
+        """A frame rate is one type (decision.fps_value) in sixteen tools; fourteen refused 0 by hand and
         caption.py read it as unset. The type states its range (`fps_value.range`) and runner's
         range step reads it, so --fps 0 is refused with kind input wherever --fps is taken, and a
         0 that means nothing elsewhere (--auto-seconds, --max-speed) is refused before it is used."""
@@ -1197,8 +1197,10 @@ class NumericGuard(unittest.TestCase):
         taken = {}
         with tempfile.TemporaryDirectory() as tmp:
             facts = sweep.facts_for(clip, tmp)
-            calls = [(tool, base, ext, "--fps") for tool, (base, ext) in sweep.TABLE.items() if " " not in tool and any(
-                a.type is decision.fps_value for a in _contract._capture_parser(ROOT / "scripts" / f"{tool}.py")._actions)]
+            # under whatever name the tool gives it: --fps, and export.py's --gif-fps
+            calls = [(tool, base, ext, a.option_strings[-1]) for tool, (base, ext) in sweep.TABLE.items() if " " not in tool
+                     for a in _contract._capture_parser(ROOT / "scripts" / f"{tool}.py")._actions if a.type is decision.fps_value]
+            self.assertIn(("export", "--gif-fps"), [(tool, flag) for tool, _base, _ext, flag in calls])
             calls += [("caption", sweep.TABLE["caption"][0], ".mp4", "--auto-seconds"), ("fit", sweep.TABLE["fit"][0], ".mp4", "--max-speed")]
             self.assertGreater(len(calls), 5)
             for tool, base, ext, flag in calls:
