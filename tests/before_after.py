@@ -293,8 +293,11 @@ def main(argv=None):
     with tempfile.TemporaryDirectory(prefix="ffskill-ba-") as tmp:
         work = Path(tmp).resolve()
         trees = {"before": checkout(base, work / "tree"), "now": ROOT}
-        sweep.SCRIPTS = trees["before"] / "scripts"  # (the inputs do not depend on the change)
-        facts = inputs(args.clip, work)
+        mine, sweep.SCRIPTS = sweep.SCRIPTS, trees["before"] / "scripts"  # (the inputs do not depend on the change)
+        try:
+            facts = inputs(args.clip, work)
+        finally:
+            sweep.SCRIPTS = mine
 
         def both(item):
             n, (label, (tool, rest, ext)) = item
