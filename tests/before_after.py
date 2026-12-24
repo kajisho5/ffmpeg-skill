@@ -16,6 +16,7 @@ made: each output decoded, frame by frame and block by block, and its streams as
 seconds of a clip in demos/footage (--clip FILE: that one, whole). The calls are tests/sweep.py's, one
 for each tool that takes one file, and the ones in CALLS here. They go the ways most used, not through
 every option: --call (as often as needed) runs the one a change is about, with the same {placeholders}.
+A file named in it is copied first, and an output is given by its name alone.
 
 A row is a call whose output, or whose result document, differs. Both outputs are kept, and for a
 picture a sheet is written: three frames before, the same three now, and what is not the same in them,
@@ -100,42 +101,62 @@ def inputs(clip, work):
     """What the calls take, made once for both sides."""
     made = {name: str(work / name) for name in ("clip.mp4", "other.mp4", "sound.wav", "frames", "folder", "recipe.json")}
     made = {name.split(".")[0]: path for name, path in made.items()}
-    ffmpeg("-i", FOOTAGE, "-t", SECONDS, "-c", "copy", made["clip"])
-    # a second camera and a recorder: another size, and they started half a second later
-    ffmpeg("-ss", "0.5", "-i", made["clip"], "-vf", "scale=640:360,setsar=1", "-c:v", "libx264", "-preset", "veryfast",
+    if clip:
+        made["clip"] = str(Path(clip).resolve())
+    else:
+        ffmpeg("-i", FOOTAGE, "-t", SECONDS, "-c", "copy", made["clip"])
+    made.update({k: v for k, v in sweep.facts_for(made["clip"], str(work)).items() if k != "work"})
+    # a second camera and a recorder of the same scene: another size, and they started half a second later
+    # (a clip without picture or without sound has none to give: those of demos/footage then)
+    kinds = " ".join(streams(made["clip"]))
+    scene = made["clip"] if "(video)" in kinds and "(audio)" in kinds else FOOTAGE
+    ffmpeg("-ss", "0.5", "-i", scene, "-t", SECONDS, "-vf", "scale=640:360,setsar=1", "-c:v", "libx264", "-preset", "veryfast",
            "-pix_fmt", "yuv420p", "-c:a", "aac", made["other"])
-    ffmpeg("-ss", "0.5", "-i", made["clip"], "-vn", made["sound"])
+    ffmpeg("-ss", "0.5", "-i", scene, "-t", SECONDS, "-vn", made["sound"])
     for folder in ("frames", "folder"):
         os.mkdir(made[folder])
     ffmpeg("-i", made["other"], "-frames:v", "12", made["frames"] + "/frame_%03d.png")
     shutil.copy(made["other"], made["folder"])
     Path(made["recipe"]).write_text(json.dumps({"glob": "*.mp4", "output_dir": "{work}", "steps": [
         ["fit.py", "{in}", "--aspect", "1:1", "--width", "240", "-o", "{out}"]]}), encoding="utf-8")
-    if clip:
-        made["clip"] = str(Path(clip).resolve())
-    made.update({k: v for k, v in sweep.facts_for(made["clip"], str(work)).items() if k != "work"})
     return made
 
 
-def call(tree, folder, tool, args, ext, facts):
-    """One call in a folder of its own: {doc: its result document, files: what it left there}."""
-    folder.mkdir(parents=True)
+def call(tree, folder, tool, args, ext, facts, typed=False):
+    """One call in a folder of its own, where alone it may write: its result document and the files it left there.
+    None when this side has no such tool. `typed`: a --call, whose files are the person's: the tool gets copies."""
     script = tree / "scripts" / f"{tool}.py"
     if not script.exists():
         return None
-    given = [re.sub(r"\{(\w+)\}", lambda m: str(folder) if m[1] == "work" else str(facts.get(m[1], m[0])), a) for a in args]
-    if "--recipe" in given:  # (the folder batch.py writes to is named in the recipe)
-        recipe = folder.with_suffix(".json")
-        recipe.write_text(Path(given[-1]).read_text(encoding="utf-8").replace("{work}", folder.as_posix()), encoding="utf-8")
-        given[-1] = str(recipe)
-    if ext and "-o" not in given:
+    folder.mkdir(parents=True)
+    recipe, copied = folder.with_suffix(".json"), {}
+
+    def filled(m):
+        if m[1] == "recipe":  # (the folder batch.py writes to is named in it)
+            recipe.write_text(Path(facts["recipe"]).read_text(encoding="utf-8").replace("{work}", folder.as_posix()), encoding="utf-8")
+            return str(recipe)
+        return str(folder) if m[1] == "work" else str(facts.get(m[1], m[0]))
+
+    def own(arg):
+        flag, eq, value = arg.partition("=") if arg[:2] == "--" else ("", "", arg)
+        if not value or not Path(value).is_file():
+            return arg
+        name = Path(value).name if Path(value).name not in copied else f"{len(copied)}_{Path(value).name}"
+        shutil.copy(value, folder / name)
+        copied[name] = Path(value).read_bytes()
+        return flag + eq + name
+    given = [re.sub(r"\{(\w+)\}", filled, own(a) if typed else a) for a in args]
+    if ext and not any(a.split("=")[0] in ("-o", "--output") for a in given):
         given += ["-o", str(folder / f"out{ext}")]
-    doc, proc = sweep.run_json([sys.executable, str(script), *given, "--overwrite", "--json"])
+    # (what batch.py tells its steps: an output anywhere else is refused)
+    env = {**os.environ, "_FFMPEG_SKILL_WRITE_ROOTS": json.dumps([[str(folder)]])}
+    doc, proc = sweep.run_json([sys.executable, str(script), *given, "--overwrite", "--json"], cwd=folder, env=env)
     if doc is None:
         doc = {"status": "no document", "exit": proc.returncode, "error": {"message": (proc.stderr or proc.stdout).strip()[-300:]}}
-    places = {str(folder): "<out>", folder.as_posix(): "<out>", str(tree): "<tree>", folder.with_suffix(".json").name: "<recipe>"}
+    places = {str(folder): "<out>", folder.as_posix(): "<out>", recipe.name: "<recipe>",
+              **{str(tree / part): f"<{part}>" for part in ("scripts", "templates")}}
     files = {p.relative_to(folder).as_posix(): p for p in sorted(folder.rglob("*"))
-             if p.is_file() and not p.name.startswith(".")}  # (a dot file is batch.py's cache)
+             if p.is_file() and not p.name.startswith(".") and p.read_bytes() != copied.get(p.name)}  # (a dot file is batch.py's cache)
     return {"doc": plain(doc, places), "files": files, "places": places}
 
 
@@ -155,7 +176,7 @@ def plain(value, places):
 def differing(a, b, at=""):
     """The leaves two documents do not share: ["key.key: before -> now"]."""
     if isinstance(a, dict) and isinstance(b, dict):
-        return [d for k in dict.fromkeys([*a, *b]) for d in differing(a.get(k), b.get(k), f"{at}.{k}" if at else str(k))]
+        return [d for k in dict.fromkeys([*a, *b]) for d in differing(a.get(k, "(no such key)"), b.get(k, "(no such key)"), f"{at}.{k}" if at else str(k))]
     if isinstance(a, list) and isinstance(b, list) and len(a) == len(b):
         return [d for i, (x, y) in enumerate(zip(a, b)) for d in differing(x, y, f"{at}[{i}]")]
     return [] if a == b else [f"{at}: {json.dumps(a)[:70]} -> {json.dumps(b)[:70]}"]
@@ -174,12 +195,13 @@ def streams(path):
 
 
 def blocks(path):
-    """{stream: [(seconds, hash)]}: every decoded frame of picture and block of sound, and every packet of subtitles."""
-    out = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-map", "0:v?", "-map", "0:a?", "-map", "0:s?", "-c:s", "copy",
-                          "-fps_mode", "passthrough", "-f", "framemd5", "-"],
-                         capture_output=True, text=True, encoding="utf-8", errors="replace").stdout
+    """({stream: [(seconds, hash)]}, why ffmpeg could not decode it or ""): every decoded frame of picture and block of
+    sound, and every packet of subtitles."""
+    proc = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-map", "0:v?", "-map", "0:a?", "-map", "0:s?", "-c:s", "copy",
+                           "-fps_mode", "passthrough", "-f", "framemd5", "-"],
+                          capture_output=True, text=True, encoding="utf-8", errors="replace")
     base, kind, rows, seen = {}, {}, {}, {}
-    for line in out.splitlines():
+    for line in proc.stdout.splitlines():
         head, _, rest = line.partition(": ")
         if head.startswith("#tb "):
             base[head[4:]] = int(rest.split("/")[0]) / int(rest.split("/")[1])
@@ -189,15 +211,15 @@ def blocks(path):
         elif line and line[0] != "#":
             cells = [c.strip() for c in line.split(",")]
             rows.setdefault(kind.get(cells[0], cells[0]), []).append((round(int(cells[2]) * base.get(cells[0], 1), 4), cells[-1]))
-    return rows
+    return rows, (proc.stderr.strip().splitlines() or [f"exit {proc.returncode}"])[-1] if proc.returncode else ""
 
 
 def compared(a, b):
     """(what differs between two files, [frames of the picture that do and are in both])."""
     if a.read_bytes() == b.read_bytes():
         return [], []
-    said, frames = [], []
-    before, now = blocks(a), blocks(b)
+    (before, lost), (now, gone), frames = blocks(a), blocks(b), []
+    said = [f"ffmpeg cannot decode it {side}: {why[:160]}" for side, why in (("before", lost), ("now", gone)) if why]
     for name in dict.fromkeys([*before, *now]):
         x, y = before.get(name, []), now.get(name, [])
         longer, shorter = max(len(x), len(y)), min(len(x), len(y))
@@ -225,26 +247,26 @@ def sheet(a, b, frames, dest):
 def judge(label, before, now, writes, out):
     """The row of one call: (label, what differs or [], why nothing was compared or "")."""
     if before is None or now is None:
-        return label, [], "not on both sides: nothing to compare with"
+        return label, [f"there is no such tool {'before' if now else 'now'}"], ""
     said = [f"says {d}" for d in differing(before["doc"], now["doc"])]
     made = []
     for name in dict.fromkeys([*before["files"], *now["files"]]):
         a, b = before["files"].get(name), now["files"].get(name)
         if not a or not b:
             made.append(f"{name}: written only {'before' if a else 'now'}")
-        elif a.suffix.lower() in PICTURE:
+            continue
+        if a.suffix.lower() in PICTURE:
             what, frames = compared(a, b)
-            made += [f"{name}: {w}" for w in what]
-            if what:
-                kept = [out / f"{re.sub(r'[^A-Za-z0-9]+', '_', label)}_{a.stem}_{side}{a.suffix}" for side in ("before", "now")]
-                for path, copy in zip((a, b), kept):
-                    shutil.copy(path, copy)
-                made.append(f"kept: {kept[0]} and {kept[1].name}")
-                if frames:
-                    made.append(f"look: {sheet(*kept, frames, kept[0].with_name(kept[0].stem.removesuffix('_before') + '_sheet.png'))}")
-        elif plain(a.read_text(encoding="utf-8", errors="replace"), before["places"]) != plain(
-                b.read_text(encoding="utf-8", errors="replace"), now["places"]):
-            made.append(f"{name}: the text differs")
+        else:
+            text = [plain(p.read_text(encoding="utf-8", errors="replace"), side["places"]) for p, side in ((a, before), (b, now))]
+            what, frames = ["the text differs"] if text[0] != text[1] else [], []
+        if what:
+            kept = [out / f"{re.sub(r'[^A-Za-z0-9]+', '_', label)}_{a.stem}_{side}{a.suffix}" for side in ("before", "now")]
+            for path, copy in zip((a, b), kept):
+                shutil.copy(path, copy)
+            made += [f"{name}: {w}" for w in what] + [f"kept: {kept[0]} and {kept[1].name}"]
+            if frames:
+                made.append(f"look: {sheet(*kept, frames, kept[0].with_name(kept[0].stem.removesuffix('_before') + '_sheet.png'))}")
     note = ""
     if writes and not now["files"] and not made + said:
         why = ((now["doc"].get("error") or {}).get("message") or "no message").strip().splitlines()[-1]
@@ -280,8 +302,12 @@ def main(argv=None):
     for text in args.call:
         name, *rest = shlex.split(text)
         tool = Path(name).stem
-        like = sweep.TABLE.get(tool) or CALLS.get(tool) or ([], ".mp4")
-        calls[text] = (tool, rest, like[1])
+        if not (ROOT / "scripts" / f"{tool}.py").exists():
+            sys.exit(f"--call: there is no scripts/{tool}.py")
+        for value in (a.split("=", 1)[-1] for a in rest):
+            if Path(value).is_absolute() and not Path(value).exists():
+                sys.exit(f"--call: {value} is not there. An output is given by its name alone: each side writes in a folder of its own")
+        calls[text] = (tool, rest, (sweep.TABLE.get(tool) or CALLS.get(tool) or ([], ".mp4"))[1])
     try:
         base = args.base or git("merge-base", "origin/main", "HEAD", text=True).strip()
         git("rev-parse", "--verify", f"{base}^{{commit}}")
@@ -301,7 +327,7 @@ def main(argv=None):
 
         def both(item):
             n, (label, (tool, rest, ext)) = item
-            sides = [call(tree, work / side / f"{n:02d}", tool, rest, ext, facts) for side, tree in trees.items()]
+            sides = [call(tree, work / side / f"{n:02d}", tool, rest, ext, facts, label in args.call) for side, tree in trees.items()]
             row = judge(label, *sides, bool(ext), out)
             for side in trees:
                 shutil.rmtree(work / side / f"{n:02d}", ignore_errors=True)

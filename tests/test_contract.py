@@ -805,19 +805,34 @@ class ContractTests(unittest.TestCase):
             said, frames = tool.compared(plain, clip("tone.mkv", sound="sine=880"))
             self.assertEqual((len(said), said[0].split(" differs")[0], frames), (1, "sound", []))
             said, frames = tool.compared(plain, clip("tag.mkv", "testsrc2=size=64x48:rate=10", "sine=440", "-metadata", "title=other"))
-            self.assertEqual((said, frames), (['format.tags.title: null -> "other"'], []))
+            self.assertEqual((said, frames), (['format.tags.title: "(no such key)" -> "other"'], []))
+            # what was not compared is never called the same: a file that cannot be decoded, a key that is gone, a tool that is
+            broken = [work / "broken1.mkv", work / "broken2.mkv"]
+            for path, byte in zip(broken, b"ab"):
+                path.write_bytes(bytes([byte]) * 999)
+            self.assertEqual([w.split(":")[0] for w in tool.compared(*broken)[0]], ["ffmpeg cannot decode it before", "ffmpeg cannot decode it now"])
+            self.assertEqual(tool.differing({"video": None}, {}), ['video: null -> "(no such key)"'])
+            side = {"doc": {}, "files": {}, "places": {}}
+            self.assertEqual(tool.judge("gone", side, None, True, work)[1], ["there is no such tool now"])
+            with self.assertRaisesRegex(SystemExit, "no scripts/gone.py"):
+                tool.main(["--base", "HEAD", "--call", "gone.py {clip}"])
 
             before = work / "before"
             shutil.copytree(ROOT / "scripts", before / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
             shutil.copytree(ROOT / "templates", before / "templates")
+            # (a file of the person's that --call names, here as the output of one call and the input of another, is copied first)
+            mine = work / "mine.png"
+            tool.ffmpeg("-f", "lavfi", "-i", "color=blue:s=64x48", "-frames:v", "1", mine)
+            kept = mine.read_bytes()
             args = ["--base", "HEAD", "--only", "look,metadata", "--out", str(work / "out")]
 
-            def run(expect):
+            def run(expect, *more):
                 out = io.StringIO()
                 with unittest.mock.patch.object(tool, "checkout", return_value=before), contextlib.redirect_stdout(out):
-                    return tool.main([*args, "--expect", expect]), out.getvalue()
-            code, text = run("none")
-            self.assertEqual(code, 0, text)
+                    return tool.main([*args, "--expect", expect, *more]), out.getvalue()
+            code, text = run("none", "--call", f"look.py {{clip}} --at 1 -o '{mine.as_posix()}'", "--call", f"probe.py '{mine.as_posix()}'")
+            self.assertEqual((code, mine.read_bytes() == kept), (0, True), text)
+            self.assertIn("4 calls", text)
             look = before / "scripts" / "look.py"
             look.write_text("import json, subprocess, sys\nout = sys.argv[sys.argv.index('-o') + 1]\n"
                             "subprocess.run(['ffmpeg', '-y', '-v', 'error', '-f', 'lavfi', '-i', 'color=red:s=64x48', '-frames:v', '1', out], check=True)\n"
