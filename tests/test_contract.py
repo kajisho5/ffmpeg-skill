@@ -778,6 +778,60 @@ class ContractTests(unittest.TestCase):
                 sweep.main()
         self.assertEqual(usage.exception.code, 2)
 
+    def test_before_after_tells_a_changed_output_from_the_same_one(self):
+        """tests/before_after.py answers "did this change move a tool nobody meant to touch?", so an
+        answer of "the same" must mean the decoded output was compared: a moved picture, another sound
+        and another stream tag are each named, with a sheet for the eyes, and `--expect` fails on a tool
+        it does not name and on one that did not change. The tools run here copy or write a PNG: an
+        encode on several threads may differ from itself (its one_core())."""
+        spec = importlib.util.spec_from_file_location("before_after_tool", ROOT / "tests" / "before_after.py")
+        tool = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(tool)
+        called = {c.split()[0] for c in [*tool.sweep.TABLE, *tool.CALLS]}
+        self.assertEqual(called, {p.stem for p in (ROOT / "scripts").glob("*.py") if not p.stem.startswith("_")},
+                         "a tool tests/before_after.py never runs")
+        with tempfile.TemporaryDirectory() as folder:
+            work = Path(folder)
+
+            def clip(name, picture="testsrc2=size=64x48:rate=10", sound="sine=440", *more):
+                tool.ffmpeg("-f", "lavfi", "-i", picture, "-f", "lavfi", "-i", sound, "-t", "1", "-c:v", "ffv1", "-c:a", "pcm_s16le",
+                            "-fflags", "+bitexact", *more, work / name)
+                return work / name
+            plain = clip("plain.mkv")
+            self.assertEqual(tool.compared(plain, clip("again.mkv")), ([], []))
+            said, frames = tool.compared(plain, clip("box.mkv", "testsrc2=size=64x48:rate=10,drawbox=w=9:h=9:color=red:t=fill:enable='gte(n,5)'"))
+            self.assertEqual((said, frames), (["picture differs from 0.50 s, 5 of 10"], [5, 6, 7, 8, 9]))
+            self.assertGreater(tool.sheet(plain, work / "box.mkv", frames, work / "sheet.png").stat().st_size, 0)
+            said, frames = tool.compared(plain, clip("tone.mkv", sound="sine=880"))
+            self.assertEqual((len(said), said[0].split(" differs")[0], frames), (1, "sound", []))
+            said, frames = tool.compared(plain, clip("tag.mkv", "testsrc2=size=64x48:rate=10", "sine=440", "-metadata", "title=other"))
+            self.assertEqual((said, frames), (['format.tags.title: null -> "other"'], []))
+
+            before = work / "before"
+            shutil.copytree(ROOT / "scripts", before / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
+            shutil.copytree(ROOT / "templates", before / "templates")
+            args = ["--base", "HEAD", "--only", "look,metadata", "--out", str(work / "out")]
+
+            def run(expect):
+                out = io.StringIO()
+                with unittest.mock.patch.object(tool, "checkout", return_value=before), contextlib.redirect_stdout(out):
+                    return tool.main([*args, "--expect", expect]), out.getvalue()
+            code, text = run("none")
+            self.assertEqual(code, 0, text)
+            look = before / "scripts" / "look.py"
+            look.write_text("import json, subprocess, sys\nout = sys.argv[sys.argv.index('-o') + 1]\n"
+                            "subprocess.run(['ffmpeg', '-y', '-v', 'error', '-f', 'lavfi', '-i', 'color=red:s=64x48', '-frames:v', '1', out], check=True)\n"
+                            "print(json.dumps({'status': 'completed', 'verified': True}))\n", encoding="utf-8")
+            code, text = run("none")
+            self.assertEqual(code, 1, text)
+            self.assertIn("NOT MEANT TO CHANGE: look\n", text)
+            self.assertNotIn("metadata", text)
+            self.assertTrue((work / "out" / "look_out_sheet.png").exists(), text)
+            code, text = run("look,metadata")
+            self.assertEqual(code, 1, text)
+            self.assertNotIn("NOT MEANT", text)
+            self.assertIn("meant to change and did not: metadata", text)
+
     def test_no_numeric_flag_of_any_tool_takes_nan_or_inf(self):
         """A reviewer found a non-finite value accepted by one flag at a time on nine PRs (--max-mb,
         fade durations, --margin, crossfade times, keyframe windows, the MCP timeout, ...). Run as

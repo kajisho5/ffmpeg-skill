@@ -88,6 +88,12 @@ decoded frame intervals before exercising the edit commands.
   `python3 tests/test_editing.py`, or one case with
   `python3 tests/test_editing.py EditingTests.test_silence_removal`.
 
+- `tests/before_after.py` — not a test: it runs every tool with `main`'s code and with yours on the same
+  clip and lists the ones whose picture, sound or result document came out different. Before a pull
+  request that changes `scripts/` or `templates/`, `python3 tests/before_after.py --expect fit` (the tools you
+  meant to change) and look at the sheets it writes. The whole check is
+  `.claude/skills/verify/SKILL.md`.
+
 Add a test alongside any behavioral change. A fix without a regression test that
 would have caught the original bug isn't done yet.
 
