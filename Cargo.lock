@@ -169,7 +169,7 @@ version = "5.0.0"
 dependencies = [
  "editing",
  "mimalloc",
- "miniz_oxide 0.8.9",
+ "miniz_oxide 0.9.1",
  "senses",
  "serde_json",
  "tiny-skia",
