@@ -1,22 +1,17 @@
-# Keeps GitHub Actions pins (each `uses:` is a commit SHA with its tag in a comment; Dependabot
-# updates both) and package.json's
-# npm metadata current, opening a PR for each update instead of letting either go stale silently.
-# There's no requirements.txt/pyproject.toml to watch here -- scripts/ is deliberately Python
-# 3.10+ standard library only, no third-party runtime dependencies (see README).
+# Each `uses:` is a commit with its version beside it, and Cargo.lock names every crate: both are kept current here.
 version: 2
 updates:
-  - package-ecosystem: "github-actions"
-    directory: "/"
+  - package-ecosystem: github-actions
+    directory: /
     schedule:
-      interval: "weekly"
-    # Every github/codeql-action step in a workflow must run the same version (init writes a
-    # config that analyze refuses from another version), so its three actions move in one PR.
+      interval: weekly
     groups:
-      codeql-action:
-        patterns:
-          - "github/codeql-action*"
-
-  - package-ecosystem: "npm"
-    directory: "/"
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: cargo
+    directory: /
     schedule:
-      interval: "weekly"
+      interval: monthly
+    groups:
+      crates:
+        patterns: ["*"]

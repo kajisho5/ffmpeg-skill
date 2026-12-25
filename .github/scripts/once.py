@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+"""A check runs again only when something it depends on is not what it was when it passed.
+
+    once.py run NAME      run the check NAME, unless it passed before with the very same things
+    once.py ask NAME...   todo=true if one of them has to run, todo=false if none has; nothing is run
+    once.py check         whether this file still says the truth about the repository
+
+What a check depends on is its command, the system, the commit of 4.x it compares with, and the files behind it, as git
+knows them. The single tools are a library (src/lib.rs) that cannot use the program's other commands (the modules of
+src/main.rs): the compiler sees to that. So a change in `make` cannot change what a tool does, and the comparison with
+4.x has nothing new to say about it.
+
+Which FFmpeg, Python and Rust a runner brings is not looked at. Once a week, and whenever somebody starts the tests by
+hand, everything runs again whatever passed before (EVERYTHING=true), and so meets their new versions.
+"""
+import hashlib
+import json
+import os
+import platform
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+KEPT = ROOT / ".passed"
+P, EDIT = "target/release/ffmpeg-skill", "python tests/edit.py --program target/release/ffmpeg-skill"
+
+# how a runner is made ready counts too: a change there runs everything again
+BUILT = ("src", "crates", "templates", "examples", "build.rs", "Cargo.toml", "Cargo.lock", "clippy.toml", "rust-toolchain.toml", ".cargo", ".github/actions")
+PROGRAM = (*BUILT, "skills", "LICENSE")
+LIBRARY = BUILT  # and none of the program's own commands: see files()
+PAGES = ("*.md", "site", "assets", "docs")
+
+# name: (what it is about, files besides, its commands)
+CHECKS = {
+    "clippy": (PROGRAM, (), ["cargo clippy --release --all-targets -- -D warnings"]),
+    "clippy-program": (PROGRAM, (), ["cargo clippy --release -- -D warnings"]),
+    "test": (PROGRAM, (), ["cargo test --release"]),
+    "changed": (PROGRAM, (), [f"python tests/changed.py --program {P}"]),
+    "edit": (PROGRAM, (), [f"{EDIT} --jobs 4"]),
+    "edit-sample": (PROGRAM, (), [f"{EDIT} --part ordinary,whole,moment,clock,twice,guessed,local --jobs 3"]),
+    "mcp": (PROGRAM, (), [f"python tests/mcp.py --program {P}"]),
+    "prove": (PROGRAM, (), [f"python tests/prove.py --program {P} --jobs 4"]),
+    "issues": (PROGRAM, PAGES, [f"python tests/issues.py --program {P}"]),
+    "odd": (PROGRAM, (), [f"python tests/odd.py --program {P} --count 1500 --jobs 4"]),
+    "bounds": (PROGRAM, (), [f"python tests/bounds.py --program {P} --jobs 4"]),
+    "npm": (PROGRAM, ("npm", *PAGES), [f"python npm/build.py --try {P}"]),
+    # drawn text in 24 scripts, mixed scripts and emoji: the font, the line breaks, the pictures
+    "text": (LIBRARY, (), [
+        "cargo build --release --example text",
+        "python tests/text.py --py reference --program target/release/examples/text",
+        "python tests/compare_words.py --py reference --rs target/release --jobs 4",
+        f"python tests/emoji.py --program {P}",
+    ]),
+    "compare": (LIBRARY, (), ["python tests/compare.py --py reference --rs built --shard {SHARD}/6 --every {EVERY}"]),
+    "compare-sample": (LIBRARY, (), ["python tests/compare.py --py reference --rs target/release --every 12"]),
+}
+
+
+def tracked(*paths):
+    out = subprocess.run(["git", "ls-files", "-s", "--", *paths], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", check=True).stdout
+    return {line.split("\t", 1)[1]: line.split()[1] for line in out.splitlines()}
+
+
+def commands_of_the_program():
+    """The modules of src/main.rs: what the library cannot see."""
+    return re.findall(r"^mod (\w+);", (ROOT / "src/main.rs").read_text(encoding="utf-8"), re.M)
+
+
+def scripts(path, seen):
+    """A script and every script of this repository that it imports."""
+    if path in seen or not path.is_file():
+        return seen
+    seen.add(path)
+    for line in path.read_text(encoding="utf-8").splitlines():
+        m = re.match(r"\s*(?:from (\w+) import|import ([\w, ]+))", line)
+        for name in re.split(r"[ ,]+", (m[1] or m[2]).strip()) if m else ():
+            for d in (path.parent, ROOT / "tests", ROOT / "benchmarks", ROOT / "site"):
+                scripts(d / f"{name}.py", seen)
+    return seen
+
+
+def files(name):
+    about, more, does = CHECKS[name]
+    had = tracked(*about, *more)
+    if about is LIBRARY:
+        apart = tuple(f"src/{m}{end}" for m in commands_of_the_program() for end in (".rs", "/"))
+        named = set()  # a file of the program that the library holds as text
+        for f in had:
+            if f.startswith("src/") and f.endswith(".rs") and not f.startswith(apart):
+                for to in re.findall(r'include_(?:str|bytes)!\(\s*"([^"]+)"', (ROOT / f).read_text(encoding="utf-8")):
+                    named.add(os.path.relpath((ROOT / f).parent / to, ROOT).replace(os.sep, "/"))
+        had = {f: h for f, h in had.items() if not f.startswith(apart) or f in named}
+    own = set()
+    for line in does:
+        for word in line.split():
+            if word.endswith(".py"):
+                scripts(ROOT / word, own)
+    return had | tracked(*(p.relative_to(ROOT).as_posix() for p in own)) if own else had
+
+
+def told(name):
+    """The commands of a check, with this round's numbers in them."""
+    return [line.format(SHARD=os.environ.get("SHARD", ""), EVERY=os.environ.get("EVERY", "")) for line in CHECKS[name][2]]
+
+
+def key(name):
+    whole = [name, platform.system(), platform.machine(), os.environ.get("REFERENCE", ""), told(name), sorted(files(name).items())]
+    return hashlib.sha256(json.dumps(whole).encode()).hexdigest()
+
+
+def passed(name):
+    if os.environ.get("EVERYTHING") == "true":
+        return None
+    try:
+        return json.loads((KEPT / key(name)).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def run(name):
+    before = passed(name)
+    if before:
+        print(f"{name}: passed at {before['commit'][:7]} (run {before['run']}), and nothing it depends on has changed since. Not run again.")
+        return 0
+    for line in told(name):
+        words = line.split()
+        print(f"$ {line}", flush=True)
+        done = subprocess.run([sys.executable if words[0] == "python" else words[0], *words[1:]], cwd=ROOT)
+        if done.returncode:
+            return done.returncode
+    KEPT.mkdir(exist_ok=True)
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
+    note = {"check": name, "commit": os.environ.get("COMMIT") or head, "run": os.environ.get("GITHUB_RUN_ID", "-"), "when": int(time.time())}
+    (KEPT / key(name)).write_text(json.dumps(note), encoding="utf-8")
+    old = sorted(KEPT.iterdir(), key=lambda p: json.loads(p.read_text(encoding="utf-8"))["when"])
+    for p in old[:-300]:
+        p.unlink()
+    return 0
+
+
+def check():
+    """Every command of the program is out of the library's sight, and every check the workflow names is known."""
+    lib = set(re.findall(r"^\s*(?:pub(?:\(crate\))? )?mod (\w+)", (ROOT / "src/lib.rs").read_text(encoding="utf-8"), re.M))
+    apart = commands_of_the_program()
+    assert apart and not lib & set(apart), lib & set(apart)
+    assert not re.search(r'#\[path', (ROOT / "src/lib.rs").read_text(encoding="utf-8")), "a module of the library has another place"
+    flow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    named = {n for m in re.finditer(r"once\.py (?:run|ask) ([\w -]+)", flow) for n in m[1].split()}
+    assert named == set(CHECKS), named ^ set(CHECKS)
+    of = {n: files(n) for n in CHECKS}
+    for f, all_of, none_of in (("src/make/server.rs", {"test", "edit", "mcp"}, {"compare", "text"}), ("src/tools/cut.rs", set(CHECKS), set()),
+                               ("tests/compare_batch.py", {"compare", "compare-sample"}, {"edit", "test"}), ("README.md", {"npm", "issues"}, {"compare", "test"})):
+        assert all(f in of[n] for n in all_of) and not any(f in of[n] for n in none_of), f
+    assert all(any(f.startswith(".github/actions/") for f in had) for had in of.values())
+    assert "benchmarks/tasks.py" in of["edit"] and "tests/odd.py" in of["bounds"] and "src/make/facts.rs" in of["compare"]
+    print(f"{len(CHECKS)} checks; {len(apart)} commands the tools cannot use: {', '.join(apart)}")
+    return 0
+
+
+if __name__ == "__main__":
+    what, names = (sys.argv[1:2] or [""])[0], sys.argv[2:]
+    if what == "check":
+        sys.exit(check())
+    if what not in ("run", "ask") or not names or set(names) - set(CHECKS):
+        sys.exit(__doc__)
+    if what == "ask":
+        open_ = [n for n in names if not passed(n)]
+        print(f"todo={'true' if open_ else 'false'}")
+        print("to run: " + (", ".join(open_) or "nothing"), file=sys.stderr)
+        sys.exit(0)
+    sys.exit(next((c for c in map(run, names) if c), 0))

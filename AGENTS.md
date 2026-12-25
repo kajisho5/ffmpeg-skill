@@ -1,53 +1,26 @@
 # For agents working on this repository
 
-- Runtime use of the skill is documented in `SKILL.md`; this file is for agents that review,
-  audit or change the repository itself.
-- **Before reporting a defect, search the design decisions for it**: `grep -rn WORD
-  docs/design-decisions.md docs/design-decisions.d/` with the tool, flag or behaviour (the file
-  is about 690 KB, too large to read whole). They list behaviours that look like bugs but are
-  decisions, each with its rationale and the test that pins it. Report one of them only if the
-  rationale no longer holds, and say which sentence is wrong.
-- Verify a finding against the tree at the commit you are reviewing, not against a summary: at
-  least one earlier review reported committed media that is not in git and colour flags that were
-  already validated.
-- **A change records itself as a fragment**: `changelog.d/<slug>.md` (format in
-  `changelog.d/README.md`), never lines under `## Unreleased`, so two open PRs do not conflict.
-- The contract (`python3 scripts/_contract.py --json`, `docs/contract.md`) is the authority on
-  tool names, flags, dry-run semantics and error kinds; README and SKILL.md restate it and are
-  tested against it.
-- Development rules (scope, tests, PR expectations) are in `CONTRIBUTING.md`.
-- **A reported defect is swept before it is fixed.** One report names one tool and one input; the
-  same thing usually happens elsewhere, and the reporter found it because nobody here looked. Name
-  the defect's class without naming the tool, run `python3 tests/sweep.py INPUT --baseline PLAIN`
-  and the path-parity checks in `.claude/skills/sibling-sweep/SKILL.md`, then fix the shared cause
-  or file the siblings in one issue. The PR body says what was swept and what it showed, in its
-  `## Siblings` section; `.github/scripts/siblings_section.py` fails a fix's PR whose section is
-  empty or names no command. The sweep also comes before the first reply to an outside report
-  or the first review of an outside fix PR: the reply names the siblings found (or the command
-  that found none), so the reporter can fix the class in one pass.
-- **A class that keeps coming back gets a guard, not another fix.** `docs/defect-guards.json`
-  lists every class of the defect ledger (`docs/defect-ledger/`) with three or more entries and the test in
-  `tests/test_guards.py` that runs every tool and fails wherever the class shows. A fix of a class
-  whose guard is still `pending` does not pass `revert_proof.py`: write the guard in the same PR
-  (or before it), and where the class can be seen while a tool runs, detect it in the common
-  result writer and make the tool declare what it did (`runner.declare_time_map` is the pattern).
-  The ledger entry's `mechanism` names the guard, not only the tool that was fixed.
-- **Before a push, ask the reviewer's questions yourself.**
-  `.claude/skills/code-review/references/reviewer-findings.md` groups the 353 findings an outside
-  reviewer made on earlier PRs into twenty questions (path guards against every input and output,
-  a failed measurement reported as not measured, a claim as narrow as the code, the right stream,
-  ...). A finding that fits none of them adds a question in the PR that answers it.
-- **A defect changes a mechanism, not only a line (#632).** Every fix adds one file to
-  `docs/defect-ledger/` (#678; its README has the format): the defect's class, why the checks that exist let it through, and
-  what was changed so the class cannot recur (a shared step, a type, generated text, a test that
-  runs over every tool). Patching the reported place alone is allowed once per class, with the
-  reason; the second defect of that class means the mechanism is wrong and is what gets rebuilt.
-  `.github/scripts/revert_proof.py` and `test_every_defect_names_its_class_...` enforce it.
-- **How usable the tools are is measured, not assumed.** `.claude/skills/first-try-probe/SKILL.md`
-  has a fresh agent write calls blind from each tool's name, runs them (`tests/first_try.py`) and
-  turns each miss into a line of `docs/stumbles.jsonl` that the tests replay. Run it after adding
-  or renaming an option and before a tool moves from beta to stable.
-- **Defects nobody has reported are looked for.** `.claude/skills/edge-probe/SKILL.md` gives every
-  numeric option a zero, a negative and a huge value (`tests/edge_values.py`) and checks the few
-  properties a tool should keep. Run it before a tool moves from beta to stable and after adding a
-  numeric option.
+This is ffmpeg-skill 5.0, one Rust program. [docs/port.md](docs/port.md) says what it is made of and how it
+is held against 4.x, [docs/plan-5.0.md](docs/plan-5.0.md) what is left to do.
+
+- 4.x (Python) is the reference, at the release `ref:` names in `.github/workflows/ci.yml`. What 5.0 does
+  another way on purpose is in `docs/changes-5.0.md`, in `tests/changes.py` and, by itself, in
+  `tests/changed.py`: a change goes into all three. Any other difference is a defect.
+- An option that would now mean something else is refused with the whole new call (`args::replaced`).
+- While working, compare the tool you changed: `python3 tests/compare.py --py REF --rs target/release
+  --tool T`. Compare every tool once before the PR, at most three or four at a time.
+- On a pull request a check that passed is not run again while nothing it depends on has changed. The checks, their
+  commands and what each is about are in `.github/scripts/once.py`: a new check goes into its table and into `ci.yml`,
+  and one that reads a file no table names would be left out wrongly, so name it there. The weekly round and one
+  started by hand run everything; start one before a release.
+- CI runs FFmpeg 8. Where Python chooses by FFmpeg version, also compare through a PATH wrapper that
+  reports that version; a local 6.1 never takes those paths.
+- What differs between Linux, macOS and Windows goes in `src/os.rs`, and so does every path: join, cut
+  and compare paths with its functions (`path_join`, `dirname`, `isabs`, ...), never on `'/'`. A text
+  file Python writes in text mode is written with `os::write_text`. Without the other systems at
+  hand, `cargo check --target x86_64-pc-windows-gnu` and `--target aarch64-apple-darwin` still build.
+- Put code only one tool needs in a module of its own, so ports made in parallel merge cleanly.
+- Every tool is a module of `src/tools/` listed in `src/tools/mod.rs`; `src/main.rs` runs the one the
+  first word names. A tool that starts another tool calls `runner::sibling_tool()`.
+- Before a push: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` (also with `--target
+  x86_64-pc-windows-gnu` and `aarch64-apple-darwin`), `cargo test`, `cargo build --release`.

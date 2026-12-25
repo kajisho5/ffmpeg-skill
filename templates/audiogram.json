@@ -1,5 +1,5 @@
 {
-  "template": "audiogram",
+  "platform": "youtube",
   "output": "$OUTPUT",
   "clips": [
     {
@@ -26,16 +26,7 @@
       "end": 6
     }
   ],
-  "loudness": {
-    "lufs": -14,
-    "tp": -1
-  },
-  "export": {
-    "preset": "youtube",
-    "normalize": true
-  },
   "check": {
-    "platform": "youtube",
     "content": true
   }
 }

@@ -1,5 +1,5 @@
 {
-  "template": "podcast",
+  "platform": "podcast",
   "output": "$OUTPUT",
   "clips": [
     {
@@ -17,7 +17,6 @@
   },
   "chapters": "$CHAPTERS",
   "check": {
-    "platform": "podcast",
     "content": true
   }
 }

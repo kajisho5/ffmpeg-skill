@@ -1,58 +1,42 @@
-# Publishes https://kajisho5.github.io/ffmpeg-skill/: the landing page in site/ plus the
-# repository's own Markdown. .github/scripts/build_pages.py assembles the pages (site/index.html
-# -> index, README -> readme, docs/*.md, CHANGELOG) with their relative links checked/rewritten. The repo's
-# Settings -> Pages -> Source must be "GitHub Actions".
 name: pages
-
+# https://kajisho5.github.io/ffmpeg-skill/: site/build.py writes it, in both languages, with the numbers of benchmarks/.
+# Settings -> Pages -> Source has to be "GitHub Actions". release.yml starts it once a version is out.
 on:
   push:
     branches: [main]
-    paths:
-      - "README.md"
-      - "CHANGELOG.md"
-      - "docs/**"
-      - "benchmarks/**"
-      - "brand/**"
-      - "site/**"
-      - ".github/scripts/build_pages.py"
-      - ".github/scripts/pages_layout.html"
-      - ".github/workflows/pages.yml"
-  # release.yml dispatches this after it has tagged a version: the bump commit carries [skip ci],
-  # so the push trigger above never fires for it and the site would keep the previous version.
+    paths: ["site/**", "brand/**", "benchmarks/speed.json", "benchmarks/results/**", ".github/workflows/pages.yml"]
   workflow_dispatch:
-
 permissions:
   contents: read
-
 concurrency:
   group: pages
   cancel-in-progress: true
-
 jobs:
-  build:
+  publish:
+    if: github.repository == 'kajisho5/ffmpeg-skill'
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Assemble the site
-        run: python3 .github/scripts/build_pages.py _pages
-      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
-      - uses: actions/jekyll-build-pages@44a6e6beabd48582f863aeeb6cb2151cc1716697 # v1.0.13
-        with:
-          source: _pages
-          destination: _site
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
-
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
-      pages: write      # publish the artifact
-      id-token: write   # verify the deployment's origin
+      contents: read
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # a push goes out only while the version it names is one that can be installed: release.yml starts this for a new one
+      - id: out
+        run: |
+          tag="refs/tags/v$(python3 npm/manifests.py --check)"
+          if [ "$GITHUB_EVENT_NAME" != push ] || [ -n "$(git ls-remote origin "$tag")" ]; then echo "go=true"; else echo "go=false"; fi | tee -a "$GITHUB_OUTPUT"
+      - run: python3 site/build.py _site
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+        if: steps.out.outputs.go == 'true'
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        if: steps.out.outputs.go == 'true'
       - id: deployment
+        if: steps.out.outputs.go == 'true'
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

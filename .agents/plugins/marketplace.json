@@ -14,7 +14,7 @@
         "authentication": "ON_INSTALL"
       },
       "category": "Coding",
-      "description": "Local FFmpeg video/audio editing for coding agents: a machine-readable contract, an MCP server and a probe-first / verify-last workflow."
+      "description": "Video editing for your AI agent. Say what should change: one command cuts, frames, captions and levels the video on your machine and checks the file it wrote. No cloud, no account, no API key."
     }
   ]
 }

@@ -1,0 +1,59 @@
+[package]
+name = "ffmpeg-skill-rs"
+version = "5.0.0"
+edition = "2024"
+description = "A Rust port of ffmpeg-skill's tools, checked tool by tool against the Python version"
+license = "MIT"
+publish = false
+
+[lib]
+name = "ffskill"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ffmpeg-skill"
+path = "src/main.rs"
+
+[dependencies]
+editing = { path = "crates/editing" }
+senses = { path = "crates/senses" }
+miniz_oxide = "0.8"
+tiny-skia = "0.12"
+serde_json = { version = "1", features = ["preserve_order"] }
+unicode-normalization = "0.1"
+
+# musl's own memory asks the system for every large block anew, a fifth of the time listening takes
+[target.'cfg(target_env = "musl")'.dependencies]
+mimalloc = { version = "0.1.52", default-features = false }
+
+[workspace]
+members = ["crates/editing", "crates/in-page", "crates/senses"]
+default-members = [".", "crates/editing", "crates/senses"]
+
+# the models and the letters are slow without it, and seldom compiled
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.dev.package.senses]
+opt-level = 3
+
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+
+[profile.release]
+strip = true
+
+# what is released: longer to build, smaller and quicker
+[profile.dist]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+
+# what a browser loads with the review page: small first
+[profile.in-page]
+inherits = "release"
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"

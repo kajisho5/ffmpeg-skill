@@ -1,5 +1,5 @@
 {
-  "template": "facebook",
+  "platform": "facebook",
   "output": "$OUTPUT",
   "clips": [
     {
@@ -33,16 +33,7 @@
       "position": "top-left"
     }
   ],
-  "loudness": {
-    "lufs": -14,
-    "tp": -1.0
-  },
-  "export": {
-    "preset": "facebook",
-    "normalize": true
-  },
   "check": {
-    "platform": "facebook",
     "content": true
   }
 }

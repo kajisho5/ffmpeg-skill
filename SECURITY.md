@@ -1,64 +1,39 @@
 # Security Policy
 
-## Reporting a vulnerability
+## Reporting a problem
 
-Please report security issues privately using GitHub's [Report a vulnerability](https://github.com/kajisho5/ffmpeg-skill/security/advisories/new)
-flow (Security tab → Advisories → "Report a vulnerability") rather than a public issue or PR.
-That opens a private advisory only maintainers can see until a fix is ready.
+Please report it privately with GitHub's
+[Report a vulnerability](https://github.com/kajisho5/ffmpeg-skill/security/advisories/new) form (Security tab, Advisories)
+and not in a public issue or pull request. Only the maintainers see it until a fix is out.
 
-Include, where you can:
-- The affected file/tool (e.g. `scripts/batch.py`) and version
-- A minimal reproduction (input that triggers it, and what happens)
-- The impact you'd expect (e.g. arbitrary file write, path traversal, injection into an ffmpeg
-  filter graph)
+What helps: the version (`ffmpeg-skill --version`), the call and the input that show it, and what somebody could do with it.
 
-This project has had real findings fixed this way before -- e.g. `batch.py` recipe steps that
-could resolve outside `scripts/` via an absolute path or `../` traversal (fixed in #124). That
-kind of report is exactly what this process is for.
+Only the newest version is supported.
 
-## Supported versions
+## What you install, and what it touches
 
-Only the latest published version (see [CHANGELOG.md](CHANGELOG.md) / the latest npm release) is
-supported. There's no LTS branch -- please upgrade before reporting if you're on an older one.
+- **What is installed.** One program for your system, and the skill file that tells your agent about it. `npx ffmpeg-skill setup`
+  also runs `brew`, `winget` or `apt-get` to get FFmpeg when `ffmpeg` does not run (`--no-ffmpeg` leaves that out).
+- **What it reads and writes.** The files you name, and what the answer says it wrote beside them (`make short` writes a
+  picture, and with `--page` a page). While it works it uses the system's folder for temporary files, and a hidden
+  `.NAME.ffskill-PID` file beside an output it replaces. What it heard and saw in a clip is kept in your cache folder
+  (`FFMPEG_SKILL_CACHE`, or `ffmpeg-skill` in the system's own), for you alone to read, so the next call need not listen again;
+  `FFMPEG_SKILL_CACHE=off` keeps nothing.
+- **What it starts.** `ffmpeg` and `ffprobe`, never through a shell; for `setup speech` also `curl`, `wget` or PowerShell; for
+  `review` your browser.
+- **What it refuses.** An input that FFmpeg would open as an address (`http:`, `tcp:`, `subfile,` and the like); a playlist
+  (HLS, DASH, IMF, ffconcat, by name or by content); a pipe or a device; an output that is one of the inputs; a file that is
+  already there, unless you say `--overwrite`. Every input is handed to FFmpeg with `-protocol_whitelist file`, so a file named
+  inside another file is opened as a local file or not at all. `tests/edit.py` checks both.
+- **Network.** None, but for `setup speech`, which fetches a speech model from Hugging Face at one fixed revision and compares
+  its SHA-256. Nothing you edit ever leaves your machine.
+- **`review`** answers on 127.0.0.1 only, under an address that is made up anew each time, and ends when the page is closed.
 
-## What you install and what it touches
+## Keeping it in bounds
 
-- **What is installed.** `npx ffmpeg-skill` copies the skill into your agent's skills directory:
-  `SKILL.md`, the references, the templates, executable Python scripts (`scripts/`, standard
-  library only) and `mcp/server.py`, an MCP server that talks over stdio. `npx ffmpeg-skill setup`
-  also runs `brew`, `winget` or `apt-get` to install FFmpeg when `ffmpeg` does not run
-  (`--no-ffmpeg` skips that).
-- **What a tool reads and writes.** The input files you name and the outputs you name; the side
-  files it is asked for or says it writes (a `--plan`, `caption.py`'s `.srt`/`.ass` beside its
-  output, `verify.py --out`); temporary files in the system temp directory, and a hidden
-  `.<name>.ffskill-<pid>` file beside an output it replaces; and, only when you set
-  `FFMPEG_SKILL_USAGE_LOG`, one line appended to a local usage record of option names and outcome
-  codes, never a value or a path ([PRIVACY.md](PRIVACY.md)). It starts `ffmpeg` and `ffprobe`,
-  and a few local helpers (fontconfig's `fc-match`/`fc-scan` for fonts, a speech-to-text engine for
-  `--transcribe`), never through a shell.
-- **What it refuses.** An input or output that FFmpeg would open as a URL (`http:`, `tcp:`,
-  `file:`, `subfile,`, ...); a playlist (HLS, DASH, IMF, ffconcat, by name or by content); a pipe
-  or a device as input; an output that is one of the inputs; an existing output without
-  `--overwrite`. Every input of every `ffmpeg` and `ffprobe` command carries
-  `-protocol_whitelist file`, so a file a demuxer finds named inside another file is opened as a
-  local file or not at all.
-- **Network.** The scripts and the MCP server open no network connection themselves: no module
-  in `scripts/` or `mcp/` imports `socket`, `urllib`, `http.client` or an HTTP library, and FFmpeg
-  is kept to local files as above. What does use the network is not the skill's code: three of the
-  speech engines `--transcribe` can run (parakeet-mlx, faster-whisper, openai-whisper) download
-  their model weights the first time they run (faster-whisper runs inside the tool's own process),
-  and `npx` and `setup` download the package and FFmpeg.
-- **Running it scoped.**
-  - `FFMPEG_SKILL_ROOTS`: directories separated by `:` (`;` on Windows), each absolute. When it
-    is set, every input and output must resolve, symlinks followed, under one of them; anything
-    else is refused before FFmpeg runs, dry runs included (`kind: input`,
-    `error.reason: path_outside_roots`). The system temp directory stays allowed (the tools keep
-    their intermediates there), and so does reading the skill's own `templates/`. A font named for a
-    caption or a title (`--font-file`, `--fonts-dir`) is not checked. Recommended in the `env` of
-    an MCP client's server entry (README, [MCP](README.md#mcp)).
-  - `FFMPEG_SKILL_READ_ONLY=1` refuses `--plan`, the one file `probe`, `check` and `cropdetect`
-    can write, so those three write nothing; the MCP server sets it for them. It does not stop the
-    other tools writing their outputs.
-  - A container gives the strongest bound: mount only the folder with the media, and run without
-    a network (`docker run --network none -v "$PWD:/work" ...`), with any speech model installed
-    beforehand.
+- `FFMPEG_SKILL_ROOTS`: folders, separated by `:` (`;` on Windows). Everything that is read or written has to lie in one of
+  them once links are followed; anything else is refused before FFmpeg starts. The system's folder for temporary files stays allowed. A font
+  you name for a caption is not checked.
+- `FFMPEG_SKILL_READ_ONLY=1`: `probe`, `check` and `cropdetect` write nothing at all.
+- A container gives the strongest bound: only the folder with the clips, and no network
+  (`docker run --network none -v "$PWD:/work" ...`).

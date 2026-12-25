@@ -1,0 +1,2 @@
+# a file built into the binary (templates/) reads the same wherever it is checked out
+* text=auto eol=lf
