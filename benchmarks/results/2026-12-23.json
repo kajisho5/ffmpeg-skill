@@ -1,0 +1,132 @@
+{
+ "date": "2026-12-23",
+ "asked": "the 24 requests of benchmarks/tasks.py, one after the other in one sitting",
+ "model": "a small, inexpensive one, the same for every run",
+ "machine": "4 cores, no graphics card; the three ways of a round ran at the same time",
+ "graded_by": "benchmarks/three_ways.py grade: the files are measured, what the agent said is not read",
+ "known": "The requests are older than 5.0 and were known while it was written; they are not a blind test.",
+ "average": {
+  "ffmpeg alone": {
+   "right_of_72": 70,
+   "shell_calls": 38.7,
+   "tokens_written": 20129,
+   "tokens_added": 39124,
+   "seconds": 211.6
+  },
+  "ffmpeg-skill 4.40": {
+   "right_of_72": 67,
+   "shell_calls": 51.0,
+   "tokens_written": 24666,
+   "tokens_added": 75697,
+   "seconds": 330.0
+  },
+  "ffmpeg-skill 5.0": {
+   "right_of_72": 72,
+   "shell_calls": 26.7,
+   "tokens_written": 6157,
+   "tokens_added": 22559,
+   "seconds": 135.5
+  }
+ },
+ "runs": {
+  "ffmpeg alone": [
+   {
+    "round": 1,
+    "right": 23,
+    "missed": [
+     "silence"
+    ],
+    "shell_calls": 38,
+    "tokens_written": 22648,
+    "tokens_added": 43378,
+    "seconds": 233.4
+   },
+   {
+    "round": 2,
+    "right": 23,
+    "missed": [
+     "silence"
+    ],
+    "shell_calls": 40,
+    "tokens_written": 19842,
+    "tokens_added": 40277,
+    "seconds": 203.6
+   },
+   {
+    "round": 3,
+    "right": 24,
+    "missed": [],
+    "shell_calls": 38,
+    "tokens_written": 17898,
+    "tokens_added": 33717,
+    "seconds": 197.9
+   }
+  ],
+  "ffmpeg-skill 4.40": [
+   {
+    "round": 1,
+    "right": 23,
+    "missed": [
+     "webm"
+    ],
+    "shell_calls": 50,
+    "tokens_written": 26846,
+    "tokens_added": 82665,
+    "seconds": 406.5
+   },
+   {
+    "round": 2,
+    "right": 22,
+    "missed": [
+     "webm",
+     "cut"
+    ],
+    "shell_calls": 52,
+    "tokens_written": 23734,
+    "tokens_added": 67087,
+    "seconds": 325.6
+   },
+   {
+    "round": 3,
+    "right": 22,
+    "missed": [
+     "webm",
+     "cut"
+    ],
+    "shell_calls": 51,
+    "tokens_written": 23418,
+    "tokens_added": 77338,
+    "seconds": 257.9
+   }
+  ],
+  "ffmpeg-skill 5.0": [
+   {
+    "round": 1,
+    "right": 24,
+    "missed": [],
+    "shell_calls": 28,
+    "tokens_written": 6584,
+    "tokens_added": 25011,
+    "seconds": 138.8
+   },
+   {
+    "round": 2,
+    "right": 24,
+    "missed": [],
+    "shell_calls": 27,
+    "tokens_written": 6122,
+    "tokens_added": 21123,
+    "seconds": 146.3
+   },
+   {
+    "round": 3,
+    "right": 24,
+    "missed": [],
+    "shell_calls": 25,
+    "tokens_written": 5766,
+    "tokens_added": 21543,
+    "seconds": 121.4
+   }
+  ]
+ }
+}

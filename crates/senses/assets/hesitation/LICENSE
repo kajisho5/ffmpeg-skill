@@ -1,0 +1,5 @@
+The numbers in ear.bin were made for this program. They were learned from recordings and transcripts of the
+AMI Meeting Corpus (https://groups.inf.ed.ac.uk/ami/corpus/), which the AMI Consortium gives out under the
+Creative Commons Attribution 4.0 International licence (https://creativecommons.org/licenses/by/4.0/).
+No recording and no transcript is part of this file. Changed: the recordings were cut to 300 seconds of each of
+54 speakers and turned into the map that crates/senses/src/murmur.rs draws.

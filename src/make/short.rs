@@ -1,0 +1,924 @@
+//! `make short`: someone talking becomes a clip people watch to the end.
+//!
+//! Facts (what is said, where the faces are) and an edit (what is wanted) give a plan; the plan is
+//! carried out in one encode, and the written file is checked.
+
+use super::cache::{Cache, short as few};
+use super::checks::{self, Condition};
+use super::facts::{self, Ask};
+use super::render::{self, How};
+use super::source::Source;
+use super::{page, picture};
+use editing::edit::{self, Edit};
+use editing::facts::{Heard, Word};
+use editing::places::{FRAMES, PLACES};
+use editing::plan::{OldText, WHOLE};
+use editing::{camera, pace, plan, sentences};
+use ffskill::args::{Opt, Parsed, Ty, Val, apply_common, choice, common_of, opt, parse, part_of};
+use ffskill::emit::emit;
+use ffskill::probe::{Role, probe};
+use ffskill::state::{die, die_hint, note, st};
+use senses::letters::Letters;
+use serde_json::{Map, Value, json};
+
+const TOOL: &str = "make short";
+/// Nothing was written: the caller has to choose first.
+const NEEDS_CHOICE: i32 = 3;
+
+fn options() -> Vec<Opt> {
+    let places: Vec<&'static str> = PLACES.iter().map(|p| p.name).collect();
+    let frames: Vec<&'static str> = FRAMES.iter().map(|f| f.0).collect();
+    let text = |n: &'static str, d: &'static str, help: &'static str| {
+        opt(&[n], d, Ty::Str, help, Val::None)
+    };
+    let flag = |n: &'static str, d: &'static str, help: &'static str| {
+        opt(&[n], d, Ty::Flag, help, Val::Bool(false))
+    };
+    let mut o = vec![
+        opt(
+            &["-o", "--output"],
+            "output",
+            Ty::Str,
+            "the finished clip (default: NAME_short.mp4 beside the source)",
+            Val::None,
+        ),
+        Opt {
+            choices: Some(places),
+            ..text("--for", "place", "where it goes")
+        },
+        Opt {
+            choices: Some(frames),
+            ..text(
+                "--frame",
+                "frame",
+                "the frame's shape, when it is not the place's own",
+            )
+        },
+        text("--title", "title", "a line shown over the first seconds"),
+        opt(
+            &["--max-seconds"],
+            "max_seconds",
+            Ty::Float,
+            "the longest it may be (1 to 43200; default: what the place takes)",
+            Val::None,
+        ),
+        text("--keep", "keep", "the sentences to keep, by number: 1-4,7"),
+        text("--drop", "drop", "the sentences to leave out, by number"),
+        text(
+            "--only",
+            "only",
+            "use only these stretches: 1:00-2:00,2:30-2:45",
+        ),
+        text("--cut", "cut", "take these stretches out: 12.5-14"),
+        opt(
+            &["--take-out"],
+            "take_out",
+            Ty::Append,
+            "words to take out wherever they are said: \"you know\"; can be given again",
+            Val::None,
+        ),
+        opt(
+            &["--fix"],
+            "fix",
+            Ty::Append,
+            "words the captions should write differently: HEARD=RIGHT; can be given again",
+            Val::None,
+        ),
+        flag(
+            "--sentences",
+            "sentences",
+            "only list what is said, numbered, and write nothing",
+        ),
+        text(
+            "--part",
+            "part",
+            "with --sentences: only a part of the list, 2/4 is the second of four. The numbers stay the same, so several agents can read a long talk at the same time and name the best of their part",
+        ),
+        Opt {
+            choices: Some(vec!["left", "right"]),
+            ..text(
+                "--who",
+                "who",
+                "of several people, the one the frame stays on: the one furthest left or right",
+            )
+        },
+        flag("--keep-pauses", "keep_pauses", "leave the pauses in"),
+        flag(
+            "--keep-ums",
+            "keep_ums",
+            "leave every um and uh in; they are taken out where a speech model listens",
+        ),
+        text(
+            "--captions",
+            "captions",
+            "a cue file (.srt, .vtt) to use instead of listening, or off",
+        ),
+        Opt {
+            choices: Some(edit::Old::NAMES.to_vec()),
+            ..text(
+                "--old-captions",
+                "old_captions",
+                "subtitles that are in the picture already: cut leaves them out of the frame (done where new ones are written), keep leaves them in",
+            )
+        },
+        choice(&["--style"], "style", edit::STYLES, "bold"),
+        text(
+            "--accent",
+            "accent",
+            "the colour of the word being said: #ffd60a",
+        ),
+        text(
+            "--language",
+            "language",
+            "the language spoken, as a code (en, ja); found out when left out",
+        ),
+        text(
+            "--model",
+            "model",
+            "the speech model: base, small, or a folder",
+        ),
+        opt(
+            &["--lufs"],
+            "lufs",
+            Ty::Float,
+            "loudness in LUFS (-30 to -5)",
+            Val::Float(-14.0),
+        ),
+        text(
+            "--edit",
+            "edit",
+            "all of this at once, as the review page hands it over: a file, or the JSON itself",
+        ),
+        flag(
+            "--page",
+            "page",
+            "also write the review page, one HTML file beside the clip",
+        ),
+        flag(
+            "--no-picture",
+            "no_picture",
+            "do not write the before and after picture",
+        ),
+        flag(
+            "--details",
+            "details",
+            "say everything: each condition, each caption, the commands",
+        ),
+        flag(
+            "--no-cache",
+            "no_cache",
+            "listen and look again, and keep nothing",
+        ),
+        choice(
+            &["--preset"],
+            "preset",
+            &ffskill::decision::X264_PRESETS,
+            "veryfast",
+        ),
+    ];
+    o.extend(common_of(
+        &[
+            "overwrite",
+            "dry_run",
+            "json",
+            "json_brief",
+            "timeout",
+            "progress",
+        ],
+        18,
+    ));
+    o
+}
+
+/// The edit file, with what is on the command line laid over it.
+fn wanted(a: &Parsed) -> Edit {
+    let text = |k: &str| a.str(k).filter(|v| !v.is_empty());
+    let mut e = match text("edit") {
+        Some(f) => super::edit_in(&f),
+        None => Edit::default(),
+    };
+    let given = |k: &str| a.given.contains(&k);
+    if let Some(v) = text("place") {
+        // a short for YouTube is a Short
+        e.place = if v == "youtube" && text("frame").is_none() {
+            "shorts".into()
+        } else {
+            v
+        };
+    }
+    if let Some(v) = text("frame") {
+        e.frame = Some(v);
+    }
+    if let Some(v) = text("title") {
+        e.title = Some(v);
+    }
+    if let Some(v) = a.float("max_seconds") {
+        e.most = Some(v);
+    }
+    if a.flag("keep_ums") {
+        e.ums = true;
+    }
+    if a.flag("keep_pauses") {
+        e.pauses = true;
+    }
+    if given("style")
+        && let Some(v) = text("style")
+    {
+        e.style = v;
+    }
+    if let Some(v) = text("accent") {
+        e.accent = Some(v);
+    }
+    if given("lufs")
+        && let Some(v) = a.float("lufs")
+    {
+        e.lufs = v;
+    }
+    if let Some(o) = text("old_captions").and_then(|o| edit::Old::named(&o)) {
+        e.old_captions = o;
+    }
+    if text("captions").as_deref() == Some("off") {
+        e.captions = false;
+    }
+    let time = |flag: &str, t: String| {
+        edit::ranges(&t)
+            .unwrap_or_else(|x| die_hint(format!("{flag} {t}: {x}"), "--only 1:00-2:00,2:30-2:45"))
+    };
+    if let Some(t) = text("only") {
+        e.only = time("--only", t);
+    }
+    if let Some(t) = text("cut") {
+        e.cut.extend(time("--cut", t));
+    }
+    e
+}
+
+/// The parts of the edit that name sentences and words, once those are known.
+fn named(e: &mut Edit, a: &Parsed, h: &Heard) {
+    let text = |k: &str| a.str(k).filter(|v| !v.is_empty());
+    let (keep, drop) = (text("keep"), text("drop"));
+    let list = |k: &str| match a.get(k) {
+        Val::List(l) => l.clone(),
+        _ => vec![],
+    };
+    let (fixes, gone) = (list("fix"), list("take_out"));
+    let by_number = keep.is_some() || drop.is_some() || a.flag("sentences") || e.keep.is_some();
+    if (by_number || !fixes.is_empty() || !gone.is_empty()) && h.words.is_empty() {
+        die_hint(
+            "there is nothing to choose from: the words of this video are not known",
+            if h.known {
+                "nothing was heard in it"
+            } else {
+                "ffmpeg-skill setup speech, or --captions FILE.srt"
+            },
+        );
+    }
+    let most = h.sentences.len();
+    let read = |flag: &str, list: &str| {
+        sentences::numbers(list, most).unwrap_or_else(|x| {
+            die_hint(
+                format!("{flag} {list}: {x}"),
+                "--sentences lists them, numbered",
+            )
+        })
+    };
+    if let Some(k) = &keep {
+        e.keep = Some(read("--keep", k));
+    }
+    if let Some(d) = &drop {
+        let out = read("--drop", d);
+        let mut stay = e.keep.take().unwrap_or_else(|| (1..=most).collect());
+        stay.retain(|n| !out.contains(n));
+        e.keep = Some(stay);
+    }
+    if let Some(k) = &mut e.keep {
+        k.sort_unstable();
+        k.dedup();
+    }
+    // where something is said, as the first and the last word of each place
+    let said = |flag: &str, text: &str| {
+        let hits = sentences::said(&h.words, text);
+        if hits.is_empty() {
+            die_hint(
+                format!("{flag}: nobody says {text:?}"),
+                "--sentences shows what was heard",
+            );
+        }
+        hits
+    };
+    let hesitating = ffskill::heard::ums(&h.language);
+    for text in &gone {
+        // every one of them goes anyway
+        if !e.ums && hesitating.contains(&ffskill::words::plain(text).as_str()) {
+            continue;
+        }
+        for (first, last) in said("--take-out", text) {
+            e.cut.push((h.words[first].start, h.words[last].end));
+        }
+    }
+    for f in &fixes {
+        let Some((heard, right)) = f.split_once('=') else {
+            die_hint(format!("--fix {f} has no ="), "--fix fmpeg=FFmpeg");
+        };
+        for (first, last) in said("--fix", heard) {
+            let middle = |i: usize| (h.words[i].start + h.words[i].end) / 2.0;
+            // the marks around the words stay
+            let mark = |c: char| !c.is_alphanumeric();
+            let (one, end) = (&h.words[first].text, &h.words[last].text);
+            let before = &one[..one.len() - one.trim_start_matches(mark).len()];
+            let after = &end[end.trim_end_matches(mark).len()..];
+            e.fix
+                .push((middle(first), format!("{before}{right}{after}")));
+            // what it takes the place of is not written
+            e.fix
+                .extend((first + 1..=last).map(|i| (middle(i), String::new())));
+        }
+    }
+    let thousandth = |t: f64| (t * 1e3).round() / 1e3;
+    for c in &mut e.cut {
+        *c = (thousandth(c.0), thousandth(c.1));
+    }
+    for f in &mut e.fix {
+        f.0 = thousandth(f.0);
+    }
+    if let Err(x) = e.check(most) {
+        die(x);
+    }
+}
+
+/// `needs_choice`: the clip would be too long, and which words matter is not for a program to say.
+fn ask(
+    (input, only): (&str, Option<&str>),
+    h: &Heard,
+    kept: &[(f64, f64)],
+    most: f64,
+    only_list: bool,
+    part: Option<(usize, usize)>,
+) -> ! {
+    // more to read than one agent has to read alone
+    const LONG: usize = 200;
+    let all = h.sentences.len();
+    let listed = part.map_or(0..all, |(k, n)| share(&h.sentences, k, n));
+    let long: f64 = kept.iter().map(|k| k.1 - k.0).sum();
+    let own =
+        |s: &sentences::Sentence| pace::moved_near(s.end, kept) - pace::moved_near(s.start, kept);
+    let next = format!(
+        "ffmpeg-skill make short {}{} --keep NUMBERS",
+        ffskill::py::shell_quote(input),
+        // the numbers count what is said in these stretches
+        only.map_or(String::new(), |o| format!(" --only {o}")),
+    );
+    let why = format!(
+        "without its pauses this is {long:.1} s and may be {most:.0} s: name the sentences to keep"
+    );
+    if st().json {
+        let mut doc = Map::new();
+        doc.insert(
+            "status".into(),
+            json!(if only_list {
+                "completed"
+            } else {
+                "needs_choice"
+            }),
+        );
+        if !only_list {
+            doc.insert("why".into(), json!(why));
+            doc.insert("next".into(), json!(next));
+        }
+        doc.insert("seconds".into(), few(long));
+        let list = h
+            .sentences
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| listed.contains(i))
+            .map(|(i, s)| json!([i + 1, few(own(s)), s.text]));
+        doc.insert("sentences".into(), list.collect());
+        if part.is_some() {
+            doc.insert("of".into(), json!(all));
+        } else if all > LONG {
+            doc.insert("share".into(), json!(shared(input, only)));
+        }
+        println!("{}", Value::Object(doc));
+    } else {
+        for (i, s) in h.sentences.iter().enumerate() {
+            if listed.contains(&i) {
+                println!("{} ({:.1} s) {}", i + 1, own(s), s.text);
+            }
+        }
+        if !only_list {
+            eprintln!("{why}\n{next}");
+        }
+        if part.is_none() && all > LONG {
+            eprintln!("{}", shared(input, only));
+        }
+    }
+    std::process::exit(if only_list { 0 } else { NEEDS_CHOICE });
+}
+
+/// How several agents read a long list.
+fn shared(input: &str, only: Option<&str>) -> String {
+    format!(
+        "four agents can read a quarter each: ffmpeg-skill make short {}{} --sentences --part 1/4 (to 4/4); the numbers are the same",
+        ffskill::py::shell_quote(input),
+        only.map_or(String::new(), |o| format!(" --only {o}")),
+    )
+}
+
+/// The sentences of part `k` of `n`, each with about as much to read.
+fn share(all: &[sentences::Sentence], k: usize, n: usize) -> std::ops::Range<usize> {
+    let long = |s: &sentences::Sentence| s.text.chars().count() as f64;
+    let work: Vec<_> = all.iter().map(|s| (s.start, s.end, long(s))).collect();
+    let end = all.last().map_or(0.0, |s| s.end + 1.0);
+    let parts = editing::parts::divide(&work, end, n);
+    let Some(p) = parts.get(k - 1) else {
+        return 0..0; // fewer sentences than parts: the others have them all
+    };
+    let first = |t: f64| all.partition_point(|s| (s.start + s.end) / 2.0 < t);
+    first(p.start)..first(p.end)
+}
+
+pub fn main() {
+    let opts = options();
+    let mut a = parse(TOOL, &opts);
+    // said twice: numbers and stretches add up, and of anything else only the caller knows which one is meant
+    for (k, all) in std::mem::take(&mut a.again) {
+        if !["keep", "drop", "only", "cut"].contains(&k) {
+            let name = opts.iter().find(|o| o.dest == k).map_or(k, |o| o.names[0]);
+            die_hint(
+                format!("{name} is said {} times: {}", all.len(), all.join(" | ")),
+                "say it once",
+            );
+        }
+        a.vals.insert(k, Val::Str(all.join(",")));
+    }
+    a.vals.insert("crf", Val::Int(18));
+    apply_common(TOOL, &opts, &mut a);
+    let text = |k: &str| a.str(k).filter(|v| !v.is_empty());
+    let mut clock = Clock::start();
+    let mut e = wanted(&a);
+    let src = Source::open(&a.input);
+    src.first_track_only();
+    let wide =
+        editing::places::place(&e.place).is_some_and(|p| !["9:16", "4:5"].contains(&p.frame));
+    if e.frame.is_none() && wide && src.shown.0 < src.shown.1 {
+        // every place takes an upright picture as it is
+        e.frame = Some("9:16".into());
+    }
+    let output = text("output").unwrap_or_else(|| super::output_for(&a.input, &e));
+    let part = text("part").map(|p| part_of(&p));
+    if part.is_some() && !a.flag("sentences") {
+        die_hint(
+            "--part is a part of the list --sentences gives",
+            "add --sentences",
+        );
+    }
+    let cache = Cache::about(&src.path, !a.flag("no_cache"));
+
+    // what is so
+    let how = Ask {
+        file: text("captions").filter(|c| c != "off"),
+        language: text("language"),
+        model: text("model"),
+        within: facts::hull(&e, &src),
+    };
+    let (h, seen) = facts::both(&src, &how, &cache);
+    clock.lap("listen and look");
+    named(&mut e, &a, &h);
+
+    // what will be done
+    let kept = plan::kept(&src, &h, &e);
+    let only = text("only");
+    let asked = (a.input.as_str(), only.as_deref());
+    if a.flag("sentences") {
+        ask(asked, &h, &kept, e.most(), true, part);
+    }
+    let long: f64 = kept.iter().map(|k| k.1 - k.0).sum();
+    if long > e.most() + 0.05 {
+        if h.sentences.len() > 1 {
+            ask(asked, &h, &kept, e.most(), false, None);
+        }
+        die_hint(
+            format!(
+                "this is {long:.1} s without its pauses and may be {:.0} s, and there are no sentences to choose from",
+                e.most()
+            ),
+            "cut it first with ffmpeg-skill cut, or raise --max-seconds",
+        );
+    }
+    let seen = seen.unwrap_or_else(|| facts::seen(&src, &kept, &cache));
+    if let Some(side) = text("who") {
+        // whoever is furthest to that side, in every shot
+        let x = if side == "left" { 0.0 } else { 1.0 };
+        e.follow = std::iter::once(0.0)
+            .chain(seen.cuts.iter().copied())
+            .map(|t| (t, x))
+            .collect();
+    }
+    let mut letters = Letters::new(&h.language, &[]);
+    let plan = plan::plan(&src, &h, &seen, &e, &mut letters).unwrap_or_else(|x| die(x));
+    clock.lap("plan");
+
+    // doing it
+    let how = How {
+        crf: a.int("crf").unwrap_or(18).to_string(),
+        preset: text("preset").unwrap_or_else(|| "veryfast".into()),
+    };
+    // the words that are left, where they are in the clip
+    let left = h.words.iter().filter_map(|w| {
+        let start = pace::moved((w.start + w.end) / 2.0, &plan.kept)
+            .map(|_| pace::moved_near(w.start, &plan.kept))?;
+        let end = pace::moved_near(w.end, &plan.kept);
+        Some(Word {
+            start,
+            end,
+            ..w.clone()
+        })
+    });
+    let left: Vec<Word> = left.collect();
+    let made = render::render(
+        &src,
+        &plan,
+        &left,
+        plan::room(&e.safe()),
+        e.lufs,
+        &how,
+        !a.flag("no_cache"),
+        &mut letters,
+        &output,
+    );
+    clock.lap("sound, letters, encode");
+    if let Some((w, _)) = &made.captions
+        && !w.missing.is_empty()
+    {
+        note(format!(
+            "no font on this machine has {}: those letters are missing in the captions",
+            w.missing
+        ));
+    }
+
+    // whether it is right
+    let conditions = if st().dry_run {
+        vec![]
+    } else {
+        checks::conditions(&probe(&output, Role::Output), &plan, &made, &e, src.sound)
+    };
+    let did = did(&src, &h, &e, &plan, &made);
+    let not_done = not_done(&src, &h, &e, &plan, &made);
+    let beside = |ext: &str| format!("{}.{ext}", ffskill::captions::splitext_root(&output));
+    let mut sheet = None;
+    if !st().dry_run && !a.flag("no_picture") {
+        let name = beside("png");
+        ffskill::runner::refuse_existing_outputs(std::slice::from_ref(&name));
+        let (from, to) = plan.pieces[0];
+        let moves = &plan.window.path.moves;
+        let shown = picture::Shown {
+            source: &src.path,
+            meta: &src.meta,
+            size: src.shown,
+            seconds: src.seconds,
+            result: &output,
+            result_size: e.size(),
+            result_seconds: plan.seconds(),
+            // where something is written, so the letters are seen as well
+            moments: [0.18, 0.68].map(|part| {
+                let t = part * plan.seconds();
+                let far = |p: &&editing::pages::Page| ((p.start + p.end) / 2.0 - t).abs();
+                let near = plan.pages.iter().min_by(|a, b| far(a).total_cmp(&far(b)));
+                near.map_or(t, |p| p.start + 0.7 * (p.end - p.start))
+            }),
+            kept: &plan.kept,
+            moment: src.time((from + to) / 2),
+            window: (plan.window.part < 0.9999 || plan.window.view != WHOLE).then(|| {
+                let (edge, part) = (camera::at(moves, (to - from) / 2), plan.window.part);
+                let (top, high) = (plan.window.view.0, plan.window.view.1 - plan.window.view.0);
+                if plan.window.across {
+                    [edge, top, part, high]
+                } else {
+                    [0.0, top + edge * high, 1.0, part * high]
+                }
+            }),
+            language: &h.language,
+            lines: did.clone(),
+        };
+        sheet = picture::draw(&shown, &name).map(|()| name);
+    }
+    let mut html = None;
+    if !st().dry_run && a.flag("page") {
+        let name = beside("html");
+        ffskill::runner::refuse_existing_outputs(std::slice::from_ref(&name));
+        page::write(
+            &page::Facts {
+                src: &src,
+                h: &h,
+                seen: &seen,
+                e: &e,
+                plan: &plan,
+            },
+            &output,
+            &conditions,
+            &name,
+        );
+        html = Some(name);
+    }
+    if !st().dry_run {
+        let full = std::fs::canonicalize(&src.path)
+            .map_or(src.path.clone(), |p| p.to_string_lossy().into());
+        Cache::about(&output, !a.flag("no_cache")).put(
+            "made",
+            &Value::Null,
+            &json!({"source": full, "edit": e.to_json()}),
+        );
+    }
+    clock.lap("check and picture");
+    let told = Told {
+        output: &output,
+        plan: &plan,
+        did,
+        not_done,
+        conditions,
+        sheet,
+        page: html,
+    };
+    if a.flag("details") {
+        told.all(&src, &h, &e);
+    } else {
+        told.short();
+    }
+}
+
+fn did(src: &Source, h: &Heard, e: &Edit, plan: &plan::Plan, made: &render::Made) -> Vec<String> {
+    let mut did = vec![];
+    if let Some(k) = &e.keep {
+        did.push(format!(
+            "kept {} of {} sentences",
+            k.len(),
+            h.sentences.len()
+        ));
+    }
+    let taken = src.seconds - plan.seconds();
+    if taken > 0.25 {
+        let near = |u: &&(f64, f64)| {
+            let by = |k: &(f64, f64)| (u.0 - k.1).abs() < 1.5 || (k.0 - u.1).abs() < 1.5;
+            !e.ums && plan.kept.iter().any(by)
+        };
+        let which = match h.ums.iter().filter(near).count() {
+            0 => String::new(),
+            1 => ": an um and the pauses".into(),
+            n => format!(": {n} ums and the pauses"),
+        };
+        let which = which.replace(
+            " and the pauses",
+            if e.pauses { "" } else { " and the pauses" },
+        );
+        did.push(format!(
+            "took out {taken:.1} of {:.1} s{which}",
+            src.seconds
+        ));
+    }
+    let path = &plan.window.path;
+    if path.with_face > 0 && plan.window.part < 0.9999 {
+        did.push(format!(
+            "face in the frame in {} of {} looks",
+            path.in_frame, path.with_face
+        ));
+    }
+    if plan.old == OldText::LeftOut {
+        did.push(super::left_out(plan.window.view));
+    }
+    if !plan.pages.is_empty() {
+        // what is doubtful is told on the clock of the clip, where somebody can listen to it
+        let said = |w: &Word| {
+            let to = pace::went(w.start, w.end, &plan.kept).into_iter().next();
+            to.map(|(start, end)| Word {
+                start,
+                end,
+                ..w.clone()
+            })
+        };
+        let odd: Vec<Word> = h.words.iter().filter_map(said).collect();
+        did.push(format!(
+            "{} captions from {}{}",
+            plan.pages.len(),
+            h.from,
+            editing::captions::doubtful(&odd)
+        ));
+    }
+    if plan.title.is_some() {
+        did.push("title over the first seconds".into());
+    }
+    if let Some(l) = made.level {
+        did.push(format!("loudness {:.1} LUFS", l.lufs));
+    }
+    did
+}
+
+/// What was asked for, or belongs to the job, and could not be done: (what, why, what to run).
+fn not_done(
+    src: &Source,
+    h: &Heard,
+    e: &Edit,
+    plan: &plan::Plan,
+    made: &render::Made,
+) -> Vec<(String, String, Option<String>)> {
+    let mut out = vec![];
+    let mut say = |what: &str, why: &str, run: Option<&str>| {
+        out.push((what.into(), why.into(), run.map(String::from)))
+    };
+    if src.sound && !h.known && e.captions {
+        say(
+            "captions",
+            "no speech model is here yet, so the words are not known",
+            Some("ffmpeg-skill setup speech"),
+        );
+    }
+    if plan.old == OldText::Instead {
+        say(
+            "new captions",
+            "the picture has subtitles already, and a frame without them would lose too much of it",
+            Some("--old-captions keep writes new ones as well"),
+        );
+    }
+    if plan.old == OldText::Stays && plan.window.part < 0.9999 {
+        say(
+            "room for the subtitles in the picture",
+            "the frame may cut them off at its sides",
+            Some("without --captions off they are left out and written anew"),
+        );
+    }
+    if src.sound && h.speech.is_empty() {
+        say("cuts", "nobody speaks in this sound", None);
+    }
+    if src.sound && made.level.is_none() {
+        say("loudness", "the sound is too quiet to measure", None);
+    }
+    // where somebody was chosen by hand, that is known
+    if let Some(side) = plan.window.path.left_out().filter(|_| e.follow.is_empty()) {
+        say(
+            "second person",
+            &format!("whoever is on the {side} is not in the frame"),
+            Some(&format!(
+                "--who {side}, or ffmpeg-skill edit with --bars for both"
+            )),
+        );
+    }
+    if plan.window.path.with_face == 0 && plan.window.part < 0.9999 {
+        say(
+            "following a face",
+            "none was found, so the frame shows the middle",
+            None,
+        );
+    }
+    out
+}
+
+/// What the caller is told.
+struct Told<'a> {
+    output: &'a str,
+    plan: &'a plan::Plan,
+    did: Vec<String>,
+    not_done: Vec<(String, String, Option<String>)>,
+    conditions: Vec<Condition>,
+    sheet: Option<String>,
+    page: Option<String>,
+}
+
+impl Told<'_> {
+    fn passed(&self) -> bool {
+        !self.conditions.is_empty() && self.conditions.iter().all(|c| c.result() == "pass")
+    }
+
+    fn undone(&self) -> Value {
+        let one = |(what, why, run): &(String, String, Option<String>)| {
+            let mut m = Map::from_iter([
+                ("what".to_string(), json!(what)),
+                ("why".to_string(), json!(why)),
+            ]);
+            if let Some(r) = run {
+                m.insert("run".into(), json!(r));
+            }
+            Value::Object(m)
+        };
+        self.not_done.iter().map(one).collect()
+    }
+
+    /// In as few words as tell it: what was made, whether every check passed, what was done, and only
+    /// what needs a look. `--details` has the rest.
+    fn short(&self) {
+        let dry = st().dry_run;
+        let odd: Vec<&Condition> = self
+            .conditions
+            .iter()
+            .filter(|c| c.result() != "pass")
+            .collect();
+        let notes = st().notes.clone();
+        let f = &self.plan.frame;
+        if st().json {
+            let mut doc = Map::new();
+            doc.insert("status".into(), json!("completed"));
+            doc.insert("output".into(), json!(self.output));
+            doc.insert("seconds".into(), few(self.plan.seconds()));
+            let (k, v) = if dry {
+                ("dry_run", true)
+            } else {
+                ("passed", self.passed())
+            };
+            doc.insert(k.into(), json!(v));
+            doc.insert("did".into(), json!(self.did));
+            let odd: Vec<Value> = odd.iter().map(|c| c.to_json()).collect();
+            for (k, v) in [
+                ("not_done", self.undone()),
+                ("not_passed", json!(odd)),
+                ("notes", json!(notes)),
+            ] {
+                if v.as_array().is_some_and(|a| !a.is_empty()) {
+                    doc.insert(k.into(), v);
+                }
+            }
+            for (k, v) in [("picture", &self.sheet), ("page", &self.page)] {
+                if let Some(v) = v {
+                    doc.insert(k.into(), json!(v));
+                }
+            }
+            return crate::again::told(&Value::Object(doc).to_string(), "", &self.files());
+        }
+        let checks = match (dry, odd.len()) {
+            (true, _) => "nothing written (dry run)".into(),
+            (_, n) => super::verdict(self.conditions.len(), n),
+        };
+        let mut said = vec![format!(
+            "{}x{}, {:.1} s, {checks}",
+            f.width,
+            f.height,
+            self.plan.seconds()
+        )];
+        said.extend(self.did.iter().cloned());
+        for c in odd {
+            said.push(format!("! {}: {} (wanted {})", c.name, c.got, c.want));
+        }
+        for (what, why, run) in &self.not_done {
+            let run = run.as_ref().map_or(String::new(), |r| format!(" -> {r}"));
+            said.push(format!("! no {what}: {why}{run}"));
+        }
+        if let Some(p) = &self.sheet {
+            said.push(format!("before and after: {p}"));
+        }
+        if let Some(p) = &self.page {
+            said.push(format!("review page: {p}"));
+        }
+        crate::again::told(self.output, &said.join("\n"), &self.files());
+    }
+
+    /// The files the call writes.
+    fn files(&self) -> Vec<String> {
+        let more = [&self.sheet, &self.page].into_iter().flatten();
+        let more = more.map(|p| p.to_string());
+        std::iter::once(self.output.to_string())
+            .chain(more)
+            .collect()
+    }
+
+    fn all(&self, src: &Source, h: &Heard, e: &Edit) {
+        let pair = |k: &(f64, f64)| json!([few(k.0), few(k.1)]);
+        let mut extra = vec![
+            ("job".to_string(), json!("short")),
+            ("passed".into(), json!(self.passed())),
+            ("did".into(), json!(self.did)),
+            ("not_done".into(), self.undone()),
+            (
+                "conditions".into(),
+                self.conditions.iter().map(Condition::to_json).collect(),
+            ),
+            ("picture".into(), json!(self.sheet)),
+            ("page".into(), json!(self.page)),
+            ("edit".into(), e.to_json()),
+            ("source_seconds".into(), few(src.seconds)),
+            ("kept".into(), self.plan.kept.iter().map(pair).collect()),
+        ];
+        if h.known {
+            extra.push(("language".into(), json!(h.language)));
+            extra.push(("sentences".into(), json!(h.sentences.len())));
+        }
+        let page = |p: &editing::pages::Page| json!([few(p.start), few(p.end), p.text()]);
+        extra.push((
+            "captions".into(),
+            self.plan.pages.iter().map(page).collect(),
+        ));
+        st().json = true;
+        emit(self.output, extra);
+    }
+}
+
+/// How long each step took, on stderr, when `FFMPEG_SKILL_TIMES` is set: for whoever makes it faster.
+struct Clock(Option<std::time::Instant>);
+
+impl Clock {
+    fn start() -> Clock {
+        Clock(std::env::var_os("FFMPEG_SKILL_TIMES").map(|_| std::time::Instant::now()))
+    }
+    fn lap(&mut self, step: &str) {
+        if let Some(t) = &mut self.0 {
+            eprintln!("  {:6.2} s  {step}", t.elapsed().as_secs_f64());
+            *t = std::time::Instant::now();
+        }
+    }
+}

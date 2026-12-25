@@ -1,0 +1,10 @@
+[package]
+name = "editing"
+version = "0.1.0"
+edition = "2024"
+description = "From what was said and seen to a plan of the finished clip; reads and writes nothing"
+license = "MIT"
+publish = false
+
+[dependencies]
+serde_json = "1"

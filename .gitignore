@@ -1,36 +1,4 @@
-# demo / test output
-examples/out/
-demos/out/
-tests/out/
-*.log
-
-# python
+target/
 __pycache__/
-*.pyc
-
-# node
-node_modules/
-package-lock.json
-
-# editors / OS
-.DS_Store
-.vscode/
-.idea/
-
-# downloaded real-world corpus
-tests/corpus/
-
-# eval staging (fixtures, prompts, per-run outputs) -- not part of the repo
-scratchpad/
-
-# GitHub Pages build (.github/scripts/build_pages.py)
-_pages/
-_site/
-
-# secrets: never committed, whatever a tool writes next to the checkout
-.env
-.env.*
-!.env.example
-*.pem
-*.key
-id_rsa*
+site/_site/
+.passed/

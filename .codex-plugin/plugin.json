@@ -1,11 +1,7 @@
 {
   "name": "ffmpeg-skill",
-  "version": "4.40.44",
-  "description": "Local FFmpeg video/audio editing for coding agents: 41 tools with a machine-readable contract and MCP server, capability detection, probe-first / verify-last workflow. Cut, captions, reframe, loudness, platform exports. No cloud, no API keys.",
-  "author": {
-    "name": "kajisho5",
-    "url": "https://github.com/kajisho5"
-  },
+  "version": "5.0.0-dev",
+  "description": "Video editing for your AI agent. Say what should change: one command cuts, frames, captions and levels the video on your machine and checks the file it wrote. No cloud, no account, no API key.",
   "homepage": "https://github.com/kajisho5/ffmpeg-skill",
   "repository": "https://github.com/kajisho5/ffmpeg-skill",
   "license": "MIT",
@@ -13,35 +9,42 @@
     "ffmpeg",
     "video",
     "video-editing",
-    "video-processing",
-    "audio",
-    "audio-processing",
-    "subtitles",
     "captions",
-    "transcoding",
+    "subtitles",
+    "shorts",
+    "transcription",
+    "audio",
     "loudness",
     "agent-skill",
     "agent-skills",
+    "claude-code",
+    "claude-skill",
+    "cursor",
     "codex",
+    "ai-agents",
     "mcp",
     "mcp-server",
     "skill"
   ],
+  "author": {
+    "name": "kajisho5",
+    "url": "https://github.com/kajisho5"
+  },
   "skills": "./skills/",
   "interface": {
     "displayName": "FFmpeg Skill",
-    "shortDescription": "Local FFmpeg video and audio editing for coding agents.",
-    "longDescription": "ffmpeg-skill gives coding agents a local video editor: typed FFmpeg tools with a machine-readable contract, probe-first / verify-last workflow, capability detection, captions and karaoke, reframe, silence removal, loudness, HDR to SDR, and platform delivery checks. No cloud and no API keys \u2014 footage stays on the machine. The agent skill lives under skills/; the MCP server (mcp/server.py) is for clients without a shell and is not started by this plugin.",
+    "shortDescription": "Edits video and sound on your machine, and checks the result.",
+    "longDescription": "Say what should be different and one command does it: cut, join, resize, a vertical frame that follows whoever speaks, captions from a file or from the speech, titles, music, clean sound, loudness, a size limit. A talk becomes a finished short. Every file is checked before it is called done. It needs FFmpeg and nothing else; footage never leaves the machine. The plugin starts the program with npx, which needs Node.js.",
     "category": "Coding",
     "developerName": "kajisho5",
     "websiteUrl": "https://kajisho5.github.io/ffmpeg-skill/",
     "privacyPolicyUrl": "https://github.com/kajisho5/ffmpeg-skill/blob/main/PRIVACY.md",
     "termsOfServiceUrl": "https://github.com/kajisho5/ffmpeg-skill/blob/main/LICENSE",
-    "logo": "./.codex-plugin/icon.png",
+    "logo": "./assets/icon.png",
     "defaultPrompt": [
-      "Probe this clip, then reframe it to 9:16 with a centre crop and check the result.",
-      "Remove silence quieter than -35 dB from this recording and verify the new duration.",
-      "Normalise loudness to -14 LUFS / -1 dB TP and export for YouTube."
+      "Make a vertical clip for Reels out of this talk, with captions.",
+      "Take the pauses out of this recording and bring it to -14 LUFS.",
+      "Cut this video to 0:10-0:40 and make it smaller than 10 MB."
     ]
   }
 }

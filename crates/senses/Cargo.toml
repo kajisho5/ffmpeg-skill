@@ -1,0 +1,17 @@
+[package]
+name = "senses"
+version = "0.1.0"
+edition = "2024"
+description = "The eyes, ears and handwriting of ffmpeg-skill: faces, speech, and text drawn on pictures"
+license = "MIT"
+publish = false
+
+[dependencies]
+editing = { path = "../editing" }
+cosmic-text = { version = "0.19", default-features = false, features = ["std", "swash"] }
+rten = "0.28"
+rten-tensor = "0.28"
+serde_json = "1"
+tiny-skia = "0.12"
+png = "0.18"
+unicode-script = "0.5"

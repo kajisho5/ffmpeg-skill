@@ -1,0 +1,595 @@
+//! `ffmpeg-skill setup`: everything somebody needs who has only this one file. The program goes to a place
+//! of its own and onto PATH, the skill to where each coding agent looks for it, and FFmpeg is fetched with
+//! the system's package manager when it is missing. `--uninstall` takes all of it away again.
+
+// opens and names files with the system's own means: a lock, a log, the program itself put in place
+#![allow(clippy::disallowed_methods)]
+
+use crate::make::listen;
+use ffskill::args::Parsed;
+use ffskill::state::{die, die_hint, st};
+use serde_json::{Value, json};
+use std::ffi::OsString;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+const NAME: &str = "ffmpeg-skill";
+/// The skill as it is in the repository; what it says about finding the program is filled in on the way.
+const SKILL: &str = include_str!("../skills/ffmpeg-skill/SKILL.md");
+const FIND_IT: &str = "(or `npx -y ffmpeg-skill`)";
+const LICENSE: &str = include_str!("../LICENSE");
+
+fn var(n: &str) -> Option<PathBuf> {
+    std::env::var_os(n)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+}
+
+fn home() -> PathBuf {
+    let name = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    var(name).unwrap_or_else(|| {
+        die(format!(
+            "{name} is not set, so it is not known where to put anything"
+        ))
+    })
+}
+
+/// Where the program itself lives once it is set up.
+fn own_place() -> PathBuf {
+    listen::own_folder()
+        .join("bin")
+        .join(ffskill::os::program(NAME))
+}
+
+struct Target {
+    agent: &'static str,
+    folder: PathBuf,
+}
+
+/// The agents named, or those this machine has; Claude Code when it has none.
+fn targets(a: &Parsed) -> Vec<Target> {
+    let home = home();
+    let at = |agent, parent: PathBuf| Target {
+        agent,
+        folder: parent.join("skills").join(NAME),
+    };
+    let mut out = vec![];
+    if a.flag("project") {
+        out.push(at("this project", PathBuf::from(".claude")));
+    }
+    if let Some(d) = a.str("dir") {
+        out.push(Target {
+            agent: "this folder",
+            folder: PathBuf::from(d).join(NAME),
+        });
+    }
+    let named = ["claude", "cursor", "codex", "all"]
+        .iter()
+        .any(|f| a.flag(f));
+    let there = |n: &str| home.join(n).is_dir();
+    let want = |f: &str, found: bool| {
+        if named {
+            a.flag(f) || a.flag("all")
+        } else {
+            out.is_empty() && found
+        }
+    };
+    let (claude, cursor, codex) = (
+        want("claude", there(".claude")),
+        want("cursor", there(".cursor")),
+        want("codex", there(".codex") || there(".agents")),
+    );
+    let nobody = out.is_empty() && !(claude || cursor || codex);
+    if claude || nobody {
+        let own = var("CLAUDE_CONFIG_DIR").unwrap_or_else(|| home.join(".claude"));
+        out.push(at("Claude Code", own));
+    }
+    if cursor {
+        out.push(at("Cursor", home.join(".cursor")));
+    }
+    if codex {
+        // Codex reads a user's skills there, not in ~/.codex
+        out.push(at("Codex", home.join(".agents")));
+    }
+    out
+}
+
+/// A folder of this skill, of any version: its SKILL.md says so.
+fn is_ours(folder: &Path) -> bool {
+    let text = std::fs::read_to_string(folder.join("SKILL.md")).unwrap_or_default();
+    text.lines()
+        .take(12)
+        .any(|l| l.trim().strip_prefix("name:").map(str::trim) == Some(NAME))
+}
+
+fn is_empty(folder: &Path) -> bool {
+    std::fs::read_dir(folder).is_ok_and(|mut d| d.next().is_none())
+}
+
+/// Take a folder or a link away; what a link points to stays.
+fn remove(p: &Path) -> io::Result<()> {
+    match p.symlink_metadata() {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+        Ok(m) if m.is_symlink() => std::fs::remove_file(p).or_else(|_| std::fs::remove_dir(p)),
+        Ok(m) if m.is_dir() => std::fs::remove_dir_all(p),
+        Ok(_) => std::fs::remove_file(p),
+    }
+}
+
+/// The skill in `folder`, whole or not at all: it is written beside it and then takes its place, and what
+/// was there comes back when that fails.
+fn put_skill(folder: &Path, text: &str) -> io::Result<()> {
+    let parent = folder.parent().unwrap_or(Path::new("."));
+    let beside = |what: &str| parent.join(format!("{NAME}.{what}-{}", std::process::id()));
+    let (new, old) = (beside("tmp"), beside("bak"));
+    remove(&new)?;
+    std::fs::create_dir_all(&new)?;
+    let written = std::fs::write(new.join("SKILL.md"), text)
+        .and_then(|()| std::fs::write(new.join("LICENSE"), LICENSE))
+        .and_then(|()| {
+            let had = folder.symlink_metadata().is_ok();
+            if had {
+                remove(&old)?;
+                std::fs::rename(folder, &old)?;
+            }
+            std::fs::rename(&new, folder).inspect_err(|_| {
+                if had {
+                    let _ = std::fs::rename(&old, folder);
+                }
+            })?;
+            remove(&old)
+        });
+    if written.is_err() {
+        let _ = remove(&new);
+    }
+    written
+}
+
+/// The skill's text for this machine: how the program is called when its name alone is not found.
+fn skill_text(program: &Path) -> String {
+    let path = program.to_string_lossy();
+    let call = if path.contains(' ') {
+        format!("\"{path}\"")
+    } else {
+        path.into()
+    };
+    SKILL.replacen(FIND_IT, &format!("(when it is not found: `{call}`)"), 1)
+}
+
+/// Copy this program to `to`, also over one that is running.
+fn put_program(to: &Path) -> io::Result<()> {
+    let me = std::env::current_exe()?;
+    let same = |a: &Path, b: &Path| matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b);
+    if same(&me, to) {
+        return Ok(());
+    }
+    let folder = to.parent().unwrap_or(Path::new("."));
+    std::fs::create_dir_all(folder)?;
+    let new = folder.join(format!("{NAME}.new-{}", std::process::id()));
+    std::fs::copy(&me, &new)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755))?;
+    }
+    let put = std::fs::rename(&new, to).or_else(|_| {
+        // Windows gives a running program another name, but does not replace it
+        let old = folder.join(format!("{NAME}.old-{}.exe", std::process::id()));
+        std::fs::rename(to, &old)?;
+        let put = std::fs::rename(&new, to);
+        if put.is_err() {
+            let _ = std::fs::rename(&old, to);
+        }
+        let _ = std::fs::remove_file(old);
+        put
+    });
+    if put.is_err() {
+        let _ = std::fs::remove_file(&new);
+    }
+    put
+}
+
+/// Folders a program of one's own may go to; the first that is on PATH and can be written to is used.
+fn path_folder() -> Option<PathBuf> {
+    let on_path: Vec<PathBuf> = std::env::split_paths(&std::env::var_os("PATH")?).collect();
+    let usual = if cfg!(windows) {
+        vec![var("LOCALAPPDATA")?.join("Microsoft").join("WindowsApps")]
+    } else {
+        vec![
+            home().join(".local/bin"),
+            home().join("bin"),
+            PathBuf::from("/opt/homebrew/bin"),
+            PathBuf::from("/usr/local/bin"),
+        ]
+    };
+    usual
+        .into_iter()
+        .find(|d| on_path.contains(d) && d.is_dir() && ffskill::os::writable(&d.to_string_lossy()))
+}
+
+/// Make the name `ffmpeg-skill` known to every shell. Some(where), or None when nothing on PATH can take
+/// it, or somebody else's program of that name is there.
+fn put_on_path(program: &Path) -> Option<PathBuf> {
+    let at = path_folder()?.join(ffskill::os::program(NAME));
+    if at.symlink_metadata().is_ok() && !is_our_link(&at, program) {
+        return None;
+    }
+    let _ = std::fs::remove_file(&at);
+    #[cfg(unix)]
+    let made = std::os::unix::fs::symlink(program, &at);
+    #[cfg(not(unix))]
+    let made =
+        std::fs::hard_link(program, &at).or_else(|_| std::fs::copy(program, &at).map(|_| ()));
+    made.ok().map(|()| at)
+}
+
+/// The name on PATH is one that was put there by `setup`.
+fn is_our_link(at: &Path, program: &Path) -> bool {
+    if cfg!(unix) {
+        return std::fs::read_link(at).is_ok_and(|to| to == program);
+    }
+    // a copy or a hard link there: it answers as this program does
+    Command::new(at)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .output()
+        .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).starts_with(NAME))
+}
+
+/// What installs FFmpeg here, or why nothing does.
+fn ffmpeg_command() -> Result<Vec<OsString>, String> {
+    let has = |n: &str| ffskill::os::which(n);
+    let line = |program: String, args: &[&str]| {
+        let mut v = vec![OsString::from(program)];
+        v.extend(args.iter().map(OsString::from));
+        v
+    };
+    if cfg!(target_os = "macos") {
+        return has("brew").map(|b| line(b, &["install", "ffmpeg"])).ok_or(
+            "there is no Homebrew here (https://brew.sh); with it: brew install ffmpeg".into(),
+        );
+    }
+    if cfg!(windows) {
+        let args = [
+            "install",
+            "--id",
+            "Gyan.FFmpeg",
+            "-e",
+            "--accept-source-agreements",
+            "--accept-package-agreements",
+        ];
+        return has("winget").map(|w| line(w, &args)).ok_or(
+            "there is no winget here; get FFmpeg 6.1 or newer from https://ffmpeg.org/download.html and put its bin folder on PATH".into(),
+        );
+    }
+    let managers: [(&str, &[&str]); 3] = [
+        ("apt-get", &["install", "-y", "ffmpeg"]),
+        ("pacman", &["-S", "--noconfirm", "ffmpeg"]),
+        ("apk", &["add", "ffmpeg"]),
+    ];
+    let Some((manager, args)) = managers.iter().find_map(|(m, args)| Some((has(m)?, *args))) else {
+        return Err(
+            "no package manager this knows is here; install FFmpeg 6.1 or newer with yours".into(),
+        );
+    };
+    if ffskill::os::is_root() {
+        return Ok(line(manager, args));
+    }
+    match has("sudo") {
+        Some(sudo) => {
+            let mut all = vec![manager.as_str()];
+            all.extend(args);
+            Ok(line(sudo, &all))
+        }
+        None => Err(format!("as root: {manager} {}", args.join(" "))),
+    }
+}
+
+enum Ffmpeg {
+    Here,
+    /// It was just installed, and new terminals will find it; this one does not.
+    NextTerminal,
+    Missing(String),
+}
+
+/// A command as somebody would type it.
+fn typed(c: &[OsString]) -> String {
+    let name = |s: &OsString| {
+        let p = Path::new(s);
+        if p.is_absolute() {
+            p.file_stem()
+                .map_or(s.to_string_lossy(), |n| n.to_string_lossy())
+        } else {
+            s.to_string_lossy()
+        }
+        .into_owned()
+    };
+    c.iter().map(name).collect::<Vec<_>>().join(" ")
+}
+
+/// Whether both of its programs are on PATH.
+pub fn ffmpeg_here() -> bool {
+    ["ffmpeg", "ffprobe"]
+        .iter()
+        .all(|n| ffskill::os::which(n).is_some())
+}
+
+/// The command that gets FFmpeg onto this machine, or why there is none.
+pub fn way_to_ffmpeg() -> Result<String, String> {
+    ffmpeg_command().map(|c| typed(&c))
+}
+
+fn ffmpeg(a: &Parsed) -> Ffmpeg {
+    if ffmpeg_here() {
+        return Ffmpeg::Here;
+    }
+    let cmd = match ffmpeg_command() {
+        Ok(c) => c,
+        Err(why) => return Ffmpeg::Missing(why),
+    };
+    if a.flag("no_ffmpeg") {
+        return Ffmpeg::Missing(typed(&cmd));
+    }
+    eprintln!("FFmpeg is missing; running: {}", typed(&cmd));
+    // its own words go to stderr: stdout is the answer
+    let ran = Command::new(&cmd[0])
+        .args(&cmd[1..])
+        .stdout(io::stderr())
+        .status();
+    match ran {
+        Ok(s) if s.success() && ffmpeg_here() => Ffmpeg::Here,
+        Ok(s) if s.success() => Ffmpeg::NextTerminal,
+        Ok(s) => Ffmpeg::Missing(format!("{} ended with {s}", typed(&cmd))),
+        Err(e) => Ffmpeg::Missing(format!("{} did not start: {e}", typed(&cmd))),
+    }
+}
+
+/// The agents that have the skill on this machine, and those whose copy is another version's.
+pub fn installed() -> (Vec<&'static str>, Vec<&'static str>) {
+    let own = var("CLAUDE_CONFIG_DIR").unwrap_or_else(|| home().join(".claude"));
+    let text = skill_text(&own_place());
+    [
+        ("Claude Code", own),
+        ("Cursor", home().join(".cursor")),
+        ("Codex", home().join(".agents")),
+    ]
+    .into_iter()
+    .map(|(agent, d)| (agent, d.join("skills").join(NAME)))
+    .filter(|(_, d)| is_ours(d))
+    .fold((vec![], vec![]), |mut all, (agent, d)| {
+        let same = std::fs::read_to_string(d.join("SKILL.md")).is_ok_and(|t| t == text);
+        if same { &mut all.0 } else { &mut all.1 }.push(agent);
+        all
+    })
+}
+
+pub fn run(a: &Parsed) {
+    // where only some folders may be touched, a home folder and the system's own programs are not among them
+    let limit = std::env::var(ffskill::bounds::ROOTS_ENV).unwrap_or_default();
+    if !limit.trim().is_empty() && !st().dry_run {
+        die_hint(
+            format!(
+                "setup puts files outside the folders {} allows",
+                ffskill::bounds::ROOTS_ENV
+            ),
+            "run ffmpeg-skill setup yourself, in a terminal, without that variable",
+        );
+    }
+    let all = targets(a);
+    if let Some(t) = all
+        .iter()
+        .find(|t| t.folder.exists() && !is_ours(&t.folder) && !is_empty(&t.folder))
+    {
+        die_hint(
+            format!(
+                "{} is there and is not this skill: it was left as it is",
+                t.folder.display()
+            ),
+            "--dir FOLDER puts the skill somewhere else",
+        );
+    }
+    if a.flag("uninstall") {
+        return uninstall(a, &all);
+    }
+    let program = own_place();
+    let say = |lines: &[String], doc: Value| {
+        if st().json {
+            println!("{doc}");
+        } else {
+            lines.iter().for_each(|l| println!("{l}"));
+        }
+    };
+    let places = |t: &[Target]| -> Vec<Value> {
+        t.iter()
+            .map(|t| json!({"agent": t.agent, "folder": t.folder}))
+            .collect()
+    };
+    if st().dry_run {
+        let mut lines: Vec<String> = all
+            .iter()
+            .map(|t| {
+                format!(
+                    "would put the skill for {} in {}",
+                    t.agent,
+                    t.folder.display()
+                )
+            })
+            .collect();
+        lines.push(format!("would put the program in {}", program.display()));
+        let missing = ["ffmpeg", "ffprobe"]
+            .iter()
+            .any(|n| ffskill::os::which(n).is_none());
+        if missing {
+            lines.push(match ffmpeg_command() {
+                Ok(c) if !a.flag("no_ffmpeg") => format!(
+                    "would run {}",
+                    c.iter()
+                        .map(|s| s.to_string_lossy())
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                ),
+                Ok(_) => "FFmpeg is missing and would not be installed".into(),
+                Err(why) => format!("FFmpeg is missing: {why}"),
+            });
+        }
+        return say(
+            &lines,
+            json!({"status": "completed", "dry_run": true, "skills": places(&all), "program": program, "ffmpeg_missing": missing}),
+        );
+    }
+    if let Err(e) = put_program(&program) {
+        die(format!(
+            "the program could not be put in {}: {e}",
+            program.display()
+        ));
+    }
+    let named = put_on_path(&program);
+    let text = skill_text(&program);
+    let mut lines = vec![];
+    for t in &all {
+        if let Err(e) = put_skill(&t.folder, &text) {
+            die(format!(
+                "the skill could not be put in {}: {e}",
+                t.folder.display()
+            ));
+        }
+        lines.push(format!(
+            "{}: the skill is in {}",
+            t.agent,
+            t.folder.display()
+        ));
+    }
+    lines.push(match &named {
+        Some(at) => format!("program: {NAME}, by {}", at.display()),
+        None => format!(
+            "program: {} (the skill knows; to type {NAME} yourself, add that folder to PATH)",
+            program.display()
+        ),
+    });
+    let got = ffmpeg(a);
+    let ready = matches!(got, Ffmpeg::Here);
+    match &got {
+        Ffmpeg::Here => {}
+        Ffmpeg::NextTerminal => {
+            lines.push("FFmpeg is installed; open a new terminal so that it is found".into())
+        }
+        Ffmpeg::Missing(why) => lines.push(format!(
+            "! FFmpeg is still missing, and nothing works without it -> {why}"
+        )),
+    }
+    if ready {
+        lines.push(String::new());
+        lines.push("Done. Ask your agent for something like: make this video vertical and put captions on it.".into());
+        if listen::model(None).is_none() {
+            lines.push(format!(
+                "For captions from what is said, once: {NAME} setup speech (250 MB)"
+            ));
+        }
+    }
+    let state = match got {
+        Ffmpeg::Here => "present",
+        Ffmpeg::NextTerminal => "new_terminal",
+        Ffmpeg::Missing(_) => "missing",
+    };
+    say(
+        &lines,
+        json!({"status": "completed", "skills": places(&all), "program": program, "on_path": named, "ffmpeg": state}),
+    );
+    if matches!(state, "missing") {
+        std::process::exit(1);
+    }
+}
+
+fn uninstall(a: &Parsed, all: &[Target]) {
+    let mut gone = vec![];
+    let mut take = |p: &Path| {
+        if p.symlink_metadata().is_err() {
+            return;
+        }
+        if !st().dry_run
+            && let Err(e) = remove(p)
+        {
+            die(format!("{} could not be removed: {e}", p.display()));
+        }
+        gone.push(p.to_path_buf());
+    };
+    all.iter().for_each(|t| take(&t.folder));
+    // named agents: the others keep using the program
+    let everything = !["claude", "cursor", "codex", "project"]
+        .iter()
+        .any(|f| a.flag(f))
+        && a.str("dir").is_none();
+    if everything {
+        let program = own_place();
+        if let Some(at) = path_folder().map(|d| d.join(ffskill::os::program(NAME)))
+            && is_our_link(&at, &program)
+        {
+            take(&at);
+        }
+        take(&program);
+        take(&listen::models());
+        if !st().dry_run {
+            // what is empty now goes too
+            let own = listen::own_folder();
+            let _ = std::fs::remove_dir(own.join("bin"));
+            let _ = std::fs::remove_dir(own);
+        }
+    }
+    if st().json {
+        println!(
+            "{}",
+            json!({"status": "completed", "dry_run": st().dry_run, "removed": gone})
+        );
+    } else if gone.is_empty() {
+        println!("there was nothing to remove");
+    } else {
+        let word = if st().dry_run {
+            "would remove"
+        } else {
+            "removed"
+        };
+        gone.iter().for_each(|p| println!("{word} {}", p.display()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_skill_says_where_the_program_is() {
+        assert_eq!(SKILL.matches(FIND_IT).count(), 1);
+        let t = skill_text(Path::new("/home/a b/bin/ffmpeg-skill"));
+        assert!(t.contains("(when it is not found: `\"/home/a b/bin/ffmpeg-skill\"`)"));
+        assert!(!t.contains("npx"));
+    }
+
+    #[test]
+    fn a_skill_replaces_its_older_self_and_nothing_else() {
+        let d = std::env::temp_dir().join(format!("ffskill-setup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let folder = d.join(NAME);
+        std::fs::create_dir_all(folder.join("scripts")).unwrap();
+        assert!(!is_ours(&folder) && !is_empty(&folder));
+        std::fs::write(
+            folder.join("SKILL.md"),
+            format!("---\nname: {NAME}\n---\nold"),
+        )
+        .unwrap();
+        assert!(is_ours(&folder));
+        put_skill(&folder, "new").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(folder.join("SKILL.md")).unwrap(),
+            "new"
+        );
+        assert!(!folder.join("scripts").exists());
+        assert_eq!(
+            std::fs::read_dir(&d).unwrap().count(),
+            1,
+            "nothing stays beside it"
+        );
+        std::fs::remove_dir_all(d).unwrap();
+    }
+}

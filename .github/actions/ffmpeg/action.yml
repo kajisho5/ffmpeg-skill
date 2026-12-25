@@ -1,0 +1,25 @@
+name: FFmpeg
+description: FFmpeg, and the fonts the tests draw with, as somebody on this system would get them
+runs:
+  using: composite
+  steps:
+    - if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq ffmpeg fonts-dejavu-core fonts-noto-cjk fonts-noto-core fonts-noto-color-emoji
+    # Homebrew's `ffmpeg` has no drawtext, subtitles or zscale; `ffmpeg-full` does, and is keg-only
+    - if: runner.os == 'macOS'
+      shell: bash
+      run: |
+        brew install ffmpeg-full
+        echo "$(brew --prefix ffmpeg-full)/bin" >> "$GITHUB_PATH"
+    # The feed answers 503 under load, and has reported a success that put nothing on PATH: until ffmpeg runs
+    - if: runner.os == 'Windows'
+      shell: bash
+      run: |
+        for i in 1 2 3 4 5; do
+          choco install ffmpeg --version 9.1.0 -y --no-progress $([ $i -gt 1 ] && echo --force) && ffmpeg -version && ffprobe -version && exit 0
+          sleep $((15 * i))
+        done
+        exit 1

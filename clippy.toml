@@ -1,0 +1,10 @@
+# Every file goes through src/files.rs: whole and then named, or into a folder of the run's own.
+disallowed-methods = [
+    { path = "std::fs::write", reason = "files::whole for a file somebody asked for, files::own for one of the run's" },
+    { path = "std::fs::rename", reason = "files::put" },
+    { path = "std::fs::copy", reason = "files::copy" },
+    { path = "std::fs::hard_link", reason = "files::put_new, files::share" },
+    { path = "std::fs::File::create", reason = "files::whole, files::own_file" },
+    { path = "std::fs::File::create_new", reason = "files::whole, files::own_file" },
+    { path = "std::fs::OpenOptions::open", reason = "files::whole, files::own_file" },
+]

@@ -1,0 +1,700 @@
+//! From what is so and what is wanted to what will be done, down to the frame. Nothing is read or
+//! written here, so a plan costs a moment: the review page asks for one after every press.
+
+use crate::breaks;
+use crate::camera::{self, Path, Shot};
+use crate::captions::{self, Frame};
+use crate::edit::{Edit, Old};
+use crate::facts::{Clip, Face, Heard, Look, Seen, Word};
+use crate::pace::{self, Pace, Part};
+use crate::pages::Page;
+use crate::places::Safe;
+use crate::style::Measure;
+
+pub struct Plan {
+    pub frame: Frame,
+    /// First and last-plus-one frame of each kept piece of the source.
+    pub pieces: Vec<(u64, u64)>,
+    /// The same in seconds.
+    pub kept: Vec<(f64, f64)>,
+    pub window: Window,
+    /// The faces as they stand in the finished frame, by its frame number.
+    pub faces: Vec<(u64, Face)>,
+    pub pages: Vec<Page>,
+    pub look: captions::Look,
+    /// Heights of the captions' and the title's middle, in parts of the frame.
+    pub captions_at: f64,
+    pub title: Option<captions::Title>,
+    pub old: OldText,
+}
+
+/// What became of subtitles the picture had already.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum OldText {
+    /// It has none.
+    None,
+    /// They are outside the frame.
+    LeftOut,
+    /// They are still there, and nothing is written over them.
+    Stays,
+    /// They are still there, so the new ones that were wanted are not written.
+    Instead,
+    /// Old and new ones are there, as was asked for.
+    Both,
+}
+
+/// All of the picture's height.
+pub const WHOLE: (f64, f64) = (0.0, 1.0);
+/// More of the picture than the letters themselves: their edge, their shadow, the box behind them.
+const AROUND: f64 = 0.028;
+/// What has to be left of the picture's height without them.
+const LEAST: f64 = 0.7;
+
+/// What of the picture's height is free of subtitles from `top` to `bottom`: above them, or below.
+fn without((top, bottom): (f64, f64)) -> Option<(f64, f64)> {
+    let (above, below) = ((0.0, top - AROUND), (bottom + AROUND, 1.0));
+    let one = if above.1 >= 1.0 - below.0 {
+        above
+    } else {
+        below
+    };
+    (one.1 - one.0 >= LEAST).then_some(one)
+}
+
+/// The part of the source's picture that is shown.
+#[derive(Clone, Debug)]
+pub struct Window {
+    /// From where to where of the picture's height anything is used at all.
+    pub view: (f64, f64),
+    /// It moves from side to side; else up and down.
+    pub across: bool,
+    /// How much of the picture's width (or height) it covers.
+    pub part: f64,
+    pub path: Path,
+}
+
+impl Plan {
+    pub fn seconds(&self) -> f64 {
+        self.frame.seconds(self.frame.frames)
+    }
+}
+
+/// The stretches of the source an edit keeps, before they are put on whole frames. None at all when
+/// everything was taken out.
+pub fn kept(src: &Clip, h: &Heard, e: &Edit) -> Vec<(f64, f64)> {
+    let plain = Pace::default();
+    let pace = if e.pauses {
+        Pace {
+            longest: f64::INFINITY,
+            ..plain
+        }
+    } else {
+        plain
+    };
+    let chosen = chosen(h, e);
+    if !h.words.is_empty() && !chosen.contains(&true) {
+        return vec![];
+    }
+    let ums: &[(f64, f64)] = if e.ums { &[] } else { &h.ums };
+    let speech = pace::without(&h.speech, ums);
+    let said = if !chosen.contains(&false) {
+        if speech.is_empty() || e.pauses {
+            pace::without(&[(0.0, src.seconds)], ums)
+        } else {
+            pace::keep(&speech, ums, &h.words, src.seconds, &pace)
+        }
+    } else {
+        pace::keep_parts(
+            &speech,
+            ums,
+            &h.words,
+            src.seconds,
+            &pace,
+            &parts(&chosen, &h.words, src.seconds),
+        )
+    };
+    let staying: Vec<&Word> = h
+        .words
+        .iter()
+        .zip(&chosen)
+        .filter(|(_, c)| **c)
+        .map(|(w, _)| w)
+        .collect();
+    in_time(said, &staying, e)
+}
+
+/// What the edit says about time, where no word tells it already. An edge never cuts into a word that
+/// stays.
+fn in_time(said: Vec<(f64, f64)>, staying: &[&Word], e: &Edit) -> Vec<(f64, f64)> {
+    /// The breath a word has before and after it.
+    const BEFORE: f64 = 0.15;
+    const AFTER: f64 = 0.25;
+    let mut out = said;
+    if !e.only.is_empty() {
+        let mut only: Vec<(f64, f64)> = e
+            .only
+            .iter()
+            .map(|(a, b)| {
+                let first = staying.iter().find(|w| w.end > *a);
+                let last = staying.iter().rfind(|w| w.start < *b);
+                (
+                    first
+                        .filter(|w| w.start < a + BEFORE)
+                        .map_or(*a, |w| w.start - BEFORE),
+                    last.filter(|w| w.end > b - AFTER)
+                        .map_or(*b, |w| w.end + AFTER),
+                )
+            })
+            .collect();
+        only.sort_by(|x, y| x.0.total_cmp(&y.0));
+        out = only
+            .iter()
+            .flat_map(|o| {
+                out.iter()
+                    .map(|k| (k.0.max(o.0), k.1.min(o.1)))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+    }
+    for (a, b) in &e.cut {
+        let within = |t: f64| staying.iter().find(|w| w.start < t && t < w.end);
+        let (a, b) = (
+            within(*a).map_or(*a, |w| w.end),
+            within(*b).map_or(*b, |w| w.start),
+        );
+        out = out
+            .into_iter()
+            .flat_map(|k| [(k.0, k.1.min(a)), (k.0.max(b), k.1)])
+            .collect();
+    }
+    // where two stretches of `only` lie over each other a moment is still shown once
+    let mut once: Vec<(f64, f64)> = vec![];
+    for k in out.into_iter().filter(|k| k.1 - k.0 > 0.01) {
+        match once.last_mut() {
+            Some(l) if k.0 <= l.1 => l.1 = l.1.max(k.1),
+            _ => once.push(k),
+        }
+    }
+    once
+}
+
+/// Which words stay.
+pub fn chosen(h: &Heard, e: &Edit) -> Vec<bool> {
+    let mut stays = vec![e.keep.is_none(); h.words.len()];
+    for n in e.keep.iter().flatten() {
+        if let Some(s) = h.sentences.get(n - 1) {
+            stays[s.from..s.to].fill(true);
+        }
+    }
+    let within = |all: &[(f64, f64)], w: &Word| {
+        let middle = (w.start + w.end) / 2.0;
+        all.iter().any(|r| r.0 <= middle && middle < r.1)
+    };
+    for (stay, w) in stays.iter_mut().zip(&h.words) {
+        *stay &= (e.only.is_empty() || within(&e.only, w)) && !within(&e.cut, w);
+    }
+    stays
+}
+
+/// The word an edit's correction is for: the one said at that moment, or right beside it.
+fn at(words: &[Word], t: f64) -> Option<usize> {
+    let far = |w: &Word| (w.start - t).max(t - w.end).max(0.0);
+    let near = (0..words.len()).min_by(|a, b| far(&words[*a]).total_cmp(&far(&words[*b])))?;
+    (far(&words[near]) < 0.3).then_some(near)
+}
+
+/// Every run of words that stay as a part of the sound.
+fn parts(stays: &[bool], words: &[Word], seconds: f64) -> Vec<Part> {
+    let mut out = vec![];
+    let mut i = 0;
+    while i < words.len() {
+        if !stays[i] {
+            i += 1;
+            continue;
+        }
+        let from = i;
+        while i < words.len() && stays[i] {
+            i += 1;
+        }
+        let (first, last) = (&words[from], &words[i - 1]);
+        let before = if from > 0 { words[from - 1].end } else { 0.0 };
+        let after = words.get(i).map_or(seconds, |w| w.start);
+        // a word's own edges are known to a few hundredths: the middle of the gap is safe
+        out.push(Part {
+            start: if from > 0 {
+                ((before + first.start) / 2.0).max(first.start - 0.1)
+            } else {
+                0.0
+            },
+            end: if i < words.len() {
+                ((last.end + after) / 2.0).min(last.end + 0.25)
+            } else {
+                seconds
+            },
+            before,
+            after,
+        });
+    }
+    out
+}
+
+/// To whole frames; two that touch become one. They stay in the order they are given in: what comes later in
+/// the source may come first here.
+pub fn whole(src: &Clip, kept: &[(f64, f64)]) -> Vec<(u64, u64)> {
+    let last = src.frame(src.seconds).max(1);
+    let mut out: Vec<(u64, u64)> = vec![];
+    for (from, to) in kept {
+        let (x, y) = (src.frame(*from), src.frame(*to).min(last));
+        match out.last_mut() {
+            Some(p) if p.0 <= x && x <= p.1 => p.1 = p.1.max(y),
+            _ if y > x => out.push((x, y)),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Each face with its place and size along the way the window moves.
+fn along(f: &Face, across: bool) -> Face {
+    if across {
+        return f.clone();
+    }
+    Face {
+        x: f.y,
+        y: f.x,
+        w: f.h,
+        h: f.w,
+        ..f.clone()
+    }
+}
+
+fn shots(src: &Clip, pieces: &[(u64, u64)], seen: &Seen, e: &Edit, across: bool) -> Vec<Shot> {
+    let mut out = vec![];
+    let mut before = 0;
+    let cuts: Vec<u64> = seen.cuts.iter().map(|t| src.frame(*t)).collect();
+    let hands: Vec<(u64, u64, f64)> = e
+        .look_at
+        .iter()
+        .map(|l| (src.frame(l.0), src.frame(l.1), l.2))
+        .collect();
+    for (from, to) in pieces {
+        let mut edges = vec![*from, *to];
+        let inner = cuts
+            .iter()
+            .copied()
+            .chain(hands.iter().flat_map(|h| [h.0, h.1]));
+        edges.extend(inner.filter(|n| from < n && n < to));
+        edges.sort_unstable();
+        edges.dedup();
+        for w in edges.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            let faces = |l: &Look| l.faces.iter().map(|f| along(f, across)).collect::<Vec<_>>();
+            let mut looks: Vec<(u64, Vec<Face>)> = seen
+                .looks
+                .iter()
+                .map(|l| (src.frame(l.t), l))
+                .filter(|(n, _)| a <= *n && *n < b)
+                .map(|(n, l)| (before + n - from, faces(l)))
+                .collect();
+            if looks.is_empty() {
+                // shorter than the time between two looks: the nearest one tells
+                let middle = (a + b) / 2;
+                let near = seen
+                    .looks
+                    .iter()
+                    .min_by_key(|l| src.frame(l.t).abs_diff(middle));
+                looks.extend(near.map(|l| (before + middle - from, faces(l))));
+            }
+            // a choice holds for the shot of the source it was made in
+            let shot = |n: u64| cuts.iter().filter(|c| **c <= n).count();
+            let who = e
+                .follow
+                .iter()
+                .rfind(|f| shot(src.frame(f.0)) == shot(a))
+                .map(|f| f.1);
+            let held = hands.iter().rfind(|h| h.0 <= a && b <= h.1).map(|h| h.2);
+            out.push(Shot {
+                from: before + a - from,
+                to: before + b - from,
+                seen: looks,
+                held,
+                who,
+            });
+        }
+        before += to - from;
+    }
+    out
+}
+
+/// The first of `places` where a band `tall` high meets no face and nothing `taken`; where all of them
+/// do, the height between the first and last of `within` that covers least, as near to the first
+/// place as it can be. Everything is in parts of the frame, `span` in its frames.
+pub fn free(
+    places: &[f64],
+    within: (f64, f64),
+    tall: f64,
+    faces: &[(u64, Face)],
+    span: (u64, u64),
+    taken: &[(f64, f64)],
+) -> f64 {
+    let near: Vec<&Face> = faces
+        .iter()
+        .filter(|(n, _)| span.0 <= *n && *n < span.1)
+        .map(|(_, f)| f)
+        .collect();
+    // how much of a face it lies on. A face is found down to its lip or its chin: a beard is below
+    // that; hair or a forehead just touched is no harm
+    let covers = |y: f64| {
+        let (a, b) = (y - tall / 2.0, y + tall / 2.0);
+        let over: Vec<f64> = near
+            .iter()
+            .map(|f| {
+                let (top, high) = (f.y as f64, f.h as f64);
+                b.min(top + 1.1 * high) - a.max(top + 0.05 * high)
+            })
+            .filter(|o| *o > 0.0)
+            .collect();
+        if taken.iter().any(|(p, q)| b > *p && a < *q) {
+            f64::INFINITY
+        } else if 10 * over.len() > near.len() {
+            over.iter().sum()
+        } else {
+            0.0
+        }
+    };
+    if let Some(y) = places.iter().find(|y| covers(**y) == 0.0) {
+        return *y;
+    }
+    let steps = ((within.1 - within.0) / 0.01).max(0.0) as usize;
+    let mut best = (places[0], covers(places[0]));
+    let all = (0..=steps).map(|i| within.0 + i as f64 * 0.01);
+    for y in all {
+        let c = covers(y);
+        let nearer = (y - places[0]).abs() < (best.0 - places[0]).abs();
+        if c < best.1 || (c == best.1 && nearer) {
+            best = (y, c);
+        }
+    }
+    best.0
+}
+
+/// What of the picture's width the letters may take.
+pub fn room(safe: &Safe) -> f64 {
+    1.0 - 2.0 * safe.left.max(safe.right)
+}
+
+/// The largest window of a frame's shape inside the picture and how it moves to keep the faces in it,
+/// with those faces as they stand in the finished frame.
+pub fn framed(
+    src: &Clip,
+    pieces: &[(u64, u64)],
+    seen: &Seen,
+    e: &Edit,
+    (w, h): (u32, u32),
+) -> (Window, Vec<(u64, Face)>) {
+    let fps = src.rate.0 as f64 / src.rate.1 as f64;
+    let leave = match e.old_captions {
+        Old::Auto => e.captions,
+        o => o == Old::Cut,
+    };
+    let old = seen.subtitles().filter(|_| leave);
+    let view = old.and_then(without).unwrap_or(WHOLE);
+    let within = seen.within(view);
+    let seen = if view == WHOLE { seen } else { &within };
+    let high = src.shown.1 as f64 * (view.1 - view.0);
+    let shape = (w as f64 / h as f64) / (src.shown.0 as f64 / high);
+    let (across, part) = if shape <= 1.0 {
+        (true, shape)
+    } else {
+        (false, 1.0 / shape)
+    };
+    let shots = shots(src, pieces, seen, e, across);
+    let path = camera::plan(&shots, part, fps);
+    let faces: Vec<(u64, Face)> = shots
+        .iter()
+        .flat_map(|s| s.seen.iter())
+        .flat_map(|(n, faces)| {
+            let edge = camera::at(&path.moves, *n) as f32;
+            faces.iter().map(move |f| {
+                let mut f = f.clone();
+                (f.x, f.w) = ((f.x - edge) / part as f32, f.w / part as f32);
+                (*n, along(&f, across))
+            })
+        })
+        .filter(|(_, f)| f.x < 1.0 && f.x + f.w > 0.0 && f.y < 1.0 && f.y + f.h > 0.0)
+        .collect();
+    (
+        Window {
+            view,
+            across,
+            part,
+            path,
+        },
+        faces,
+    )
+}
+
+/// The plan, or why there is none.
+pub fn plan(
+    src: &Clip,
+    h: &Heard,
+    seen: &Seen,
+    e: &Edit,
+    letters: &mut impl Measure,
+) -> Result<Plan, String> {
+    let pieces = whole(src, &kept(src, h, e));
+    if pieces.is_empty() {
+        return Err("nothing is left of the video".into());
+    }
+    let kept: Vec<(f64, f64)> = pieces
+        .iter()
+        .map(|p| (src.time(p.0), src.time(p.1)))
+        .collect();
+    let frames: u64 = pieces.iter().map(|p| p.1 - p.0).sum();
+    let (w, hh) = e.size();
+    let frame = Frame {
+        width: w,
+        height: hh,
+        rate: src.rate,
+        frames,
+    };
+    let (window, faces) = framed(src, &pieces, seen, e, (w, hh));
+
+    // the words on the finished clip's clock, as they should be written
+    let stays = chosen(h, e);
+    let right: Vec<(usize, &String)> = e
+        .fix
+        .iter()
+        .filter_map(|(t, text)| Some((at(&h.words, *t)?, text)))
+        .collect();
+    let words: Vec<Word> = h
+        .words
+        .iter()
+        .enumerate()
+        .filter(|(i, x)| {
+            stays[*i]
+                && kept
+                    .iter()
+                    .any(|k| x.start < k.1 && k.0 < x.end.max(x.start + 0.01))
+        })
+        .filter_map(|(i, x)| {
+            let fixed = right.iter().rfind(|f| f.0 == i).map(|f| f.1.clone());
+            let text = fixed.unwrap_or_else(|| x.text.clone());
+            (!text.trim().is_empty()).then(|| Word {
+                text,
+                start: pace::moved_near(x.start, &kept),
+                end: pace::moved_near(x.end, &kept),
+                sure: x.sure,
+            })
+        })
+        .collect();
+    let safe = e.safe();
+    let unspaced = breaks::unspaced(&h.language);
+    let size = captions::size_for(&frame, unspaced);
+    let mut look = captions::Look::named(&e.style, size);
+    if let Some(a) = e.accent() {
+        look.accent = a;
+    }
+    let old = match (seen.subtitles(), e.old_captions) {
+        (None, _) => OldText::None,
+        (Some(_), _) if window.view != WHOLE => OldText::LeftOut,
+        (Some(_), Old::Keep) if e.captions => OldText::Both,
+        (Some(_), _) if e.captions => OldText::Instead,
+        _ => OldText::Stays,
+    };
+    let pages = if e.captions && !words.is_empty() && old != OldText::Instead {
+        captions::pages(&words, &h.language, &frame, &look, room(&safe), letters)
+    } else {
+        vec![]
+    };
+    let upright = hh > w;
+    let tall = 2.6 * size as f64 / hh as f64;
+    let low = 1.0 - safe.bottom - tall / 2.0 - 0.005;
+    let captions_at = e.captions_at.unwrap_or_else(|| {
+        let places = if upright && safe.bottom > 0.1 {
+            [0.68, low, 0.62]
+        } else {
+            [low, low - 0.03, low - 0.06]
+        };
+        let from = if upright { 0.55 } else { low - 0.06 };
+        free(&places, (from, low), tall, &faces, (0, frames), &[])
+    });
+    let title = e
+        .title
+        .as_deref()
+        .filter(|t| !t.trim().is_empty())
+        .map(|t| {
+            let mut title =
+                captions::Title::laid_out(t.trim(), &h.language, &frame, room(&safe), letters);
+            title.frames = frame.at(3.0).min(frames);
+            let captions = [(captions_at - tall / 2.0, captions_at + tall / 2.0)];
+            let taken = &captions[..usize::from(!pages.is_empty())];
+            let tall = title.height() as f64 / hh as f64;
+            let top = safe.top + tall / 2.0 + 0.01;
+            title.at = e.title_at.unwrap_or_else(|| {
+                let places = if upright {
+                    [top, 0.46, 0.54, 0.24]
+                } else {
+                    [top, low, 0.5, 0.3]
+                };
+                let span = (0, title.frames);
+                free(&places, (top, low), tall, &faces, span, taken)
+            });
+            title
+        });
+    Ok(Plan {
+        frame,
+        pieces,
+        kept,
+        window,
+        faces,
+        pages,
+        look,
+        captions_at,
+        title,
+        old,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Letters half as wide as they are high.
+    struct Even;
+    impl Measure for Even {
+        fn width(&mut self, text: &str, style: &crate::style::Style) -> f32 {
+            text.chars().count() as f32 * style.size * 0.5
+        }
+    }
+
+    /// A word every half second, 0.4 s long, over `seconds`.
+    fn talk(seconds: f64) -> (Clip, Heard) {
+        let words: Vec<Word> = (0..(seconds * 2.0) as usize)
+            .map(|i| Word {
+                text: format!("w{i}"),
+                start: i as f64 * 0.5,
+                end: i as f64 * 0.5 + 0.4,
+                sure: 1.0,
+            })
+            .collect();
+        let clip = Clip {
+            shown: (1920, 1080),
+            rate: (25, 1),
+            seconds,
+        };
+        let speech = vec![(0.0, seconds)];
+        (
+            clip,
+            Heard::new(words, speech, "en".into(), String::new(), true),
+        )
+    }
+
+    fn near(a: &[(f64, f64)], b: &[(f64, f64)]) -> bool {
+        a.len() == b.len()
+            && a.iter()
+                .zip(b)
+                .all(|(x, y)| (x.0 - y.0).abs() < 0.3 && (x.1 - y.1).abs() < 0.3)
+    }
+
+    #[test]
+    fn time_that_is_named_is_kept_or_taken_out_without_cutting_a_word() {
+        let (clip, h) = talk(60.0);
+        let edit = |only: &[(f64, f64)], cut: &[(f64, f64)]| Edit {
+            only: only.to_vec(),
+            cut: cut.to_vec(),
+            ..Edit::default()
+        };
+        for (e, want) in [
+            (edit(&[(10.2, 20.3)], &[]), vec![(10.0, 20.4)]),
+            (edit(&[], &[(10.0, 20.0)]), vec![(0.0, 10.0), (20.0, 60.0)]),
+            (
+                edit(&[(5.0, 30.0)], &[(10.0, 20.0)]),
+                vec![(5.0, 10.0), (20.0, 30.0)],
+            ),
+            // the same moment asked for twice is shown once
+            (edit(&[(5.0, 9.0), (7.0, 12.0)], &[]), vec![(5.0, 12.0)]),
+            (edit(&[], &[(0.0, 60.0)]), vec![]),
+        ] {
+            let k = kept(&clip, &h, &e);
+            assert!(near(&k, &want), "{:?} {:?} gave {k:?}", e.only, e.cut);
+            for (w, stays) in h.words.iter().zip(chosen(&h, &e)) {
+                let all = k.iter().any(|k| k.0 <= w.start && w.end <= k.1);
+                let none = k
+                    .iter()
+                    .all(|k| w.end <= k.0 + 0.16 || k.1 - 0.26 <= w.start);
+                assert!(
+                    if stays { all } else { none },
+                    "{} is cut in two: {k:?}",
+                    w.text
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_video_without_words_is_cut_by_time_alone() {
+        let (clip, _) = talk(60.0);
+        let h = Heard::new(vec![], vec![], String::new(), String::new(), false);
+        let e = Edit {
+            only: vec![(12.0, 30.0)],
+            cut: vec![(14.0, 15.5)],
+            ..Edit::default()
+        };
+        assert_eq!(kept(&clip, &h, &e), [(12.0, 14.0), (15.5, 30.0)]);
+    }
+
+    #[test]
+    fn a_correction_finds_its_word_by_the_moment() {
+        let (_, h) = talk(5.0);
+        assert_eq!(at(&h.words, 1.2), Some(2));
+        assert_eq!(at(&h.words, 1.45), Some(2));
+        assert_eq!(at(&h.words, 9.0), None);
+    }
+
+    #[test]
+    fn a_frame_leaves_old_subtitles_out_where_enough_is_left() {
+        assert_eq!(
+            without((0.92, 0.96)).map(|v| (v.0, (v.1 * 1e3).round())),
+            Some((0.0, 892.0))
+        );
+        assert_eq!(
+            without((0.03, 0.08)).map(|v| ((v.0 * 1e3).round(), v.1)),
+            Some((108.0, 1.0))
+        );
+        assert_eq!(without((0.66, 0.74)), None);
+        let (clip, h) = talk(12.0);
+        let seen = |top: f32, bottom: f32| Seen {
+            looks: (0..60)
+                .map(|i| Look {
+                    t: i as f64 / 5.0,
+                    faces: vec![],
+                })
+                .collect(),
+            written: vec![crate::facts::Written {
+                top,
+                bottom,
+                looks: 40,
+                pages: 6,
+            }],
+            ..Seen::default()
+        };
+        let made = |s: &Seen, e: Edit| plan(&clip, &h, s, &e, &mut Even).unwrap();
+        let p = made(&seen(0.92, 0.96), Edit::default());
+        assert_eq!(p.old, OldText::LeftOut);
+        assert!(p.window.view.1 < 0.9 && !p.pages.is_empty());
+        // too much would go: they stay, and nothing is written over them
+        let p = made(&seen(0.66, 0.74), Edit::default());
+        assert_eq!(
+            (p.old, p.window.view, p.pages.len()),
+            (OldText::Instead, WHOLE, 0)
+        );
+        let keep = Edit {
+            old_captions: Old::Keep,
+            ..Edit::default()
+        };
+        let p = made(&seen(0.92, 0.96), keep);
+        assert_eq!((p.old, p.window.view), (OldText::Both, WHOLE));
+        assert!(!p.pages.is_empty());
+    }
+}

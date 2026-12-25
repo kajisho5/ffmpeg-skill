@@ -1,246 +1,181 @@
-# Runs on every pull request and on pushes to main (workflow_dispatch stays for manual runs).
-# The OSes give several FFmpeg majors: Ubuntu 24.04 apt = 6.1, Ubuntu 26.04 apt = 8.0.1, Homebrew = 8.x,
-# gyan.dev on Windows = 9.x (plus the 7.1 Debian job below).
-# The "ffmpeg listings" artifact holds each runner's `ffmpeg -filters / -encoders / -bsfs` output
-# and `doctor --json`, so a parser regression on a new FFmpeg layout is visible in the log and the
-# capture can be copied into tests/fixtures/.
 name: tests
+# A pull request: on Linux everything 5.0 does its own way and every third case of the comparison with the
+# last 4.x, on Windows a sample. Every case, on macOS too, runs once a week, when somebody asks for it, and for a
+# pull request that carries the label `every system`.
+# In a pull request a check that passed before is left out while nothing it depends on has changed: what that is, and
+# the commands themselves, are in .github/scripts/once.py. The weekly round and one started by hand leave nothing out.
 on:
-  workflow_dispatch:
   pull_request:
-  push:
-    branches: [main]
-
-# A push while this is still running on the same PR/branch makes the old run pointless -- its
-# result is about to be superseded anyway. Cancelling it saves real money here: this matrix
-# includes macOS (10x the Ubuntu minute cost) and Windows (2x), so a few stacked pushes without
-# this can burn many times the minutes of the one push that actually mattered.
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
-
-
-# the jobs only read the repository and upload artifacts; the token gets nothing else
+    types: [opened, synchronize, reopened, labeled]
+  schedule:
+    - cron: "17 18 * * 6"
+  workflow_dispatch:
 permissions:
   contents: read
-
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  # The last state of 4.x with every fix that was merged there: its branch `4.x`
+  REFERENCE: c93344ee12df906f38285eb4fd5c45aa6fd9c0c6
+  EVERYTHING: ${{ github.event_name != 'pull_request' }}
+  COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
 jobs:
-  # Stage 1, Linux (1x): what a contributor sees first. Stage 2 (macOS at 10x, Windows at 2x) starts
-  # only when this job and test-ffmpeg-7 are green on a pull request, so a change that breaks a test
-  # costs Linux minutes only (#680). The two test jobs are one matrix split by OS: together they are
-  # the jobs the single matrix had, under the same names.
-  test:
-    # a part takes 10 to 25 minutes; a filter graph that never ends on one FFmpeg (#514) ran
-    # until the six-hour default
-    timeout-minutes: 75
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest]
-        # The docs promise Python 3.10+ (3.0.0 removed 3.9); 3.10 is the floor and every OS runs it. Linux
-        # also runs the newest CPython, which proves the ceiling (3.11-3.12 sit between the two; a
-        # stdlib-only codebase that passes on both ends is very unlikely to break in the
-        # middle). Linux only: it bills at 1x, macOS at 10x. See #146.
-        python: ["3.10", "3.13"]
-        # the suite on three machines at once (tests/run_parallel.py --part): about a third of the
-        # wall time, and the standard runners cost nothing on a public repository
-        part: [1, 2, 3]
-    # ubuntu-latest is Ubuntu 26.04, whose setup-python builds start above 3.10; keep the floor on
-    # the newest image that has it (24.04, which also gives apt's FFmpeg 6.1, the FFmpeg floor)
-    runs-on: ${{ matrix.python == '3.10' && startsWith(matrix.os, 'ubuntu') && 'ubuntu-24.04' || matrix.os }}
-    name: test (${{ matrix.os }}, py${{ matrix.python }}, ${{ matrix.part }}/3)
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          # Full history (not the default shallow depth-1 clone): test_contract.py's
-          # test_changelog_mentions_every_closed_issue_since_last_tag walks git log back to the
-          # latest tag to check CHANGELOG.md against "Closes #N" in commit bodies -- a shallow
-          # clone would make that check silently a no-op (no tag reachable to diff against).
-          fetch-depth: 0
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: ${{ matrix.python }}
-      - name: Install ffmpeg (Linux)
-        if: runner.os == 'Linux'
-        # the runner image's packages.microsoft.com source has answered 403 (#751, #757), which failed
-        # the job before a test ran; nothing here installs from it
-        run: |
-          grep -l packages.microsoft.com /etc/apt/sources.list.d/* 2>/dev/null | xargs -r sudo rm -f || true
-          sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core
-      - name: ffmpeg version, listings and doctor
-        shell: bash
-        run: |
-          mkdir -p listings
-          ffmpeg -version | head -1 | tee listings/version.txt
-          ffmpeg -hide_banner -filters > listings/ffmpeg_filters.txt
-          ffmpeg -hide_banner -encoders > listings/ffmpeg_encoders.txt
-          ffmpeg -hide_banner -bsfs > listings/ffmpeg_bsfs.txt
-          head -9 listings/ffmpeg_filters.txt
-          # doctor exits 1 when a required capability is missing on this build (e.g. Homebrew without libass);
-          # that is reported, not hidden, but the listings must still be uploaded
-          python scripts/_contract.py doctor --json > listings/doctor.json || echo "doctor exit $?"
-          cat listings/doctor.json
-      - name: Pinned phone reference (manual corpus pilot)
-        if: github.event_name == 'workflow_dispatch' && matrix.part == 1 && matrix.python == '3.10'
-        shell: bash
-        run: python3 -u tests/corpus.py --reference --expect --verify --quick 2>&1 | tee listings/corpus-reference.log
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: ffmpeg-listings-${{ matrix.os }}-py${{ matrix.python }}-${{ matrix.part }}
-          path: listings/
-      # this machine's third of test_all.py's modules and test_contract, sharded across its cores.
-      # A handful of test_contract tests drive the tools through POSIX shell shims (fake ffmpeg on
-      # PATH) and are skipIf'd on Windows; everything else runs on all three OSes.
-      # --first orders this part's work and nothing else: the modules that test the files changed since
-      # HEAD^1 (the base, in a pull request's merge commit) start first, so a failure there is
-      # in the log minutes earlier; the part still runs every one of its modules (#680)
-      - run: python tests/run_parallel.py --part ${{ matrix.part }}/3 --first git:HEAD^1
-      - run: node bin/install.js
-        if: matrix.part == 1
-      # the shipped-code line count, reported not enforced (the ceiling it replaces was raised 77 times)
-      - name: Shipped code size
-        if: github.event_name == 'pull_request' && matrix.part == 1 && matrix.python == '3.13'
-        run: python3 .github/scripts/code_size.py --base "origin/${{ github.base_ref }}" | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Cross-module -k and reverse-order test isolation (Linux)
-        if: runner.os == 'Linux' && matrix.part == 1 && matrix.python == '3.10'
-        run: |
-          python3 -m unittest discover -s tests -k font -k fonts_dir -k frozen_1x
-          python3 -m unittest tests.test_picture tests.test_analysis -k fontfile -k font_flag_escapes
-
-  # Stage 2. On a pull request it waits for a green stage 1 and is skipped after a red one; on main
-  # and on a manual run it runs whatever stage 1 said, so a broken main is seen on every OS.
-  test-macos-windows:
-    needs: [test, test-ffmpeg-7]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || (needs.test.result == 'success' && needs.test-ffmpeg-7.result == 'success')) }}
-    timeout-minutes: 75
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, windows-latest]
-        python: ["3.10"]
-        part: [1, 2, 3]
-    runs-on: ${{ matrix.os }}
-    name: test (${{ matrix.os }}, py${{ matrix.python }}, ${{ matrix.part }}/3)
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          # Full history (not the default shallow depth-1 clone): test_contract.py's
-          # test_changelog_mentions_every_closed_issue_since_last_tag walks git log back to the
-          # latest tag to check CHANGELOG.md against "Closes #N" in commit bodies -- a shallow
-          # clone would make that check silently a no-op (no tag reachable to diff against).
-          fetch-depth: 0
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: ${{ matrix.python }}
-      - name: Install ffmpeg (macOS)
-        if: runner.os == 'macOS'
-        # Homebrew's `ffmpeg` formula no longer links libass / freetype / harfbuzz / zimg, so it has no
-        # subtitles, ass, drawtext or zscale filter; `ffmpeg-full` does. It is keg-only: put it on PATH.
-        run: |
-          brew install ffmpeg-full
-          echo "$(brew --prefix ffmpeg-full)/bin" >> "$GITHUB_PATH"
-      - name: Install ffmpeg (Windows)
-        if: runner.os == 'Windows'
-        # The Chocolatey community feed (community.chocolatey.org) intermittently 503s under load
-        # -- seen repeatedly failing CI with nothing wrong in the PR's own diff. Retry with backoff
-        # instead of failing the whole job on what's usually a transient upstream blip.
-        shell: pwsh
-        run: |
-          # A zero exit from choco is not proof ffmpeg is usable: seen once returning 0 after
-          # ~6 s with nothing on PATH (the next step's `ffmpeg -version` then failed). So the
-          # success condition is "ffmpeg actually runs", and a phantom install is retried with
-          # --force rather than trusted.
-          $attempts = 5
-          for ($i = 1; $i -le $attempts; $i++) {
-            $force = if ($i -gt 1) { '--force' } else { '' }
-            # Pinned to the version the suite is read on. 9.1.0 (the feed's newest from 2026-11-20)
-            # first failed here: its default AAC coder never returns on some sound (fixed by naming
-            # the older coder, #660) and tests leaned on what a build does not promise
-            # (#659). Move the pin after reading a newer version in the "ffmpeg next" workflow.
-            choco install ffmpeg --version 9.1.0 -y --no-progress $force
-            $code = $LASTEXITCODE
-            if ($code -eq 0 -and (Get-Command ffmpeg -ErrorAction SilentlyContinue) -and (Get-Command ffprobe -ErrorAction SilentlyContinue)) {
-              ffmpeg -version | Select-Object -First 1
-              break
-            }
-            if ($code -eq 0) { Write-Host "choco reported success but ffmpeg/ffprobe are not on PATH (attempt $i/$attempts)"; $code = 1 }
-            if ($i -eq $attempts) { exit $code }
-            $delay = 15 * $i
-            Write-Host "choco install ffmpeg failed (attempt $i/$attempts, exit $code) -- retrying in ${delay}s"
-            Start-Sleep -Seconds $delay
-          }
-      - name: ffmpeg version, listings and doctor
-        shell: bash
-        run: |
-          mkdir -p listings
-          ffmpeg -version | head -1 | tee listings/version.txt
-          ffmpeg -hide_banner -filters > listings/ffmpeg_filters.txt
-          ffmpeg -hide_banner -encoders > listings/ffmpeg_encoders.txt
-          ffmpeg -hide_banner -bsfs > listings/ffmpeg_bsfs.txt
-          head -9 listings/ffmpeg_filters.txt
-          # doctor exits 1 when a required capability is missing on this build (e.g. Homebrew without libass);
-          # that is reported, not hidden, but the listings must still be uploaded
-          python scripts/_contract.py doctor --json > listings/doctor.json || echo "doctor exit $?"
-          cat listings/doctor.json
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: ffmpeg-listings-${{ matrix.os }}-py${{ matrix.python }}-${{ matrix.part }}
-          path: listings/
-      # this machine's third of test_all.py's modules and test_contract, sharded across its cores.
-      # A handful of test_contract tests drive the tools through POSIX shell shims (fake ffmpeg on
-      # PATH) and are skipIf'd on Windows; everything else runs on all three OSes.
-      # --first orders this part's work and nothing else: the modules that test the files changed since
-      # HEAD^1 (the base, in a pull request's merge commit) start first, so a failure there is
-      # in the log minutes earlier; the part still runs every one of its modules (#680)
-      - run: python tests/run_parallel.py --part ${{ matrix.part }}/3 --first git:HEAD^1
-      - run: node bin/install.js
-        if: matrix.part == 1
-
-  # The docs promise FFmpeg 6.1+ (3.0.0 removed 5.x); the matrix above runs 6.1 (apt on Ubuntu
-  # 24.04), 8.x (Homebrew) and 9.x (gyan.dev). This Linux-only (1x cost) job pins 7.1, which
-  # needs a different base image altogether. See #146.
-  #
-  # 7.1.x: no maintained static build carries drawtext any more (John Van Sickle's 7.0.2 lacks
-  # the filter; BtbN dropped 7.x), but Debian trixie's apt ffmpeg is 7.1 with libass, freetype
-  # and zimg, so this job runs inside a trixie container. It also happens to give Python 3.13.
-  test-ffmpeg-7:
-    name: test (debian-trixie container, py3.13, ffmpeg 7.1 apt, ${{ matrix.part }}/3)
-    timeout-minutes: 75
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [1, 2, 3]
+  linux:
     runs-on: ubuntu-latest
-    container: debian:trixie
+    timeout-minutes: 45
     steps:
-      - name: Install ffmpeg 7.1, Python, fonts, git and node
-        run: |
-          apt-get update -qq
-          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ffmpeg python3 fonts-dejavu-core git nodejs ca-certificates
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: false
-          fetch-depth: 0
-      - name: ffmpeg version, listings and doctor
-        run: |
-          mkdir -p listings
-          ffmpeg -version | head -1 | tee listings/version.txt
-          python3 --version
-          ffmpeg -hide_banner -filters > listings/ffmpeg_filters.txt
-          ffmpeg -hide_banner -encoders > listings/ffmpeg_encoders.txt
-          ffmpeg -hide_banner -bsfs > listings/ffmpeg_bsfs.txt
-          python3 scripts/_contract.py doctor --json > listings/doctor.json || echo "doctor exit $?"
-          cat listings/doctor.json
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
+          repository: kajisho5/ffmpeg-skill
+          ref: ${{ env.REFERENCE }}
+          path: reference
+      # argparse words some refusals differently in other versions of Python
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          name: ffmpeg-listings-debian-trixie-ffmpeg7-${{ matrix.part }}
-          path: listings/
-      # this machine's third, test_contract included; the changed area first, as in the test job
-      - run: python3 tests/run_parallel.py --part ${{ matrix.part }}/3 --first git:HEAD^1
+          python-version: "3.13"
+      - run: python3 .github/scripts/once.py check
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .passed
+          key: passed-linux-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: passed-linux-
+      - id: ask
+        run: python3 .github/scripts/once.py ask clippy test changed edit mcp prove issues odd bounds npm text >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/ffmpeg
+        if: ${{ steps.ask.outputs.todo == 'true' }}
+      - run: rustup target add wasm32-unknown-unknown # the review page's planner
+      - run: cargo fmt --check
+      - run: cargo build --release
+        env:
+          FFMPEG_SKILL_IN_PAGE: needed
+      - name: what is written from something else is up to date
+        run: |
+          python3 npm/manifests.py --check
+          python3 tests/gen_helps.py --py reference --check
+          python3 tests/gen_text_tables.py --py reference --check
+          python3 tests/readme.py --check --program target/release/ffmpeg-skill
+      - run: python3 .github/scripts/once.py run clippy
+      - run: python3 .github/scripts/once.py run test
+      - run: python3 .github/scripts/once.py run changed
+      - run: python3 .github/scripts/once.py run edit
+      - run: python3 .github/scripts/once.py run mcp
+      - run: python3 .github/scripts/once.py run prove
+      - run: python3 .github/scripts/once.py run issues
+      - run: python3 .github/scripts/once.py run odd
+      - run: python3 .github/scripts/once.py run bounds
+      - run: python3 .github/scripts/once.py run npm
+      - run: python3 .github/scripts/once.py run text
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux
+          path: target/release/ffmpeg-skill
+          retention-days: 3
+      # what passed is remembered, also when something else did not or a newer push ended the round
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ always() && hashFiles('.passed/*') != '' }}
+        with:
+          path: .passed
+          key: passed-linux-${{ github.run_id }}-${{ github.run_attempt }}
 
+  compare:
+    needs: linux
+    permissions:
+      contents: read
+      actions: read # the program the job above built
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      SHARD: ${{ matrix.shard }}
+      EVERY: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'every system') && 3 || 1 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .passed
+          key: passed-compare-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: passed-compare-${{ matrix.shard }}-
+      - id: ask
+        run: python3 .github/scripts/once.py ask compare >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ steps.ask.outputs.todo == 'true' }}
+        with:
+          repository: kajisho5/ffmpeg-skill
+          ref: ${{ env.REFERENCE }}
+          path: reference
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: ${{ steps.ask.outputs.todo == 'true' }}
+        with:
+          python-version: "3.13"
+      - uses: ./.github/actions/ffmpeg
+        if: ${{ steps.ask.outputs.todo == 'true' }}
+      - run: gh run download "$GITHUB_RUN_ID" --name linux --dir built && chmod +x built/ffmpeg-skill
+        if: ${{ steps.ask.outputs.todo == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: python3 .github/scripts/once.py run compare
+      # what passed is remembered, also when something else did not or a newer push ended the round
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ always() && hashFiles('.passed/*') != '' }}
+        with:
+          path: .passed
+          key: passed-compare-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+  systems:
+    # Each with its own FFmpeg: Homebrew's (8.x) and gyan.dev's (9.x)
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'every system') && '["windows-latest"]' || '["windows-latest", "macos-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: kajisho5/ffmpeg-skill
+          ref: ${{ env.REFERENCE }}
+          path: reference
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .passed
+          key: passed-${{ matrix.os }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: passed-${{ matrix.os }}-
+      - id: ask
+        run: python .github/scripts/once.py ask clippy-program test changed edit-sample mcp npm compare-sample >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/ffmpeg
+        if: ${{ steps.ask.outputs.todo == 'true' }}
+      - run: cargo build --release
+        if: ${{ steps.ask.outputs.todo == 'true' }}
+      # each of these is run whatever the one before found: one round says all there is to say about a system
+      - run: python .github/scripts/once.py run clippy-program
+        if: ${{ !cancelled() }}
+      - run: python .github/scripts/once.py run test
+        if: ${{ !cancelled() }}
+      - run: python .github/scripts/once.py run changed
+        if: ${{ !cancelled() }}
+      - run: python .github/scripts/once.py run edit-sample
+        if: ${{ !cancelled() }}
+      - run: python .github/scripts/once.py run mcp
+        if: ${{ !cancelled() }}
+      - run: python .github/scripts/once.py run npm
+        if: ${{ !cancelled() }}
+      - run: python .github/scripts/once.py run compare-sample
+        if: ${{ !cancelled() }}
+      # what passed is remembered, also when something else did not or a newer push ended the round
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ always() && hashFiles('.passed/*') != '' }}
+        with:
+          path: .passed
+          key: passed-${{ matrix.os }}-${{ github.run_id }}-${{ github.run_attempt }}

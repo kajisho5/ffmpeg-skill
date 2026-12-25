@@ -1,31 +1,25 @@
 ---
 name: Bug report
-about: Something in a tool/script doesn't behave as documented
+about: Something went wrong, or came out another way than the help says
 title: ""
 labels: fix
 ---
 
-- [ ] I checked [docs/design-decisions.md](../blob/main/docs/design-decisions.md) and [docs/design-decisions.d/](../tree/main/docs/design-decisions.d) and this is not one of the listed deliberate behaviours (or I say below which rationale no longer holds)
-
-**Tool/script and version**
-<!-- e.g. cut.py, ffmpeg-skill 1.4.2 (`node -p "require('ffmpeg-skill/package.json').version"` or `doctor --json`'s "version") -->
-
-**Command run**
+**The call, and what it answered**
+<!-- the whole line, and the answer as it was: --json says the most -->
 ```
-<!-- the exact scripts/*.py invocation, flags included -->
-```
-
-**Expected behavior**
-
-
-**Actual behavior**
-<!-- the real error/output, not a paraphrase -->
-
-
-**`doctor --json` output** (if the bug might be FFmpeg-build-specific)
-```json
 
 ```
 
-**OS / FFmpeg version**
-<!-- e.g. macOS 14, Homebrew ffmpeg 8.0 -->
+**What you expected**
+
+
+**The file**
+<!-- what `ffmpeg-skill check IN` says about it, or a clip that shows the problem. Nobody's footage without their consent. -->
+
+
+**`ffmpeg-skill doctor`**
+<!-- it names the version, the system and the FFmpeg in use -->
+```
+
+```

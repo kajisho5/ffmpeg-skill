@@ -1,0 +1,475 @@
+//! The letters of an edit: the captions, in the picture, in a track or in a file of their own, a
+//! title, and what somebody wants written there for a while.
+
+use super::picture::Graph;
+use super::wish::{At, LetterSize, Letters as Wanted, Wish};
+use super::work::Work;
+use crate::make::cache::Cache;
+use crate::make::captions as drawn;
+use crate::make::facts::{self, Ask};
+use crate::make::source::Source;
+use editing::captions::{self, Frame, Look, Title, band, top};
+use editing::pace;
+use editing::pages::{Page, Shape, Unit, pages, rows};
+use editing::places::Safe;
+use editing::plan::free;
+use editing::style::{Ink, Measure, Style};
+use editing::{
+    breaks,
+    facts::{Heard, Word},
+};
+use ffskill::state::{die_hint, note};
+use senses::letters::Letters;
+
+/// A film or a picture laid over the video.
+pub struct Over {
+    /// Which of ffmpeg's inputs it is.
+    pub input: usize,
+    /// What is done to it first, ending in a comma where there is anything.
+    pub before: String,
+    /// Where its upper left corner goes: `x:y`.
+    pub at: String,
+    /// It stays when it is over; a film goes.
+    pub stays: bool,
+}
+
+/// The captions, on the clock of what is made.
+pub struct Said {
+    pub pages: Vec<Page>,
+    pub language: String,
+    /// What was done, in a few words.
+    pub did: String,
+    look: Look,
+    letters: Letters,
+}
+
+/// The frame's space for letters: what the app covers of an upright one, five parts in a hundred else.
+fn safe(w: &Wish, f: &Frame) -> Safe {
+    match w.place {
+        Some(p) if f.height > f.width => p.covers,
+        _ => Safe::all(0.05),
+    }
+}
+
+fn room(w: &Wish, f: &Frame) -> f64 {
+    let edges = safe(w, f);
+    1.0 - 2.0 * edges.left.max(edges.right)
+}
+
+fn language_of(text: &str) -> &'static str {
+    match breaks::script_of(text) {
+        "" => "en",
+        l => l,
+    }
+}
+
+/// Lines no wider than `widest`, as few and as even as they can be.
+fn wrapped(
+    text: &str,
+    language: &str,
+    widest: f32,
+    style: &Style,
+    letters: &mut Letters,
+) -> Vec<String> {
+    let given: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    if given.iter().all(|l| letters.width(l, style) <= widest) {
+        return given.iter().map(|l| l.to_string()).collect();
+    }
+    let all = given.join(if breaks::unspaced(language) { "" } else { " " });
+    captions::balanced(&all, language, widest, style, letters)
+}
+
+/// What is said in what is made, on its own clock: the words of each input where its stretches went, or
+/// those of the sound that takes their place.
+fn listened(w: &Wish, work: &Work) -> Vec<Heard> {
+    let hear = |src: &Source, stretches: &[(f64, f64)]| {
+        let ask = Ask {
+            within: facts::around(stretches, src),
+            ..Ask::default()
+        };
+        facts::heard(src, &ask, &Cache::about(&src.path, true), |_, _| {})
+    };
+    let later = |h: &mut Heard| {
+        for x in &mut h.words {
+            x.start = (x.start + w.delay).max(0.0);
+            x.end = (x.end + w.delay).max(0.0);
+        }
+        h.words.retain(|x| x.end > x.start);
+    };
+    if let Some(file) = &w.audio {
+        let end = work.seconds();
+        let mut h = hear(&Source::any(file), &[(0.0, end)]);
+        h.words.retain(|x| x.start < end);
+        later(&mut h);
+        return vec![h];
+    }
+    let mut out = vec![];
+    for (i, p) in work.parts.iter().enumerate() {
+        let (stretches, begins) = (p.stretches(), work.frame.seconds(work.begins(i)));
+        if !p.src.sound {
+            continue;
+        }
+        let mut h = hear(&p.src, &stretches);
+        let own = |x: &Word| {
+            let to = pace::went(x.start, x.end, &stretches).into_iter();
+            to.map(|(from, to)| Word {
+                start: begins + from / w.speed,
+                end: begins + to / w.speed,
+                ..x.clone()
+            })
+            .collect::<Vec<_>>()
+        };
+        h.words = h.words.iter().flat_map(own).collect();
+        h.words.sort_by(|a, b| a.start.total_cmp(&b.start));
+        later(&mut h);
+        out.push(h);
+    }
+    out
+}
+
+/// The cues of a file, or what is heard, as pages on the output's clock. None: no captions are wanted.
+pub fn said(w: &Wish, work: &Work) -> Option<Said> {
+    Some(of(w, work, w.captions.as_deref()?))
+}
+
+/// The language that a file of captions says in its name: `talk.fr.srt`, `ja.srt`, `talk_pt-BR.vtt`.
+fn named(path: &str) -> Option<String> {
+    let stem = std::path::Path::new(path).file_stem()?.to_str()?;
+    let last = stem.rsplit(['.', '_', ' ']).next()?.to_lowercase();
+    let code = last
+        .split('-')
+        .next_back()
+        .filter(|c| c.len() == 2 && last.len() != 5);
+    let code = code.unwrap_or(last.split('-').next()?).to_string();
+    ffskill::tools::caption::is_language(&code).then_some(code)
+}
+
+/// The same for one file of captions, or `auto`.
+pub fn of(w: &Wish, work: &Work, wanted: &str) -> Said {
+    let mut f = work.frame;
+    // in a file of their own a line is as long as it is read best, about 42 letters
+    let mut widest = 0.0;
+    if !w.burned() {
+        (f.width, f.height) = (1920, 1080);
+        widest = 1134.0;
+    }
+    let size = f.width.min(f.height) as f32 * if f.height > f.width { 0.058 } else { 0.05 };
+    if widest == 0.0 {
+        widest = f.width as f32 * room(w, &f) as f32;
+    }
+    let mut look = Look::named("plain", size);
+    if w.letters_ink != Ink::WHITE {
+        (look.style, look.accent) = (inked(look.style, w.letters_ink), w.letters_ink);
+    }
+    let mut letters = Letters::new("en", &[]);
+    if wanted == "auto" {
+        let shape = Shape::subtitles(widest, 2);
+        let (mut out, mut from, mut language) = (vec![], String::new(), String::from("en"));
+        let mut odd = vec![];
+        {
+            let mut width = captions::spaced(&mut letters, &look.style);
+            for h in listened(w, work) {
+                out.extend(pages(&h.words, &h.language, &shape, |t| width(t)));
+                odd.extend(h.words.iter().cloned());
+                (from, language) = (h.from, h.language);
+            }
+        }
+        // two that melt into each other may both speak for a moment
+        out.sort_by(|a, b| a.start.total_cmp(&b.start));
+        // the last one stays to be read, but not longer than there is a picture
+        let end = work.seconds();
+        for p in &mut out {
+            p.end = p.end.min(end);
+        }
+        if out.is_empty() {
+            note("nobody says anything: there are no captions");
+        }
+        return Said {
+            did: format!("captions from {from}{}", captions::doubtful(&odd)),
+            pages: out,
+            language,
+            look,
+            letters,
+        };
+    }
+    let cues = ffskill::captions::parse_srt(wanted);
+    if cues.is_empty() {
+        die_hint(
+            format!("--captions {wanted}: no cue can be read in it"),
+            "it has to be .srt or .vtt",
+        );
+    }
+    // from the source's clock to the output's: a single input's words move with its cuts
+    let end = work.seconds();
+    let went = |a: f64, b: f64| match w.inputs.len() {
+        1 => work.went(a, b, w.speed),
+        _ if a < end => vec![(a, b)],
+        _ => vec![],
+    };
+    let all: String = cues.iter().map(|c| c.2.as_str()).collect();
+    let language = language_of(&all);
+    letters = Letters::new(language, &[]);
+    let mut out: Vec<Page> = cues
+        .iter()
+        .flat_map(|c| went(c.0, c.1).into_iter().map(move |t| (t, c)))
+        .map(|((start, until), c)| {
+            let end = until.min(end);
+            let lines = if w.burned() {
+                let text = ffskill::captions::strip_markup(&c.2);
+                wrapped(&text, language, widest, &look.style, &mut letters)
+            } else {
+                // a file of captions stays as somebody wrote it
+                c.2.lines().map(|l| l.trim().to_string()).collect()
+            };
+            let lines = lines
+                .into_iter()
+                .filter(|l| !l.is_empty())
+                .map(|text| vec![Unit { text, start, end }])
+                .collect();
+            Page { start, end, lines }
+        })
+        .filter(|p: &Page| p.end - p.start > 0.02 && !p.lines.is_empty())
+        .collect();
+    out.sort_by(|a, b| a.start.total_cmp(&b.start));
+    look.lines = out.iter().map(|p| p.lines.len()).max().unwrap_or(1).max(2);
+    if out.is_empty() {
+        note("no cue falls into what is kept: there are no captions");
+    }
+    Said {
+        did: format!("{} captions", out.len()),
+        pages: out,
+        language: named(wanted).unwrap_or_else(|| language.into()),
+        look,
+        letters,
+    }
+}
+
+/// The captions as the text of a `.srt`, a `.vtt` or, without times, a `.txt`.
+pub fn file(said: &Said, ext: &str) -> String {
+    if ext == "txt" {
+        let gap = if breaks::unspaced(&said.language) {
+            ""
+        } else {
+            " "
+        };
+        let mut text = String::new();
+        for p in &said.pages {
+            let t = p.text().replace('\n', gap);
+            text.push_str(ffskill::captions::strip_markup(&t).trim());
+            // a sentence is a line
+            text.push_str(if pace::ends_sentence(&t) { "\n" } else { gap });
+        }
+        return format!("{}\n", text.trim_end());
+    }
+    let clock = |t: f64| {
+        let ms = (t * 1000.0).round() as u64;
+        let (h, m, s) = (ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60);
+        let point = if ext == "vtt" { '.' } else { ',' };
+        format!("{h:02}:{m:02}:{s:02}{point}{:03}", ms % 1000)
+    };
+    let mut text = String::from(if ext == "vtt" { "WEBVTT\n\n" } else { "" });
+    for (i, p) in said.pages.iter().enumerate() {
+        if ext != "vtt" {
+            text.push_str(&format!("{}\n", i + 1));
+        }
+        let (a, b) = (clock(p.start), clock(p.end));
+        text.push_str(&format!("{a} --> {b}\n{}\n\n", p.text()));
+    }
+    text
+}
+
+/// What letters already fill: a stretch of the frame's height, for a while.
+struct Filled {
+    high: (f64, f64),
+    span: (u64, u64),
+}
+
+/// Everything written on the picture, drawn as films of their own.
+pub fn over(w: &Wish, work: &Work, dir: &str, said: Option<&mut Said>, g: &mut Graph) -> Vec<Over> {
+    let f = &work.frame;
+    let (edges, room) = (safe(w, f), room(w, f));
+    let mut out = vec![];
+    let mut filled: Vec<Filled> = vec![];
+    // the heights something else fills in this time
+    let taken = |filled: &[Filled], span: (u64, u64)| -> Vec<(f64, f64)> {
+        let meets = |x: &&Filled| x.span.0 < span.1 && span.0 < x.span.1;
+        filled.iter().filter(meets).map(|x| x.high).collect()
+    };
+    if let Some(s) = said
+        && w.burned()
+    {
+        g.did.push(s.did.clone());
+        if !s.pages.is_empty() {
+            let (_, bh) = band(f, &s.look);
+            let tall = s.look.lines as f64 * s.look.step() as f64 / f.height as f64;
+            // two speak at once: the one who came later stands above
+            for (row, own) in rows(s.pages.clone()).iter().enumerate() {
+                let middle = 1.0 - edges.bottom - tall * (row as f64 * 1.1 + 0.5);
+                if middle - tall / 2.0 < 0.0 {
+                    let more = own.len();
+                    note(format!(
+                        "{more} captions are left out: so many at the same time do not fit on the picture"
+                    ));
+                    break;
+                }
+                let file = format!("{dir}/captions{row}.mov");
+                let film = drawn::film(own, f, &s.look, room, &mut s.letters, &file);
+                missing(&film.missing);
+                filled.push(Filled {
+                    high: (middle - tall / 2.0, middle + tall / 2.0),
+                    span: match row {
+                        0 => (0, f.frames),
+                        _ => (
+                            own.first().map_or(0, |p| f.at(p.start)),
+                            own.last().map_or(f.frames, |p| f.at(p.end)),
+                        ),
+                    },
+                });
+                out.push(Over {
+                    input: g.input(&["-i".into(), file]),
+                    before: String::new(),
+                    at: format!("0:{}", top(f, bh, middle)),
+                    stays: false,
+                });
+            }
+        }
+    }
+    if let Some(t) = w.title.as_deref().filter(|t| !t.trim().is_empty())
+        && !work.sound_only()
+    {
+        let language = language_of(t);
+        let mut letters = Letters::new(language, &[]);
+        let mut title = Title::laid_out(t.trim(), language, f, room, &mut letters);
+        title.frames = f.at(3.0).min(f.frames);
+        let tall = title.height() as f64 / f.height as f64;
+        let (high, low) = (
+            edges.top + tall / 2.0 + 0.01,
+            1.0 - edges.bottom - tall / 2.0 - 0.01,
+        );
+        let span = (0, title.frames);
+        let taken = taken(&filled, span);
+        title.at = free(&[high, low], (high, low), tall, &work.faces, span, &taken);
+        filled.push(Filled {
+            high: (title.at - tall / 2.0, title.at + tall / 2.0),
+            span,
+        });
+        let file = format!("{dir}/title.mov");
+        let (_, h) = drawn::title_film(&title, f, &mut letters, &file);
+        out.push(Over {
+            input: g.input(&["-i".into(), file]),
+            before: String::new(),
+            at: format!("0:{}", top(f, h, title.at)),
+            stays: false,
+        });
+        g.did.push("a title over the first seconds".into());
+    }
+    for (n, l) in w.letters.iter().enumerate() {
+        let span = (
+            f.at(l.from),
+            l.to.map_or(f.frames, |t| f.at(t).min(f.frames)),
+        );
+        if span.1 <= span.0 {
+            continue;
+        }
+        let block = laid(w, f, l, room);
+        missing(&block.missing);
+        let (wide, tall) = (block.width as f64, block.height as f64);
+        let part = tall / f.height as f64;
+        let (fw, fh) = (f.width as f64, f.height as f64);
+        // from one side of the free space to the other
+        let across = |a: f64| edges.left * fw + a * ((1.0 - edges.left - edges.right) * fw - wide);
+        let down = |a: f64| edges.top * fh + a * ((1.0 - edges.top - edges.bottom) * fh - tall);
+        let (x, y) = match w.letters_at {
+            Some(At::Side(a, b)) => (across(a), down(b)),
+            Some(At::Point(a, b)) => (a * fw - wide / 2.0, b * fh - tall / 2.0),
+            Some(At::Corner(a, b)) => (a, b),
+            None => {
+                let (high, low) = (edges.top + part / 2.0, 1.0 - edges.bottom - part / 2.0);
+                let taken = taken(&filled, span);
+                let y = free(&[low, high], (high, low), part, &work.faces, span, &taken);
+                (across(0.5), y * fh - tall / 2.0)
+            }
+        };
+        filled.push(Filled {
+            high: (y / fh, (y + tall) / fh),
+            span,
+        });
+        let file = format!("{dir}/letters{n}.mov");
+        drawn::block_film(&block, span.1 - span.0, f.rate, &file);
+        let around = block.around as f64;
+        let begin = if span.0 == 0 {
+            String::new()
+        } else {
+            format!("setpts=round(PTS+{:.6}/TB),", f.seconds(span.0))
+        };
+        let even = |v: f64| (v / 2.0).round() as i64 * 2;
+        out.push(Over {
+            input: g.input(&["-i".into(), file]),
+            before: begin,
+            at: format!("{}:{}", even(x - around), even(y - around)),
+            stays: false,
+        });
+        g.did.push(match l.to {
+            _ if span == (0, f.frames) => format!("{:?} on the picture", l.text),
+            Some(t) => format!("{:?} from {} to {} s", l.text, short(l.from), short(t)),
+            None => format!("{:?} from {} s on", l.text, short(l.from)),
+        });
+    }
+    out
+}
+
+fn short(t: f64) -> String {
+    ffskill::py::g((t * 100.0).round() / 100.0)
+}
+
+fn missing(letters: &str) {
+    if !letters.is_empty() {
+        note(format!(
+            "no font on this machine has {letters}: those letters are missing"
+        ));
+    }
+}
+
+/// Letters of another colour; dark ones are read against a light edge.
+fn inked(style: Style, ink: Ink) -> Style {
+    let dark = ink.0 as u32 * 3 + ink.1 as u32 * 6 + (ink.2 as u32) < 900;
+    let style = Style { ink, ..style };
+    if !dark {
+        return style;
+    }
+    Style {
+        edge_ink: Ink::WHITE,
+        drop_ink: Ink::NONE,
+        ..style
+    }
+}
+
+/// The letters somebody wants, in lines, as large as they are wanted or as they fit.
+fn laid(w: &Wish, f: &Frame, l: &Wanted, room: f64) -> drawn::Block {
+    let text = l.text.replace("\\n", "\n");
+    let language = language_of(&text);
+    let mut letters = Letters::new(language, &[]);
+    let widest = (f.width as f64 * room) as f32;
+    let align = match w.letters_at {
+        Some(At::Side(a, _)) => a as f32,
+        Some(At::Corner(..)) => 0.0,
+        _ => 0.5,
+    };
+    let mut draw = |size: f32| {
+        let style = inked(Style::caption(size), w.letters_ink);
+        let lines = wrapped(&text, language, widest, &style, &mut letters);
+        drawn::block(&lines, &style, align, &mut letters)
+    };
+    let size = match w.letters_size {
+        Some(LetterSize::Pixels(p)) => p,
+        Some(LetterSize::Part(p)) => p * f.height as f64,
+        None => f.width.min(f.height) as f64 * 0.075,
+    } as f32;
+    let block = draw(size);
+    let k = (widest / block.width.max(1.0)).min(f.height as f32 * 0.9 / block.height.max(1.0));
+    if k < 1.0 { draw(size * k) } else { block }
+}

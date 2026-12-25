@@ -1,20 +1,19 @@
 ---
 name: Feature request
-about: A new tool, flag, or capability
+about: Something you wanted done to a video or a sound
 title: ""
 labels: feature
 ---
 
-**What editing task can't this skill do today?**
-<!-- concrete request, e.g. "reframe with a tracked subject" -->
+**What you wanted, in your own words**
+<!-- as you would say it to your agent: "keep only the parts where she speaks" -->
 
-**What would the command/flag look like?**
+
+**What you tried, and what came out**
+<!-- `ffmpeg-skill` lists the commands, `ffmpeg-skill NAME --help` says what one takes -->
+
+
+**How you would write the call, if you have an idea**
 ```
-scripts/whatever.py INPUT --new-flag ... -o OUT
+
 ```
-
-**Why can't an existing tool + flag combination already do this?**
-
-
-**Any relevant FFmpeg filter/encoder this would rely on?**
-<!-- if known -- helps scope whether it needs a doctor capability check -->

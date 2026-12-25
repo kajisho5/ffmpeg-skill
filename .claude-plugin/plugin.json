@@ -1,28 +1,20 @@
 {
   "name": "ffmpeg-skill",
   "displayName": "FFmpeg Skill",
-  "description": "Local FFmpeg video/audio editing for coding agents: 41 tools with a machine-readable contract and MCP server, capability detection, probe-first / verify-last workflow. Cut, captions, reframe, loudness, platform exports. No cloud, no API keys.",
-  "version": "4.40.44",
-  "author": {
-    "name": "kajisho5",
-    "url": "https://github.com/kajisho5"
-  },
+  "version": "5.0.0-dev",
+  "description": "Video editing for your AI agent. Say what should change: one command cuts, frames, captions and levels the video on your machine and checks the file it wrote. No cloud, no account, no API key.",
   "homepage": "https://github.com/kajisho5/ffmpeg-skill",
   "repository": "https://github.com/kajisho5/ffmpeg-skill",
-  "documentationUrl": "https://kajisho5.github.io/ffmpeg-skill/",
-  "supportUrl": "https://github.com/kajisho5/ffmpeg-skill/issues",
-  "privacyPolicyUrl": "https://github.com/kajisho5/ffmpeg-skill/blob/main/PRIVACY.md",
   "license": "MIT",
   "keywords": [
     "ffmpeg",
     "video",
     "video-editing",
-    "video-processing",
-    "audio",
-    "audio-processing",
-    "subtitles",
     "captions",
-    "transcoding",
+    "subtitles",
+    "shorts",
+    "transcription",
+    "audio",
     "loudness",
     "agent-skill",
     "agent-skills",
@@ -34,5 +26,12 @@
     "mcp",
     "mcp-server",
     "skill"
-  ]
+  ],
+  "author": {
+    "name": "kajisho5",
+    "url": "https://github.com/kajisho5"
+  },
+  "documentationUrl": "https://kajisho5.github.io/ffmpeg-skill/",
+  "supportUrl": "https://github.com/kajisho5/ffmpeg-skill/issues",
+  "privacyPolicyUrl": "https://github.com/kajisho5/ffmpeg-skill/blob/main/PRIVACY.md"
 }
