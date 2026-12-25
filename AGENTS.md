@@ -9,7 +9,8 @@ is held against 4.x, [docs/plan-5.0.md](docs/plan-5.0.md) what is left to do.
 - An option that would now mean something else is refused with the whole new call (`args::replaced`).
 - While working, compare the tool you changed: `python3 tests/compare.py --py REF --rs target/release
   --tool T`. Compare every tool once before the PR, at most three or four at a time.
-- On a pull request a check that passed is not run again while nothing it depends on has changed. The checks, their
+- A check that passed is not run again while nothing it depends on has changed, on a pull request or on `main`, whose
+  round after each merge is what the next pull request starts from. The checks, their
   commands and what each is about are in `.github/scripts/once.py`: a new check goes into its table and into `ci.yml`,
   and one that reads a file no table names would be left out wrongly, so name it there. The weekly round and one
   started by hand run everything; start one before a release.
