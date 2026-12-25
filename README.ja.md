@@ -30,6 +30,13 @@ npx ffmpeg-skill setup
 
 Claude Code、Cursor、Codex がスキルを探す場所に入れ、FFmpeg がなければそれも入れます。あとはエージェントに頼むだけです。
 
+話した言葉から字幕を作ったり、「えー」を消したりするには、聞き取り役が必要です。最初に1回だけ、どちらかを選んでください。
+
+- **Whisper small**：5.0が自分で動かします。Pythonは要りません。`npx ffmpeg-skill setup speech`（250 MB）
+- **好きな聞き取りソフト**：whisper.cpp、faster-whisper、Parakeet など。[設定1つ](docs/listeners.md)で使えます。
+
+聞き取り以外は、これがなくても全部使えます。
+
 <details>
 <summary>シェルを持たないアプリで使うとき（MCP サーバー）</summary>
 

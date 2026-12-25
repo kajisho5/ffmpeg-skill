@@ -122,7 +122,7 @@ footer{margin-top:clamp(72px,10vw,130px);padding-block:26px max(34px,env(safe-ar
   <h2>[[One line to start.||始めるのは、1行。]]</h2>
   <div class="bar"><code id="install">npx ffmpeg-skill setup</code><button class="copy" type="button" data-copy="install" data-done="[[Copied||コピー済み]]" data-hand="[[Press copy||選択中]]">[[Copy||コピー]]</button></div>
   <div class="two">
-    <div><h3>[[For Claude Code, Cursor and Codex||Claude Code、Cursor、Codex で使う]]</h3><p>[[It puts the skill where they look for it, and gets FFmpeg when it is missing. It needs nothing else: no Python, no graphics card, no account.||それぞれが読む場所にスキルを置き、FFmpegがなければ入れます。ほかには何も要りません。Pythonも、グラフィックボードも、アカウントも不要です。]]</p></div>
+    <div><h3>[[For Claude Code, Cursor and Codex||Claude Code、Cursor、Codex で使う]]</h3><p>[[It puts the skill where they look for it, and gets FFmpeg when it is missing. It needs no Python, no graphics card and no account. To caption what is said, add <code>npx ffmpeg-skill setup speech</code> once (Whisper small, 250 MB), or plug in a listener of your own.||それぞれが読む場所にスキルを置き、FFmpegがなければ入れます。Pythonも、グラフィックボードも、アカウントも要りません。話した言葉を字幕にするなら、1回だけ <code>npx ffmpeg-skill setup speech</code>（Whisper small、250 MB）を足すか、好きな聞き取りソフトをつなぎます。]]</p></div>
     <div><h3>[[For an app without a shell, as an MCP server||コマンドを打てないアプリでは、MCPサーバーとして]]</h3><p>[[Four tools, under 1,000 tokens for the whole list. The folders you name are all it may touch.||道具は4つ、一覧は全部で1,000トークン未満です。書いたフォルダーの中だけを読み書きします。]]</p>
 <pre>{"mcpServers": {"ffmpeg-skill": {
   "command": "npx", "args": ["-y", "ffmpeg-skill", "mcp"],

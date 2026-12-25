@@ -36,7 +36,9 @@ ffmpeg-skill make short talk.mp4 --title "Diga o que deve mudar"
 - **`make short`**: uma fala vira um clipe vertical, sem pausas, com o rosto no quadro e legendas palavra por palavra.
 - **`review`**: edite à mão no navegador: risque uma palavra e o vídeo é cortado ali.
 
-Para legendas a partir da fala, baixe uma vez o modelo de voz: `ffmpeg-skill setup speech` (250 MB).
+Para legendas a partir da fala, e para tirar os "ãh", escolha uma vez quem escuta: o **Whisper small**, que o programa roda sozinho, sem Python
+(`npx ffmpeg-skill setup speech`, 250 MB), ou **outro de sua preferência**, como whisper.cpp, faster-whisper ou Parakeet
+([uma configuração](docs/listeners.md)). Todo o resto funciona sem isso.
 
 ## Por que não deixar o agente escrever o FFmpeg?
 
