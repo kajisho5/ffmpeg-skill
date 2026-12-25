@@ -28,7 +28,7 @@
 npx ffmpeg-skill setup
 ```
 
-Claude Code、Cursor、Codex がスキルを探す場所に入れ、FFmpeg がなければそれも入れます。あとはエージェントに頼むだけです。
+お使いのエージェント（Claude Code、Cursor、Codex、Gemini CLI、GitHub Copilot、OpenCode、Muse Code）がスキルを探す場所に入れ、FFmpeg がなければそれも入れます。あとはエージェントに頼むだけです。
 
 話した言葉から字幕を作ったり、「えー」を消したりするには、聞き取り役が必要です。最初に1回だけ、どちらかを選んでください。
 

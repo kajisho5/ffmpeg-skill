@@ -34,7 +34,7 @@ def package(out: Path, programs: dict, v: str):
     (out / "programs").mkdir()
     (out / "package.json").write_text(json.dumps({
         "name": NAME, "version": v, "mcpName": f"io.github.{OWNER}/{NAME}",
-        "description": f"{ABOUT} Agent Skill for Claude Code, Cursor and Codex, and an MCP server.",
+        "description": f"{ABOUT} Agent Skill for Claude Code, Cursor, Codex, Gemini CLI, GitHub Copilot, OpenCode and Muse Code, and an MCP server.",
         "keywords": KEYWORDS, "license": "MIT", "author": OWNER, "homepage": PAGE,
         "repository": {"type": "git", "url": f"git+{HOME}.git"}, "bugs": f"{HOME}/issues", "funding": f"https://github.com/sponsors/{OWNER}",
         "bin": {NAME: "bin/ffmpeg-skill.js"}, "files": ["bin/", "programs/*.br", "skills/"], "engines": {"node": ">=18"},

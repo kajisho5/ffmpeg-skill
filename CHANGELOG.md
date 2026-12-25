@@ -1,5 +1,20 @@
 # Changelog
 
+## 5.1.0
+
+### Added
+
+- `setup` finds Gemini CLI, GitHub Copilot, OpenCode and Muse Code too, beside Claude Code, Cursor and Codex, and says for
+  whom it put the skill where: `--gemini`, `--copilot`, `--opencode`, `--muse`. These four and Codex read one folder,
+  `~/.agents/skills`, so one copy serves them all. `doctor` names them.
+- `setup --uninstall` with the name of one of them says who else reads that folder.
+- READMEs in Simplified Chinese and Korean.
+
+### Fixed
+
+- The skill's description, the READMEs and the plugin's text said that a narrower frame follows whoever speaks. It follows
+  a face: of several, the one that fills most of the picture.
+
 ## 5.0.0
 
 One program in place of 41 scripts, and nothing to install but FFmpeg. You say what should change, your agent makes one

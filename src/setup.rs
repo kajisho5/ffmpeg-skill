@@ -100,8 +100,16 @@ pub fn setup() {
             "for Claude Code (default: every agent that is here)",
         ),
         flag("--cursor", "cursor", "for Cursor"),
-        flag("--codex", "codex", "for Codex"),
-        flag("--all", "all", "for all three"),
+        flag(
+            "--codex",
+            "codex",
+            "for Codex; this and the next four read one folder, ~/.agents/skills",
+        ),
+        flag("--gemini", "gemini", "for Gemini CLI"),
+        flag("--copilot", "copilot", "for GitHub Copilot"),
+        flag("--opencode", "opencode", "for OpenCode"),
+        flag("--muse", "muse", "for Muse Code"),
+        flag("--all", "all", "for all of them"),
         flag(
             "--project",
             "project",

@@ -16,7 +16,8 @@
 npx ffmpeg-skill setup
 ```
 
-O comando coloca a skill onde o Claude Code, o Cursor e o Codex a procuram e instala o FFmpeg se ele faltar. Depois, é só
+O comando coloca a skill onde os agentes da sua máquina a procuram (Claude Code, Cursor, Codex, Gemini CLI, GitHub Copilot,
+OpenCode, Muse Code) e instala o FFmpeg se ele faltar. Depois, é só
 pedir ao seu agente:
 
 > Faça um Short do talk.mp4 com o título "Diga o que deve mudar".

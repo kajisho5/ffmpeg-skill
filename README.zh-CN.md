@@ -16,7 +16,7 @@
 npx ffmpeg-skill setup
 ```
 
-这条命令会把 skill 放到 Claude Code、Cursor 和 Codex 查找的位置；如果没有 FFmpeg，也会一并安装。然后直接告诉你的智能体：
+这条命令会把 skill 放到你电脑上的智能体（Claude Code、Cursor、Codex、Gemini CLI、GitHub Copilot、OpenCode、Muse Code）查找的位置；如果没有 FFmpeg，也会一并安装。然后直接告诉你的智能体：
 
 > 把 talk.mp4 做成一条 Short，标题是“说出要改什么”。
 

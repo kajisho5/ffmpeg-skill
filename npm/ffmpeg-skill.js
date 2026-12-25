@@ -46,7 +46,7 @@ function program() {
 
 let args = process.argv.slice(2);
 // `npx ffmpeg-skill` alone set the skill up in 4.x, and its installer had options without a command
-const INSTALLER = ['--claude', '--cursor', '--codex', '--all', '--dir', '--project', '--uninstall'];
+const INSTALLER = ['--claude', '--cursor', '--codex', '--gemini', '--copilot', '--opencode', '--muse', '--all', '--dir', '--project', '--uninstall'];
 if (args.length ? INSTALLER.includes(args[0]) : process.env.npm_command === 'exec') args = ['setup', ...args];
 
 const child = spawn(program(), args, { stdio: 'inherit' });
