@@ -22,7 +22,7 @@
   <a href="https://www.star-history.com/kajisho5/ffmpeg-skill"><img src="https://api.star-history.com/badge?repo=kajisho5/ffmpeg-skill&type=rank" alt="Star History: global rank among GitHub repositories" height="44"></a>
 </p>
 
-<p align="center"><b>English</b> · <a href="README.ja.md">日本語</a> · <a href="README.pt-BR.md">Português</a></p>
+<p align="center"><b>English</b> · <a href="README.ja.md">日本語</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ko.md">한국어</a> · <a href="README.pt-BR.md">Português</a></p>
 
 ```bash
 npx ffmpeg-skill setup
@@ -101,7 +101,7 @@ ffmpeg-skill edit talk.mp4 -o out.mp4 --from 0:15 --to 0:25 \
 |---|---|
 | a part of it, or without a part | `--from 0:10 --to 0:40` · `--last 5` · `--only 0:05-0:09,1:00-1:04` · `--cut 12-15` |
 | several clips in one | `edit a.mp4 b.mp4@5-12 -o out.mp4`, each melting into the next with `--crossfade 1` |
-| another shape, following whoever speaks | `--frame 9:16` · `1:1` · `4:5`, or all of it with `--bars` or `--fit blur`; not a face but this: `--focus left` · `350,360` |
+| another shape, following a face (of several, the one that fills most of the picture) | `--frame 9:16` · `1:1` · `4:5`, or all of it with `--bars` or `--fit blur`; not a face but this: `--focus left` · `350,360` |
 | it ready for a place | `--for tiktok` · `reels` · `shorts` · `x` · `linkedin` · `youtube` |
 | words on it | `--captions subs.srt` · `--captions auto` · `--title "..."` · `--text "ANNA@1-4"` · `--logo logo.png` |
 | somebody out of a green screen | `--behind harbour.mp4`, or a photo |
