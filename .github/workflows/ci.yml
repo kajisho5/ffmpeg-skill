@@ -4,7 +4,11 @@ name: tests
 # pull request that carries the label `every system`.
 # In a pull request a check that passed before is left out while nothing it depends on has changed: what that is, and
 # the commands themselves, are in .github/scripts/once.py. The weekly round and one started by hand leave nothing out.
+# GitHub shows a pull request what was remembered in itself and on main, and nothing from another pull request: so main
+# has a round of its own after each merge, which leaves out what passed there before.
 on:
+  push:
+    branches: [main]
   pull_request:
     types: [opened, synchronize, reopened, labeled]
   schedule:
@@ -18,7 +22,7 @@ concurrency:
 env:
   # The last state of 4.x with every fix that was merged there: its branch `4.x`
   REFERENCE: c93344ee12df906f38285eb4fd5c45aa6fd9c0c6
-  EVERYTHING: ${{ github.event_name != 'pull_request' }}
+  EVERYTHING: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
   COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
 jobs:
   linux:

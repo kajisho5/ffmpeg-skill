@@ -101,23 +101,25 @@ def files(name):
     return had | tracked(*(p.relative_to(ROOT).as_posix() for p in own)) if own else had
 
 
-def told(name):
+def told(name, every=None):
     """The commands of a check, with this round's numbers in them."""
-    return [line.format(SHARD=os.environ.get("SHARD", ""), EVERY=os.environ.get("EVERY", "")) for line in CHECKS[name][2]]
+    return [line.format(SHARD=os.environ.get("SHARD", ""), EVERY=every or os.environ.get("EVERY", "")) for line in CHECKS[name][2]]
 
 
-def key(name):
-    whole = [name, platform.system(), platform.machine(), os.environ.get("REFERENCE", ""), told(name), sorted(files(name).items())]
+def key(name, every=None):
+    whole = [name, platform.system(), platform.machine(), os.environ.get("REFERENCE", ""), told(name, every), sorted(files(name).items())]
     return hashlib.sha256(json.dumps(whole).encode()).hexdigest()
 
 
 def passed(name):
     if os.environ.get("EVERYTHING") == "true":
         return None
-    try:
-        return json.loads((KEPT / key(name)).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
+    for every in (None, "1"):  # a round with every case answers for one with every third
+        try:
+            return json.loads((KEPT / key(name, every)).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pass
+    return None
 
 
 def run(name):
