@@ -29,7 +29,7 @@ P, EDIT = "target/release/ffmpeg-skill", "python tests/edit.py --program target/
 
 # how a runner is made ready counts too: a change there runs everything again
 BUILT = ("src", "crates", "templates", "examples", "build.rs", "Cargo.toml", "Cargo.lock", "clippy.toml", "rust-toolchain.toml", ".cargo", ".github/actions")
-PROGRAM = (*BUILT, "skills", "LICENSE")
+PROGRAM = (*BUILT, "LICENSE")  # skills/ is a page of text in it: "test" reads it, and what reads PAGES
 LIBRARY = BUILT  # and none of the program's own commands: see files()
 PAGES = ("*.md", "site", "assets", "docs")
 
@@ -37,7 +37,7 @@ PAGES = ("*.md", "site", "assets", "docs")
 CHECKS = {
     "clippy": (PROGRAM, (), ["cargo clippy --release --all-targets -- -D warnings"]),
     "clippy-program": (PROGRAM, (), ["cargo clippy --release -- -D warnings"]),
-    "test": (PROGRAM, (), ["cargo test --release"]),
+    "test": (PROGRAM, ("skills",), ["cargo test --release"]),
     "changed": (PROGRAM, (), [f"python tests/changed.py --program {P}"]),
     "edit": (PROGRAM, (), [f"{EDIT} --jobs 4"]),
     "edit-sample": (PROGRAM, (), [f"{EDIT} --part ordinary,whole,moment,clock,twice,guessed,local --jobs 3"]),

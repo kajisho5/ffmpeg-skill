@@ -28,8 +28,9 @@
 npx ffmpeg-skill setup
 ```
 
-It puts the skill where Claude Code, Cursor and Codex look for it, and gets FFmpeg when it is missing. Then ask your
-agent for what you want.
+It puts the skill where the agents on your machine look for it (Claude Code, Cursor, Codex, Gemini CLI, GitHub Copilot,
+OpenCode, Muse Code), and gets FFmpeg when it is missing. Then ask your agent for what you want. Another agent that
+reads skills: `npx ffmpeg-skill setup --dir ITS_FOLDER_OF_SKILLS`.
 
 To caption what is said, and to take the ums out, it needs something to listen with. Once, choose one:
 

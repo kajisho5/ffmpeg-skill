@@ -42,16 +42,53 @@ fn own_place() -> PathBuf {
         .join(ffskill::os::program(NAME))
 }
 
+/// Where one skill reaches several agents at once: (its option, its name). Each of them reads a user's
+/// skills in ~/.agents/skills, by its own documentation (read 2026-12-25):
+/// developers.openai.com/codex/skills, geminicli.com/docs/cli/skills, opencode.ai/docs/skills,
+/// docs.github.com/en/copilot/concepts/agents/about-agent-skills, dev.meta.ai/docs/muse-code/extending
+const SHARING: [(&str, &str); 5] = [
+    ("codex", "Codex"),
+    ("gemini", "Gemini CLI"),
+    ("copilot", "GitHub Copilot"),
+    ("opencode", "OpenCode"),
+    ("muse", "Muse Code"),
+];
+
+/// The options that name an agent.
+fn named(a: &Parsed) -> bool {
+    ["claude", "cursor", "all"]
+        .into_iter()
+        .chain(SHARING.map(|(flag, _)| flag))
+        .any(|f| a.flag(f))
+}
+
+/// Those that share ~/.agents/skills and are on this machine, by the folder each keeps its settings in.
+fn sharing_here(home: &Path, config: &Path) -> Vec<&'static str> {
+    let kept = [
+        home.join(".codex"),
+        home.join(".gemini"),
+        home.join(".copilot"),
+        config.join("opencode"),
+        config.join("muse"),
+    ];
+    let here = SHARING.iter().zip(kept).filter(|(_, d)| d.is_dir());
+    here.map(|((_, name), _)| *name).collect()
+}
+
+fn config() -> PathBuf {
+    var("XDG_CONFIG_HOME").unwrap_or_else(|| home().join(".config"))
+}
+
 struct Target {
-    agent: &'static str,
+    agent: String,
     folder: PathBuf,
 }
 
 /// The agents named, or those this machine has; Claude Code when it has none.
 fn targets(a: &Parsed) -> Vec<Target> {
     let home = home();
-    let at = |agent, parent: PathBuf| Target {
-        agent,
+    let at = |agent: &str, parent: PathBuf| Target {
+        agent: agent.into(),
         folder: parent.join("skills").join(NAME),
     };
     let mut out = vec![];
@@ -60,13 +97,11 @@ fn targets(a: &Parsed) -> Vec<Target> {
     }
     if let Some(d) = a.str("dir") {
         out.push(Target {
-            agent: "this folder",
+            agent: "this folder".into(),
             folder: PathBuf::from(d).join(NAME),
         });
     }
-    let named = ["claude", "cursor", "codex", "all"]
-        .iter()
-        .any(|f| a.flag(f));
+    let named = named(a);
     let there = |n: &str| home.join(n).is_dir();
     let want = |f: &str, found: bool| {
         if named {
@@ -75,12 +110,20 @@ fn targets(a: &Parsed) -> Vec<Target> {
             out.is_empty() && found
         }
     };
-    let (claude, cursor, codex) = (
+    let (claude, cursor) = (
         want("claude", there(".claude")),
         want("cursor", there(".cursor")),
-        want("codex", there(".codex") || there(".agents")),
     );
-    let nobody = out.is_empty() && !(claude || cursor || codex);
+    let here = sharing_here(&home, &config());
+    let mut sharing: Vec<&str> = SHARING
+        .iter()
+        .filter(|(flag, name)| want(flag, here.contains(name)))
+        .map(|(_, name)| *name)
+        .collect();
+    if sharing.is_empty() && !named && out.is_empty() && there(".agents") {
+        sharing.push("Codex"); // somebody made the folder: it is read, whoever it was
+    }
+    let nobody = out.is_empty() && !(claude || cursor) && sharing.is_empty();
     if claude || nobody {
         let own = var("CLAUDE_CONFIG_DIR").unwrap_or_else(|| home.join(".claude"));
         out.push(at("Claude Code", own));
@@ -88,9 +131,8 @@ fn targets(a: &Parsed) -> Vec<Target> {
     if cursor {
         out.push(at("Cursor", home.join(".cursor")));
     }
-    if codex {
-        // Codex reads a user's skills there, not in ~/.codex
-        out.push(at("Codex", home.join(".agents")));
+    if !sharing.is_empty() {
+        out.push(at(&sharing.join(", "), home.join(".agents")));
     }
     out
 }
@@ -347,22 +389,23 @@ fn ffmpeg(a: &Parsed) -> Ffmpeg {
 }
 
 /// The agents that have the skill on this machine, and those whose copy is another version's.
-pub fn installed() -> (Vec<&'static str>, Vec<&'static str>) {
+pub fn installed() -> (Vec<String>, Vec<String>) {
     let own = var("CLAUDE_CONFIG_DIR").unwrap_or_else(|| home().join(".claude"));
     let text = skill_text(&own_place());
-    [
-        ("Claude Code", own),
-        ("Cursor", home().join(".cursor")),
-        ("Codex", home().join(".agents")),
-    ]
-    .into_iter()
-    .map(|(agent, d)| (agent, d.join("skills").join(NAME)))
-    .filter(|(_, d)| is_ours(d))
-    .fold((vec![], vec![]), |mut all, (agent, d)| {
-        let same = std::fs::read_to_string(d.join("SKILL.md")).is_ok_and(|t| t == text);
-        if same { &mut all.0 } else { &mut all.1 }.push(agent);
-        all
-    })
+    let mut sharing = sharing_here(&home(), &config());
+    if sharing.is_empty() {
+        sharing.push("Codex");
+    }
+    [("Claude Code", own), ("Cursor", home().join(".cursor"))]
+        .into_iter()
+        .chain(sharing.into_iter().map(|n| (n, home().join(".agents"))))
+        .map(|(agent, d)| (agent.to_string(), d.join("skills").join(NAME)))
+        .filter(|(_, d)| is_ours(d))
+        .fold((vec![], vec![]), |mut all, (agent, d)| {
+            let same = std::fs::read_to_string(d.join("SKILL.md")).is_ok_and(|t| t == text);
+            if same { &mut all.0 } else { &mut all.1 }.push(agent);
+            all
+        })
 }
 
 pub fn run(a: &Parsed) {
@@ -515,12 +558,20 @@ fn uninstall(a: &Parsed, all: &[Target]) {
         }
         gone.push(p.to_path_buf());
     };
+    // who else loses it: the folder in ~/.agents is read by more than the one that was named
+    let shared = home().join(".agents").join("skills").join(NAME);
+    let mut too = vec![];
+    if named(a)
+        && !a.flag("all")
+        && shared.symlink_metadata().is_ok()
+        && all.iter().any(|t| t.folder == shared)
+    {
+        too = sharing_here(&home(), &config());
+        too.retain(|name| !SHARING.iter().any(|(f, n)| n == name && a.flag(f)));
+    }
     all.iter().for_each(|t| take(&t.folder));
     // named agents: the others keep using the program
-    let everything = !["claude", "cursor", "codex", "project"]
-        .iter()
-        .any(|f| a.flag(f))
-        && a.str("dir").is_none();
+    let everything = (a.flag("all") || !named(a)) && !a.flag("project") && a.str("dir").is_none();
     if everything {
         let program = own_place();
         if let Some(at) = path_folder().map(|d| d.join(ffskill::os::program(NAME)))
@@ -540,7 +591,7 @@ fn uninstall(a: &Parsed, all: &[Target]) {
     if st().json {
         println!(
             "{}",
-            json!({"status": "completed", "dry_run": st().dry_run, "removed": gone})
+            json!({"status": "completed", "dry_run": st().dry_run, "removed": gone, "also_read_by": too})
         );
     } else if gone.is_empty() {
         println!("there was nothing to remove");
@@ -551,6 +602,9 @@ fn uninstall(a: &Parsed, all: &[Target]) {
             "removed"
         };
         gone.iter().for_each(|p| println!("{word} {}", p.display()));
+        if !too.is_empty() {
+            println!("{} read the skill there too", too.join(", "));
+        }
     }
 }
 
@@ -564,6 +618,26 @@ mod tests {
         let t = skill_text(Path::new("/home/a b/bin/ffmpeg-skill"));
         assert!(t.contains("(when it is not found: `\"/home/a b/bin/ffmpeg-skill\"`)"));
         assert!(!t.contains("npx"));
+    }
+
+    #[test]
+    fn the_agents_that_share_a_folder_are_known_by_their_own() {
+        let d = std::env::temp_dir().join(format!("ffskill-agents-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let config = d.join("settings");
+        assert!(sharing_here(&d, &config).is_empty());
+        std::fs::create_dir_all(config.join("muse")).unwrap();
+        std::fs::create_dir_all(d.join(".gemini")).unwrap();
+        assert_eq!(sharing_here(&d, &config), ["Gemini CLI", "Muse Code"]);
+        for f in [
+            d.join(".codex"),
+            d.join(".copilot"),
+            config.join("opencode"),
+        ] {
+            std::fs::create_dir_all(f).unwrap();
+        }
+        assert_eq!(sharing_here(&d, &config), SHARING.map(|(_, name)| name));
+        std::fs::remove_dir_all(d).unwrap();
     }
 
     #[test]

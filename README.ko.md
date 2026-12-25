@@ -16,7 +16,7 @@
 npx ffmpeg-skill setup
 ```
 
-Claude Code, Cursor, Codex가 찾는 위치에 스킬을 넣고, FFmpeg가 없으면 함께 설치합니다. 그다음에는 에이전트에게 이렇게 말하면 됩니다.
+사용 중인 에이전트(Claude Code, Cursor, Codex, Gemini CLI, GitHub Copilot, OpenCode, Muse Code)가 찾는 위치에 스킬을 넣고, FFmpeg가 없으면 함께 설치합니다. 그다음에는 에이전트에게 이렇게 말하면 됩니다.
 
 > talk.mp4로 쇼츠를 만들어 줘. 제목은 "무엇을 바꿀지 말하세요"로.
 
