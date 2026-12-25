@@ -31,6 +31,13 @@ npx ffmpeg-skill setup
 It puts the skill where Claude Code, Cursor and Codex look for it, and gets FFmpeg when it is missing. Then ask your
 agent for what you want.
 
+To caption what is said, and to take the ums out, it needs something to listen with. Once, choose one:
+
+- **Whisper small**, which 5.0 runs by itself, without Python: `npx ffmpeg-skill setup speech` (250 MB)
+- **any listener you like**, whisper.cpp, faster-whisper or Parakeet for one: [one setting](docs/listeners.md)
+
+Everything else works without it.
+
 <details>
 <summary>For an app without a shell: the same as an MCP server</summary>
 
