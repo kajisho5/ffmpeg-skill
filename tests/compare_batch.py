@@ -770,8 +770,12 @@ def compare(py_tool: Path, rs_tool: Path, work: Path, py_twice: bool, only: str 
             got = dict(zip(("py", "rs"), pool.map(side, (("py", py_base), ("rs", py_base if py_twice else rs_base)))))
         same = got["py"] == got["rs"]
         if not same and may_vary and not py_twice:  # an encoder that varies: see REFERENCE_MAY_VARY in compare.py
-            py2, rs2 = side(("py", py_base)), side(("rs", rs_base))
-            same = any(a == b for a in (got["py"], py2) for b in (got["rs"], rs2))
+            of_py, of_rs = [got["py"]], [got["rs"]]
+            for _ in range(4):
+                of_py.append(side(("py", py_base)))
+                of_rs.append(side(("rs", rs_base)))
+                if same := any(a == b for a in of_py for b in of_rs):
+                    break
             if same and second is not None:
                 second.append(f"batch {name}")
         escaped = sorted({n for who in got.values() for o in who for n in o["outside"]})

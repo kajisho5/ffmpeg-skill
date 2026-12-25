@@ -4064,7 +4064,10 @@ def compare_write_tool(tool, py_tool, rs_tool, work: Path, fx: Path, py_twice: b
             py2 = run("py", sides[0][1], f"{tool}_{i:02d}_py2")
             rs2 = run("rs", sides[1][1], f"{tool}_{i:02d}_rs2")
             of_py, of_rs = [results["py"], py2], [results["rs"], rs2]
-            for n in range(3 if tool == "overlay" else 0):  # letters: one of a few files, by chance
+            # One of a few files, by chance: overlay's letters, and FFmpeg 8 and 9 end --duck in one of three ways (the
+            # last 0.03 s; 36, 2 and 2 times of 40 from one command line, 40 of 40 the same with 6.1). Then each side
+            # may give the same twice and not the other's. What is really built another way never gives an exact pair.
+            for n in range(3):
                 if any(a == b for a in of_py for b in of_rs):
                     break
                 of_py.append(run("py", sides[0][1], f"{tool}_{i:02d}_py{n + 3}"))

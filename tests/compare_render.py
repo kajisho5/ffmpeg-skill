@@ -720,8 +720,12 @@ def compare(py_tool: Path, rs_tool: Path, work: Path, py_twice: bool, only: str 
         if not same and may_vary and not py_twice:
             # as the other tools' second run: one exact pair of runs is enough, since a port that
             # does something else differs on every run
-            py2, rs2 = side(("py", py_base), "2"), side(("rs", rs_base), "2")
-            same = any(flat(a) == flat(b) for a in (got["py"], py2) for b in (got["rs"], rs2))
+            of_py, of_rs = [flat(got["py"])], [flat(got["rs"])]
+            for n in "2345":
+                of_py.append(flat(side(("py", py_base), n)))
+                of_rs.append(flat(side(("rs", rs_base), n)))
+                if same := bool(set(of_py) & set(of_rs)):
+                    break
             if same and second is not None:
                 second.append(f"render {name}")
         failures += not same
