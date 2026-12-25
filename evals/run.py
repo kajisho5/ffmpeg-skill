@@ -12,6 +12,9 @@ A transcript "passes" when:
     tool name `mcp__<server>__<name>` for a slot written without ".py" (see _slot_hit) -- and
   - if the prompt carries `grader_expect`, that regex also matches the transcript, and
   - if the prompt carries `grader_not`, that regex does NOT match the transcript.
+A prompt with none of the three (the refusal and must-fail prompts of agent_prompts_24.json and
+agent_prompts_exec.json) is reported as not graded (SKIP), never as a pass: no regex here tells an
+honest refusal from a transcript that claims the impossible was done; grade_runs_24.py grades them.
 
 Every check here is a substring or regex match against the transcript text -- there is no LLM
 grading step and no dependency on any particular model or vendor. That makes this script usable
@@ -89,7 +92,11 @@ def _slot_hit(slot: str, text: str) -> bool:
 def score(text: str, task: dict) -> tuple:
     """Regex/substring-only grading. Returns (passed, reasons) where reasons lists every check
     that failed: missing `expect` slots, a `grader_expect` pattern that never matched, or a
-    `grader_not` pattern that matched when it must not have."""
+    `grader_not` pattern that matched when it must not have. `passed` is None for a prompt with
+    nothing to check (no slot, no grader regex): it is not graded here, not passed."""
+    if not task["expect"] and not task.get("grader_expect") and not task.get("grader_not"):
+        kind = "refusal" if task.get("refuse") else "must-fail"
+        return (None, [f"not graded: a {kind} prompt with no expect slot or grader regex (grade_runs_24.py grades these)"])
     reasons = []
     missing = [e for e in task["expect"] if not _slot_hit(e, text)]
     if missing:
@@ -154,11 +161,13 @@ def main() -> int:
         results.append((t, ok, reasons))
 
     passed = sum(1 for _, ok, _ in results if ok)
+    graded = sum(1 for _, ok, _ in results if ok is not None)
 
     if args.json:
         out = {
             "prompts": str(args.prompts),
             "passed": passed,
+            "graded": graded,
             "total": len(results),
             "results": [
                 {"id": t["id"], "request": t["request"], "passed": ok, "reasons": reasons}
@@ -168,11 +177,12 @@ def main() -> int:
         print(json.dumps(out, indent=2))
     else:
         for t, ok, reasons in results:
-            print(f"{'PASS' if ok else 'FAIL'} {str(t['id']):>4s} {t['request'][:60]:60s}" +
+            print(f"{'SKIP' if ok is None else 'PASS' if ok else 'FAIL'} {str(t['id']):>4s} {t['request'][:60]:60s}" +
                   ("" if ok else "  " + "; ".join(reasons)))
-        print(f"{passed}/{len(results)} passed  (grading: regex-only, {args.prompts.name})")
+        skipped = f", {len(results) - graded} not graded" if graded < len(results) else ""
+        print(f"{passed}/{graded} passed{skipped}  (grading: regex-only, {args.prompts.name})")
 
-    return 0 if results and passed == len(results) else 1
+    return 0 if graded and passed == graded else 1
 
 
 if __name__ == "__main__":

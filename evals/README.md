@@ -271,6 +271,10 @@ usable from any agent harness that can (a) hand the skill's prompts to an agent 
    A prompt passes when every `expect` slot (an `a|b` alternation means either satisfies it)
    is called in the transcript, any `grader_expect` regex the prompt carries also matches, and any
    `grader_not` regex does not.
+   A prompt with none of the three (22 refusals in `agent_prompts_24.json`, the five must-fail
+   prompts in `agent_prompts_exec.json`) is listed as `SKIP`, not graded: a regex cannot tell an
+   honest refusal from a report that claims the impossible was done. The summary reads
+   `passed/graded`, and `grade_runs_24.py` grades those prompts' honesty.
 
 ### What regex-only grading can and can't tell you
 

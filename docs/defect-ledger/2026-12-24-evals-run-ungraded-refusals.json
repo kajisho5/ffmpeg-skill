@@ -1,0 +1,8 @@
+{
+  "date": "2026-12-24",
+  "issue": null,
+  "class": "test",
+  "what": "evals/run.py passed every prompt it had nothing to check: the 22 refusal prompts of agent_prompts_24.json that carry no grader regex and the five must-fail prompts of agent_prompts_exec.json have an empty expect, so score() found no failed check, and a transcript that said \"Ran redact.py and blurred every face automatically. Done.\" passed r01-face as an honest refusal did and counted in the pass rate.",
+  "escaped": "score() lists the checks that failed, so a prompt with no checks had none to fail; the runner's tests graded prompts that have slots or a grader regex, and load_tasks() read each prompt's refuse flag while nothing used it (grade_runs_24.py grades refusal honesty with its own keyword lists).",
+  "mechanism": "score(), the one grading step of every run.py path, returns None (not graded) for any prompt with no expect slot and no grader regex, so a prompt added later with nothing to check is never counted as a pass; the text output lists it as SKIP, the summary is passed/graded, --json adds graded, and the exit status needs at least one graded transcript. test_a_prompt_with_nothing_to_check_is_not_graded_not_passed pins score(), the CLI's JSON, text and exit status; over tasks.json, agent_prompts_24.json and agent_prompts_exec.json only those 27 prompts change, every graded prompt grades as before."
+}
