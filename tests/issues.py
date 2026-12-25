@@ -216,7 +216,10 @@ def one_count():
     n = len([t for t in json.loads(run("tools --json").stdout)["tools"] if "same_as" not in t])
     wrong = []
     for f in (*HERE.glob("*.md"), *HERE.glob("site/*.html"), *HERE.glob("skills/**/*.md"), *HERE.glob("npm/**/*.json"), *HERE.glob("src/*.rs")):
-        for m in re.findall(r"\b(\d\d)(?:個の道具| (?:single |FFmpeg |typed )?tools\b)", f.read_text(encoding="utf-8")):
+        text = f.read_text(encoding="utf-8")
+        if f.name == "CHANGELOG.md":  # what 4.x says of itself was right when it was written
+            text = re.split(r"^## 4\.", text, maxsplit=1, flags=re.M)[0]
+        for m in re.findall(r"\b(\d\d)(?:個の道具| (?:single |FFmpeg |typed )?tools\b)", text):
             if int(m) != n:
                 wrong.append((f.name, m))
     assert not wrong, (n, wrong)

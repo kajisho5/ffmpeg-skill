@@ -31,7 +31,7 @@ P, EDIT = "target/release/ffmpeg-skill", "python tests/edit.py --program target/
 BUILT = ("src", "crates", "templates", "examples", "build.rs", "Cargo.toml", "Cargo.lock", "clippy.toml", "rust-toolchain.toml", ".cargo", ".github/actions")
 PROGRAM = (*BUILT, "skills", "LICENSE")
 LIBRARY = BUILT  # and none of the program's own commands: see files()
-PAGES = ("README*", "site", "assets", "docs")
+PAGES = ("*.md", "site", "assets", "docs")
 
 # name: (what it is about, files besides, its commands)
 CHECKS = {
