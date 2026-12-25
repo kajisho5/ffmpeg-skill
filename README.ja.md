@@ -22,7 +22,7 @@
   <a href="https://www.star-history.com/kajisho5/ffmpeg-skill"><img src="https://api.star-history.com/badge?repo=kajisho5/ffmpeg-skill&type=rank" alt="Star History: GitHub 全体での順位" height="44"></a>
 </p>
 
-<p align="center"><a href="README.md">English</a> · <b>日本語</b> · <a href="README.pt-BR.md">Português</a></p>
+<p align="center"><a href="README.md">English</a> · <b>日本語</b> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ko.md">한국어</a> · <a href="README.pt-BR.md">Português</a></p>
 
 ```bash
 npx ffmpeg-skill setup

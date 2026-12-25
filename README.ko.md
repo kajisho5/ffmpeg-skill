@@ -1,0 +1,59 @@
+<!-- short -->
+<p align="center">
+  <a href="https://kajisho5.github.io/ffmpeg-skill/"><img src="brand/hero.webp" width="960" alt="ffmpeg-skill 5. “Say what should change.” AI 에이전트를 위한 영상 편집. 밤의 항구, 젖은 돌바닥 위에 투명한 유리판 120장으로 이루어진 숫자 5가 서 있다. 영상이 프레임을 쌓은 것이듯 유리판이 차례로 늘어서 있고, 초록색 레이저가 모든 판을 통과한다."></a>
+</p>
+
+<h1 align="center">AI 에이전트에게 맡기는 영상 편집</h1>
+
+<p align="center">
+  무엇을 바꿀지 말하면 명령 하나로 한 번에 인코딩하고, 만든 파일을 검사합니다.<br>
+  <sub>내 컴퓨터에서 실행 · FFmpeg만 있으면 됨 · 계정도 API 키도 필요 없고, 아무것도 업로드하지 않음</sub>
+</p>
+
+<p align="center"><a href="README.md">English</a> · <a href="README.ja.md">日本語</a> · <a href="README.zh-CN.md">简体中文</a> · <b>한국어</b> · <a href="README.pt-BR.md">Português</a></p>
+
+```bash
+npx ffmpeg-skill setup
+```
+
+Claude Code, Cursor, Codex가 찾는 위치에 스킬을 넣고, FFmpeg가 없으면 함께 설치합니다. 그다음에는 에이전트에게 이렇게 말하면 됩니다.
+
+> talk.mp4로 쇼츠를 만들어 줘. 제목은 "무엇을 바꿀지 말하세요"로.
+
+에이전트는 명령을 한 번만 실행합니다.
+
+```bash
+ffmpeg-skill make short talk.mp4 --title "무엇을 바꿀지 말하세요"
+```
+
+<p><img src="brand/short.png" alt="영상과 함께 저장되는 그림. 이전: 1280×720 가로 화면, 13.0초, 남긴 부분이 표시되어 있다. 이후: 1080×1920 세로 영상의 두 순간, 5.6초, 말하고 있는 단어가 노란색으로 보인다."></p>
+
+## 세 가지 명령
+
+- **`edit`**: 바꾸고 싶은 점을 원하는 만큼 한꺼번에 말합니다.
+  `ffmpeg-skill edit talk.mp4 -o out.mp4 --from 0:15 --to 0:25 --frame 9:16 --captions auto --lufs -14`
+- **`make short`**: 말하는 영상을 세로 쇼츠로 만듭니다. 말이 없는 구간을 빼고, 얼굴을 화면 안에 유지하고, 단어 단위로 자막을 표시합니다.
+- **`review`**: 브라우저에서 직접 편집합니다. 단어에 줄을 그으면 영상도 그 부분이 잘립니다.
+
+말을 자막으로 만들거나 "음", "어" 같은 군말을 빼려면 무엇으로 들을지 처음에 한 번만 고르세요.
+
+- **Whisper small**: 프로그램이 직접 실행하며 Python이 필요 없습니다. `npx ffmpeg-skill setup speech` (250 MB)
+- **원하는 음성 인식 프로그램**: whisper.cpp, faster-whisper, Parakeet 등. [설정 하나](docs/listeners.md)로 연결합니다.
+
+나머지 기능은 이것 없이도 모두 쓸 수 있습니다.
+
+## 에이전트가 FFmpeg 명령을 직접 쓰게 하면 안 되나요?
+
+같은 일상적인 요청 24가지를 방식마다 세 번씩 시키고, 만들어진 파일을 측정했습니다.
+
+| | 정답 | 에이전트가 쓴 양 | 걸린 시간 |
+|---|---|---|---|
+| FFmpeg만 | 72번 중 70번 | 20,129 토큰 | 3분 32초 |
+| ffmpeg-skill 4.40 | 72번 중 67번 | 24,666 토큰 | 5분 30초 |
+| **ffmpeg-skill 5.0** | **72번 중 72번** | **6,157 토큰** | **2분 16초** |
+
+[측정 방법](README.md#why-not-let-the-agent-write-ffmpeg-itself)
+
+전체 문서는 [영어판](README.md)에 있습니다. 이 번역은 아직 원어민의 검토를 받지 않았습니다. 어색하거나 틀린 곳이 있으면 알려 주세요.
+
+[MIT](LICENSE)

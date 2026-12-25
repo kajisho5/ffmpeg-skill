@@ -13,7 +13,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-READMES = [p for p in (ROOT / "README.md", ROOT / "README.ja.md", ROOT / "README.pt-BR.md") if p.exists()]
+READMES = sorted(ROOT.glob("README*.md"))
 # what the program sets for its own steps, and the clock its makers read
 NOT_SETTINGS = {"FFMPEG_SKILL_STAGE", "FFMPEG_SKILL_STEPS", "FFMPEG_SKILL_REPLAY_SEQUENCE_FRAMES", "FFMPEG_SKILL_TIMES", "FFMPEG_SKILL_HW_EXPLICIT", "FFMPEG_SKILL_PACING_PLAN_SHA"}
 
@@ -77,6 +77,7 @@ def main() -> int:
             link = link[0] or link[1]
             if not re.match(r"[a-z]+:", link) and not (ROOT / link).exists():
                 wrong.append(f"{p.name}: {link} is not there")
+        wrong += [f"{p.name}: no link to {q.name}" for q in READMES if q != p and f'href="{q.name}"' not in t]
         # every call in a block or in a line of code
         for block in re.findall(r"```[a-z]*\n(.*?)```", t, re.S) + re.findall(r"`([^`\n]+)`", t):
             for line in block.replace("\\\n", " ").splitlines():
