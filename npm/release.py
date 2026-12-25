@@ -27,7 +27,7 @@ import zipfile
 from pathlib import Path
 
 import build
-from manifests import NAME, OWNER, ROOT, files, version
+from manifests import HOME, NAME, OWNER, ROOT, files, version
 
 
 def stop(why):
@@ -143,7 +143,9 @@ def main():
     if a.step == "ask":
         ask(v)
     elif a.step == "notes":
-        print(notes(v) or stop(f"CHANGELOG.md has no part for {v}"), end="")
+        text = notes(v) or stop(f"CHANGELOG.md has no part for {v}")
+        # a release page has no folder that docs/... could be looked up in
+        print(re.sub(r"\]\((?!https?:|#)", f"]({HOME}/blob/v{v}/", text), end="")
     elif a.step == "pack":
         if len(a.paths) != 2:
             ap.error("pack PROGRAMS OUT")
