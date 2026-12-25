@@ -1,11 +1,11 @@
 ---
 name: ffmpeg-skill
-description: Edits video and sound with one command that checks its own result - cut, join, crossfade, resize, vertical 9:16 that follows the speaker, captions and subtitle files (from a file or from the speech), text, music, noise and hum removal, loudness, speed, chapters, GIF, thumbnail, smaller files - and turns a talk into a finished short. Use for any request about a video or audio file.
+description: Edits video and sound with one command that checks its own result - cut, join, crossfade, resize, vertical 9:16 that follows a face, captions and subtitle files (from a file or from the speech), text, music, noise and hum removal, loudness, speed, chapters, GIF, thumbnail, smaller files - and turns a talk into a finished short. Use for any request about a video or audio file.
 ---
 
 # ffmpeg-skill
 
-Run `ffmpeg-skill` (or `npx -y --prefer-offline ffmpeg-skill@5.0.0`). Put everything that is asked for into **one** call. Do not probe
+Run `ffmpeg-skill` (or `npx -y --prefer-offline ffmpeg-skill@5.1.0`). Put everything that is asked for into **one** call. Do not probe
 before or check afterwards: the answer gives size and length and says whether every check passed.
 
 ## Change a video or a sound
