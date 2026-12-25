@@ -13,7 +13,11 @@ is held against 4.x, [docs/plan-5.0.md](docs/plan-5.0.md) what is left to do.
   round after each merge is what the next pull request starts from. The checks, their
   commands and what each is about are in `.github/scripts/once.py`: a new check goes into its table and into `ci.yml`,
   and one that reads a file no table names would be left out wrongly, so name it there. The weekly round and one
-  started by hand run everything; start one before a release.
+  started by hand run everything.
+- **Do not wait for a check the change cannot reach**, and do not name a time before you have looked: `once.py` says what
+  each check is about. A change of pages needs `tests/readme.py`, `tests/issues.py` and `npm/build.py --try`, minutes by hand.
+  The comparison with 4.x needs a change of the library (`src` without the commands of `src/main.rs`, `crates`). A release
+  tries what it ships on all five systems by itself and publishes nothing unless they all pass.
 - CI runs FFmpeg 8. Where Python chooses by FFmpeg version, also compare through a PATH wrapper that
   reports that version; a local 6.1 never takes those paths.
 - What differs between Linux, macOS and Windows goes in `src/os.rs`, and so does every path: join, cut

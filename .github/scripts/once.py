@@ -82,9 +82,18 @@ def scripts(path, seen):
     return seen
 
 
+def but_its_version(path):
+    """A file as it is but for the program's own version: a release changes that line and nothing that is checked."""
+    text = (ROOT / path).read_text(encoding="utf-8")
+    text, times = re.subn(r'(^name = "ffmpeg-skill-rs"\nversion = )"[^"]+"', r"\1", text, flags=re.M)
+    assert times == 1, f"{path} names the program's version {times} times"
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
 def files(name):
     about, more, does = CHECKS[name]
     had = tracked(*about, *more)
+    had.update({f: but_its_version(f) for f in ("Cargo.toml", "Cargo.lock") if f in had})
     if about is LIBRARY:
         apart = tuple(f"src/{m}{end}" for m in commands_of_the_program() for end in (".rs", "/"))
         named = set()  # a file of the program that the library holds as text
