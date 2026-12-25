@@ -1,9 +1,10 @@
 //! The answer: what comes out, second by second, and what somebody would want to know before he runs it.
 
 use super::command::Command;
-use super::read::{Read, Run, Shape, Small, What};
+use super::read::{Read, Run, Shape, Slip, Small, What};
 use super::run::Made;
 use super::stand::Stands;
+use super::tried::Tried;
 use editing::parts::clock;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -164,25 +165,118 @@ pub struct Told {
     pub lines: Vec<(String, String)>,
     /// What is likely not meant.
     pub mind: Vec<String>,
+    /// The smallest shifts that were noticed when it was spoilt on purpose, and what was not.
+    pub noticed: Option<String>,
+    pub missed: Option<String>,
     pub json: Value,
 }
 
-/// How far the sound is off where it belongs to the picture: the middle of all that was measured.
-fn off(r: &Read) -> Option<f64> {
-    let mut all: Vec<f64> = r.late.iter().map(|l| l.1).collect();
-    all.sort_by(f64::total_cmp);
-    (all.len() >= 4).then(|| all[all.len() / 2])
+impl Told {
+    /// With how fine the proof sees here.
+    pub fn with(mut self, tried: Option<Tried>) -> Told {
+        if let Some(t) = &tried {
+            (self.noticed, self.missed) = t.told();
+        }
+        self.json["would_notice"] = json!(tried.map(|t| {
+            let sound = json!(t.sound.map(round));
+            json!({"picture_shift": t.picture.map(round), "sound_shift": sound, "sound_belongs_to_picture": t.pair})
+        }));
+        self
+    }
 }
+
+/// The stretch in which the sound is furthest from the picture it belongs to.
+fn worst(r: &Read) -> Option<&Slip> {
+    r.slips
+        .iter()
+        .max_by(|a, b| a.by.abs().total_cmp(&b.by.abs()))
+}
+
+/// The least that is worth a word: a picture, and never less than what a codec puts in front of a sound.
+pub fn least(r: &Read) -> f64 {
+    let step = (r.to - r.from) / r.pictures.max(1) as f64;
+    (0.9 * step).max(0.03)
+}
+
+/// The sound beside the picture it belongs to, stretch by stretch: one stretch may be wrong and the others right.
+fn apart(r: &Read) -> Vec<String> {
+    let how = |by: f64| match by {
+        by if by > 0.0 => format!("{by:.2} s behind"),
+        by => format!("{:.2} s ahead of", -by),
+    };
+    let wrong: Vec<&Slip> = r.slips.iter().filter(|s| s.by.abs() > s.loose).collect();
+    let Some(first) = wrong.first() else {
+        return vec![];
+    };
+    if wrong.len() == r.slips.len()
+        && wrong
+            .iter()
+            .all(|s| (s.by - first.by).abs() <= s.loose.max(first.loose))
+    {
+        let how = how(first.by);
+        return vec![format!("the sound is {how} the picture it belongs to")];
+    }
+    let mut said: Vec<String> = wrong
+        .iter()
+        .take(4)
+        .map(|s| {
+            let (when, how) = (span(s.from, s.to), how(s.by));
+            format!("{when}: the sound is {how} the picture it belongs to")
+        })
+        .collect();
+    if wrong.len() > 4 {
+        said.push(format!("... and so in {} more stretches", wrong.len() - 4));
+    }
+    said
+}
+
+/// What takes a part out by what is seen or heard: its name, and whether it takes from the picture and from the
+/// sound. On a double it takes nothing, so what it would take is not known.
+const TAKES_OUT: [(&str, bool, bool); 8] = [
+    ("silenceremove", false, true),
+    ("select by scene", true, false),
+    ("mpdecimate", true, false),
+    ("thumbnail", true, false),
+    ("--no-pauses", true, true),
+    ("--no-ums", true, true),
+    ("--trim", true, true),
+    ("--sentences", true, true),
+];
+
+/// The names of those that are in the command: from the picture, from the sound.
+fn takers(left_out: &[String]) -> (Vec<&'static str>, Vec<&'static str>) {
+    let named = |n: &str| {
+        left_out
+            .iter()
+            .any(|l| l.split(" goes by").next() == Some(n))
+    };
+    let here = || TAKES_OUT.iter().filter(|t| named(t.0));
+    (
+        here().filter(|t| t.1).map(|t| t.0).collect(),
+        here().filter(|t| t.2).map(|t| t.0).collect(),
+    )
+}
+
+/// What came out: its size with the shape of a pixel, what is seen and heard in it, and where on the picture.
+type Came<'a> = (
+    Option<((u32, u32), f64)>,
+    &'a Read,
+    &'a [BTreeMap<usize, Shape>],
+);
 
 pub fn one(
     c: &Command,
     nth: usize,
     m: &Made,
-    size: Option<((u32, u32), f64)>,
-    r: &Read,
-    shapes: &[BTreeMap<usize, Shape>],
+    (size, r, shapes): Came<'_>,
     s: &Stands,
+    left_out: &[String],
 ) -> Told {
+    let (cut_seen, cut_heard) = takers(left_out);
+    let less = |by: &[&str]| match by.is_empty() {
+        true => String::new(),
+        false => format!(", less what {} takes out", by.join(" and ")),
+    };
     let out = &c.outputs[nth];
     let (size, pixel) = (size.map(|s| s.0), size.map_or(1.0, |s| s.1));
     // the source a stretch is of, with its shape
@@ -203,7 +297,13 @@ pub fn one(
     let mut head = vec![match (r.pictures, endless) {
         (1, _) => "one picture".to_string(),
         (_, true) => "it has no end".into(),
-        _ => format!("{long:.2} s"),
+        // the longer of the two says how long it is: known only where nothing is taken out of it
+        _ if (r.to >= long - 0.04 && r.pictures > 0 && cut_seen.is_empty())
+            || (sound_to >= long - 0.04 && cut_heard.is_empty()) =>
+        {
+            format!("{long:.2} s")
+        }
+        _ => format!("at most {long:.2} s"),
     }];
     head.extend(size.map(|(w, h)| format!("{w}x{h}")));
     if r.pictures > 1 {
@@ -233,7 +333,7 @@ pub fn one(
     let seen = r.seen.iter().enumerate().map(|(k, x)| {
         let alone = r.small.iter().all(|o| o.to <= x.from || o.from >= x.to);
         let more = of(k).map_or(String::new(), |(i, h)| part(h, s.all[i].size, alone));
-        (when(x.from, x.to), x.told(s) + &more)
+        (when(x.from, x.to), x.told(s) + &more + &less(&cut_seen))
     });
     list("", seen.collect(), &mut lines);
     let small = r.small.iter().map(|x| (when(x.from, x.to), x.told(s)));
@@ -244,7 +344,8 @@ pub fn one(
             _ => None,
         };
         let loud = loud.map_or(String::new(), |l| format!(", {l}"));
-        (span(x.from, x.to), format!("{}{loud}", x.told(s)))
+        let less = less(&cut_heard);
+        (span(x.from, x.to), format!("{}{loud}{less}", x.told(s)))
     });
     list("sound: ", heard.collect(), &mut lines);
     if r.heard.as_ref().is_some_and(Vec::is_empty) {
@@ -291,11 +392,20 @@ pub fn one(
         let mut all = c.all.iter().chain(&out.opts);
         all.any(|o| o.value().contains(name))
     };
+    // atrim is not trim
+    let alone = |name: &str| {
+        let mut all = c.all.iter().chain(&out.opts);
+        all.any(|o| {
+            let text = o.value();
+            let mut found = text.match_indices(name);
+            found.any(|(i, _)| !text[..i].ends_with(|c: char| c.is_ascii_alphabetic()))
+        })
+    };
     let waits = r.from > 0.1
         || r.seen
             .first()
             .is_some_and(|x| x.still() && r.seen.len() > 1);
-    if waits && words("trim=") && !words("setpts") {
+    if waits && alone("trim=") && !alone("setpts") {
         mind.push(
             "trim keeps the times of the source: with setpts=PTS-STARTPTS behind it the picture starts at once \
              (asetpts=PTS-STARTPTS behind atrim)"
@@ -323,15 +433,31 @@ pub fn one(
             r.hidden
         ));
     }
-    if let Some(d) = off(r).filter(|d| d.abs() > 0.09 && !endless) {
-        let (how, far) = if d > 0.0 {
-            ("behind", d)
-        } else {
-            ("ahead of", -d)
-        };
-        mind.push(format!(
-            "the sound is {far:.2} s {how} the picture it belongs to"
-        ));
+    if !endless {
+        mind.extend(apart(r));
+    }
+    // taken out of one and not of the other. A picture that goes leaves its time empty, unless they are counted anew
+    let anew = ["setpts=N", "setpts='N", "setpts=\"N"]
+        .iter()
+        .any(|n| words(n));
+    let one_sided = |by: &[&str], other: &[&str]| -> Vec<String> {
+        let alone = by.iter().filter(|n| !other.contains(n));
+        alone.map(|n| n.to_string()).collect()
+    };
+    for (from, stays, by) in [
+        ("sound", "picture", one_sided(&cut_heard, &cut_seen)),
+        (
+            "picture",
+            "sound",
+            one_sided(if anew { &cut_seen } else { &[] }, &cut_heard),
+        ),
+    ] {
+        if !by.is_empty() && !r.slips.is_empty() {
+            mind.push(format!(
+                "what {} takes out of the {from} stays in the {stays}: behind the first such place they are apart",
+                by.join(" and ")
+            ));
+        }
     }
     // the same second is seen and heard at another speed
     let parts = r
@@ -352,7 +478,18 @@ pub fn one(
     }
     if r.pictures > 1 && r.heard.is_some() && !endless {
         let d = sound_to - r.to;
-        if d > 0.15 {
+        // a source whose own sound is longer or shorter than its picture may keep it so
+        let own = r.seen.last().zip(r.heard.as_ref().and_then(|h| h.last()));
+        let own = own.and_then(|(a, b)| {
+            let What::Source(i) = a.what else {
+                return None;
+            };
+            let (p, t) = (s.all[i].pictures.as_ref()?, s.all[i].sounds.first()?);
+            (a.what == b.what).then(|| (t.at + t.long - p.end) / b.speed().abs().max(0.05))
+        });
+        if own.is_some_and(|own| own.abs() > 0.15 && (own - d).abs() < 0.1) {
+            // as it was
+        } else if d > 0.15 {
             mind.push(format!(
                 "the sound goes on for {d:.2} s after the last picture"
             ));
@@ -429,13 +566,21 @@ pub fn one(
         "gain_db": r.loud.iter().map(|(i, l)| {
             (s.all[*i].name.clone(), json!((200.0 * l.max(1e-6).log10()).round() / 10.0))
         }).collect::<serde_json::Map<_, _>>(),
-        "sound_behind_picture": off(r).map(round),
+        "at_most": head[0].starts_with("at most"),
+        "seen_less": cut_seen,
+        "heard_less": cut_heard,
+        "sound_behind_picture": worst(r).map(|s| round(s.by)),
+        "sound_behind_picture_by_stretch": r.slips.iter().map(|s| {
+            json!({"from": round(s.from), "to": round(s.to), "seconds": round(s.by)})
+        }).collect::<Vec<_>>(),
         "mind": mind.clone(),
     });
     Told {
         head: format!("{}: {}", m.path, head.join(", ")),
         lines,
         mind,
+        noticed: None,
+        missed: None,
         json,
     }
 }

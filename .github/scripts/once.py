@@ -42,7 +42,11 @@ CHECKS = {
     "edit": (PROGRAM, (), [f"{EDIT} --jobs 4"]),
     "edit-sample": (PROGRAM, (), [f"{EDIT} --part ordinary,whole,moment,clock,twice,guessed,local --jobs 3"]),
     "mcp": (PROGRAM, (), [f"python tests/mcp.py --program {P}"]),
-    "prove": (PROGRAM, (), [f"python tests/prove.py --program {P} --jobs 4"]),
+    "prove": (PROGRAM, (), [
+        f"python tests/prove.py --program {P} --jobs 4",
+        # mistakes people make, and the same done right: all of the first found, nothing said about the second
+        f"python tests/prove_faults.py --program {P} --jobs 4",
+    ]),
     "issues": (PROGRAM, PAGES, [f"python tests/issues.py --program {P}"]),
     "odd": (PROGRAM, (), [f"python tests/odd.py --program {P} --count 1500 --jobs 4"]),
     "bounds": (PROGRAM, (), [f"python tests/bounds.py --program {P} --jobs 4"]),
