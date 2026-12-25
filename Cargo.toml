@@ -17,7 +17,7 @@ path = "src/main.rs"
 [dependencies]
 editing = { path = "crates/editing" }
 senses = { path = "crates/senses" }
-miniz_oxide = "0.8"
+miniz_oxide = "0.9"
 tiny-skia = "0.12"
 serde_json = { version = "1", features = ["preserve_order"] }
 unicode-normalization = "0.1"
