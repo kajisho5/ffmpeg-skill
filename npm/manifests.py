@@ -39,8 +39,8 @@ def files(v):
         ".cursor-plugin/plugin.json": {"name": NAME, "displayName": NAME, **plugin, "author": {"name": OWNER}, "logo": "assets/icon.png"},
         ".codex-plugin/plugin.json": {**plugin, "author": author, "skills": "./skills/", "interface": {
             "displayName": "FFmpeg Skill", "shortDescription": "Edits video and sound on your machine, and checks the result.",
-            "longDescription": "Say what should be different and one command does it: cut, join, resize, a vertical frame that follows whoever "
-                               "speaks, captions from a file or from the speech, titles, music, clean sound, loudness, a size limit. A talk "
+            "longDescription": "Say what should be different and one command does it: cut, join, resize, a vertical frame that follows a face, "
+                               "captions from a file or from the speech, titles, music, clean sound, loudness, a size limit. A talk "
                                "becomes a finished short. Every file is checked before it is called done. It needs FFmpeg and nothing else; "
                                "footage never leaves the machine. The plugin starts the program with npx, which needs Node.js.",
             "category": "Coding", "developerName": OWNER, "websiteUrl": PAGE, "privacyPolicyUrl": more["privacyPolicyUrl"],

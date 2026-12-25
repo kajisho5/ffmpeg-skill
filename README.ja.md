@@ -97,7 +97,7 @@ ffmpeg-skill edit talk.mp4 -o out.mp4 --from 0:15 --to 0:25 \
 |---|---|
 | 一部だけにする、一部を抜く | `--from 0:10 --to 0:40` · `--last 5` · `--only 0:05-0:09,1:00-1:04` · `--cut 12-15` |
 | 何本かをつなぐ | `edit a.mp4 b.mp4@5-12 -o out.mp4`。`--crossfade 1` で溶けるようにつながる |
-| 形を変える（話している人を追う） | `--frame 9:16` · `1:1` · `4:5`。全体を残すなら `--bars` か `--fit blur`。顔ではなくここを、なら `--focus left` · `350,360` |
+| 形を変える（顔を追う。何人かいれば、いちばん大きく映っている人） | `--frame 9:16` · `1:1` · `4:5`。全体を残すなら `--bars` か `--fit blur`。顔ではなくここを、なら `--focus left` · `350,360` |
 | 出す場所に合わせる | `--for tiktok` · `reels` · `shorts` · `x` · `linkedin` · `youtube` |
 | 文字を載せる | `--captions subs.srt` · `--captions auto` · `--title "..."` · `--text "アンナ@1-4"` · `--logo logo.png` |
 | 緑の背景から抜いて、別の景色の前に | `--behind harbour.mp4`。写真でもよい |
