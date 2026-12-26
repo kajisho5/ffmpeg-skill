@@ -1,15 +1,72 @@
 [
  {
-  "job": "size and length of a file",
+  "job": "wide, then close from 4 s on",
   "calls": [
+   5,
+   3,
+   1
+  ],
+  "seconds": [
+   19.74,
+   6.13,
+   2.07
+  ],
+  "mb": [
+   0.9,
+   0.7,
+   0.7
+  ]
+ },
+ {
+  "job": "the sound louder, a short clip",
+  "calls": [
+   1,
    1,
    1
   ],
   "seconds": [
-   0.16,
-   0.12
+   0.87,
+   0.8,
+   0.43
   ],
   "mb": [
+   0.7,
+   0.7,
+   0.7
+  ]
+ },
+ {
+  "job": "a part of the picture, a short clip",
+  "calls": [
+   1,
+   1,
+   1
+  ],
+  "seconds": [
+   1.24,
+   1.11,
+   0.79
+  ],
+  "mb": [
+   0.2,
+   0.2,
+   0.2
+  ]
+ },
+ {
+  "job": "size and length of a file",
+  "calls": [
+   1,
+   1,
+   1
+  ],
+  "seconds": [
+   0.18,
+   0.13,
+   0.08
+  ],
+  "mb": [
+   0.0,
    0.0,
    0.0
   ]
@@ -18,13 +75,16 @@
   "job": "measured without writing anything",
   "calls": [
    1,
+   1,
    1
   ],
   "seconds": [
-   2.3,
-   2.12
+   2.44,
+   2.25,
+   2.19
   ],
   "mb": [
+   0.0,
    0.0,
    0.0
   ]
@@ -33,13 +93,16 @@
   "job": "one picture of its moments",
   "calls": [
    1,
+   1,
    1
   ],
   "seconds": [
-   4.04,
-   2.51
+   4.83,
+   3.03,
+   3.03
   ],
   "mb": [
+   0.1,
    0.1,
    0.1
   ]
@@ -48,14 +111,17 @@
   "job": "30 s out of it, to the frame",
   "calls": [
    1,
+   1,
    1
   ],
   "seconds": [
-   24.54,
-   10.4
+   27.46,
+   11.84,
+   10.88
   ],
   "mb": [
    16.6,
+   14.5,
    14.5
   ]
  },
@@ -63,14 +129,17 @@
   "job": "vertical for Shorts",
   "calls": [
    1,
+   1,
    1
   ],
   "seconds": [
-   67.04,
-   28.58
+   74.75,
+   33.04,
+   31.78
   ],
   "mb": [
    29.2,
+   28.5,
    28.5
   ]
  },
@@ -78,14 +147,17 @@
   "job": "captions on the picture",
   "calls": [
    1,
+   1,
    1
   ],
   "seconds": [
-   49.04,
-   25.19
+   59.52,
+   31.33,
+   31.83
   ],
   "mb": [
    35.4,
+   31.2,
    31.2
   ]
  },
@@ -93,14 +165,17 @@
   "job": "loudness set",
   "calls": [
    1,
+   1,
    1
   ],
   "seconds": [
-   15.64,
-   4.1
+   17.72,
+   5.07,
+   4.82
   ],
   "mb": [
    36.3,
+   35.8,
    35.8
   ]
  },
@@ -108,14 +183,17 @@
   "job": "pauses out",
   "calls": [
    1,
+   1,
    1
   ],
   "seconds": [
-   38.19,
-   15.19
+   45.76,
+   17.05,
+   17.3
   ],
   "mb": [
    24.7,
+   18.8,
    18.8
   ]
  },
@@ -123,14 +201,17 @@
   "job": "cut, vertical, captions and loudness together",
   "calls": [
    3,
+   1,
    1
   ],
   "seconds": [
-   83.26,
-   17.34
+   90.7,
+   18.57,
+   18.27
   ],
   "mb": [
    13.4,
+   13.3,
    13.3
   ]
  }

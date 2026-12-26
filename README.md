@@ -175,17 +175,28 @@ agent said about them was not read.
 
 ### And how much quicker than 4.x is it?
 
-The same jobs on the same 65 seconds of talk (1920x1080), four processor cores, the middle of three rounds. The files are as large or smaller.
+The same jobs on the same files with all three versions, four processor cores, the middle of three rounds: 65 seconds of talk
+(1920x1080), for the first row 8 seconds of it at 2560x1440, and for the short clip 5 seconds at 640x360.
 
-| | 4.40 | 5.0 | |
-|---|---|---|---|
-| Cut, vertical, captions and loudness together | 83.3 s (three calls) | **17.3 s** (one call) | 4.8× |
-| The loudness set | 15.6 s | **4.1 s** | 3.8× |
-| Pauses taken out | 38.2 s | **15.2 s** | 2.5× |
-| Vertical for Shorts | 67.0 s | **28.6 s** | 2.3× |
-| 30 seconds of it, to the frame | 24.5 s | **10.4 s** | 2.4× |
-| Captions on the picture | 49.0 s | **25.2 s** | 1.9× |
-| One picture of its moments | 4.0 s | **2.5 s** | 1.6× |
+<!-- speed: written by tests/readme.py from benchmarks/speed.json -->
+
+| | 4.40 | 5.0 | 5.5 | since 4.40 |
+|---|---|---|---|---|
+| All of the picture, then close from 4 s on | 19.7 s (5 calls) | 6.1 s (3 calls) | **2.1 s (1 call)** | 9.5× |
+| Cut, vertical, captions and loudness together | 90.7 s (3 calls) | 18.6 s (1 call) | **18.3 s (1 call)** | 5.0× |
+| The loudness set | 17.7 s | 5.1 s | **4.8 s** | 3.7× |
+| Pauses taken out | 45.8 s | 17.1 s | **17.3 s** | 2.6× |
+| Vertical for Shorts | 74.8 s | 33.0 s | **31.8 s** | 2.4× |
+| 30 seconds of it, to the frame | 27.5 s | 11.8 s | **10.9 s** | 2.5× |
+| Captions on the picture | 59.5 s | 31.3 s | **31.8 s** | 1.9× |
+| One picture of its moments | 4.8 s | 3.0 s | **3.0 s** | 1.6× |
+| The sound louder, a short clip | 0.87 s | 0.80 s | **0.43 s** | 2.0× |
+| A part of the picture, a short clip | 1.24 s | 1.11 s | **0.79 s** | 1.6× |
+
+<!-- /speed -->
+
+A long encode takes as long in 5.5 as in 5.0: there it is FFmpeg that works. What came down since is everything around it, and
+the number of calls. An agent that edits what an edit made is told the one call that does it all, where that makes the same.
 
 Another title, or a word corrected in the captions of a clip `make short` made: only the stretches that changed are encoded, 6 s instead of 24 s. [Measure it yourself](benchmarks/speed.py).
 
@@ -281,7 +292,7 @@ Environment variables. None has to be set.
 |---|---|---|
 | to run it | Python 3.10 and FFmpeg | FFmpeg |
 | a request with five wishes | five tools, or a project file | one `edit`, one encode |
-| what an agent reads first | 15,475 characters | 6,614 characters |
+| what an agent reads first | 15,475 characters | 6,719 characters |
 | the review page | shows a finished file and takes notes | an editor that makes the file |
 | an upright frame | the middle, or a path you give | follows the face |
 | captions from speech | an engine you install | `setup speech` |

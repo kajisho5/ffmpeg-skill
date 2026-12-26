@@ -28,6 +28,7 @@ WISHES = [
     ("example-4", "Make one film of these, and call it The boat", "これを1本にまとめて、題は The boat", '--title "The boat"', 'ffmpeg-skill edit 1.mp4 2.mp4 3.mp4 4.mp4 5.mp4 6.mp4 7.mp4 8.mp4 -o out.mp4 --title "The boat"'),
 ]
 SPEED = [  # the job in speed.json, and what it is called
+    ("wide, then close from 4 s on", "All of it, then close from 4 s on", "最初は全体、4秒から寄る"),
     ("cut, vertical, captions and loudness together", "Cut, vertical, captions and loudness", "カット・縦型・字幕・音量をまとめて"),
     ("loudness set", "Loudness", "音量をそろえる"),
     ("pauses out", "Pauses out", "間を詰める"),
@@ -75,10 +76,10 @@ def speed(lang):
     rows = {r["job"]: r for r in json.loads((ROOT / "benchmarks" / "speed.json").read_text(encoding="utf-8"))}
     out = []
     for job, en, ja in SPEED:
-        (four, five), calls = rows[job]["seconds"], rows[job]["calls"][0]
+        (four, five, now), calls = rows[job]["seconds"], rows[job]["calls"]
         s, x = (" s", "×") if lang == "en" else ("秒", "倍")
-        more = "" if calls == 1 else f"<small>{calls} calls</small>" if lang == "en" else f"<small>{calls}回</small>"
-        out.append(f'<tr><th scope="row">{en if lang == "en" else ja}</th><td>{four:.1f}{s}{more}</td><td class="me">{five:.1f}{s}</td><td>{four / five:.1f}{x}</td></tr>')
+        more = ["" if n == 1 else f"<small>{n} calls</small>" if lang == "en" else f"<small>{n}回</small>" for n in calls]
+        out.append(f'<tr><th scope="row">{en if lang == "en" else ja}</th><td>{four:.1f}{s}{more[0]}</td><td>{five:.1f}{s}{more[1]}</td><td class="me">{now:.1f}{s}{more[2]}</td><td>{four / now:.1f}{x}</td></tr>')
     return "".join(out)
 
 
