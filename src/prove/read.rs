@@ -52,6 +52,16 @@ pub struct Small {
     pub place: (f64, f64, f64, f64),
 }
 
+/// How far the sound is behind the picture it belongs to, in seconds, in one stretch of the picture.
+#[derive(Clone, Debug)]
+pub struct Slip {
+    pub from: f64,
+    pub to: f64,
+    pub by: f64,
+    /// So much may be off by itself.
+    pub loose: f64,
+}
+
 #[derive(Default)]
 pub struct Read {
     /// When the first picture is shown and the last one ends.
@@ -64,8 +74,8 @@ pub struct Read {
     pub heard: Option<Vec<Run>>,
     /// Times as loud as it was, for every source that is heard.
     pub loud: BTreeMap<usize, f64>,
-    /// How far the sound is behind the picture it belongs to, in seconds, and since when.
-    pub late: Vec<(f64, f64)>,
+    /// Where picture and sound of one source run side by side.
+    pub slips: Vec<Slip>,
     /// Seconds in front of the first picture that are in the file and hidden.
     pub hidden: f64,
 }
@@ -255,6 +265,15 @@ fn has(file: &str) -> (bool, bool) {
     (said.contains("video"), said.contains("audio"))
 }
 
+/// How long one picture of a source is told apart from the next: as long as it is shown, times those that share a number.
+fn stands_for(s: &Stands, w: What) -> Option<f64> {
+    let What::Source(i) = w else {
+        return None;
+    };
+    let p = s.all[i].pictures.as_ref()?;
+    Some((p.end - p.at.first()?) / p.at.len() as f64 * s.per as f64)
+}
+
 pub fn read(file: &str, s: &Stands) -> Read {
     let mut out = Read::default();
     let (video, audio) = has(file);
@@ -307,12 +326,7 @@ pub fn read(file: &str, s: &Stands) -> Read {
         out.from = points.first().map_or(0.0, |p| p.at);
         out.to = points.last().map_or(0.0, |p| p.at + usual);
         let step = |w: What| match w {
-            What::Source(i) => {
-                let p = s.all[i].pictures.as_ref();
-                p.map_or(usual, |p| {
-                    (p.end - p.at[0]) / p.at.len() as f64 * s.per as f64
-                })
-            }
+            What::Source(_) => stands_for(s, w).unwrap_or(usual),
             _ => 0.0,
         };
         out.seen = settled(runs(&points, &step, out.to), points.len());
@@ -320,23 +334,45 @@ pub fn read(file: &str, s: &Stands) -> Read {
     }
     if audio {
         let heard = hear(file, s, &mut out);
-        // where picture and sound come from the same file, they should come from the same second
-        let mut late: Vec<(f64, f64)> = vec![];
+        // Where picture and sound come from the same file, they should come from the same second.
+        // A picture of the source stands for as long as it is shown. Where each is shown once and forwards that is
+        // the same in what comes out; where some are left out, doubled or run backwards it is one more or less.
+        let each = (out.to - out.from) / out.pictures.max(1) as f64;
+        let loose = |r: &Run| {
+            let own = stands_for(s, r.what).unwrap_or(each);
+            let as_it_was = (r.speed() - 1.0).abs() < 0.01 && (own - each).abs() < 0.05 * own;
+            match as_it_was {
+                true => (0.9 * each).max(0.03),
+                false => (each + own).max(0.03),
+            }
+        };
+        let mut slips = vec![];
         for r in out.seen.iter().filter(|r| r.count > 4) {
             let mut here: Vec<(f64, f64)> = vec![];
             for h in heard.iter().filter(|h| h.what == r.what) {
                 if h.at >= r.from + 0.1 && h.at <= r.to - 0.1 {
                     let seen = r.start + (h.at - r.from) * r.speed();
-                    here.push((h.at, (seen - h.of) / r.speed().abs().max(0.05)));
+                    // what runs backwards is behind where it shows an earlier second
+                    here.push((
+                        h.at,
+                        (seen - h.of) / r.speed().abs().max(0.05) * r.speed().signum(),
+                    ));
                 }
             }
             // only where both run on side by side
             let ends = here.first().zip(here.last());
-            if ends.is_some_and(|(a, b)| (a.1 - b.1).abs() < 0.1) {
-                late.extend(here);
+            if here.len() >= 4 && ends.is_some_and(|(a, b)| (a.1 - b.1).abs() < 0.1) {
+                let mut by: Vec<f64> = here.iter().map(|h| h.1).collect();
+                by.sort_by(f64::total_cmp);
+                slips.push(Slip {
+                    from: r.from,
+                    to: r.to,
+                    by: by[by.len() / 2],
+                    loose: loose(r),
+                });
             }
         }
-        out.late = late;
+        out.slips = slips;
     }
     out
 }

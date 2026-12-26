@@ -152,6 +152,21 @@ fn look(path: &str) -> Result<Seen, String> {
     Ok(Seen { doc, frames })
 }
 
+/// How long a sound is. Matroska does not say it: there the file or a tag says when it ends, and it may start late.
+fn sounds_for(doc: &Value, a: &Value) -> f64 {
+    if let Some(own) = number(&a["duration"]) {
+        return own;
+    }
+    let file = &doc["format"];
+    let ends = number(&file["duration"]).map(|d| d + number(&file["start_time"]).unwrap_or(0.0));
+    let tag = a["tags"]["DURATION"].as_str().and_then(editing::edit::time);
+    let end = match (tag, ends) {
+        (Some(t), Some(e)) => t.min(e),
+        (t, e) => t.or(e).unwrap_or(0.0),
+    };
+    (end - number(&a["start_time"]).unwrap_or(0.0)).max(0.0)
+}
+
 /// The clock of the pictures, when each is shown in its ticks, and when the last one ends.
 fn times(s: &Seen, v: &Value) -> (u32, Vec<i64>, i64) {
     let (num, den) = ratio(&v["time_base"], '/').unwrap_or((1, 90_000));
@@ -249,11 +264,7 @@ impl Stands {
         let room = colours.count() - stills;
         let per = total.div_ceil(room).max(1);
         // the tapes: as long as all that is sung with one voice
-        let long = |s: &Seen, a: &Value| {
-            number(&a["duration"])
-                .or_else(|| number(&s.doc["format"]["duration"]))
-                .unwrap_or(0.0)
-        };
+        let long = |s: &Seen, a: &Value| sounds_for(&s.doc, a);
         let mut tapes = [0.0f64; VOICES];
         let mut nth = 0;
         for s in seen.iter().flatten() {

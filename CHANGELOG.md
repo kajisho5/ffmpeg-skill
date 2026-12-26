@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `prove` says how fine it sees. What came out is spoilt on purpose, its pictures so and so much too late, and read once
+  more: "would have been noticed: sound beside its picture by 0.03 s". What would not have been noticed is said too.
+- `tests/prove_faults.py`: 25 mistakes people make with ffmpeg and 13 commands that are right. 5.0.0 pointed out 15 of the
+  25 and remarked on one that is right; now it is 25 and none.
+
+### Fixed
+
+- `prove` looks at every stretch of the picture by itself: one stretch out of step among several was not told.
+- Sound that is 0.04 s off is told (it was 0.1 s), and where speed or the number of pictures is changed no more is told
+  than can be seen there.
+- What `silenceremove`, `mpdecimate`, a choice by scene and the like would take out is not known on a double: the length
+  is "at most" so much, the line says "less what silenceremove takes out", and where it goes out of the sound alone, that
+  picture and sound come apart behind it.
+- `trim` without `setpts` was not told where the sound had its `asetpts`.
+- A Matroska file whose sound starts late was given a double with too long a sound.
+
 ## 5.1.0
 
 ### Added

@@ -42,7 +42,11 @@ CHECKS = {
     "edit": (PROGRAM, (), [f"{EDIT} --jobs 4"]),
     "edit-sample": (PROGRAM, (), [f"{EDIT} --part ordinary,whole,moment,clock,twice,guessed,local --jobs 3"]),
     "mcp": (PROGRAM, (), [f"python tests/mcp.py --program {P}"]),
-    "prove": (PROGRAM, (), [f"python tests/prove.py --program {P} --jobs 4"]),
+    "prove": (PROGRAM, (), [
+        f"python tests/prove.py --program {P} --jobs 4",
+        # mistakes people make, and the same done right: all of the first found, nothing said about the second
+        f"python tests/prove_faults.py --program {P} --jobs 4",
+    ]),
     "issues": (PROGRAM, PAGES, [f"python tests/issues.py --program {P}"]),
     "odd": (PROGRAM, (), [f"python tests/odd.py --program {P} --count 1500 --jobs 4"]),
     "bounds": (PROGRAM, (), [f"python tests/bounds.py --program {P} --jobs 4"]),
@@ -82,9 +86,18 @@ def scripts(path, seen):
     return seen
 
 
+def but_its_version(path):
+    """A file as it is but for the program's own version: a release changes that line and nothing that is checked."""
+    text = (ROOT / path).read_text(encoding="utf-8")
+    text, times = re.subn(r'(^name = "ffmpeg-skill-rs"\nversion = )"[^"]+"', r"\1", text, flags=re.M)
+    assert times == 1, f"{path} names the program's version {times} times"
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
 def files(name):
     about, more, does = CHECKS[name]
     had = tracked(*about, *more)
+    had.update({f: but_its_version(f) for f in ("Cargo.toml", "Cargo.lock") if f in had})
     if about is LIBRARY:
         apart = tuple(f"src/{m}{end}" for m in commands_of_the_program() for end in (".rs", "/"))
         named = set()  # a file of the program that the library holds as text
