@@ -59,6 +59,25 @@ pub enum To {
     File(String),
 }
 
+/// What is seen of the picture for a while, from and to on the clock of what is made.
+#[derive(Clone, Debug, PartialEq)]
+pub struct View {
+    /// As it was said, for the answer.
+    pub said: String,
+    pub see: See,
+    pub from: f64,
+    pub to: Option<f64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum See {
+    At(Focus),
+    /// The face, wherever it goes.
+    Face,
+    /// All of it, with bars or what --fit says.
+    All,
+}
+
 /// Letters somebody wants on the picture, from and to on the clock of what is made.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Letters {
@@ -109,6 +128,7 @@ pub struct Wish {
     pub fit: Option<Fit>,
     pub centre: bool,
     pub focus: Option<Focus>,
+    pub views: Vec<View>,
     /// Clockwise, in degrees: 0, 90, 180 or 270.
     pub turn: u32,
     pub mirror: (bool, bool),
@@ -218,7 +238,7 @@ pub const WISHES: &[(&[&str], &str, Takes, &str)] = &[
     (&["--fit"], "fit", One, "what happens to a picture of another shape: crop, bars, blur, stretch"),
     (&["--bars", "--letterbox", "--pad"], "bars", No, "show all of it, with black bars"),
     (&["--center", "--centre", "--centred", "--centered"], "centre", No, "crop the middle, whoever is where"),
-    (&["--focus", "--look-at", "--crop-at", "--gravity", "--anchor"], "focus", One, "what stays in view when the shape changes: left, right, top, bottom, 30%, or a point of the picture: 350,360"),
+    (&["--focus", "--look-at", "--crop-at", "--gravity", "--anchor"], "focus", One, "what stays in view when the shape changes: left, right, top, bottom, 30%, or a point of the picture: 350,360; for a while: right@4 (from there on), all@4-6. As often as you like"),
     (&["--rotate", "--turn"], "turn", One, "90 (clockwise), 180, 270, left, right"),
     (&["--flip", "--mirror"], "flip", One, "h: left and right change places; v: upside down"),
     (&["--fps", "--rate", "--framerate", "-r"], "fps", One, "frames per second: 24, 29.97, 30000/1001"),
@@ -450,6 +470,38 @@ fn letters_at(text: &str) -> Option<At> {
         [(x, _), (y, _)] if x <= 1.0 && y <= 1.0 => Some(At::Point(x, y)),
         [(x, _), (y, _)] => Some(At::Corner(x, y)),
     }
+}
+
+/// `right@4` (from there on), `all@4-6`, `face@1-2,5-6`; None where no time is said.
+fn views(text: &str) -> Option<Option<Vec<View>>> {
+    let (said, when) = text.rsplit_once('@')?;
+    let see = match said.trim().to_lowercase().as_str() {
+        "all" | "whole" | "wide" | "full" | "everything" => Some(See::All),
+        "face" | "speaker" | "auto" => Some(See::Face),
+        t => focus(t).map(See::At),
+    };
+    let from = time(when.trim_end_matches('-')).map(|t| vec![(t, None)]);
+    let spans = || {
+        Some(
+            ranges(when)
+                .ok()?
+                .iter()
+                .map(|r| (r.0, Some(r.1)))
+                .collect(),
+        )
+    };
+    let view = |(from, to)| {
+        Some(View {
+            said: said.trim().into(),
+            see: see?,
+            from,
+            to,
+        })
+    };
+    Some(
+        from.or_else(spans)
+            .and_then(|all: Vec<_>| all.into_iter().map(view).collect()),
+    )
 }
 
 /// `ANNA`, `ANNA@1-4`, `ANNA@3` (from there on). An @ that no time follows is a letter like the others.
@@ -776,6 +828,25 @@ pub fn read() -> Wish {
             }
         }
     }
+    let (mut looks, mut seen) = (every("focus"), vec![]);
+    looks.retain(|v| match views(v) {
+        Some(some) => {
+            let like = "right@4, all@4-6 or 350,360@2-3";
+            seen.extend(some.unwrap_or_else(|| wrong("focus", v, like)));
+            false
+        }
+        None => true,
+    });
+    if looks.len() > 1 {
+        misread(
+            format!(
+                "--focus is said {} times: {}",
+                looks.len(),
+                looks.join(" | ")
+            ),
+            "once for all of it, and for a while as often as you like: --focus left --focus right@4-6",
+        );
+    }
     // what is listened for comes first, so that it is listened for once
     let mut captions = every("captions");
     captions.sort_by_key(|c| c != "auto");
@@ -848,9 +919,11 @@ pub fn read() -> Wish {
             .map(|v| shape(&v).unwrap_or_else(|| wrong("frame", &v, "9:16, 1:1 or 16:9"))),
         fit,
         centre: a.flag("centre"),
-        focus: text("focus")
+        focus: looks
+            .pop()
             .filter(|v| !["face", "speaker", "auto"].contains(&v.to_lowercase().as_str()))
             .map(|v| focus(&v).unwrap_or_else(|| wrong("focus", &v, "left, 30% or 350,360"))),
+        views: seen,
         turn: text("turn").map_or(0, |v| {
             turn(&v).unwrap_or_else(|| wrong("turn", &v, "90, 180 or 270"))
         }),
@@ -1056,6 +1129,31 @@ mod tests {
         assert_eq!(focus("30%"), Some(Focus::Part(Some(0.3), Some(0.3))));
         assert_eq!(focus("350,360"), Some(Focus::Point(350.0, 360.0)));
         assert_eq!(focus("anna"), None);
+        let v = |t: &str| {
+            let all = views(t).expect("a time")?;
+            Some(
+                all.iter()
+                    .map(|v| (v.see, v.from, v.to))
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let right = See::At(Focus::Part(Some(1.0), None));
+        assert_eq!(v("right@4"), Some(vec![(right, 4.0, None)]));
+        assert_eq!(v("right@4-"), v("right@0:04"));
+        assert_eq!(
+            v("all@1-2,1:00-1:01"),
+            Some(vec![
+                (See::All, 1.0, Some(2.0)),
+                (See::All, 60.0, Some(61.0))
+            ])
+        );
+        assert_eq!(
+            v("350,360@2-3"),
+            Some(vec![(See::At(Focus::Point(350.0, 360.0)), 2.0, Some(3.0))])
+        );
+        assert_eq!(v("Face@3"), Some(vec![(See::Face, 3.0, None)]));
+        assert_eq!((v("anna@3"), v("left@soon")), (None, None));
+        assert_eq!(views("left"), None);
         assert_eq!(letters_at("bottom"), Some(At::Side(0.5, 1.0)));
         assert_eq!(letters_at("50%, 80%"), Some(At::Point(0.5, 0.8)));
         assert_eq!(letters_at("100,200"), Some(At::Corner(100.0, 200.0)));

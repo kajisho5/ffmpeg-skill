@@ -258,6 +258,15 @@ class Run:
             ("rgb.mp4 -o focus3.mp4 --frame 9:16 --focus 1100,50", lambda f: colour(f) == "blue"),
             ("rgb.mp4 -o focus4.mp4 --frame 9:16 --focus 15%", lambda f: colour(f) == "red"),
             ("rgb.mp4 -o focus5.mp4 --frame 9:16", lambda f: colour(f) == "green"),
+            # what is seen changes on the way, on its very frame, and the sound goes on
+            ("rgb.mp4 -o view1.mp4 --frame 9:16 --focus left --focus right@1", lambda f: colour(f, 0.96) == "red" and colour(f, 1.0) == "blue" and near(long(f), long("rgb.mp4"), 0.05)),
+            ("rgb.mp4 -o view2.mp4 --frame 9:16 --focus left@0.4-0.8 --focus 1100,50@0.8-1.2", lambda f:
+             [colour(f, t) for t in (0.36, 0.4, 0.76, 0.8, 1.16, 1.2)] == ["green", "red", "red", "blue", "blue", "green"]),
+            ("rgb.mp4 -o view3.mp4 --frame 9:16 --focus left --focus all@0.5-1", lambda f: [colour(f, t) for t in (0.4, 0.6, 1.1)] == ["red", "green", "red"]
+             and grey(f, 0.4) == grey(f, 1.1) and planes(f, 0.6)[0][160 * 5 + 80] < 20 < planes(f, 0.4)[0][160 * 5 + 80]),
+            ("rgb.mp4 -o view4.mp4 --frame 9:16 --bars --speed 2 --focus right@0.5", lambda f: (colour(f, 0.4), colour(f, 0.6)) == ("green", "blue")),
+            ("rgb.mp4 rgb.mp4 -o view5.mp4 --frame 9:16 --focus left --focus right@1.5-2.5 --crossfade 0.2", lambda f:
+             [colour(f, t) for t in (1.4, 1.6, 2.4, 2.6)] == ["red", "blue", "blue", "red"]),
             # 720p is big enough for the size every place wants, and an upright video stays one wherever it goes
             ("hd.mp4 -o size1.mp4 --frame 9:16", lambda f: size(f) == (1080, 1920)),
             ("rgb.mp4 -o size7.mp4 --frame 1:1", lambda f: size(f) == (360, 360)),

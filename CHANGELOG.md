@@ -1,5 +1,18 @@
 # Changelog
 
+## 5.4.0
+
+### Added
+
+- `edit --focus right@4`: what is seen changes on the way, in one call and one encode. `all@4-6` shows all of it, `face@6`
+  follows the face. `edit tut.mp4 -o short.mp4 --frame 9:16 --bars --focus right@4` starts wide and is close from 4 s on.
+  Three calls did that before: 5.0 s, now 2.0 s, and the picture is encoded once and not twice.
+
+### Changed
+
+- Every command that starts FFmpeg is 0.1 to 0.2 s quicker: a picture out of a video takes 0.26 s, not 0.38 s. What a
+  build of FFmpeg can do is asked only when something is missing, and its version together with the first file.
+
 ## 5.3.0
 
 ### Changed

@@ -5,7 +5,7 @@ use super::behind;
 use super::letters::{self, Over, Said};
 use super::out::{self, Kind};
 use super::wish::Wish;
-use super::work::{Part, Shown, Work};
+use super::work::{Part, Shown, Sight, Work};
 use crate::make::graph::{chosen, colours, dimmed, even, framed, scaled, squared, sum};
 use crate::make::source::by_clock;
 
@@ -128,7 +128,7 @@ fn part(w: &Wish, work: &Work, i: usize, p: &Part, g: &mut Graph) {
             "scale={fw}:{fh}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags={flags}"
         ),
     );
-    let shape = match &p.shown {
+    let shape = |shown_as: &Shown, i: &str| match shown_as {
         Shown::Window(Some(win)) => framed(shown, win, (fw, fh), src),
         Shown::Window(None) | Shown::All => scaled(fw, fh, src),
         Shown::Bars => format!("{bars}{colours},pad={fw}:{fh}:(ow-iw)/2:(oh-ih)/2:color=black"),
@@ -139,6 +139,28 @@ fn part(w: &Wish, work: &Work, i: usize, p: &Part, g: &mut Graph) {
                 "split[a{i}][b{i}];[a{i}]scale={sw}:{sh}:force_original_aspect_ratio=increase{colours},crop={sw}:{sh},gblur=sigma=6,scale={fw}:{fh}:flags=bicubic,eq=brightness=-0.08[c{i}];\
                  [b{i}]{bars}{colours}[d{i}];[c{i}][d{i}]overlay=(W-w)/2:(H-h)/2"
             )
+        }
+    };
+    let shape = match &p.views[..] {
+        [one] => shape(&one.shown, &i.to_string()),
+        // read once, and each stretch of it framed its own way
+        several => {
+            let n = several.len();
+            let name = |k: usize, l: &str| format!("{l}{i}x{k}");
+            let from: String = (0..n).map(|k| format!("[{}]", name(k, "h"))).collect();
+            let to: String = (0..n).map(|k| format!("[{}]", name(k, "j"))).collect();
+            let one = |(k, v): (usize, &Sight)| {
+                format!(
+                    "[{}]trim=start_frame={}:end_frame={},setpts=PTS-STARTPTS,{},setsar=1,format=yuv420p[{}]",
+                    name(k, "h"),
+                    v.from,
+                    v.to,
+                    shape(&v.shown, &format!("{i}x{k}")),
+                    name(k, "j")
+                )
+            };
+            let all: Vec<String> = several.iter().enumerate().map(one).collect();
+            format!("split={n}{from};{};{to}concat=n={n}:v=1:a=0", all.join(";"))
         }
     };
     let mut tail = dimmed(src);

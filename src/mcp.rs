@@ -42,7 +42,7 @@ fn tools() -> Value {
                         "type": "object",
                         "description": "from, to (\"0:10\"), first, last (seconds), only (\"0:05-0:09,1:00-1:04\"), cut \
     (\"12-15\"); crossfade (seconds, between pieces); frame (\"9:16\" 1:1 4:5 16:9: fills it, follows a face; focus: \
-    \"left\" or \"350,360\" is kept in view instead; bars: true shows all of it), size (\"720p\"), width, max_mb, smaller: \
+    \"left\" or \"350,360\" stays in view, \"right@4\" from 4 s on; bars: true shows all of it), size (\"720p\"), width, max_mb, smaller: \
     true; for (tiktok reels shorts x linkedin youtube: that place's frame and loudness); rotate (90), flip (\"h\"), fps, \
     grayscale: true, brightness (\"+10%\"), contrast, saturation; captions (a file, or \"auto\" from the speech), \
     captions_to (\"out.srt\" or \"track\", not on the picture; to track a list of files is several languages), title, text ([\"ANNA@1-4\"], text_at \"bottom-left\"), logo, behind (a photo or video in place of a green screen); \
