@@ -225,6 +225,8 @@ fn settled(all: Vec<Run>, total: usize) -> Vec<Run> {
 }
 
 /// When each picture is shown, and how many seconds are hidden in front of the first.
+///
+/// Time is counted from the 0 of the file, for the pictures and for the sound: what starts later than that starts late.
 fn times(file: &str) -> (Vec<f64>, f64) {
     let ask = [
         "-v",
@@ -232,18 +234,15 @@ fn times(file: &str) -> (Vec<f64>, f64) {
         "-select_streams",
         "v:0",
         "-show_entries",
-        "packet=pts_time,flags:format=start_time",
+        "packet=pts_time,flags",
         "-of",
         "csv=p=0",
         file,
     ];
     let said = ffprobe_quiet(&ask).map_or(String::new(), |o| o.stdout);
-    // a file may start later than at 0 (-copyts): a player begins with it, and so does what is heard
-    let start = said.lines().find_map(|l| l.parse::<f64>().ok());
-    let start = start.unwrap_or(0.0);
     let all = said.lines().filter_map(|l| {
         let (t, how) = l.split_once(',')?;
-        Some((t.parse::<f64>().ok()? - start, how.contains('D')))
+        Some((t.parse::<f64>().ok()?, how.contains('D')))
     });
     let (hidden, shown): (Vec<_>, Vec<_>) = all.partition(|p| p.1);
     let mut at: Vec<f64> = shown.iter().map(|p| p.0).collect();
@@ -277,7 +276,14 @@ fn stands_for(s: &Stands, w: What) -> Option<f64> {
     Some((p.end - p.at.first()?) / p.at.len() as f64 * s.per as f64)
 }
 
-pub fn read(file: &str, s: &Stands) -> Read {
+/// A file that holds nothing but sound, one packet after the other, does not say when it starts: it starts at once.
+fn bare(name: &str) -> bool {
+    let end = name.rsplit('.').next().unwrap_or("").to_lowercase();
+    ["mp3", "wav", "aac", "flac"].contains(&end.as_str())
+}
+
+/// `name`: what the command calls it.
+pub fn read(file: &str, name: &str, s: &Stands) -> Read {
     let mut out = Read::default();
     let (video, audio) = has(file);
     let mut points: Vec<Point> = vec![];
@@ -336,7 +342,7 @@ pub fn read(file: &str, s: &Stands) -> Read {
         out.small = gathered(small, usual);
     }
     if audio {
-        let heard = hear(file, s, &mut out);
+        let heard = hear(file, bare(name), s, &mut out);
         // Where picture and sound come from the same file, they should come from the same second.
         // A picture of the source stands for as long as it is shown. Where each is shown once and forwards that is
         // the same in what comes out; where some are left out, doubled or run backwards it is one more or less.
@@ -557,9 +563,12 @@ fn gathered(all: Vec<Beside>, usual: f64) -> Vec<Small> {
 /// Listen every twentieth of a second.
 const HOP: usize = HEARD_RATE as usize / 20;
 
-fn hear(file: &str, s: &Stands, out: &mut Read) -> Vec<Point> {
+fn hear(file: &str, bare: bool, s: &Stands, out: &mut Read) -> Vec<Point> {
     let mut cmd = ffmpeg_base();
     let even = "aresample=async=1:first_pts=0";
+    if !bare {
+        cmd.push("-copyts".into());
+    }
     cmd.extend(["-i", file, "-map", "0:a:0", "-af", even].map(String::from));
     cmd.extend(["-ac", "1", "-ar"].map(String::from));
     cmd.push(HEARD_RATE.to_string());

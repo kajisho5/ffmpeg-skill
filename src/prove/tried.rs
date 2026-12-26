@@ -51,7 +51,12 @@ pub fn tried(file: &str, r: &Read, s: &Stands, dir: &str) -> Option<Tried> {
         let spoilt = format!("{dir}/spoilt.nut");
         let mut cmd = ffmpeg_base();
         let late = format!("select='gte(n,{drop})',setpts=PTS-STARTPTS+{}/TB", r.from);
-        cmd.extend(["-y", "-i", file, "-map", "0:v:0", "-map", "0:a:0?"].map(String::from));
+        cmd.extend(
+            [
+                "-y", "-copyts", "-i", file, "-map", "0:v:0", "-map", "0:a:0?",
+            ]
+            .map(String::from),
+        );
         cmd.extend(["-vf".into(), late]);
         cmd.extend(["-fps_mode", "passthrough", "-c:v", "ffv1", "-c:a", "copy"].map(String::from));
         cmd.extend(["-t".into(), format!("{:.3}", until - r.from.min(0.0))]);
@@ -59,7 +64,7 @@ pub fn tried(file: &str, r: &Read, s: &Stands, dir: &str) -> Option<Tried> {
         if run_quiet(cmd).code != 0 {
             return None;
         }
-        let again = read::read(&spoilt, s);
+        let again = read::read(&spoilt, &spoilt, s);
         // by about as much as it was shifted, not by anything
         let near = |by: f64, meant: f64| (by - meant).abs() < 0.35 * meant.abs();
         let middle = middle - shift;

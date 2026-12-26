@@ -208,7 +208,7 @@ fn prove(runs: &[Command], dir: &str) -> Result<Proven, String> {
                 true => read::whole_size(&m.file),
                 false => read::size(&log.stderr, &m.scaler),
             };
-            let seen = read::read(&m.file, &stands);
+            let seen = read::read(&m.file, &m.path, &stands);
             let middles: Vec<f64> = seen.seen.iter().map(|r| (r.from + r.to) / 2.0).collect();
             let shapes = match m.copied || seen.pictures == 0 {
                 true => vec![],

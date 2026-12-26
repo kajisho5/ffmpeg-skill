@@ -23,6 +23,8 @@ CASES = [
     ("ffmpeg -ss 2 -i a.mp4 -t 5 -crf 20 out.mp4", [("a.mp4", 0, 5, 2, 7)], 5, (640, 360), ""),
     ("ffmpeg -i a.mp4 -ss 2 -to 4.5 out.mp4", [("a.mp4", 0, 2.5, 2, 4.5)], 2.5, (640, 360), ""),
     ("ffmpeg -i a.mp4 -vf trim=4:6 -an out.mp4", None, 6, (640, 360), "setpts=PTS-STARTPTS"),
+    # nothing in front of the first picture, where the line above has it held still
+    ("ffmpeg -i a.mp4 -vf trim=4:6 -an -fps_mode vfr out.mp4", None, 6, (640, 360), "setpts=PTS-STARTPTS"),
     (f"ffmpeg -i a.mp4 -vf trim=4:6,{T} -af atrim=4:6,{AT} out.mp4", [("a.mp4", 0, 2, 4, 6)], 2, (640, 360), ""),
     (f"ffmpeg -i a.mp4 -vf trim=4:6,{T} out.mp4", [("a.mp4", 0, 2, 4, 6)], 12, (640, 360), "behind the picture"),
     ("ffmpeg -i a.mp4 -vf setpts=PTS/2 -af atempo=2 out.mp4", [("a.mp4", 0, 6, 0, 12)], 6, (640, 360), ""),

@@ -18,7 +18,7 @@
 - `prove` told a wrong length for clips with different clocks joined with `-c copy`: 10 s where ffmpeg makes 58 s.
 - `prove` said that the last seconds have no sound where a shorter sound was mixed into a longer one.
 - `prove` could not open numbered pictures (`f%03d.png`).
-- `prove` told sound out of step where `-copyts` lets a file start late.
+- `prove` told sound out of step where `-copyts` lets a file start late: both are counted from the 0 of the file now.
 - `prove` looks at every stretch of the picture by itself: one stretch out of step among several was not told.
 - Sound that is 0.04 s off is told (it was 0.1 s), and where speed or the number of pictures is changed no more is told
   than can be seen there.
