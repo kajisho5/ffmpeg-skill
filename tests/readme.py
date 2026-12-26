@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """The READMEs say what the program says.
 
-    python3 tests/readme.py            # write the tables of tools and settings into README.md from src/usage.rs
+    python3 tests/readme.py            # write the tables of tools and settings into README.md from src/usage.rs, and
+                                       # those of the times into both READMEs from benchmarks/speed.json
     python3 tests/readme.py --check    # and fail when a README names an option, a tool or a file that is not there
         [--program target/debug/ffmpeg-skill]
 """
 import argparse
+import json
 import re
 import subprocess
 import sys
@@ -41,6 +43,39 @@ def with_tables(text):
     return text
 
 
+# the job in benchmarks/speed.json, and what it is called in each README
+SPEED = [
+    ("wide, then close from 4 s on", "All of the picture, then close from 4 s on", "最初は全体、4秒から寄る"),
+    ("cut, vertical, captions and loudness together", "Cut, vertical, captions and loudness together", "カット・縦型・字幕・音量をまとめて"),
+    ("loudness set", "The loudness set", "音量をそろえる"),
+    ("pauses out", "Pauses taken out", "間を詰める"),
+    ("vertical for Shorts", "Vertical for Shorts", "ショート用の縦型にする"),
+    ("30 s out of it, to the frame", "30 seconds of it, to the frame", "30秒を1コマ単位で切り出す"),
+    ("captions on the picture", "Captions on the picture", "字幕を画面に載せる"),
+    ("one picture of its moments", "One picture of its moments", "場面の一覧を1枚に"),
+    ("the sound louder, a short clip", "The sound louder, a short clip", "音を大きくする（短い動画）"),
+    ("a part of the picture, a short clip", "A part of the picture, a short clip", "切り抜く（短い動画）"),
+]
+
+
+def seconds(v):
+    return f"{v:.1f}" if v >= 2 else f"{v:.2f}"
+
+
+def times(text, ja):
+    """The table of times between its marks, as it was measured."""
+    rows = {r["job"]: r for r in json.loads((ROOT / "benchmarks" / "speed.json").read_text(encoding="utf-8"))}
+    out = ["| | 4.40 | 5.0 | 5.5 | 4.40から |" if ja else "| | 4.40 | 5.0 | 5.5 | since 4.40 |", "|---|---|---|---|---|"]
+    for job, en, jp in SPEED:
+        s, calls = rows[job]["seconds"], rows[job]["calls"]
+        several = max(calls) > 1
+        said = [(f"{seconds(v)}秒" if ja else f"{seconds(v)} s") + ((f"（{n}回）" if ja else f" ({n} call{'s' * (n > 1)})") if several else "") for v, n in zip(s, calls)]
+        out.append(f"| {jp if ja else en} | {said[0]} | {said[1]} | **{said[2]}** | {s[0] / s[2]:.1f}{'倍' if ja else '×'} |")
+    begin, end = "<!-- speed: written by tests/readme.py from benchmarks/speed.json -->", "<!-- /speed -->"
+    head, rest = text.split(begin)
+    return f"{head}{begin}\n\n" + "\n".join(out) + f"\n\n{end}{rest.split(end)[1]}"
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--check", action="store_true")
@@ -48,11 +83,16 @@ def main() -> int:
     args = ap.parse_args()
     path = ROOT / "README.md"
     text = path.read_text(encoding="utf-8")
-    new = with_tables(text)
+    new = times(with_tables(text), False)
+    other = ROOT / "README.ja.md"
+    text_ja = other.read_text(encoding="utf-8")
     if not args.check:
         path.write_text(new, encoding="utf-8")
+        other.write_text(times(text_ja, True), encoding="utf-8")
         return 0
     wrong = []
+    if times(text_ja, True) != text_ja:
+        wrong.append("README.ja.md: the times are not those of benchmarks/speed.json: run python3 tests/readme.py")
     if new != text:
         wrong.append("README.md: a table is out of date: run python3 tests/readme.py")
     read = {n for f in (ROOT / "src").rglob("*.rs") for n in re.findall(r"(?<!_)FFMPEG_SKILL_[A-Z_]+[A-Z]", f.read_text(encoding="utf-8"))}
