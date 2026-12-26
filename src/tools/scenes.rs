@@ -765,7 +765,8 @@ pub fn main() {
                 range,
                 min_confidence: least,
                 seconds: dur,
-                pcm: Some((pcm, BEAT_RATE)),
+                pcm,
+                rate: BEAT_RATE,
                 alternatives: true,
             },
         );

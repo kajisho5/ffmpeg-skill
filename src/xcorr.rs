@@ -76,14 +76,14 @@ pub fn envelope(samples: &[f64], step: i64) -> Vec<f64> {
 }
 
 #[derive(Clone, Copy)]
-struct C {
-    re: f64,
-    im: f64,
+pub(crate) struct C {
+    pub(crate) re: f64,
+    pub(crate) im: f64,
 }
 
 impl C {
     /// _Py_c_prod
-    fn mul(self, b: C) -> C {
+    pub(crate) fn mul(self, b: C) -> C {
         C {
             re: self.re * b.re - self.im * b.im,
             im: self.re * b.im + self.im * b.re,
@@ -110,7 +110,7 @@ impl C {
 }
 
 /// sync.fft(): iterative radix-2 Cooley-Tukey, len a power of two.
-fn fft(mut a: Vec<C>) -> Vec<C> {
+pub(crate) fn fft(mut a: Vec<C>) -> Vec<C> {
     let n = a.len();
     let mut j = 0usize;
     for i in 1..n {
