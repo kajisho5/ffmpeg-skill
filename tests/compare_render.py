@@ -16,12 +16,10 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import changes
-from words import help_now as now
 
 _X = "-c:v libx264 -preset ultrafast -pix_fmt yuv420p"
 RENDER_FIXTURES = [
@@ -524,7 +522,7 @@ _MASKS = [(re.compile(p), r) for p, r in (
     (rf"_work_\d+_{_TMP}", "_work_<tmp>"),
     (r"ffskill-(\w+-)?\d+", r"ffskill-\1<pid>"),
     (r"\.normalize-\d+\.", ".normalize-<pid>."),
-    (rf"(ffmpeg-skill-(?:text|measure|sequence)-)[A-Za-z0-9_]+(?=[/\\]|\b)", r"\1<tmp>"),
+    (r"(ffmpeg-skill-(?:text|measure|sequence)-)[A-Za-z0-9_]+(?=[/\\]|\b)", r"\1<tmp>"),
     (rf"(ffskill_(?:render_chapters|meta|join|silence|levels|cut|2pass|verify|compare)_|ffskill-chapters-){_TMP}", r"\1<tmp>"),
     (rf"([/\\])tmp{_TMP}\.txt", r"\1tmp<tmp>.txt"),
     (r"chapters-\d+-", "chapters-<pid>-"),
@@ -561,9 +559,6 @@ def _mask(value, d: Path):
         value = value.replace(str(d), "<dir>").replace(d.name, "<case>")
         for pattern, to in _MASKS:
             value = pattern.sub(to, value)
-        value = now(value)
-        if "invalid choice" in value:  # cut off at 300 characters, "export.py" and all
-            value = value[:240]
     return value
 
 
@@ -631,8 +626,7 @@ def _write(d: Path, fx: Path, spec: str):
         (d / name).write_text(text, encoding="utf-8")
 
 
-def run_case(base, new, project, argv, d: Path, fx: Path):
-    """`new`: this side is 5.0; None: both are 4.x, and nothing is brought to another form."""
+def run_case(base, project, argv, d: Path, fx: Path):
     d.mkdir()
     steps = argv if argv and isinstance(argv[0], list) else [argv]
     if isinstance(project, dict) and "p.json" in project:
@@ -647,7 +641,7 @@ def run_case(base, new, project, argv, d: Path, fx: Path):
             shutil.copy2(fx / name, d / name)
     for name, body in files.items():
         body = body if isinstance(body, str) else json.dumps(body, ensure_ascii=False)
-        (d / name).write_text(changes.plan(body) if new else body, encoding="utf-8")
+        (d / name).write_text(changes.plan(body), encoding="utf-8")
     env = dict(os.environ, OMP_NUM_THREADS="1")
     env.pop("FFMPEG_SKILL_TIMEOUT", None)
     seen = []
@@ -688,50 +682,47 @@ def run_case(base, new, project, argv, d: Path, fx: Path):
             o["said"] = _said(proc.stderr, d)
         o["files"] = _files(d)
         o = _named(o, _names(d))
-        seen.append(o if new is None else changes.rendered(o, new))
+        seen.append(changes.alike(o))
     return seen
 
 
-def compare(py_tool: Path, rs_tool: Path, work: Path, py_twice: bool, only: str = "", every: int = 1,
+def compare(before: Path, program: Path, work: Path, twice: bool, only: str = "", every: int = 1,
             may_vary: bool = False, second: list | None = None):
     fx = work / "render_fixtures"
     make_fixtures(fx)
-    if not py_twice:
-        py_tool = changes.reference(py_tool.parent.parent, work / "reference") / "scripts" / py_tool.name
-    py_base, rs_base = [sys.executable, str(py_tool)], [str(rs_tool)]
+    before_base, now_base = [str(before)], [str(program)]
     cases = [c for c in RENDER_CASES if only in c[0]]
-    if not py_twice:  # tests/changed.py has those
-        cases = [c for c in cases if not any(map(changes.two_answers, (c[1], *(c[1].values() if isinstance(c[1], dict) else ()))))]
     cases = cases[::every]
     failures = 0
     for i, (name, project, argv) in enumerate(cases):
         def side(side_base, again=""):
             d = work / f"render_{i:03d}_{side_base[0]}{again}"
             try:
-                return run_case(side_base[1], None if py_twice else side_base[0] == "rs", project, argv, d, fx)
+                return run_case(side_base[1], project, argv, d, fx)
             finally:
                 shutil.rmtree(d, ignore_errors=True)
         # the two sides at once, each in its own folder: a render is a dozen processes in turn
         with ThreadPoolExecutor(2) as pool:
-            got = dict(zip(("py", "rs"), pool.map(side, (("py", py_base), ("rs", py_base if py_twice else rs_base)))))
+            got = dict(zip(("old", "new"), pool.map(side, (("old", before_base), ("new", before_base if twice else now_base)))))
         def flat(o):  # as text: a NaN in a project is not equal to itself
             return json.dumps(o, indent=1, sort_keys=True, ensure_ascii=False)
-        same = flat(got["py"]) == flat(got["rs"])
-        if not same and may_vary and not py_twice:
-            # as the other tools' second run: one exact pair of runs is enough, since a port that
+        same = flat(got["old"]) == flat(got["new"])
+        if not same and may_vary and not twice:
+            # as the other tools' second run: one exact pair of runs is enough, since a version that
             # does something else differs on every run
-            of_py, of_rs = [flat(got["py"])], [flat(got["rs"])]
+            of_before, of_now = [flat(got["old"])], [flat(got["new"])]
             for n in "2345":
-                of_py.append(flat(side(("py", py_base), n)))
-                of_rs.append(flat(side(("rs", rs_base), n)))
-                if same := bool(set(of_py) & set(of_rs)):
+                of_before.append(flat(side(("old", before_base), n)))
+                of_now.append(flat(side(("new", now_base), n)))
+                if same := bool(set(of_before) & set(of_now)):
                     break
             if same and second is not None:
                 second.append(f"render {name}")
-        failures += not same
-        ends = ",".join(str(o["exit"]) for o in got["py"])
-        print(f"{'same' if same else 'DIFF'}  render {name} (exit {ends})", flush=True)
-        if not same:
-            for line in list(difflib.unified_diff(flat(got["py"]).splitlines(), flat(got["rs"]).splitlines(), "py", "rs", lineterm=""))[2:60]:
+        ends = ",".join(str(o["exit"]) for o in got["old"])
+        label = "same" if same else "meant" if changes.meant("render", name) else "DIFF"
+        failures += label == "DIFF"
+        print(f"{label}  render {name} (exit {ends})", flush=True)
+        if label == "DIFF":
+            for line in list(difflib.unified_diff(flat(got["old"]).splitlines(), flat(got["new"]).splitlines(), "old", "new", lineterm=""))[2:60]:
                 print("      " + line[:400])
     return len(cases), failures

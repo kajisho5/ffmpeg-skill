@@ -1,4 +1,4 @@
-//! Written by tests/gen_text_tables.py from 4.x and from Unicode 15.1.0. Do not edit.
+//! What a character is, by Unicode 15.1.0, and which words are fillers. tests/text.py holds what follows from it.
 
 /// Unicode's categories, by their number in [`CATEGORY`].
 #[rustfmt::skip]

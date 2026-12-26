@@ -1,6 +1,6 @@
 # What 5.0 changes for a caller
 
-Each old call beside the new one. `tests/changes.py` holds the same as code, and `tests/changed.py` runs
+Each old call beside the new one. `tests/changed.py` runs
 the new side of it.
 
 ## Rules behind the list

@@ -1,5 +1,5 @@
 //! What a character is, as 4.x asks Python: its category, its script, whether it is an emoji and what
-//! belongs to one (_common.fonts, _common.emoji). The tables are written by tests/gen_text_tables.py.
+//! belongs to one. The tables are in text_tables.rs.
 
 use crate::text_tables::*;
 

@@ -1,16 +1,14 @@
 #!/usr/bin/env python3
-"""Drawn text in every language, against 4.x: the caption, overlay, graphics, grid and waveform tools are given the
+"""Drawn text in every language, against the version that is out: the caption, overlay, graphics, grid and waveform tools are given the
 same words in 24 scripts, mixed scripts and emoji, and everything they leave is compared: the font picked, where each
 line is broken, the subtitle file they write, the pictures laid over the emoji, the frames, and every refusal.
 
-    python3 tests/compare_words.py --py /path/to/ffmpeg-skill --rs target/release [--only WORD] [--jobs 3] [--quick]
+    python3 tests/compare_words.py --before FOLDER --now target/release [--only WORD] [--jobs 3] [--quick]
 
 --quick plans every case and renders none (--dry-run)."""
 import argparse
 import difflib
 import json
-import os
-import re
 import shutil
 import subprocess
 import sys
@@ -113,7 +111,6 @@ def cases():
         yield "graphics", f"mixed: {name}, wrapped as measured", V + ["--template", "title", "--title", text, "--wrap", "measured"]
     dirs = ["COPY:emoji"]
     for name, text in EMOJI.items():
-        # without a folder 5.0 draws them from the machine's own colour face, and 4.x does not: not compared
         for how in ("auto", "png", "mono", "none"):
             with_dir = dirs + ["--emoji-assets", "emoji"]
             asked = [] if how == "auto" else ["--emoji", how]
@@ -134,27 +131,6 @@ def cases():
         yield "grid", f"emoji {name}: labels", [f"@{text.splitlines()[0]}.mp4", "@v.mp4", "--cols", "2", "--rows", "1", "-o", "OUT.mp4"]
 
 
-# 5.0 asks libass where an emoji's gap is and sizes the picture by the letters' own em (tests/emoji.py looks at the
-# frames); 4.x reckons both. So the place and the size are left out here, and with them what they move.
-_PLACED = [(re.compile(a), b) for a, b in (
-    (r"(\[\d+:v\]format=rgba,scale=)\d+:\d+", r"\1S:S"),
-    (r"(\[e\d+_\d+\]overlay=)x=.*?:y=.*?(:enable=)", r"\1x=X:y=Y\2"),
-    # and the gap itself, which leaves the box of a boxed line whole
-    (r"\{\\(?:alpha|1a)&HFF&\\fsp[\d.]+\}\u200b\{[^}]*\\fsp0\}", "<gap>"),
-)]
-
-
-def without_places(value):
-    if isinstance(value, dict):
-        return {k: without_places(v) for k, v in value.items() if k not in ("placement", "av")}
-    if isinstance(value, list):
-        return [without_places(v) for v in value]
-    if isinstance(value, str):
-        for a, b in _PLACED:
-            value = a.sub(b, value)
-    return value
-
-
 def fixtures(into: Path, wanted) -> None:
     into.mkdir()
     run = lambda *a: subprocess.run(["ffmpeg", "-v", "error", "-y", *a], check=True, cwd=into)
@@ -171,45 +147,42 @@ def fixtures(into: Path, wanted) -> None:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--py", required=True)
-    ap.add_argument("--rs", required=True)
+    ap.add_argument("--before", required=True, help="the folder with the version that is out")
+    ap.add_argument("--now", required=True, help="the folder with the built program")
     ap.add_argument("--tool")
     ap.add_argument("--only", default="")
     ap.add_argument("--jobs", type=int, default=3)
     ap.add_argument("--quick", action="store_true")
     args = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
-    scripts = Path(args.py).resolve() / "scripts"
     wanted = [c for c in cases() if args.only in c[1] and args.tool in (None, c[0])]
     if args.quick:
         wanted = [(t, n, a + ["--dry-run"]) for t, n, a in wanted]
     work = Path(tempfile.mkdtemp(prefix="ffskill-words-")).resolve()  # as the tools say it: no RUNNER~1
     fixtures(work / "fx", wanted)
-    tools = compare.named_tools(Path(args.rs).resolve(), work / "tools")
+    folders = [compare.named_tools(Path(p).resolve(), work / n) for p, n in ((args.before, "old"), (args.now, "new"))]
+    changes.read_meant(Path(args.before) / ("ffmpeg-skill" + compare.EXE))
 
     def one(numbered):
         i, (tool, name, argv) = numbered
-        pictures = "COPY:emoji" in argv
-        sides = ([sys.executable, str(scripts / f"{tool}.py")], [str(tools / (tool + compare.EXE))])
+        asked = changes.call(tool, argv)
         got = []
-        for side, base in zip("pr", sides):
+        for side, folder in zip("bn", folders):
             d = work / f"{i:04d}{side}"
-            o = compare.run_write_case(base, argv, d, work / "fx")
-            got.append(compare._mask_sizes(without_places(o)) if pictures else o)
+            o = compare.run_write_case([str(folder / (tool + compare.EXE))], asked, d, work / "fx")
+            got.append(changes.alike(o))
             shutil.rmtree(d, ignore_errors=True)
-        if got[1]["exit"] == 1 and "nothing but emoji, and" in json.dumps(got[1]):
-            return got[1], got[1]  # 4.x wrote the video again without a letter on it, or blamed the machine
-        return [changes.outcome(tool, o, new=i == 1) for i, o in enumerate(got)]
+        return got
 
     differ = 0
     with ThreadPoolExecutor(args.jobs) as pool:
-        for (tool, name, _), (py, rs) in zip(wanted, pool.map(one, enumerate(wanted))):
-            if py == rs:
+        for (tool, name, _), (was, new) in zip(wanted, pool.map(one, enumerate(wanted))):
+            if was == new or changes.meant(tool, name):
                 continue
             differ += 1
             print(f"DIFF  {tool} {name}")
-            a, b = (json.dumps(o, indent=1, sort_keys=True, ensure_ascii=False).splitlines() for o in (py, rs))
-            for line in list(difflib.unified_diff(a, b, "4.x", "5.0", lineterm="", n=1))[2:40]:
+            a, b = (json.dumps(o, indent=1, sort_keys=True, ensure_ascii=False).splitlines() for o in (was, new))
+            for line in list(difflib.unified_diff(a, b, "before", "now", lineterm="", n=1))[2:40]:
                 print("      " + line[:400])
     shutil.rmtree(work, ignore_errors=True)
     print(f"{len(wanted) - differ} of {len(wanted)} calls come out alike")

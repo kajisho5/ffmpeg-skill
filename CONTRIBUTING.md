@@ -33,7 +33,8 @@ cargo clippy --all-targets -- -D warnings
 python3 tests/edit.py --program target/debug/ffmpeg-skill   # everyday requests, awkward clips, guessed calls
 python3 tests/odd.py --program target/debug/ffmpeg-skill    # every option, every tool killed on its way, odd calls by the thousand
 python3 tests/readme.py --check                             # the READMEs say what the program says
-python3 tests/compare.py --py ../ffmpeg-skill-4 --tool cut  # the 41 tools against 4.x, file by file
+python3 .github/scripts/out.py fetch target/out             # the version that is out, to compare with
+python3 tests/compare.py --before target/out --now target/debug --tool cut  # the 41 tools, file by file
 ```
 
 ## What a change brings with it

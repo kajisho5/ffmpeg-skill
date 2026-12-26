@@ -1,5 +1,5 @@
 //! For tests/text.py: reads one JSON document a line, says how wide the text is, which script it is in and where its
-//! lines break, as 4.x's Python would.
+//! lines break.
 
 use ffskill::{chars, text};
 use serde_json::{Value, json};
