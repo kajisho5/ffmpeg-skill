@@ -131,7 +131,7 @@ fn cut(work: &Work, moments: &[(usize, u64)], to: &str) -> bool {
             },
         );
         // of what is cut off at the sides or above, nothing has to hold
-        let fit = match p.shown {
+        let fit = match p.views[0].shown {
             Shown::Window(_) => format!("crop='min(iw,ih*{w}/{h})':'min(ih,iw*{h}/{w})',"),
             _ => String::new(),
         };

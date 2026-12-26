@@ -16,7 +16,7 @@ OUT's extension decides what is made: mp4 mov mkv webm gif jpg png mp3 m4a wav, 
 
 - part: `--from 0:10 --to 0:40`, `--first 15`, `--last 5`, `--cut 12-15` (without it), `--only 0:05-0:09,1:00-1:04`
 - join: several INs in order; `a.mp4@5-12` is a part of one; `--crossfade 1`. Photos too: `a.jpg@0-3 b.jpg@0-3`
-- shape: `--frame 9:16` (1:1, 4:5, 16:9) fills the frame and follows a face; `--center` crops the middle, `--focus left` (or 30%, or the point 350,360) what you say, `--bars` shows all of it with black bars
+- shape: `--frame 9:16` (1:1, 4:5, 16:9) fills the frame and follows a face; `--center` crops the middle, `--focus left` (or 30%, or the point 350,360) what you say, `--bars` shows all of it with black bars; from 4 s on another view: `--bars --focus right@4`, `all@4-6`, `face@6`
 - size: `--size 1280x720`, `720p`, `50%`, `--width 320`; `--max-mb 10`; `--smaller`
 - `--for tiktok` (or reels, shorts, x, linkedin, youtube): that place's frame and loudness
 - picture: `--flip h`, `--fps 24`, `--grayscale`, `--brightness +10%` (also `--contrast`, `--saturation`)

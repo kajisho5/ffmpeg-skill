@@ -5,7 +5,9 @@
 //! read their input with it and verify their output with it.
 
 use crate::py::py_str;
-use crate::runner::{basename, ext_of, readable, realpath, require_tool, run_quiet};
+use crate::runner::{
+    basename, ext_of, missing_tool, readable, realpath, require_tool, run_quiet, which,
+};
 use crate::state::{DieOpts, FirstInput, die, die_with, note, refuse, st};
 use serde_json::{Map, Value, json};
 use std::path::Path;
@@ -533,21 +535,22 @@ pub fn probe_read(path: &str) -> (i64, String, String) {
     {
         return (0, out, String::new());
     }
-    let mut cmd = vec![require_tool("ffprobe")];
-    cmd.extend(
-        [
-            "-v",
-            "error",
-            "-print_format",
-            "json",
-            "-show_format",
-            "-show_streams",
-            "-show_chapters",
-            path,
-        ]
-        .map(String::from),
-    );
+    let new = st().ffmpeg_version.is_none();
+    let exe = match new {
+        true => which("ffprobe").unwrap_or_else(|| missing_tool("ffprobe")),
+        false => require_tool("ffprobe"),
+    };
+    let mut cmd = vec![exe];
+    cmd.extend(["-v", "error", "-print_format", "json"].map(String::from));
+    if new {
+        cmd.push("-show_program_version".into());
+    }
+    cmd.extend(["-show_format", "-show_streams", "-show_chapters", path].map(String::from));
     let o = run_quiet(cmd);
+    if new {
+        crate::runner::version_said(&o.stdout);
+        require_tool("ffprobe");
+    }
     if let Some(k) = key
         && o.ok()
         && !o.stdout.trim().is_empty()

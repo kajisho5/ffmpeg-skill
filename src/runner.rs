@@ -44,7 +44,7 @@ impl Output {
     }
 }
 
-fn missing_tool(name: &str) -> ! {
+pub fn missing_tool(name: &str) -> ! {
     die_with(
         "missing_tool",
         format!(
@@ -69,6 +69,21 @@ pub fn probe_limit() -> f64 {
     }
 }
 
+/// 6.1 from `6.1.1-3ubuntu5` or `n6.1`; None for what is no release.
+fn release(text: &str) -> Option<(i64, i64)> {
+    let (a, b) = text.strip_prefix('n').unwrap_or(text).split_once('.')?;
+    let minor: String = b.chars().take_while(char::is_ascii_digit).collect();
+    Some((a.parse().ok()?, minor.parse().ok()?))
+}
+
+/// What ffprobe says of itself beside what it says of a file, so that it is not started once more for that.
+pub fn version_said(doc: &str) {
+    let said = |v: Value| release(v["program_version"]["version"].as_str()?);
+    if let Some(v) = serde_json::from_str(doc).ok().and_then(said) {
+        st().ffmpeg_version = Some((v, true));
+    }
+}
+
 /// (major, minor) of the build on PATH from `ffprobe -version`, (0, 0) when unreadable; read once.
 pub fn ffmpeg_version() -> (i64, i64) {
     let known = st().ffmpeg_version;
@@ -80,13 +95,9 @@ pub fn ffmpeg_version() -> (i64, i64) {
         let out = capture_plain(&[exe, "-version".into()], Some(probe_limit()), false);
         if let Some(o) = out {
             let text = o.stdout;
-            let re_rel = text.find("ffprobe version").and_then(|i| {
-                let rest = text[i + "ffprobe version".len()..].trim_start();
-                let rest = rest.strip_prefix('n').unwrap_or(rest);
-                let (a, b) = rest.split_once('.')?;
-                let minor: String = b.chars().take_while(char::is_ascii_digit).collect();
-                Some((a.parse::<i64>().ok()?, minor.parse::<i64>().ok()?))
-            });
+            let re_rel = text
+                .find("ffprobe version")
+                .and_then(|i| release(text[i + "ffprobe version".len()..].trim_start()));
             if let Some(v) = re_rel {
                 found = (v, true);
             } else if let Some(line) = text.lines().find(|l| l.starts_with("libavutil")) {
@@ -1714,6 +1725,19 @@ pub fn gpu_family(enc: &str) -> bool {
     enc.ends_with("_videotoolbox") || enc.ends_with("_nvenc")
 }
 
+/// ffmpeg's own words for a build without what a command names.
+fn part_missing(stderr: &str) -> bool {
+    [
+        "Unknown encoder",
+        "Encoder not found",
+        "No such filter",
+        "Filter not found",
+    ]
+    .iter()
+    .any(|w| stderr.contains(w))
+}
+
+/// Refuses a command that names an encoder or a filter this build does not have, with where to get it.
 fn check_build_components(cmd: &[String]) {
     let last_input = (0..cmd.len() - 1)
         .filter(|i| cmd[*i] == "-i")
@@ -2540,7 +2564,9 @@ fn run_told(cmd: Vec<String>, check: bool, echo: bool) -> Output {
     check_output_extension(&cmd);
     check_container_codecs(&cmd);
     check_picture_into_audio_extension(&cmd);
-    check_build_components(&cmd);
+    if st().dry_run {
+        check_build_components(&cmd);
+    }
     check_existing_output(&cmd);
     note_interlaced_sources(&cmd);
     let line = cmdline(&cmd);
@@ -2585,6 +2611,14 @@ fn run_told(cmd: Vec<String>, check: bool, echo: bool) -> Output {
     let (mut proc, mut tried) = run_at_an_even_size(exec_cmd.clone(), &output);
     if let Some(tmp) = &tmp {
         proc.stderr = proc.stderr.replace(tmp.as_str(), &output);
+    }
+    if proc.code != 0 && part_missing(&proc.stderr) {
+        // said better than ffmpeg does. Asked now and not before each run: two lists cost as much as a short encode
+        cleanup_partial_output(&exec_cmd);
+        drop_earlier_pass();
+        st().commands.pop();
+        check_build_components(&cmd);
+        st().commands.push(line.clone());
     }
     if proc.code != 0
         && let Some((reason, cpu)) = crate::gpu::way_back(&tried, &proc.stderr)
