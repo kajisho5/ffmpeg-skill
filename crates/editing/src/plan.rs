@@ -165,6 +165,8 @@ fn in_time(said: Vec<(f64, f64)>, staying: &[&Word], e: &Edit) -> Vec<(f64, f64)
         out = out
             .into_iter()
             .flat_map(|k| [(k.0, k.1.min(a)), (k.0.max(b), k.1)])
+            // now and not at the end: with what is empty kept, every cut makes twice as many of them
+            .filter(|k| k.1 - k.0 > 0.01)
             .collect();
     }
     // where two stretches of `only` lie over each other a moment is still shown once
@@ -595,6 +597,18 @@ mod tests {
             && a.iter()
                 .zip(b)
                 .all(|(x, y)| (x.0 - y.0).abs() < 0.3 && (x.1 - y.1).abs() < 0.3)
+    }
+
+    #[test]
+    fn a_hundred_cuts_leave_a_hundred_stretches() {
+        let cut = (0..300).map(|i| (10.0 * i as f64 + 4.0, 10.0 * i as f64 + 6.0));
+        let e = Edit {
+            cut: cut.collect(),
+            ..Edit::default()
+        };
+        let left = in_time(vec![(0.0, 3000.0)], &[], &e);
+        assert_eq!(left.len(), 301);
+        assert_eq!((left[1].0.round(), left[1].1.round()), (6.0, 14.0));
     }
 
     #[test]

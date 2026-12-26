@@ -187,12 +187,14 @@ fn stretches(
     }
     let trims = w.trim && (ends.0 || ends.1);
     let said = if (w.no_pauses || trims) && src.sound {
+        // whoever listens for ums or captions next takes the same sound
+        let listened = w.audio.is_none() && w.captions.as_deref() == Some("auto");
+        if (w.no_ums || listened) && src.seconds <= sound::SHARE {
+            sound::share(src);
+        }
         let ear = sound::ear(src, None);
         let said = pace::sounding(&ear.pcm, &ear.chances);
-        let listened = w.audio.is_none() && w.captions.as_deref() == Some("auto");
-        if w.no_ums || listened {
-            sound::lend(src, ear);
-        }
+        sound::known(ear.chances);
         said
     } else {
         vec![]
