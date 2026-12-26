@@ -951,6 +951,8 @@ pub fn whisper_word_timings(srt_path: Option<&str>) -> Vec<Cue> {
     let stem = splitext_root(srt);
     for cand in [format!("{stem}.words.json"), format!("{stem}.json")] {
         if !std::path::Path::new(&cand).exists() {
+            // once it is there the captions are others
+            crate::cache::noticed(&cand);
             continue;
         }
         crate::bounds::refuse_input_outside(&cand);

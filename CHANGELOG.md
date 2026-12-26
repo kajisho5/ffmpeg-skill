@@ -1,5 +1,18 @@
 # Changelog
 
+## 5.2.1
+
+### Fixed
+
+- The same `edit` or `make short` once more gave the first answer although a file had changed: the word times that lie
+  beside captions (`talk.words.json`), and any file whose size and time were what they had been. Every file a call reads
+  is known now, a small one by what is in it.
+- `make short --no-cache` gave the answer that was kept of the call before.
+
+### Changed
+
+- `edit --no-pauses --captions auto` takes the sound out of the file once, not twice.
+
 ## 5.2.0
 
 ### Added

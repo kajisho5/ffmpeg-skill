@@ -146,8 +146,10 @@ fn refuse_outside(path: &str, output: bool) {
     }
 }
 
+/// Every file a run reads comes by here first.
 pub fn refuse_input_outside(path: &str) {
-    refuse_outside(path, false)
+    refuse_outside(path, false);
+    crate::cache::noticed(path);
 }
 
 pub fn refuse_output_outside(path: &str) {

@@ -133,6 +133,7 @@ fn run(w: &Wish, work: &mut Work, dir: &str) {
         };
         (made, joined(eyes), joined(ears))
     });
+    crate::make::sound::forget();
     work.settle(w, looked);
     if let Some(m) = &made {
         work.did.extend(m.did.iter().cloned());

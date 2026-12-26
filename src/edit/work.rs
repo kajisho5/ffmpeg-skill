@@ -15,7 +15,6 @@ use editing::pace::{self, Pace};
 use editing::places::Place;
 use editing::plan::{WHOLE, Window, framed, whole};
 use ffskill::state::{die, die_hint, note, st};
-use senses::voice;
 
 /// How a part's picture fills the frame.
 #[derive(Clone)]
@@ -188,8 +187,13 @@ fn stretches(
     }
     let trims = w.trim && (ends.0 || ends.1);
     let said = if (w.no_pauses || trims) && src.sound {
-        let pcm = sound::for_the_ear(src, None);
-        pace::sounding(&pcm, &voice::chances(&pcm))
+        let ear = sound::ear(src, None);
+        let said = pace::sounding(&ear.pcm, &ear.chances);
+        let listened = w.audio.is_none() && w.captions.as_deref() == Some("auto");
+        if w.no_ums || listened {
+            sound::lend(src, ear);
+        }
+        said
     } else {
         vec![]
     };

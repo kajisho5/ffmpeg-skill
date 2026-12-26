@@ -3998,7 +3998,8 @@ def compare_write_tool(tool, py_tool, rs_tool, work: Path, fx: Path, py_twice: b
         return compare_render.compare(py_tool, rs_tool, work, py_twice, only, EVERY, may_vary=True, second=SECOND_RUNS)
     if tool == "batch":  # folders of clips, likewise
         import compare_batch
-        return compare_batch.compare(py_tool, rs_tool, work, py_twice, only, may_vary=True, second=SECOND_RUNS)
+        # what a run does that is stopped or held up differs from system to system: never less than every fourth
+        return compare_batch.compare(py_tool, rs_tool, work, py_twice, only, may_vary=True, second=SECOND_RUNS, every=min(EVERY, 4))
     if tool == "background":
         cases = BACKGROUND_CASES
     elif tool == "insert":

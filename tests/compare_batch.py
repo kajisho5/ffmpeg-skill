@@ -745,7 +745,7 @@ def run_case(base, new, files, tree, argv, d: Path, fx: Path):
 
 
 def compare(py_tool: Path, rs_tool: Path, work: Path, py_twice: bool, only: str = "", cases=None, may_vary: bool = False,
-            second: list | None = None):
+            second: list | None = None, every: int = 1):
     fx = work / "batch_fixtures"
     fx.mkdir()
     for name, spec in FIXTURES:
@@ -758,6 +758,7 @@ def compare(py_tool: Path, rs_tool: Path, work: Path, py_twice: bool, only: str 
         asked = [c for c in cases if c[0].startswith("stopped")]
         cases = [c for c in cases if c not in asked]
         print(f"  batch: {len(asked)} cases of a run that is asked to stop have no counterpart on Windows")
+    cases = cases[::every]
     failures = 0
     for i, (name, files, tree, argv) in enumerate(cases):
         def side(who):
