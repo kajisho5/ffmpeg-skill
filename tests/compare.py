@@ -4048,7 +4048,16 @@ def compare_write_tool(tool, py_tool, rs_tool, work: Path, fx: Path, py_twice: b
         asked = {"py": asked[0], "rs": asked[0 if py_twice else 1]} if asked else {"py": argv, "rs": argv}
 
         def run(side, base, name, more=()):
-            o = run_write_case(base, asked[side] + list(more), work / name, fx)
+            words = asked[side] + list(more)
+            # FFmpeg under 4.x stood still once for half an hour (libx265): it is stopped sooner and gets one more try.
+            # This program gets none.
+            own = any(w == "--timeout" or w.startswith("ENV:FFMPEG_SKILL_TIMEOUT") for w in words)
+            if side == "py" and not own:
+                words.append("ENV:FFMPEG_SKILL_TIMEOUT=300")
+            o = run_write_case(base, words, work / name, fx)
+            if side == "py" and not own and '"TIMEOUT"' in json.dumps(o.get("doc")):
+                print(f"stood  {tool} {name}: 4.x stopped its ffmpeg after 300 s, and is asked once more")
+                o = run_write_case(base, words, work / f"{name}_again", fx)
             return o if py_twice else changes.outcome(tool, o, new=side == "rs")
         for side, base in sides:
             results[side] = run(side, base, f"{tool}_{i:02d}_{side}")

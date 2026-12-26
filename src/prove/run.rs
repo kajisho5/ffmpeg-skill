@@ -337,6 +337,10 @@ pub fn build(
         } else {
             names.file(&f.path)
         };
+        // a % in a name is a letter to this program's runner, and a number here
+        if itself && f.path.contains('%') && !f.has("pattern_type") && !f.has("f") {
+            words.extend(["-pattern_type", "sequence"].map(String::from));
+        }
         words.extend(["-i".into(), path]);
         inputs.push(which.filter(|_| !list));
     }

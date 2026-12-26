@@ -6,11 +6,19 @@
 
 - `prove` says how fine it sees. What came out is spoilt on purpose, its pictures so and so much too late, and read once
   more: "would have been noticed: sound beside its picture by 0.03 s". What would not have been noticed is said too.
-- `tests/prove_faults.py`: 25 mistakes people make with ffmpeg and 13 commands that are right. 5.0.0 pointed out 15 of the
-  25 and remarked on one that is right; now it is 25 and none.
+- `prove` says too: the first second shows nothing while its sound runs; a small picture and its sound come at different
+  times; one single picture for a whole song; `-itsoffset` is lost in a file with a sound alone; the files of a list have
+  other samples or clocks than the first; `zoompan` holds a video still; `-itsoffset` freezes what stands beside it; `-r`
+  behind numbered pictures leaves most of them out; and why `concat:` plays only the first of several MP4 files.
+- `tests/prove_faults.py`: 25 made-up mistakes, 33 that people asked about on Stack Overflow and Super User, and 31
+  commands that are right. 5.0.0 pointed out 15 of the 25, and 14 of the first 25 real ones.
 
 ### Fixed
 
+- `prove` told a wrong length for clips with different clocks joined with `-c copy`: 10 s where ffmpeg makes 58 s.
+- `prove` said that the last seconds have no sound where a shorter sound was mixed into a longer one.
+- `prove` could not open numbered pictures (`f%03d.png`).
+- `prove` told sound out of step where `-copyts` lets a file start late: both are counted from the 0 of the file now.
 - `prove` looks at every stretch of the picture by itself: one stretch out of step among several was not told.
 - Sound that is 0.04 s off is told (it was 0.1 s), and where speed or the number of pictures is changed no more is told
   than can be seen there.

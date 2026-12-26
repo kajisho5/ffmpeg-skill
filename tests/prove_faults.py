@@ -61,6 +61,90 @@ FAULTS = [
     ("second film forgotten", "ffmpeg -i a.mp4 -i b.mp4 -c:v libx264 out.mp4", "b.mp4 is not in it"),
     ("start behind the end", "ffmpeg -ss 20 -i a.mp4 out.mp4", "nothing comes out"),
 ]
+# What people really ran, and what they then asked on stackoverflow.com (so...) or superuser.com (su...): /q/NUMBER.
+# Times and names are those of the clips here. The remark has to say what they complain about.
+REAL = [
+    ("so75455442", "ffmpeg -ss 1 -i a.mp4 -t 2 -c copy p1.mp4 && ffmpeg -ss 5 -i a.mp4 -t 2 -c copy p2.mp4 && ffmpeg -f concat "
+     "-safe 0 -i cuts.txt -c copy out.mp4",
+     APART + "|key picture"),
+    ("su1001299", "ffmpeg -i a.mp4 -ss 3 -c copy -t 6 out.mp4",
+     APART + "|nothing is shown"),
+    ("su1287650", "ffmpeg -ss 3 -i a.mp4 -c copy -t 6 out.mp4",
+     "key picture"),
+    ("so74612693", "ffmpeg -i vfr.mp4 -filter_complex "
+     "\"[0:v]select='between(t,2,9)',setpts=N/FR/TB;[0:a]aselect='between(t,2,9)',asetpts=N/SR/TB\" out.mp4",
+     APART),
+    ("su1719365", "ffmpeg -i a.mp4 -filter_complex \"[0:v]select='between(t,1,3)+between(t,6,9)',setpts='N/FRAME_RATE/TB'\" "
+     "out.mp4",
+     APART + "|after the last picture"),
+    ("su1497049", "ffmpeg -i a.mp4 -itsoffset 3 -ss 2 -t 4 -i two.mp4 -filter_complex "
+     "\"[1:v]scale=156:86[s];[0:v][s]overlay=33:156:shortest=1:enable='between(t,3,7)'[o];[1:a]adelay=3000|3000[d];"
+     '[0:a][d]amix=inputs=2[a]" -map [o] -map [a] out.mp4',
+     APART + "|sound of two.mp4 comes"),
+    ("su1134648", "ffmpeg -i a.mp4 -i c.mp4 -filter_complex "
+     '"[0:v]setpts=PTS-STARTPTS[b1];[1:v]setpts=PTS-STARTPTS+2/TB,scale=200:-2[b2];[b1][b2]overlay=x=320:y=120:eof'
+     '_action=pass[v];[1:a]adelay=2|2[a]" -map [v] -map [a] out.mp4',
+     APART + "|sound of c.mp4 comes"),
+    ("su1702149", "ffmpeg -i b.mp4 -c:v libx264 -s 1920x1080 -r 30 out.mp4",
+     "squeezed|not square"),
+    ("so41587757", "ffmpeg -ss 5 -i a.mp4 -frames:v 1 -s 200x100 out.jpg",
+     "squeezed|not square"),
+    ("su1879064", "ffmpeg -f concat -safe 0 -i shapes.txt -vf scale=720:1280:force_original_aspect_ratio=increase,setsar=1 "
+     "out.mp4",
+     "squeezed|not square"),
+    ("so55716641", "ffmpeg -r 60 -to 5 -i a.mp4 out.mp4",
+     APART),
+    ("su1249118", "ffmpeg -ss 3 -i a.mp4 -copyts -to 8 -c:v libx264 -c:a copy out.mkv",
+     "nothing is shown"),
+    ("su743600", 'ffmpeg -i "concat:a.mp4|c.mp4" -c:v libx264 out.mp4',
+     "only the first"),
+    ("su983056", "ffmpeg -i a.mp4 -vf \"zoompan=z='min(zoom+0.0015,10)':d=150\" -t 5 -s 640x360 out.mp4",
+     "zoompan|slow|drift apart|0.0"),
+    ("su1283713", "ffmpeg -loop 1 -t 1 -i s1.png -loop 1 -t 1 -i s2.png -loop 1 -t 4 -i s3.png -i song.mp3 -c:v libx264 "
+     "-pix_fmt yuv420p out.mp4",
+     "s[12].png"),
+    ("su1041816", "ffmpeg -i logo.png -i song.mp3 -c:a copy out.mkv",
+     "one single picture"),
+    ("so62024584", "ffmpeg -f concat -safe 0 -i rates.txt -c copy out.mp4",
+     APART + "|samples a second"),
+    ("su1557957", "ffmpeg -f concat -safe 0 -i scale.txt -c copy out.mp4",
+     "are counted in"),
+    ("su1804901", "ffmpeg -i a.mp4 -i m.m4a -filter_complex "
+     '"[0:a]volume=1[a1];[1:a]volume=1[a2];[a1]adelay=5000|5000[a3];[a3][a2]amix=inputs=2[a]" -map 0:v -map [a] '
+     "-c:v copy out.mp4",
+     APART),
+    ("so74953461", "ffmpeg -i a.mp4 -i c.mp4 -filter_complex "
+     '"[1]fps=30,settb=1/15360[c];[0]settb=1/15360[a];[a][c]xfade=transition=dissolve:duration=2:offset=2" out.mp4',
+     "a.mp4.*(left out|not in it|cut)|c.mp4 is not|sound"),
+    ("so52446539", "ffmpeg -itsoffset 4 -i song.mp3 out.mp3",
+     "itsoffset"),
+    ("so35509147", "ffmpeg -i a.mp4 -i m.m4a -filter_complex amix=inputs=2 -c:v copy out.mp4",
+     "normalize=0"),
+    ("so25381086", "ffmpeg -loop 1 -i logo.png -i song.mp3 -c:a copy -c:v libx264 out.mkv",
+     "for ever"),
+    ("su708125", "ffmpeg -i a.mp4 -itsoffset 4 -i m.m4a -map 0:0 -map 1:0 out.mp4",
+     "a.mp4"),
+    ("so67696840", "ffmpeg -i a.mp4 -i c.mp4 -filter_complex "
+     '"[0:v]fps=30,settb=1/30[x];[1:v]fps=30,settb=1/30[y];[x][y]xfade=duration=1:offset=11[v]" -map [v] -map 0:a '
+     "out.mp4",
+     "sound of c.mp4 is not in it"),
+    ("so56584984", "ffmpeg -i m.m4a -i song.mp3 -filter_complex concat=n=1:v=0:a=1 fin.mp3",
+     "song.mp3 is not in it"),
+    ("so62372308", "ffmpeg -i mute.mp4 -stream_loop -1 -fflags +shortest -i m.m4a out.mp4",
+     "for ever"),
+    ("so55492772", "ffmpeg -itsoffset 3 -i c.mp4 -itsoffset 0 -i two.mp4 -filter_complex hstack=inputs=2 -c:v libx264 out.mp4",
+     "stands still"),
+    ("so69359432", 'ffmpeg -i a.mp4 -i c.mp4 -filter_complex "[0:v][1:v]overlay=0:0" out.mp4',
+     "sound of c.mp4 is not in it"),
+    ("so49830073", "ffmpeg -i a.mp4 -r 60 -ss 4 -filter:v setpts=PTS/60.0 -an out.mp4",
+     "nothing comes out"),
+    ("so7177782", "ffmpeg -i f%03d.png -r 5 out.mp4",
+     "-framerate"),
+    ("so7447138", "ffmpeg -ss 3 -i mute.mp4 -c:v copy out.mp4",
+     "key picture"),
+    ("so12368151", "ffmpeg -shortest -i song.mp3 -i mute.mp4 -c:v copy out.mov",
+     "after the last picture"),
+]
 # done right: no remark at all
 RIGHT = [
     ("both cut", f"ffmpeg -i a.mp4 -vf trim=4:6,{T} -af atrim=4:6,{A} out.mp4"),
@@ -76,6 +160,34 @@ RIGHT = [
     ("doubled pictures out, times kept", "ffmpeg -i a.mp4 -vf mpdecimate -fps_mode vfr out.mp4"),
     ("sound encoded again", "ffmpeg -i two.mp4 -c:v copy -c:a aac out.mp4"),
     ("backwards", "ffmpeg -i a.mp4 -vf reverse -af areverse out.mp4"),
+    ("cut and encoded", "ffmpeg -i a.mp4 -ss 3 -t 6 out.mp4"),
+    ("small picture and its sound both later", "ffmpeg -i a.mp4 -i c.mp4 -filter_complex "
+     '"[1:v]setpts=PTS-STARTPTS+2/TB,scale=200:-2[b2];[0:v][b2]overlay=x=320:y=120:eof_action=pass[v];[1:a'
+     ']adelay=2000|2000[d];[0:a][d]amix=inputs=2:normalize=0[a]" -map [v] -map [a] out.mp4'),
+    ("upright film with bars", "ffmpeg -i b.mp4 -vf "
+     "scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:-1:-1,setsar=1 out.mp4"),
+    ("thumbnail cut to shape", "ffmpeg -ss 5 -i a.mp4 -frames:v 1 -vf "
+     "scale=200:100:force_original_aspect_ratio=increase,crop=200:100 out.jpg"),
+    ("cut without -copyts", "ffmpeg -ss 3 -i a.mp4 -to 5 out.mkv"),
+    ("zoompan for a video", "ffmpeg -i a.mp4 -vf \"zoompan=z='min(zoom+0.0015,10)':d=1:s=640x360:fps=30\" out.mp4"),
+    ("still under a song", "ffmpeg -loop 1 -i logo.png -i song.mp3 -c:v libx264 -tune stillimage -shortest out.mp4"),
+    ("cover of a song", "ffmpeg -i song.mp3 -i logo.png -map 0:a -map 1:v -c copy -disposition:v attached_pic out.mp3"),
+    ("sound put in later", "ffmpeg -i a.mp4 -i m.m4a -filter_complex "
+     '"[1:a]adelay=5000|5000[d];[0:a][d]amix=inputs=2:normalize=0:duration=first[a]" -map 0:v -map [a] '
+     "-c:v copy out.mp4"),
+    ("silence in front of a song", "ffmpeg -i song.mp3 -af adelay=4000:all=1 out.mp3"),
+    ("two films into each other", "ffmpeg -i a.mp4 -i c.mp4 -filter_complex "
+     '"[0:v]fps=30,settb=1/30[x];[1:v]fps=30,settb=1/30[y];[x][y]xfade=duration=1:offset=11[v];[0:a][1:a]a'
+     'crossfade=d=1[a]" -map [v] -map [a] out.mp4'),
+    ("a list of the same kind", "ffmpeg -f concat -safe 0 -i same.txt -c copy out.mp4"),
+    ("into a stream", "ffmpeg -i a.mp4 -c copy out.ts"),
+    ("into webm", "ffmpeg -i a.mp4 out.webm"),
+    ("late sound encoded", "ffmpeg -i late.mkv -c:v libx264 out.mp4"),
+    ("copied with its times", "ffmpeg -i a.mp4 -c copy -copyts out.mkv"),
+    ("small film with its sound", "ffmpeg -i a.mp4 -i two.mp4 -filter_complex "
+     '"[1:v]scale=160:-2[p];[0:v][p]overlay=10:10[v];[0:a][1:a]amix=normalize=0[a]" -map [v] -map [a] '
+     "out.mp4"),
+    ("numbered pictures", "ffmpeg -framerate 5 -i f%03d.png out.mp4"),
 ]
 
 
@@ -94,6 +206,20 @@ def make(folder):
     run("-i", "a.mp4", "-itsoffset", "0.4", "-i", "a.mp4", "-map", "0:v", "-map", "1:a", "-c", "copy", "late.mkv")
     run("-f", "lavfi", "-i", "color=red:s=200x100", "-frames:v", "1", "logo.png")
     run("-f", "lavfi", "-i", "sine=500:d=20", "song.mp3")
+    # for what people really ran
+    x264 = ("-c:v", "libx264", "-preset", "ultrafast")
+    run("-ss", "4", "-t", "6", "-i", "two.mp4", *x264, "-c:a", "aac", "c.mp4")
+    run("-t", "5", "-i", "a.mp4", *x264, "-c:a", "aac", "-ar", "22050", "low.mp4")
+    run("-t", "5", "-i", "a.mp4", *x264, "-video_track_timescale", "90000", "clip.mp4")
+    run("-t", "5", "-i", "a.mp4", *x264, "-video_track_timescale", "15360", "intro.mp4")
+    run("-i", "two.mp4", "-an", "-c", "copy", "mute.mp4")
+    run("-i", "song.mp3", "-t", "5", "m.m4a")
+    for i in (1, 2, 3):
+        run("-f", "lavfi", "-i", f"color=blue:s=320x{180 + 20 * i}", "-frames:v", "1", f"s{i}.png")
+    run("-f", "lavfi", "-i", "testsrc2=s=320x180:r=25:d=1.6", "f%03d.png")
+    for name, files in (("cuts", "p1 p2"), ("rates", "a low"), ("scale", "intro clip"), ("shapes", "a b"), ("same", "a a")):
+        with open(os.path.join(folder, f"{name}.txt"), "w", encoding="utf-8") as f:
+            f.write("".join(f"file '{one}.mp4'\n" for one in files.split()))
 
 
 def main():
@@ -111,25 +237,25 @@ def main():
             try:
                 return json.loads(r.stdout)["outputs"][-1]
             except (ValueError, KeyError, IndexError):
-                return {"error": (r.stdout + r.stderr)[-200:]}
+                return {"error": r.stderr[-300:].strip()}
 
         with futures.ThreadPoolExecutor(a.jobs) as pool:
-            faults, right = (list(pool.map(ask, [c[1] for c in x])) for x in (FAULTS, RIGHT))
-    found = alarms = broken = 0
-    for (name, _, words), said in zip(FAULTS, faults):
-        mind = said.get("mind", [])
+            faults, right = (list(pool.map(ask, [c[1] for c in x])) for x in (FAULTS + REAL, RIGHT))
+    found = alarms = 0
+    for (name, _, words), said in zip(FAULTS + REAL, faults):
+        # what cannot be proven has to say why
+        mind = said.get("mind") or [said[k] for k in ("error",) if k in said]
         ok = any(re.search(words, m) for m in mind)
         found += ok
-        broken += "error" in said
         if not ok or a.list:
-            print(f"{'found ' if ok else 'MISSED'}  {name}: {' | '.join(mind) or said.get('error', 'nothing is said')}")
+            print(f"{'found ' if ok else 'MISSED'}  {name}: {' | '.join(mind) or 'nothing is said'}")
     for (name, _), said in zip(RIGHT, right):
         bad = bool(said.get("mind")) or "error" in said
         alarms += bad
         if bad or a.list:
             print(f"{'ALARM ' if bad else 'silent'}  {name}: {' | '.join(said.get('mind', [])) or said.get('error', '')} {said.get('would_notice') or ''}")
-    print(f"{found} of {len(FAULTS)} mistakes found, {alarms} false alarms in {len(RIGHT)} commands that are right")
-    return found < len(FAULTS) or alarms > 0
+    print(f"{found} of {len(FAULTS + REAL)} mistakes found, {alarms} false alarms in {len(RIGHT)} commands that are right")
+    return found < len(FAULTS + REAL) or alarms > 0
 
 
 if __name__ == "__main__":
