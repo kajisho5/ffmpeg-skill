@@ -87,7 +87,7 @@ pub fn heard(src: &Source, ask: &Ask, cache: &Cache, told: impl FnMut(f64, &[Wor
             .first()
             .zip(ask.within.last())
             .map(|(a, b)| (a.0, b.1));
-        let on = json!({"model": model.as_ref().map(|m| m.1.to_string_lossy()), "language": ask.language, "within": within, "ums": 2});
+        let on = json!({"model": model.as_ref().map(|m| ffskill::listener::known(&m.1)), "language": ask.language, "within": within, "ums": 2});
         let waiting = || {
             super::going_on("another run is listening to this file: waiting for what it hears ...")
         };

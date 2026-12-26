@@ -356,7 +356,7 @@ pub fn words(path: &str, ask: &Ask) -> Heard {
     let model = listener(ask);
     let language = code(ask.language);
     let cache = Cache::about(path, true);
-    let folder = model.1.to_string_lossy();
+    let folder = listener::known(&model.1);
     // `edit` and `make short` ask the same of the first track
     let theirs = json!({"model": folder, "language": language, "within": [], "ums": true});
     let ours = |within: Option<(f64, f64)>| {

@@ -49,7 +49,7 @@ fn around(name: &str) -> Value {
         env!("CARGO_PKG_VERSION"),
         me.and_then(|p| cache::identity(&p.to_string_lossy())),
         cache::identity(&ffmpeg),
-        ffskill::listen::model(None).map(|m| m.1.to_string_lossy().into_owned()),
+        ffskill::listen::model(None).map(|m| ffskill::listener::known(&m.1)),
         set,
         std::env::current_dir().ok(),
     ])

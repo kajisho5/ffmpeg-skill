@@ -22,6 +22,8 @@ def alike(v):
         return {k: "<version>" if k == "made_by" else alike(x) for k, x in v.items() if k not in ADDED}
     if isinstance(v, list):
         return [alike(x) for x in v]
+    if isinstance(v, float):
+        return float(f"{v:.9g}")
     if isinstance(v, str):
         v = SAID.sub("", v)
         v = re.sub(r'(\\*"made_by\\*": \\*")[\d.]+', r"\1<version>", v)

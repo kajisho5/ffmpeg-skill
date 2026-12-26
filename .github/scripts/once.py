@@ -49,6 +49,9 @@ CHECKS = {
         # mistakes people make, and the same done right: all of the first found, nothing said about the second
         f"python tests/prove_faults.py --program {P} --jobs 4",
     ]),
+    # an edit of an edit says one call that does both: it makes the same as the two. A third of the pairs, two minutes;
+    # after a change of src/edit/chain.rs run them all
+    "chains": (PROGRAM, (), [f"python tests/chains.py --program {P} --jobs 4 --part 1/3"]),
     # the same call once more, after one of the files it reads was changed
     "stale": (PROGRAM, (), [f"python tests/stale.py --program {P} --jobs 4"]),
     "issues": (PROGRAM, PAGES, [f"python tests/issues.py --program {P}"]),

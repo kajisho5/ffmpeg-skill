@@ -8,13 +8,13 @@
     "source": "github",
     "id": "1356077516"
   },
-  "version": "5.5.0",
+  "version": "5.5.1",
   "websiteUrl": "https://kajisho5.github.io/ffmpeg-skill/",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "ffmpeg-skill",
-      "version": "5.5.0",
+      "version": "5.5.1",
       "transport": {
         "type": "stdio"
       },

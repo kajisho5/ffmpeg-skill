@@ -1,11 +1,10 @@
 //! One call instead of several. Whoever works in small steps makes a video vertical, then gives what came out a
 //! title, then a fade: each step encodes the picture once more, which takes time and costs sharpness. When the
 //! input is what an earlier edit made and one call does the same, that call is said. Of anything that depends on the
-//! order nothing is said. Two things come out nearer to what was meant: letters after `--for` keep clear of the
-//! app's buttons, and a size after a frame is not rounded twice.
+//! order nothing is said. `tests/chains.py` makes both ways of every pair of wishes and holds them against each other.
 
-use super::out::ext;
-use super::wish::{Size, Takes, WISHES, Wish};
+use super::out::{Kind, ext};
+use super::wish::{Takes, WISHES, Wish};
 use super::work::Work;
 use ffskill::cache::{Cache, identity};
 use ffskill::py::{sha256_hex, shell_quote};
@@ -34,17 +33,11 @@ const TIME: &[&str] = &[
     "crossfade",
     "speed",
 ];
-const SHAPE: &[&str] = &["frame", "fit", "bars", "centre", "focus"];
-const SIZE: &[&str] = &["size", "width", "height"];
-const TURN: &[&str] = &["turn", "flip"];
-const COLOUR: &[&str] = &[
-    "gray",
-    "brightness",
-    "contrast",
-    "saturation",
-    "behind",
-    "fps",
+const SHAPE: &[&str] = &[
+    "frame", "fit", "bars", "centre", "focus", "size", "width", "height", "turn", "flip",
 ];
+/// In the order in which one call does them.
+const COLOUR: &[&str] = &["behind", "brightness", "contrast", "saturation", "gray"];
 const DRAWN: &[&str] = &[
     "captions",
     "captions_to",
@@ -92,7 +85,15 @@ impl Call {
                 Some((n, v)) if n.starts_with("--") => (n, Some(v.to_string())),
                 _ => (w.as_str(), None),
             };
-            if ["--overwrite", "--json", "--json-brief", "--no-cache"].contains(&name) {
+            if [
+                "--overwrite",
+                "--json",
+                "--json-brief",
+                "--no-cache",
+                "--dry-run",
+            ]
+            .contains(&name)
+            {
                 continue;
             }
             let (_, dest, takes, _) = WISHES.iter().find(|k| k.0.contains(&name))?;
@@ -139,52 +140,93 @@ impl Call {
             .any(|i| !std::path::Path::new(i).is_file())
     }
 
-    /// This call and then `next` on what it made, as one call; None where that is something else.
-    fn then(&self, next: &Call) -> Option<Call> {
-        // what `edit` does in one call, in its order: time, picture, what is drawn on it, fades
-        let twice = |g: &[&str]| self.has(g) && next.has(g);
+    /// This call and then `next` on what it made, as one call; None where that is something else, or may be. `kind`: what
+    /// the next one makes. One call always does things in one order: the stretches, the shape, the colours, what is drawn
+    /// on it, the fade; and of the sound another sound, its noise, its place, music, the fade, its loudness. So what
+    /// comes later there may come later here, and hardly anything else.
+    fn then(&self, next: &Call, kind: Kind) -> Option<Call> {
+        const PLACE: &[&str] = &["place"];
+        let both = |g: &[&str]| self.has(g) && next.has(g);
         if self.has(LAST) || next.inputs.len() != 1 || next.stretched() {
             return None;
         }
+        // a picture is of a moment, and nothing that has a time is left of it in one call; a gif takes other frames out of
+        // a file than out of what is made of it
+        let still = |w: &(&str, Option<String>)| {
+            (SHAPE.contains(&w.0) || COLOUR.contains(&w.0) || w.0 == "fps") && !timed(w)
+        };
+        match kind {
+            Kind::Video => {}
+            Kind::Still if !self.times() && self.wishes.iter().all(still) => {}
+            _ => return None,
+        }
+        // it would write that file again
+        if self.has(&["captions_to"]) {
+            return None;
+        }
+        // the frames and the seconds of a stretch are counted in what the first call made
         if next.has(TIME)
             && (self.times()
                 || self.has(DRAWN)
                 || self.has(FADE)
-                || self.has(&[
-                    "gain",
-                    "volume",
-                    "lufs",
-                    "normalize",
-                    "audio",
-                    "music",
-                    "delay",
-                    "chapters",
-                ])
-                || self.value("focus").is_some_and(|f| f.contains('@')))
+                || self.has(&["fps", "chapters"])
+                || self.has(SOUND) && !self.only_sounds(&["mute"])
+                || self.wishes.iter().any(timed))
         {
             return None;
         }
-        let place = &["place"];
-        let shaped = |c: &Call| c.has(SHAPE) || c.has(SIZE) || c.has(TURN) || c.has(place);
-        let picture = shaped(next) || next.has(COLOUR);
+        let shaped = |c: &Call| c.has(SHAPE) || c.has(PLACE);
+        let picture = shaped(next) || next.has(COLOUR) || next.has(&["fps"]);
         if picture && (self.has(DRAWN) || self.has(FADE)) || next.has(DRAWN) && self.has(FADE) {
             return None;
         }
-        // another size after another shape is one thing; any two others depend on which came first
-        let sized = (self.has(SHAPE) || self.has(place))
-            && !(self.has(SIZE) || self.has(TURN))
-            && next.has(SIZE)
-            && !(next.has(SHAPE) || next.has(TURN) || next.has(place));
-        if shaped(self) && shaped(next) && !sized {
+        // two sizes one after the other are rounded twice, and any other two depend on which came first
+        if both(SHAPE) || shaped(self) && shaped(next) {
             return None;
         }
-        let heard = |c: &Call| c.has(SOUND) || c.has(place);
+        // a face is looked for in the picture as it was, not in other colours
+        let follows =
+            next.has(&["frame", "place"]) && !next.has(&["bars", "centre", "fit", "focus"]);
+        if self.has(COLOUR) && follows {
+            return None;
+        }
+        // each colour before the next, as one call does them
+        let of = |c: &Call| -> Vec<usize> {
+            let at = |w: &(&str, _)| COLOUR.iter().position(|x| *x == w.0);
+            c.wishes.iter().filter_map(at).collect()
+        };
+        if let (Some(last), Some(first)) = (of(self).into_iter().max(), of(next).into_iter().min())
+            && last >= first
+        {
+            return None;
+        }
+        // letters keep clear of the buttons of a place, which a second call knows nothing about
+        if self.has(PLACE) && next.has(DRAWN) {
+            return None;
+        }
+        let heard = |c: &Call| c.has(SOUND) || c.has(PLACE);
         if heard(self) && heard(next) {
             return None;
         }
-        // a fade makes a sound quieter, so its loudness depends on which came first
-        let levels = |c: &Call| c.has(&["lufs", "normalize", "place"]);
-        if levels(self) && next.has(FADE) || self.has(FADE) && levels(next) {
+        // a fade comes after another sound, its noise, its place and music, and before its loudness; two of them at one
+        // end make it quieter twice
+        if self.has(FADE) && heard(next) && !next.only_sounds(&["mute"])
+            || next.has(FADE)
+                && heard(self)
+                && !self.only_sounds(&["mute", "audio", "clean", "delay", "music"])
+        {
+            return None;
+        }
+        // over a picture that changes its framing a fade is not counted in whole frames
+        if next.has(FADE) && self.wishes.iter().any(timed) {
+            return None;
+        }
+        let ends = |c: &Call| {
+            let all = c.has(&["fade"]);
+            [all || c.has(&["fade_in"]), all || c.has(&["fade_out"])]
+        };
+        let (a, b) = (ends(self), ends(next));
+        if a[0] && b[0] || a[1] && b[1] {
             return None;
         }
         // the ears of one call hear what the file sounded like at first
@@ -195,10 +237,11 @@ impl Call {
         if next.has(&["no_tags"]) && self.has(&["tags", "chapters"]) {
             return None;
         }
-        if twice(&["captions"]) || twice(&["chapters"]) || twice(&["title"]) || twice(&["logo"]) {
+        // a file of captions has the times of the input, and noise is learned from what is around a stretch
+        if self.times() && next.has(&["captions", "clean"]) {
             return None;
         }
-        // where letters stand and how they look is said for all of a call's letters
+        // letters make room for each other, and where they stand is said for all of a call's letters
         let written: &[&str] = &["captions", "title", "letters"];
         let looks: &[&str] = &[
             "letters_at",
@@ -207,16 +250,29 @@ impl Call {
             "old_captions",
             "captions_to",
         ];
-        if twice(written) && (self.has(looks) || next.has(looks)) {
+        if both(written) || both(looks) {
             return None;
         }
-        let same = |w: &(&str, _)| next.has(&[w.0]) && !["letters", "tags"].contains(&w.0);
+        let same = |w: &(&str, _)| next.has(&[w.0]) && w.0 != "tags";
         if self.wishes.iter().any(same) {
             return None;
         }
         let mut all = self.clone();
         all.wishes.extend(next.wishes.iter().cloned());
+        // subtitles that are in the picture already go when it is cropped and new ones are written, in one call
+        if shaped(self) && next.has(&["captions"]) && !all.has(&["old_captions"]) {
+            all.wishes.push(("old_captions", Some("keep".into())));
+        }
         Some(all)
+    }
+
+    /// Every wish about the sound is one of these.
+    fn only_sounds(&self, some: &[&str]) -> bool {
+        let about = |w: &&(&str, _)| SOUND.contains(&w.0) || w.0 == "place";
+        self.wishes
+            .iter()
+            .filter(about)
+            .all(|w| some.contains(&w.0))
     }
 
     fn said(&self, output: &str) -> String {
@@ -252,6 +308,11 @@ impl Call {
             wishes: known.collect::<Option<_>>()?,
         })
     }
+}
+
+/// What it does it does for a while: `right@4`, `-6@1-2`.
+fn timed(w: &(&str, Option<String>)) -> bool {
+    ["focus", "gain", "volume"].contains(&w.0) && w.1.as_ref().is_some_and(|v| v.contains('@'))
 }
 
 fn place(path: &str) -> Option<Cache> {
@@ -297,12 +358,8 @@ pub fn begin(words: &[String], w: &Wish, work: &Work) -> Option<Way> {
         {
             return None;
         }
-        // half of a frame is not half of the film
-        if alone.call.has(SIZE) && matches!(w.size, Some(Size::Exact(..) | Size::Part(_))) {
-            return None;
-        }
         Some(Way {
-            call: Call::read(&kept["call"])?.then(&alone.call)?,
+            call: Call::read(&kept["call"])?.then(&alone.call, work.kind)?,
             encodes: kept["encodes"].as_u64()? + mine,
             files: was
                 .iter()
@@ -355,7 +412,7 @@ mod tests {
 
     fn both(one: &str, other: &str) -> Option<String> {
         let all = call(&format!("in.mp4 -o a.mp4 {one}"))
-            .then(&call(&format!("in.mp4 -o b.mp4 {other}")))?;
+            .then(&call(&format!("in.mp4 -o b.mp4 {other}")), Kind::Video)?;
         let said = all.said("b.mp4");
         Some(said.split_once(" -o b.mp4 ")?.1.to_string())
     }
@@ -369,11 +426,20 @@ mod tests {
                 "--text A@1-2 --fade 1",
                 "--frame 9:16 --text A@1-2 --fade 1",
             ),
-            ("--text A", "--text B", "--text A --text B"),
             ("--cut 1-2", "--frame 1:1", "--cut 1-2 --frame 1:1"),
             ("--frame 1:1", "--cut 1-2", "--frame 1:1 --cut 1-2"),
             ("--cut 1-2", "--for reels", "--cut 1-2 --for reels"),
-            ("--frame 9:16", "--size 720p", "--frame 9:16 --size 720p"),
+            ("--fade-in 1", "--fade-out 1", "--fade-in 1 --fade-out 1"),
+            (
+                "--brightness 10%",
+                "--contrast 10%",
+                "--brightness 10% --contrast 10%",
+            ),
+            (
+                "--frame 9:16",
+                "--captions a.srt",
+                "--frame 9:16 --captions a.srt --old-captions keep",
+            ),
             ("--gray", "--lufs=-14", "--grayscale --lufs=-14"),
             (
                 "--frame 9:16 --bars",
@@ -397,6 +463,22 @@ mod tests {
             ("--for reels", "--cut 1-2"),
             ("--frame 9:16", "--frame 1:1"),
             ("--frame 9:16", "--for reels"),
+            ("--frame 9:16", "--size 720p"),
+            ("--for reels", "--title Hi"),
+            ("--contrast 40%", "--brightness 30%"),
+            ("--grayscale", "--frame 9:16"),
+            ("--fade 1", "--audio b.wav"),
+            ("--fade 1", "--fade-in 0.5"),
+            ("--fade 1", "--music b.wav"),
+            ("--gain 6", "--fade 1"),
+            ("--frame 9:16 --focus right@4", "--fade 1"),
+            ("--audio b.wav", "--cut 1-2"),
+            ("--fps 15", "--speed 2"),
+            ("--text A", "--text B"),
+            ("--cut 1-2", "--captions a.srt"),
+            ("--cut 1-2", "--clean"),
+            ("--clean", "--cut 1-2"),
+            ("--captions a.srt --captions-to b.srt", "--gray"),
             ("--size 720p", "--frame 9:16"),
             ("--rotate 90", "--frame 9:16"),
             ("--frame 9:16 --focus right@4", "--cut 1-2"),
@@ -412,6 +494,26 @@ mod tests {
         ] {
             assert_eq!(both(one, other), None, "{one} | {other}");
         }
+    }
+
+    #[test]
+    fn a_picture_or_a_gif_of_what_was_made_is_another_moment() {
+        let to = |one: &str, kind| {
+            call(&format!("in.mp4 -o a.mp4 {one}"))
+                .then(&call("in.mp4 -o b.png"), kind)
+                .is_some()
+        };
+        assert!(to("--frame 9:16 --grayscale", Kind::Still));
+        for one in [
+            "--from 1",
+            "--title Hi",
+            "--fade 1",
+            "--focus right@4 --frame 9:16",
+            "--tag a=b",
+        ] {
+            assert!(!to(one, Kind::Still), "{one}");
+        }
+        assert!(!to("--grayscale", Kind::Gif));
     }
 
     #[test]

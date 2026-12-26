@@ -553,7 +553,7 @@ class Run:
 
         out = []
         for i, steps in enumerate((["--cut 1-2", "--frame 9:16 --bars", "--title Hi --fade 0.5"], ["--frame 1:1", "--from 1 --to 3"],
-                                   ["--size 320x180", "--captions s.srt --lufs=-16"], ["--grayscale", "--speed 2"], ["--text 'IT IS'", "--text 'B@1-2' --mute"])):
+                                   ["--size 320x180", "--captions s.srt --lufs=-16"], ["--grayscale", "--speed 2"], ["--text 'IT IS'", "--mute --crf 20"])):
             before, said = "a.mp4", ""
             for n, step in enumerate(steps):
                 now = f"c{i}_{n}.mp4"
@@ -568,7 +568,7 @@ class Run:
                 ok, said = code == 0 and "instead of" not in more and alike(before, "one.mp4"), said + "\n" + more
             out.append((" | ".join(steps), ok, said))
         # where the order counts, and where the first file is another one by now
-        for name, first, then in (("a title and then a crop", "--title Hi", "--frame 9:16"), ("two cuts", "--cut 1-2", "--cut 0-1"), ("another strength", "--crf 30", "--title Hi")):
+        for name, first, then in (("a title and then a crop", "--title Hi", "--frame 9:16"), ("a cut and then captions", "--cut 1-2", "--captions s.srt"), ("two cuts", "--cut 1-2", "--cut 0-1"), ("another strength", "--crf 30", "--title Hi")):
             self.call(["edit", "a.mp4", "-o", "n1.mp4", "--overwrite", *first.split()], d)
             code, said = self.call(["edit", "n1.mp4", "-o", "n2.mp4", "--overwrite", *then.split()], d)
             out.append((name, code == 0 and "instead of" not in said, said))
@@ -576,6 +576,91 @@ class Run:
         ff("-f", "lavfi", "-i", "testsrc=s=320x240:r=25:d=2", "-pix_fmt", "yuv420p", str(d / "a.mp4"))
         code, said = self.call(["edit", "n3.mp4", "-o", "n4.mp4", "--title", "Hi"], d)
         out.append(("the first file has changed", code == 0 and "instead of" not in said, said))
+        return out
+
+    def kept(self):
+        """What was there stays: the files a call reads, the stretch it names, the subtitles of the input, and no wish is passed over in silence."""
+        d = self.work / "kept"
+        d.mkdir()
+        ff(*_src("160x90", "12", 2), *_X, str(d / "a.mp4"))
+        ff(*_V, "color=red:s=160x90:r=12:d=1", *_V, "color=blue:s=160x90:r=12:d=1", "-filter_complex", "concat=n=2", "-c:v", "libx264", str(d / "two.mp4"))
+        cues = "1\n00:00:00,100 --> 00:00:00,700\nFIRST\n\n2\n00:00:01,000 --> 00:00:01,800\nSECOND\n"
+        (d / "c.srt").write_text(cues, encoding="utf-8")
+        ff("-i", "a.mp4", "-i", "c.srt", "-map", "0", "-map", "1", "-map", "1", "-c", "copy", "-c:s", "mov_text", "-metadata:s:s:0", "language=jpn", "-metadata:s:s:1", "language=eng", "subs.mp4", cwd=d)
+        out = []
+
+        def run(*words, env=None):
+            code, said = self.call(["edit", *words], d, env)
+            return code, said
+
+        def seen(f):
+            """R or B for each picture."""
+            raw = subprocess.run(["ffmpeg", "-v", "error", "-i", f, "-vf", "scale=1:1,format=rgb24", "-f", "rawvideo", "-"], cwd=d, capture_output=True).stdout
+            return "".join("R" if raw[i] > raw[i + 2] else "B" for i in range(0, len(raw), 3))
+
+        # a file that is read is never written, whatever may be replaced
+        for i, words in enumerate(("--chapters ch.txt --captions c.srt --captions-to ch.txt", "--captions c.srt --captions-to c.srt")):
+            (d / "ch.txt").write_text("0:00 Intro\n0:01 Details\n", encoding="utf-8")
+            code, said = run("a.mp4", "-o", f"k{i}.mp4", "--overwrite", *words.split())
+            same = (d / "ch.txt").read_text(encoding="utf-8") == "0:00 Intro\n0:01 Details\n" and (d / "c.srt").read_text(encoding="utf-8") == cues
+            out.append((words, code != 0 and same and "same file" in said and not (d / f"k{i}.mp4").exists(), f"exit {code}, kept: {same}\n{said}"))
+        # the red second and the blue one: what is shown lies in what was asked for
+        for i, (words, want) in enumerate((("two.mp4 --only 1-2 --first 0.5", "B" * 6), ("two.mp4@1-2 --first 0.5", "B" * 6), ("two.mp4 --only 1-2 --duration 0.5", "B" * 6),
+                                           ("two.mp4 --only 0-1 --last 0.5", "R" * 6), ("two.mp4 --only 0.5-1.5 --first 0.75", "R" * 6 + "B" * 3), ("two.mp4 --only 1-1.5,0-0.5 --last 0.75", "B" * 3 + "R" * 6),
+                                           ("two.mp4 --only 1-9 --last 0.5", "B" * 6))):
+            f = f"s{i}.mp4"
+            code, said = run(*words.split(), "-o", f)
+            got = seen(f) if code == 0 else ""
+            out.append((words, got == want, f"exit {code}: {got}, not {want}\n{said}"))
+        for i, (words, want) in enumerate((("two.mp4 --only 0-0.5", "R"), ("two.mp4 --last 0.5", "B"), ("two.mp4 --to 0.9", "R"), ("two.mp4 --first 0.8", "R"), ("two.mp4 --cut 0-1", "B"),
+                                           ("two.mp4@0-0.5", "R"), ("two.mp4 --from 1.5", "B"), ("two.mp4 --from 0.2 --cut 0-1", "B"), ("two.mp4 --at 0.25", "R"), ("two.mp4", "B"))):
+            f = f"p{i}.png"
+            code, said = run(*words.split(), "-o", f)
+            got = seen(f) if code == 0 else ""
+            out.append((words + " -> png", got == want, f"exit {code}: {got}, not {want}\n{said}"))
+        for words, says in (("two.mp4 --only 1-2 --from 0.25 -o n.mp4", "stretches"), ("two.mp4@1-2 --to 0.5 -o n.mp4", "stretches"), ("two.mp4 --from 1 --at 0.25 -o n.png", "--at .*--from"),
+                            ("two.mp4 --only 0-1 --at 0.25 -o n.png", "--at .*stretch"), ("two.mp4 --cut 0-1 --at 0.25 -o n.png", "--at .*--cut"),
+                            ("a.mp4 --mute -o n.mp3", "--mute"), ("a.mp4 --captions c.srt --captions-to track -o n.gif", "no tracks"), ("a.mp4 --captions c.srt --captions-to track -o n.wav", "no tracks"),
+                            ("a.mp4 --captions c.srt --captions-to track -o n.png", "no tracks"), ("a.mp4 --tag artist=A -o n.png", "keeps no tags"), ("a.mp4 --chapters 0:00=A,0:01=B -o n.wav", "keeps no chapters")):
+            code, said = run(*words.split())
+            out.append((words, code not in (0, -1) and re.search(says, said) is not None and not list(d.glob("n.*")), f"exit {code}\n{said}"))
+        # what has nothing to change is said, and a title on a sound is its tag
+        for words, says in (("a.mp4 --gain -6 -o w0.png", "--gain"), ("a.mp4 --fade 1 --speed 2 -o w1.jpg", "--speed, --fade"), ("a.mp4 --lufs -14 -o w2.gif", "--lufs"), ("a.mp4 --frame 9:16 --grayscale -o w3.wav", "--frame, --grayscale"),
+                            ("a.mp4 --at 1 -o w4.mp4", "--at")):
+            code, said = run(*words.split(), "--json")
+            notes = " ".join(json.loads(said.splitlines()[0] if said.startswith("{") else next(x for x in said.splitlines() if x.startswith("{"))).get("notes", [])) if code == 0 else ""
+            out.append((words, says in notes and "nothing in a" in notes, f"exit {code}\n{said}"))
+        code, said = run("a.mp4", "-o", "w5.wav", "--title", "Hi")
+        title = tasks.probe(d / "w5.wav")["format"].get("tags", {}).get("title") if code == 0 else None
+        out.append(("--title on a sound", title == "Hi" and "its title" in said, f"exit {code}, {title}\n{said}"))
+
+        def subtitles(f):
+            p = json.loads(subprocess.run(["ffprobe", "-v", "error", "-select_streams", "s", "-show_streams", "-of", "json", f], cwd=d, capture_output=True).stdout or "{}")
+            text = subprocess.run(["ffmpeg", "-v", "error", "-i", f, "-map", "0:s:0?", "-f", "srt", "-"], cwd=d, capture_output=True, text=True, encoding="utf-8").stdout
+            return [(s.get("tags", {}).get("language"), s["disposition"]["default"]) for s in p.get("streams", [])], text.count("-->"), "FIRST" in text
+        want = subtitles("subs.mp4")
+        for i, words in enumerate(("--tag artist=A", "--frame 9:16", "--mute", "--gain 3", "--no-tags --grayscale", "--title Hi", "--max-mb 1")):
+            code, said = run("subs.mp4", "-o", f"t{i}.mp4", *words.split())
+            got = subtitles(f"t{i}.mp4") if code == 0 else None
+            out.append((f"subtitles, {words}", got == want and "subtitle" not in said, f"exit {code}: {got}, not {want}\n{said}"))
+        for i, ext in enumerate(("mkv", "webm", "mov")):
+            code, said = run("subs.mp4", "-o", f"u{i}.{ext}", "--grayscale")
+            got = subtitles(f"u{i}.{ext}") if code == 0 else None
+            out.append((f"subtitles in a .{ext}", got is not None and [x[0] for x in got[0]] == ["jpn", "eng"] and got[1:] == want[1:], f"exit {code}: {got}\n{said}"))
+        for i, words in enumerate(("--cut 0-0.5", "--speed 2", "--captions c.srt --captions-to track")):
+            code, said = run("subs.mp4", "-o", f"v{i}.mp4", *words.split())
+            n = len(subtitles(f"v{i}.mp4")[0]) if code == 0 else -1
+            out.append((f"subtitles that go, {words}", n == (1 if "track" in words else 0) and "2 subtitle tracks" in said, f"exit {code}, {n}\n{said}"))
+        # another program that listens, changed where it lies: what it said before is not what it says now
+        script = 'import json\nprint(json.dumps({"language": "en", "words": [{"word": w, "start": a, "end": b} for w, a, b in [("Hello", 0.2, 0.6), ("there.", 0.7, 1.1)]]}))\n'
+        env = dict(self.env, FFMPEG_SKILL_LISTENER=f"{Path(sys.executable).as_posix()} ear.py {{wav}}")
+        for words, name in ((["edit", "a.mp4", "-o"], "e"), (["caption", "a.mp4", "--transcribe", "--write-srt"], "f")):
+            heard = []
+            for said_word in ("Hello", "World", "World"):
+                (d / "ear.py").write_text(script.replace("Hello", said_word), encoding="utf-8")
+                self.call([*words, f"{name}.srt", "--overwrite", *(["-o", "f.mp4"] if name == "f" else [])], d, env)
+                heard.append((d / f"{name}.srt").read_text(encoding="utf-8").split()[-2:] if (d / f"{name}.srt").exists() else [])
+            out.append((f"a listener that was changed, {words[0]}", [h[:1] for h in heard] == [["Hello"], ["World"], ["World"]], str(heard)))
         return out
 
     def clock(self):
@@ -677,7 +762,7 @@ class Run:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--program", default=str(ROOT / "target" / "release" / "ffmpeg-skill"))
-    ap.add_argument("--part", default="ordinary,whole,wishes,awkward,colour,moment,old,guessed,twice,chained,clock,local")
+    ap.add_argument("--part", default="ordinary,whole,wishes,awkward,colour,moment,old,guessed,twice,chained,kept,clock,local")
     ap.add_argument("--only", action="append", help="one request, clip or wish, by name")
     ap.add_argument("--jobs", type=int, default=2)
     ap.add_argument("--keep", help="work in this folder, and leave it")

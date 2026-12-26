@@ -5,6 +5,7 @@
 mod about;
 mod behind;
 mod chain;
+mod fits;
 mod letters;
 pub mod out;
 mod picture;
@@ -62,7 +63,7 @@ pub fn main() {
     let w = wish::read();
     let mut inputs: Vec<String> = w.inputs.iter().map(|i| i.path.clone()).collect();
     let captions = w.captions.clone().filter(|c| c != "auto");
-    inputs.extend(w.more_captions.iter().cloned());
+    inputs.extend(w.more_captions.iter().chain(&w.chapters_file).cloned());
     inputs.extend(
         [&captions, &w.audio, &w.music, &w.logo, &w.behind]
             .into_iter()
@@ -82,6 +83,7 @@ pub fn main() {
     for f in beside(&w) {
         guard_sidecar(f, &read, &[&work.output]);
     }
+    fits::begin(&w, &mut work);
     let way = chain::begin(&words, &w, &work);
     let dir = make_temp_dir("edit-");
     if st().dry_run {
@@ -402,14 +404,19 @@ fn finish(mut cmd: Vec<String>, work: &Work) {
     }
     for (i, (file, language)) in work.tracks.iter().enumerate() {
         let n = also(&mut cmd, file);
-        let codec = match out::ext(&work.output).as_str() {
-            "webm" => "webvtt",
-            "mkv" => "srt",
-            _ => "mov_text",
-        };
+        let codec = fits::track_codec(&out::ext(&work.output)).unwrap_or("mov_text");
         let language = format!("language={}", ffskill::tools::caption::iso639_2(language));
         say(&mut cmd, &["-map", &format!("{n}:0"), "-c:s", codec]);
         say(&mut cmd, &[&format!("-metadata:s:s:{i}"), &language]);
+    }
+    if !work.own_tracks.is_empty() {
+        let n = also(&mut cmd, &work.parts[0].src.path);
+        for (i, (at, how, language)) in work.own_tracks.iter().enumerate() {
+            say(&mut cmd, &["-map", &format!("{n}:s:{at}")]);
+            say(&mut cmd, &[&format!("-c:s:{i}"), how]);
+            let language = format!("language={language}");
+            say(&mut cmd, &[&format!("-metadata:s:s:{i}"), &language]);
+        }
     }
     if let Some((file, more)) = &work.about {
         if let Some(f) = file {
@@ -640,6 +647,9 @@ fn checked(w: &Wish, work: &Work) -> Vec<Condition> {
     if !work.tracks.is_empty() {
         let (n, wanted) = (ffskill::probe::subtitles(&got).len(), work.tracks.len());
         say("captions_track", json!(wanted), json!(n), n == wanted);
+    } else if !work.own_tracks.is_empty() {
+        let (n, wanted) = (ffskill::probe::subtitles(&got).len(), work.own_tracks.len());
+        say("subtitle_tracks", json!(wanted), json!(n), n == wanted);
     }
     if let Some(most) = w.most_bytes {
         let got = bytes(&work.output);

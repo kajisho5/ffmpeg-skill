@@ -95,6 +95,8 @@ pub struct Work {
     pub cues: Option<usize>,
     /// Captions that go into the file as tracks, and their languages.
     pub tracks: Vec<(String, String)>,
+    /// The input's own subtitles that stay: which of them, how each is written, and its language.
+    pub own_tracks: Vec<(i64, &'static str, String)>,
 }
 
 /// What was looked for in the pictures: the window of each cropped input, and the faces in the output.
@@ -151,6 +153,89 @@ fn clock(t: f64) -> String {
     format!("{}:{:04.1}", (t / 60.0) as u64, t % 60.0)
 }
 
+/// The stretches that are asked for by their times, as they were said; none is all of it. The first and the last
+/// seconds are those of the stretches that were named, where some were.
+fn asked(w: &Wish, i: &Input, end: f64) -> Vec<(f64, f64)> {
+    let named = &i.only;
+    if named.is_empty() {
+        if let Some(n) = w.last {
+            return vec![((end - n).max(0.0), end)];
+        }
+        if w.from.is_some() || w.to.is_some() || w.long.is_some() {
+            let from = w.from.unwrap_or(0.0);
+            let to = w.to.or(w.long.map(|l| from + l)).unwrap_or(end);
+            return vec![(from, to)];
+        }
+        return vec![];
+    }
+    // one that begins after the end is told by whoever asked
+    if w.last.is_none() && w.long.is_none() || named.iter().any(|k| k.0 >= end) {
+        return named.clone();
+    }
+    let named: Vec<_> = named.iter().map(|k| (k.0, k.1.min(end))).collect();
+    let all: f64 = named.iter().map(|k| k.1 - k.0).sum();
+    let (from, to) = match (w.last, w.long) {
+        (Some(n), _) => ((all - n).max(0.0), all),
+        (_, long) => (0.0, long.unwrap_or(all)),
+    };
+    let mut before = 0.0;
+    let mut kept = vec![];
+    for (a, b) in named {
+        let part = (
+            a + (from - before).clamp(0.0, b - a),
+            a + (to - before).clamp(0.0, b - a),
+        );
+        before += b - a;
+        if part.1 - part.0 > 0.001 {
+            kept.push(part);
+        }
+    }
+    kept
+}
+
+/// Without what is to be cut out.
+fn uncut(mut kept: Vec<(f64, f64)>, w: &Wish) -> Vec<(f64, f64)> {
+    for (a, b) in &w.cut {
+        kept = kept
+            .into_iter()
+            .flat_map(|k| [(k.0, k.1.min(*a)), (k.0.max(*b), k.1)])
+            .filter(|k| k.1 - k.0 > 0.01)
+            .collect();
+    }
+    kept
+}
+
+/// The moment of a video that a single picture shows: the one that is said, where the stretch begins, or the middle of
+/// what is used.
+fn moment(w: &Wish, i: &Input, src: &Source) -> f64 {
+    let end = src.seconds;
+    if let Some(at) = w.at {
+        return at;
+    }
+    let mut kept = asked(w, i, end);
+    if let Some(k) = kept.first().filter(|k| k.0 >= end) {
+        return k.0;
+    }
+    if kept.is_empty() {
+        kept.push((0.0, end));
+    }
+    let kept: Vec<_> = uncut(kept, w).iter().map(|k| (k.0, k.1.min(end))).collect();
+    let Some(first) = kept.first() else {
+        die("nothing is left of the video");
+    };
+    if w.from.is_some() {
+        return first.0;
+    }
+    let mut left = kept.iter().map(|k| k.1 - k.0).sum::<f64>() / 2.0;
+    for k in &kept {
+        if left < k.1 - k.0 {
+            return k.0 + left;
+        }
+        left -= k.1 - k.0;
+    }
+    first.0
+}
+
 /// The stretches of an input that are used. `ends`: it is the first one, and the last.
 fn stretches(
     w: &Wish,
@@ -160,14 +245,7 @@ fn stretches(
     did: &mut Vec<String>,
 ) -> Vec<(f64, f64)> {
     let end = src.seconds;
-    let mut kept = i.only.clone();
-    if let Some(n) = w.last {
-        kept = vec![((end - n).max(0.0), end)];
-    } else if w.from.is_some() || w.to.is_some() || w.long.is_some() {
-        let from = w.from.unwrap_or(0.0);
-        let to = w.to.or(w.long.map(|l| from + l)).unwrap_or(end);
-        kept = vec![(from, to)];
-    }
+    let mut kept = asked(w, i, end);
     if let Some(k) = kept.iter().find(|k| k.0 >= end) {
         die_hint(
             format!(
@@ -202,13 +280,7 @@ fn stretches(
         did.push(format!("{} stretches of {}", kept.len(), clock(end)));
     }
     if !w.cut.is_empty() {
-        for (a, b) in &w.cut {
-            kept = kept
-                .into_iter()
-                .flat_map(|k| [(k.0, k.1.min(*a)), (k.0.max(*b), k.1)])
-                .filter(|k| k.1 - k.0 > 0.01)
-                .collect();
-        }
+        kept = uncut(kept, w);
         let out: f64 = w.cut.iter().map(|c| c.1.min(end) - c.0.min(end)).sum();
         did.push(format!("took out {out:.1} s"));
     }
@@ -437,9 +509,11 @@ pub fn plan(w: &Wish) -> Work {
     for (k, (i, src)) in w.inputs.iter().zip(sources).enumerate() {
         let ends = (k == 0, k + 1 == count);
         let mut pieces = if kind == Kind::Still || src.still {
-            let at =
-                w.at.or(w.from)
-                    .unwrap_or(if src.still { 0.0 } else { src.seconds / 2.0 });
+            let at = if src.still {
+                w.at.or(w.from).unwrap_or(0.0)
+            } else {
+                moment(w, i, &src)
+            };
             if at > src.seconds + 0.05 && !src.still {
                 die(format!(
                     "{} is over at {}: there is no picture at {}",
@@ -508,6 +582,7 @@ pub fn plan(w: &Wish) -> Work {
         about: None,
         cues: None,
         tracks: vec![],
+        own_tracks: vec![],
         keep_picture: false,
         keep_sound: false,
         mono: false,

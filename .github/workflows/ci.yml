@@ -59,6 +59,7 @@ jobs:
       - run: python3 .github/scripts/once.py run test
       - run: python3 .github/scripts/once.py run changed
       - run: python3 .github/scripts/once.py run edit
+      - run: python3 .github/scripts/once.py run chains
       - run: python3 .github/scripts/once.py run mcp
       - run: python3 .github/scripts/once.py run prove
       - run: python3 .github/scripts/once.py run stale

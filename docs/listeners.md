@@ -52,6 +52,9 @@ Run with a real clip: faster-whisper, the last one. The other three are read fro
 - Where an "um" is cut, how lines are broken and how the frame moves is the same whoever listens. Most programs leave an "um"
   out and stretch the word beside it over its place; there it stays in, because no heard word is cut into. The listener of
   ffmpeg-skill is asked for every "um".
+- What was heard is kept, and a file is not listened to twice. A program or a script that the line names counts with what is
+  in it: change it, and it listens again. What it calls in its turn cannot be seen from here, a model it loads by a name of its
+  own for one. After changing that, name it in the line, or begin with an empty `FFMPEG_SKILL_CACHE`.
 - `--model NAME` in a call means a model of ffmpeg-skill, and it listens then.
 - A transcript you already have needs no listener: `edit --captions talk.srt`.
 - The line is a setting of yours. No call can change it, and the MCP server does not offer it.

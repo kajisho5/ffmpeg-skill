@@ -3524,6 +3524,8 @@ def plan_text(text: str) -> str:
     plan.pop("made_by", None)
     for source in plan.get("inputs") or []:
         source["mtime_ns"] = "<mtime>"
+    if "sequence_frames_sha256" in plan:  # of the frames' paths and times too: each side has its own copies
+        plan["sequence_frames_sha256"] = "<frames>"
     plan["commands"] = [re.sub(r"^(\[dry-run\] )?\S*ffmpeg ", r"\1ffmpeg ", c) for c in plan.get("commands") or []]
     return json.dumps(plan, indent=1, ensure_ascii=False)
 

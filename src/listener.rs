@@ -65,6 +65,25 @@ pub fn ready() -> Option<String> {
     })
 }
 
+/// What a listener is known by where its answers are kept: the folder of a model of our own. Another program by its
+/// command line and every file that names, for a script that was changed in its place hears something else.
+pub fn known(folder: &std::path::Path) -> String {
+    let line = folder.to_string_lossy().into_owned();
+    if !is(folder) {
+        return line;
+    }
+    let one = |(i, w): (usize, String)| {
+        let path = if i == 0 { os::which(&w) } else { None };
+        crate::cache::identity(&path.unwrap_or(w))
+    };
+    let files: Vec<_> = split(&line)
+        .into_iter()
+        .enumerate()
+        .filter_map(one)
+        .collect();
+    format!("{line}\n{}", files.join("\n"))
+}
+
 /// Whether `folder`, which stands beside a listener's name, is that command line.
 pub fn is(folder: &std::path::Path) -> bool {
     asked().is_some_and(|a| a.1 == folder)

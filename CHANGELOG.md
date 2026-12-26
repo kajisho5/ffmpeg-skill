@@ -1,5 +1,29 @@
 # Changelog
 
+## 5.5.1
+
+### Fixed
+
+- `edit --chapters chapters.txt --captions-to chapters.txt --overwrite` wrote the captions over the list of chapters. The
+  file is an input like any other now, and no input is written.
+- `edit --only 1-2 --first 0.5`, and `in.mp4@1-2 --first 0.5`, showed the first half second of the file and not of the
+  stretch. `--first`, `--duration` and `--last` count within the stretches now; `--from` and `--to` beside them are refused.
+- A single picture out of a stretch (`--only 0-0.5 -o cover.png`, `--last`, `--to`, `--cut`) could show a moment outside it.
+  It is taken from what is used. `--at` beside such a wish is refused: it is a moment of the input as it is.
+- `edit` dropped the subtitle tracks that somebody can switch on, without a word. They stay, with their languages, where the
+  times are what they were, in .mp4, .mov, .mkv and .webm. Where they cannot stay it is said before anything is made.
+- The one call that `edit` says for several (5.5.0) could make something else than they did: a picture of another moment
+  after a cut, a fade that fell on a new sound, two fades at one end, another brightness after a contrast. It is said
+  only where the order makes no difference. `tests/chains.py` makes both ways of 3,000 pairs of wishes and compares them.
+- A program or a script in `FFMPEG_SKILL_LISTENER` that was changed where it lies is asked again. Before, what it had heard
+  the last time came back.
+
+### Changed
+
+- A wish that has nothing to change in the file that is made is named in `notes`: `--gain: there is nothing in a .png for it
+  to change`. What the file cannot hold is refused before anything is written: `--captions-to track`, `--tag` and
+  `--chapters` where there is no place for them, `--mute` for a file that is nothing but sound.
+
 ## 5.5.0
 
 ### Added

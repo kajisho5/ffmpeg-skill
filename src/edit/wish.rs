@@ -167,6 +167,8 @@ pub struct Wish {
     pub delay: f64,
     /// Where each begins, on the clock of what is made, and its name.
     pub chapters: Vec<(f64, String)>,
+    /// The file they were read from.
+    pub chapters_file: Option<String>,
     pub tags: Vec<(String, String)>,
     pub no_tags: bool,
     pub place: Option<&'static Place>,
@@ -873,8 +875,10 @@ pub fn read() -> Wish {
             })
             .collect()
     });
+    let mut chapters_file = None;
     let chapters = text("chapters").map_or(vec![], |v| {
         let said = if std::path::Path::new(&v).is_file() {
+            chapters_file = Some(v.clone());
             ffskill::analysis::read_text_or_die(&v, "--chapters")
         } else {
             v.clone()
@@ -992,6 +996,7 @@ pub fn read() -> Wish {
             _ => wrong("delay", &v, "0.2 or -0.2"),
         }),
         chapters,
+        chapters_file,
         tags: a
             .list("tags")
             .iter()
@@ -1051,6 +1056,29 @@ fn check(w: &Wish, a: &Parsed) {
     }
     if w.to.is_some() && w.long.is_some() {
         misread("--to and --duration both say where it ends", "");
+    }
+    let only = w.inputs.iter().any(|i| !i.only.is_empty());
+    if only && (w.from.is_some() || w.to.is_some()) {
+        misread(
+            "the stretches of an input are named, and --from and --to name another",
+            "say it as one of them: --only 1:05-1:20. --first 10 and --last 10 count within the stretches",
+        );
+    }
+    if w.at.is_some() {
+        let times = [
+            (only, "a stretch of the input"),
+            (w.from.is_some(), "--from"),
+            (w.to.is_some(), "--to"),
+            (w.long.is_some(), "--duration"),
+            (w.last.is_some(), "--last"),
+            (!w.cut.is_empty(), "--cut"),
+        ];
+        if let Some((_, other)) = times.iter().find(|t| t.0) {
+            misread(
+                format!("--at is a moment of the input as it is: it does not go with {other}"),
+                "say the moment alone: --at 12.5",
+            );
+        }
     }
     if let (Some(f), Some(t)) = (w.from, w.to)
         && t <= f
