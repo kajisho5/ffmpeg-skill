@@ -1,5 +1,19 @@
 # Changelog
 
+## 5.5.0
+
+### Added
+
+- An edit of what an edit made says the one call that does it all: `cut.mp4 was made by edit: one call does all of it,
+  and encodes the picture once instead of 3 times: ffmpeg-skill edit talk.mp4 -o out.mp4 --cut 1-2 --frame 9:16 --title Hi`.
+  Where the order of the steps counts, nothing is said. The one call makes the same, or what was meant: after
+  `--for shorts` letters also keep clear of the app's buttons, which a second call knows nothing about.
+
+### Changed
+
+- A file that was read is not asked about again while it is the same file: `crop`, `audio`, `denoise` and others start
+  three programs where they started six, and a tool that calls other tools hands on what it knows already.
+
 ## 5.4.0
 
 ### Added

@@ -126,6 +126,7 @@ fn main() {
     let own = ffskill::os::path_stem(&program);
     let name = if words.first().is_some_and(|w| w == BY_NAME) {
         words.remove(0);
+        ffskill::runner::take_over();
         (!words.is_empty()).then(|| words.remove(0))
     } else if find(&own).is_some() {
         Some(own)
