@@ -30,6 +30,10 @@ pub struct Stand {
     pub file: String,
     pub pictures: Option<Pictures>,
     pub sounds: Vec<Sounding>,
+    /// Samples a second of its first sound.
+    pub rate: Option<u32>,
+    /// Ticks a second of its pictures.
+    pub clock: Option<u32>,
     /// A picture that does not move has one number of its own.
     pub still: Option<usize>,
     /// The number of a stream there, and its number in the double.
@@ -188,6 +192,15 @@ fn times(s: &Seen, v: &Value) -> (u32, Vec<i64>, i64) {
             }
             n => n as i64,
         };
+        // the clock of an MP4 stays what it is: clips with different ones do not go together with -c copy
+        let mp4 = s.doc["format"]["format_name"].as_str();
+        let mp4 = mp4.is_some_and(|n| n.contains("mp4"));
+        if mp4 && num == 1 && (den as u64 * rate.1 as u64).is_multiple_of(rate.0 as u64) {
+            let each = den as i64 * rate.1 as i64 / rate.0 as i64;
+            let start = (first * den as f64).round() as i64;
+            let at = (0..count).map(|i| start + i * each).collect();
+            return (den, at, start + count * each);
+        }
         let start = (first * rate.0 as f64).round() as i64;
         let at = (0..=count).map(|i| start + i * rate.1 as i64);
         let mut at: Vec<i64> = at.collect();
@@ -318,6 +331,7 @@ impl Stands {
                 let there = whole(&a["index"]) as usize;
                 if own && let Some((clock, at, end)) = &all_times[i] {
                     let start = |t: i64| t as f64 / *clock as f64 - zero;
+                    stand.clock = Some(*clock);
                     stand.pictures = Some(Pictures {
                         first,
                         at: at.iter().map(|t| start(*t)).collect(),
@@ -365,6 +379,7 @@ impl Stands {
                         long,
                         at: number(&a["start_time"]).unwrap_or(0.0) - zero,
                     };
+                    stand.rate = stand.rate.or(Some(whole(&a["sample_rate"])));
                     tracks.push(Track::Sound {
                         at: number(&a["start_time"]).unwrap_or(0.0),
                         sound: Sound {

@@ -290,8 +290,8 @@ pub fn one(
     let sound_to = r
         .heard
         .as_ref()
-        .and_then(|h| h.last())
-        .map_or(0.0, |h| h.to);
+        .and_then(|h| h.iter().map(|h| h.to).max_by(f64::total_cmp))
+        .unwrap_or(0.0);
     let long = r.to.max(sound_to);
     let endless = m.cap.is_some_and(|c| long >= c - 1.0);
     let mut head = vec![match (r.pictures, endless) {
@@ -405,12 +405,138 @@ pub fn one(
         || r.seen
             .first()
             .is_some_and(|x| x.still() && r.seen.len() > 1);
-    if waits && alone("trim=") && !alone("setpts") {
+    let waits_on_trim = waits && alone("trim=") && !alone("setpts");
+    if waits_on_trim {
         mind.push(
             "trim keeps the times of the source: with setpts=PTS-STARTPTS behind it the picture starts at once \
              (asetpts=PTS-STARTPTS behind atrim)"
                 .into(),
         );
+    }
+    // moved on purpose, or late in the source already
+    let meant = c.inputs.iter().any(|i| i.has("itsoffset")) || words("PTS+") || {
+        let at = r.seen.first().map(|x| x.what);
+        matches!(at, Some(What::Source(i))
+            if s.all[i].pictures.as_ref().and_then(|p| p.at.first()).is_some_and(|at| *at > 0.1))
+    };
+    let heard_from = r.heard.as_ref().and_then(|h| h.first()).map(|h| h.from);
+    if r.from > 0.1 && !waits_on_trim && !meant && heard_from.is_some_and(|h| h < r.from - 0.1) {
+        let why = match m.copied {
+            true => {
+                "copied pictures can only start at a key picture, its sound anywhere; without -c copy they start together"
+            }
+            false => "many players stay black or start late",
+        };
+        mind.push(format!(
+            "nothing is shown for the first {:.2} s, while its sound runs: {why}",
+            r.from
+        ));
+    }
+    let to_sound = ["mp3", "m4a", "aac", "flac", "ogg", "opus", "wav"].contains(
+        &out.path
+            .rsplit('.')
+            .next()
+            .unwrap_or("")
+            .to_lowercase()
+            .as_str(),
+    );
+    if r.pictures == 1 && sound_to > 1.0 && !to_sound && !words("attached_pic") {
+        mind.push(format!(
+            "there is one single picture for {sound_to:.2} s of sound, and many players show nothing: -loop 1 in front of \
+             a still and -shortest at the end make it stay"
+        ));
+    }
+    // a file that holds a sound alone does not say when it starts
+    if r.pictures == 0
+        && heard_from.is_some_and(|h| h < 0.05)
+        && let [i] = c.inputs.as_slice()
+        && let Some(by) = i.get("itsoffset")
+        && editing::edit::time(by).is_some_and(|t| t > 0.05)
+    {
+        mind.push(format!(
+            "-itsoffset {by} is lost: a file with a sound alone starts at once; -af adelay={by}s:all=1 puts silence in front"
+        ));
+    }
+    for f in c.inputs.iter().filter(|f| f.get("f") == Some("concat")) {
+        let Ok(all) = super::run::listed(f) else {
+            continue;
+        };
+        let stands = || {
+            all.iter()
+                .filter_map(|(p, _)| Some(&s.all[*s.by_path.get(p)?]))
+        };
+        let two = |v: Vec<u32>| v.iter().find(|x| **x != v[0]).map(|x| (v[0], *x));
+        if let Some((one, two)) = two(stands().filter_map(|s| s.rate).collect()) {
+            mind.push(format!(
+                "the files of the list have {one} and {two} samples a second, and all are played as the first: too \
+                 quick, too slow or not at all; write them with the same -ar first"
+            ));
+        }
+        if m.copied
+            && let Some((one, two)) = two(stands().filter_map(|s| s.clock).collect())
+        {
+            mind.push(format!(
+                "the pictures of the list are counted in 1/{one} s and in 1/{two} s, and all are copied as the first: \
+                 too quick or too slow; write them with the same -r and -video_track_timescale first"
+            ));
+        }
+    }
+    let held = r.seen.iter().find(|x| {
+        let film = matches!(x.what, What::Source(i) if s.all[i].still.is_none());
+        film && x.still() && x.long() > 0.5
+    });
+    if let Some(x) = held.filter(|_| c.inputs.iter().any(|i| i.has("itsoffset"))) {
+        mind.push(format!(
+            "the picture stands still from {} to {}: side by side or on top of each other, all wait for the one that \
+             -itsoffset makes late; tpad=start_duration=3 in its chain puts black in front of it instead",
+            at(x.from),
+            at(x.to)
+        ));
+    }
+    let rate = out.get("r").and_then(|r| r.parse::<f64>().ok());
+    for f in c.inputs.iter().filter(|f| f.path.contains('%')) {
+        if !f.has("framerate")
+            && !f.has("r")
+            && let Some(r) = rate.filter(|r| *r < 25.0)
+        {
+            mind.push(format!(
+                "numbered pictures go in as 25 a second, and -r {r} behind -i leaves most of them out: -framerate {r} in \
+                 front of -i shows every one"
+            ));
+        }
+    }
+    if let Some(x) = held.filter(|_| alone("zoompan=")) {
+        mind.push(format!(
+            "the picture stands still from {} to {}: zoompan makes d pictures out of every single one, and a video \
+             wants d=1",
+            at(x.from),
+            at(x.to)
+        ));
+    }
+    // a small picture and its sound
+    for x in r.small.iter().filter(|x| x.to - x.from > 0.5) {
+        let own = |h: &&Run| h.what == What::Source(x.source) && (h.speed() - 1.0).abs() < 0.03;
+        let seen_too = r.seen.iter().any(|y| y.what == What::Source(x.source));
+        let sounds: Vec<f64> = r
+            .heard
+            .iter()
+            .flatten()
+            .filter(own)
+            .map(|h| h.from - h.start)
+            .collect();
+        let picture = x.from - x.start;
+        let by = sounds
+            .iter()
+            .map(|h| h - picture)
+            .min_by(|a, b| a.abs().total_cmp(&b.abs()));
+        if let Some(by) = by.filter(|by| by.abs() > 0.1 && !seen_too) {
+            let how = if by > 0.0 { "after" } else { "before" };
+            mind.push(format!(
+                "the sound of {} comes {:.2} s {how} its picture",
+                s.all[x.source].name,
+                by.abs()
+            ));
+        }
     }
     if m.copied
         && let Some(asked) = c.inputs.first().and_then(|i| i.get("ss"))
@@ -479,7 +605,12 @@ pub fn one(
     if r.pictures > 1 && r.heard.is_some() && !endless {
         let d = sound_to - r.to;
         // a source whose own sound is longer or shorter than its picture may keep it so
-        let own = r.seen.last().zip(r.heard.as_ref().and_then(|h| h.last()));
+        let last = r
+            .heard
+            .iter()
+            .flatten()
+            .max_by(|a, b| a.to.total_cmp(&b.to));
+        let own = r.seen.last().zip(last);
         let own = own.and_then(|(a, b)| {
             let What::Source(i) = a.what else {
                 return None;
@@ -518,9 +649,16 @@ pub fn one(
             let shown =
                 r.seen.iter().any(|x| x.what == me) || r.small.iter().any(|x| x.source == i);
             let sings = r.loud.contains_key(&i);
-            if !shown && !sings {
+            // the cover of a sound is no part of what runs
+            let cover = s.all[i].still.is_some() && words("attached_pic");
+            if !shown && !sings && !cover {
                 mind.push(format!("{} is not in it", s.all[i].name));
-            } else if !sings && !s.all[i].sounds.is_empty() && !out.has("an") && r.heard.is_some() {
+            } else if shown
+                && !sings
+                && !s.all[i].sounds.is_empty()
+                && !out.has("an")
+                && r.heard.is_some()
+            {
                 mind.push(format!("the sound of {} is not in it", s.all[i].name));
             }
         }

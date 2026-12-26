@@ -143,6 +143,17 @@ fn prove(runs: &[Command], dir: &str) -> Result<Proven, String> {
                     continue;
                 }
                 if n.get("f") != Some("lavfi") {
+                    if let Some(parts) = n.path.strip_prefix("concat:")
+                        && let Some(one) = parts.split('|').find(|p| {
+                            let end = p.rsplit('.').next().unwrap_or("").to_lowercase();
+                            ["mp4", "m4a", "m4v", "mov"].contains(&end.as_str())
+                        })
+                    {
+                        return Err(format!(
+                            "concat: puts the bytes of files behind each other, and of files like {one} only the first \
+                             plays: name them in a list (-f concat -i list.txt), or join them with the filter concat"
+                        ));
+                    }
                     if ffskill::runner::looks_like_url(&n.path) || n.path == "-" {
                         return Err(format!("{} is no file: only files have doubles", n.path));
                     }

@@ -232,15 +232,18 @@ fn times(file: &str) -> (Vec<f64>, f64) {
         "-select_streams",
         "v:0",
         "-show_entries",
-        "packet=pts_time,flags",
+        "packet=pts_time,flags:format=start_time",
         "-of",
         "csv=p=0",
         file,
     ];
     let said = ffprobe_quiet(&ask).map_or(String::new(), |o| o.stdout);
+    // a file may start later than at 0 (-copyts): a player begins with it, and so does what is heard
+    let start = said.lines().find_map(|l| l.parse::<f64>().ok());
+    let start = start.unwrap_or(0.0);
     let all = said.lines().filter_map(|l| {
         let (t, how) = l.split_once(',')?;
-        Some((t.parse::<f64>().ok()?, how.contains('D')))
+        Some((t.parse::<f64>().ok()? - start, how.contains('D')))
     });
     let (hidden, shown): (Vec<_>, Vec<_>) = all.partition(|p| p.1);
     let mut at: Vec<f64> = shown.iter().map(|p| p.0).collect();
