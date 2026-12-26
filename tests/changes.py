@@ -9,14 +9,21 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 
+# What this version says and the one that is out does not, where it stands in too many answers for tests/meant.txt: keys of
+# a result, and lines. Both are emptied when that version is out.
+ADDED = ("not_checked",)  # 5.3.0: check names what it did not look at
+SAID = re.compile(r"^  not checked: what the picture shows.*\n?", re.M)
+
+
 def alike(v):
     """What differs between two versions that do the same: their number, and the last digits a filter was given, which are
     those of the sine of the system the program was built for."""
     if isinstance(v, dict):
-        return {k: "<version>" if k == "made_by" else alike(x) for k, x in v.items()}
+        return {k: "<version>" if k == "made_by" else alike(x) for k, x in v.items() if k not in ADDED}
     if isinstance(v, list):
         return [alike(x) for x in v]
     if isinstance(v, str):
+        v = SAID.sub("", v)
         v = re.sub(r'(\\*"made_by\\*": \\*")[\d.]+', r"\1<version>", v)
         return re.sub(r"-?\d+\.\d{9,}(e-?\d+)?", lambda m: f"{float(m[0]):.9g}", v)
     return v

@@ -71,6 +71,7 @@ pub mod stagecache;
 pub mod state;
 pub mod strip;
 pub mod teach;
+pub mod tempo;
 pub mod text;
 pub mod text_tables;
 pub mod timeline;

@@ -6,11 +6,14 @@
 import argparse
 import array
 import json
+import math
 import os
+import random
 import re
 import subprocess
 import sys
 import tempfile
+import wave
 from pathlib import Path
 
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -139,13 +142,53 @@ def aspect_alone():
     return "9:16 is 1080x1920, and so on"
 
 
+def song(name, bpm, to_a_bar, seconds=16, seed=1):
+    """Drums, bass, chords and a tune, played by somebody whose time is not a machine's. No bpm: a tune without a beat."""
+    r, rate, beat = random.Random(seed), 11025, 60 / (bpm or 90)
+    x = [0.0] * int(rate * seconds)
+
+    def sound(at, hz, long, loud, fade):  # hz 0: a drum
+        i = max(0, int((at + r.gauss(0, 0.006)) * rate))
+        for k in range(min(int(long * rate), len(x) - i)):
+            now = math.sin(2 * math.pi * hz * k / rate) if hz else r.uniform(-1, 1)
+            x[i + k] += loud * now * math.exp(-fade * k / rate) * min(1, k / 50)
+    at, n = 0.1, 0
+    while at < seconds - 0.5:
+        root = 2 ** ((0, 5, 7, 3)[n // to_a_bar % 4] / 12)
+        if not bpm:
+            sound(at, 220 * 2 ** (r.randrange(12) / 12), 1, r.uniform(0.3, 1), 3)
+            at += r.uniform(0.2, 1.3)
+            continue
+        if n % to_a_bar == 0:
+            sound(at, 55 * root, 0.5, 0.5, 5)
+            for third in (0, 4, 7):
+                sound(at, 220 * root * 2 ** (third / 12), beat * to_a_bar, 0.08, 1.2)
+        elif to_a_bar == 3 or n % 2:
+            sound(at, 0, 0.18, 0.2, 18)
+        sound(at + beat / 2, 0, 0.05, 0.12, 60)
+        if r.random() < 0.6:
+            sound(at + r.choice((0, beat / 2)), 440 * 2 ** (r.choice((0, 2, 4, 7, 9)) / 12), beat * 0.8, 0.14, 4)
+        at, n = at + beat, n + 1
+    top = max(map(abs, x))
+    with wave.open(name, "wb") as w:
+        w.setparams((1, 2, rate, 0, "NONE", ""))
+        w.writeframes(array.array("h", [int(v / top * 30000) for v in x]).tobytes())
+
+
 def beats():
-    # a click each half second, and a softer one that divides time otherwise
-    ff("-f", "lavfi", "-i", "aevalsrc='0.9*sin(2*PI*1000*t)*lt(mod(t,1),0.02)+0.5*sin(2*PI*600*t)*lt(mod(t,0.5),0.02)':d=20:s=44100", "b.wav")
-    d = doc("scenes b.wav --beats")
-    said = json.dumps(d)
-    assert re.search(r"(altern|also|other|compet)", said), said[:700]
-    return "other tempos are named beside the one it chose"
+    heard = []
+    for bpm, to_a_bar in ((90, 3), (120, 4), (137, 4), (75, 4), (172, 4)):
+        song("b.wav", bpm, to_a_bar)
+        grid = doc("scenes b.wav --beats")["beat_grid"]
+        assert any(abs(grid["tempo_bpm"] / bpm / k - 1) < 0.01 for k in (0.5, 1, 2)) and grid["usable"], (bpm, grid["tempo_bpm"], grid["confidence"])
+        told = [grid["tempo_bpm"], *(a["tempo_bpm"] for a in grid["alternatives"])]
+        assert any(abs(t / bpm - 1) < 0.01 for t in told), (bpm, told)
+        heard.append(round(grid["tempo_bpm"]))
+    for seed in (1, 2, 3):
+        song("b.wav", 0, 4, seed=seed)
+        grid = doc("scenes b.wav --beats")["beat_grid"]
+        assert not grid["usable"], (seed, grid["tempo_bpm"], grid["confidence"])
+    return f"music at 90, 120, 137, 75 and 172 is heard at {', '.join(map(str, heard))}, and none where there is no beat"
 
 
 def gifs():
@@ -247,6 +290,7 @@ def old_captions():
     r = run("edit old.mp4 -o n.mp4 --frame 9:16 --captions n.srt --overwrite")
     said = r.stdout + r.stderr
     assert re.search(r"(subtitle|burned|already)", said), said
+    assert "not checked: what the picture shows" in run("check old.mp4").stdout
     return next(line for line in said.splitlines() if re.search(r"(subtitle|burned|already)", line))
 
 

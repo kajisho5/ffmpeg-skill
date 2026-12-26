@@ -843,8 +843,11 @@ fn sound_rows(
     r.measured(json!(top), json!(limit), "dBTP");
 }
 
+/// "0 failed" is easily read as "ready to be shown", and no row of this looks at the picture as a person does.
+const NOT_CHECKED: &str = "what the picture shows, such as the same words twice, a logo or a face cut off: `ffmpeg-skill look FILE` makes a sheet of it to look at";
+
 /// The table a reader gets without --json.
-fn print_table(input: &str, place: Option<&str>, r: &Rows, notes: &[String]) {
+fn print_table(input: &str, place: Option<&str>, r: &Rows, notes: &[String], pictures: bool) {
     let text = |x: &Value, k: &str| py_str(&x[k]);
     let name = |x: &Value| text(x, "check").chars().count();
     let width = r.rows.iter().map(name).max().unwrap_or(0);
@@ -878,6 +881,9 @@ fn print_table(input: &str, place: Option<&str>, r: &Rows, notes: &[String]) {
         r.with("FAIL").len(),
         r.with("WARN").len()
     );
+    if pictures {
+        println!("  not checked: {}", NOT_CHECKED.replace("FILE", input));
+    }
     for n in notes {
         println!("  note: {n}");
     }
@@ -1038,8 +1044,9 @@ pub fn main() {
         );
     }
 
+    let pictures = truthy(&meta["video"]);
     if !st().json {
-        print_table(&input, place, &r, &notes);
+        print_table(&input, place, &r, &notes, pictures);
     }
     let failed = r.with("FAIL");
     let mut doc: Vec<(String, Value)> = vec![
@@ -1049,6 +1056,10 @@ pub fn main() {
         ("warnings".into(), json!(r.with("WARN").len())),
         ("ok".into(), json!(failed.is_empty())),
     ];
+    if pictures {
+        let what = NOT_CHECKED.replace("FILE", &input);
+        doc.push(("not_checked".into(), json!([what])));
+    }
     if !notes.is_empty() {
         doc.push(("notes".into(), json!(notes)));
     }

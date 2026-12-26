@@ -1,3 +1,6 @@
 # Where this version answers another way than the one that is out, on purpose. One line for each:
 #   the version that brings it | the tool | a part of the case's name in tests/compare*.py | what is other, and why
 # A difference that has no line here fails the comparison. A line counts until its version is out, and may go after that.
+5.3.0 | scenes | --beat | the beat is heard band by band (#887): tempo, places, confidence, other tempos and the name of the method
+5.3.0 | scenes | --min-confidence | the same
+5.3.0 | cut | --snap | points go to the beats heard that way, a few milliseconds nearer to the sound

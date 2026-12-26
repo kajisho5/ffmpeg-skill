@@ -1,5 +1,14 @@
 # Changelog
 
+## 5.3.0
+
+### Changed
+
+- `scenes --beats` and `cut --snap beats` hear the beat of real music (#887). Of 60 made songs with a known tempo, 5.2.2
+  found the tempo, or half or double of it, in 49 and was sure of 10. Now it is 60 and 58. Playing without a beat, talk
+  and noise are no longer taken for music: 5 of 25 were, now none.
+- `check` names what it did not look at: what the picture shows, such as the same words twice (#902).
+
 ## 5.2.2
 
 ### Fixed

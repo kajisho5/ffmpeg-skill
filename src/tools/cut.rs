@@ -812,7 +812,8 @@ fn beat_grid_of(path: &str, least: f64, named: bool) -> Map<String, Value> {
         range: (60.0, 200.0),
         min_confidence: least,
         seconds: 0.0,
-        pcm: None,
+        pcm: &pcm,
+        rate: BEAT_RATE,
         alternatives: false,
     };
     beats::grid(&rms_envelope(&pcm, block), &ask)
