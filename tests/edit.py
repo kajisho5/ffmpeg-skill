@@ -536,6 +536,48 @@ class Run:
         out.append(("a tool says that only the last counts", code == 0 and "--segments was given 2 times: only the last counts, 1-1.5" in said, said))
         return out
 
+    def chained(self):
+        """An edit of what an edit made: the one call that does it all is said, and it makes the same."""
+        d = self.work / "chained"
+        d.mkdir()
+        # a picture whose sides differ, with a tone that is not the same all along
+        ff(*_src(d=4, tone="aevalsrc=0.3*sin(2*PI*440*t)*(0.4+0.2*t):s=48000:d={d}"), *_X, str(d / "a.mp4"))
+        (d / "s.srt").write_text("1\n00:00:00,200 --> 00:00:01,200\nHELLO\n", encoding="utf-8")
+
+        def alike(one, other):
+            a, b = tasks.probe(d / one), tasks.probe(d / other)
+            sides = [[(s.get("width"), s.get("height")) for s in p["streams"] if s["codec_type"] == "video"] for p in (a, b)]
+            r = subprocess.run(["ffmpeg", "-v", "info", "-i", one, "-i", other, "-lavfi", "psnr", "-f", "null", "-"], cwd=d, capture_output=True, text=True)
+            near = re.search(r"min:(\S+)", r.stderr)
+            return sides[0] == sides[1] and abs(tasks.duration(a) - tasks.duration(b)) < 0.06 and near is not None and float(near[1]) > 25
+
+        out = []
+        for i, steps in enumerate((["--cut 1-2", "--frame 9:16 --bars", "--title Hi --fade 0.5"], ["--frame 1:1", "--from 1 --to 3"],
+                                   ["--size 320x180", "--captions s.srt --lufs=-16"], ["--grayscale", "--speed 2"], ["--text 'IT IS'", "--text 'B@1-2' --mute"])):
+            before, said = "a.mp4", ""
+            for n, step in enumerate(steps):
+                now = f"c{i}_{n}.mp4"
+                code, said = self.call(["edit", before, "-o", now, *shlex.split(step)], d)
+                before = now
+            told = re.search(rf"once instead of {len(steps)} times: ffmpeg-skill (edit a\.mp4 .*)", said)
+            ok = False
+            if code == 0 and told:
+                words = shlex.split(told[1])
+                words[words.index("-o") + 1] = "one.mp4"
+                code, more = self.call([*words, "--overwrite"], d)
+                ok, said = code == 0 and "instead of" not in more and alike(before, "one.mp4"), said + "\n" + more
+            out.append((" | ".join(steps), ok, said))
+        # where the order counts, and where the first file is another one by now
+        for name, first, then in (("a title and then a crop", "--title Hi", "--frame 9:16"), ("two cuts", "--cut 1-2", "--cut 0-1"), ("another strength", "--crf 30", "--title Hi")):
+            self.call(["edit", "a.mp4", "-o", "n1.mp4", "--overwrite", *first.split()], d)
+            code, said = self.call(["edit", "n1.mp4", "-o", "n2.mp4", "--overwrite", *then.split()], d)
+            out.append((name, code == 0 and "instead of" not in said, said))
+        self.call(["edit", "a.mp4", "-o", "n3.mp4", "--grayscale"], d)
+        ff("-f", "lavfi", "-i", "testsrc=s=320x240:r=25:d=2", "-pix_fmt", "yuv420p", str(d / "a.mp4"))
+        code, said = self.call(["edit", "n3.mp4", "-o", "n4.mp4", "--title", "Hi"], d)
+        out.append(("the first file has changed", code == 0 and "instead of" not in said, said))
+        return out
+
     def clock(self):
         """Every picture carries its number in twelve dark or bright fields: which come out, and when?"""
         d = self.work / "clock"
@@ -635,7 +677,7 @@ class Run:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--program", default=str(ROOT / "target" / "release" / "ffmpeg-skill"))
-    ap.add_argument("--part", default="ordinary,whole,wishes,awkward,colour,moment,old,guessed,twice,clock,local")
+    ap.add_argument("--part", default="ordinary,whole,wishes,awkward,colour,moment,old,guessed,twice,chained,clock,local")
     ap.add_argument("--only", action="append", help="one request, clip or wish, by name")
     ap.add_argument("--jobs", type=int, default=2)
     ap.add_argument("--keep", help="work in this folder, and leave it")

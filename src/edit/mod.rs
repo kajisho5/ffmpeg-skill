@@ -4,6 +4,7 @@
 
 mod about;
 mod behind;
+mod chain;
 mod letters;
 pub mod out;
 mod picture;
@@ -60,10 +61,10 @@ pub fn main() {
     }
     let w = wish::read();
     let mut inputs: Vec<String> = w.inputs.iter().map(|i| i.path.clone()).collect();
-    let words = w.captions.clone().filter(|c| c != "auto");
+    let captions = w.captions.clone().filter(|c| c != "auto");
     inputs.extend(w.more_captions.iter().cloned());
     inputs.extend(
-        [&words, &w.audio, &w.music, &w.logo, &w.behind]
+        [&captions, &w.audio, &w.music, &w.logo, &w.behind]
             .into_iter()
             .flatten()
             .cloned(),
@@ -81,6 +82,7 @@ pub fn main() {
     for f in beside(&w) {
         guard_sidecar(f, &read, &[&work.output]);
     }
+    let way = chain::begin(&words, &w, &work);
     let dir = make_temp_dir("edit-");
     if st().dry_run {
         let looked = work::look(&w, &work);
@@ -92,6 +94,7 @@ pub fn main() {
     run(&w, &mut work, &dir);
     let checked = checked(&w, &work);
     remove_temp_dir(&dir);
+    chain::keep(way, &work);
     told(&w, &work, &checked);
 }
 

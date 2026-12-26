@@ -11,8 +11,8 @@ ROOT = Path(__file__).resolve().parent.parent
 
 # What this version says and the one that is out does not, where it stands in too many answers for tests/meant.txt: keys of
 # a result, and lines. Both are emptied when that version is out.
-ADDED = ("not_checked",)  # 5.3.0: check names what it did not look at
-SAID = re.compile(r"^  not checked: what the picture shows.*\n?", re.M)
+ADDED = ()
+SAID = re.compile(r"(?!)")
 
 
 def alike(v):

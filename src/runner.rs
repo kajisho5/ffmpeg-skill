@@ -229,6 +229,57 @@ fn capture_env(
     stopped.is_none().then_some(out)
 }
 
+/// What one tool has learned from FFmpeg already, for the tool it starts: `[version, encoders, filters, files]`.
+const KNOWN_ENV: &str = "_FFMPEG_SKILL_KNOWN";
+/// More than this is not handed on: a system lets an environment grow to 32 KB at the least.
+const KNOWN_MOST: usize = 20_000;
+
+fn handed_on() -> Option<String> {
+    let s = st();
+    let mut files: Vec<Value> = vec![];
+    let list =
+        |l: &Option<HashSet<String>>| l.as_ref().map(|l| l.iter().cloned().collect::<Vec<_>>());
+    let head = json!([s.ffmpeg_version?, list(&s.encoders), list(&s.filters)]);
+    let mut long = head.to_string().len();
+    for ((path, id, size, at), doc) in &s.probe_reads {
+        let one = json!([path, id, size, at.to_string(), doc]);
+        long += one.to_string().len() + 1;
+        if long > KNOWN_MOST {
+            break;
+        }
+        files.push(one);
+    }
+    Some(json!([head, files]).to_string()).filter(|t| t.len() <= KNOWN_MOST + 100)
+}
+
+/// What the tool that started this one had learned. Files are known by what makes them the same, so an answer about one
+/// that has changed since is never used.
+pub fn take_over() {
+    let Some(text) = std::env::var_os(KNOWN_ENV) else {
+        return;
+    };
+    let Ok(all) = serde_json::from_str::<Value>(&text.to_string_lossy()) else {
+        return;
+    };
+    let (head, mut s) = (&all[0], st());
+    let list = |v: &Value| -> Option<HashSet<String>> { serde_json::from_value(v.clone()).ok() };
+    s.ffmpeg_version = serde_json::from_value(head[0].clone()).ok();
+    s.encoders = list(&head[1]);
+    s.filters = list(&head[2]);
+    for f in all[1].as_array().into_iter().flatten() {
+        if let (Some(path), Some(id), Some(size), Some(at), Some(doc)) = (
+            f[0].as_str(),
+            f[1].as_u64(),
+            f[2].as_u64(),
+            f[3].as_str().and_then(|t| t.parse().ok()),
+            f[4].as_str(),
+        ) {
+            s.probe_reads
+                .insert((path.into(), id, size, at), doc.into());
+        }
+    }
+}
+
 /// A child run to its end, and Some(it ended on SIGTERM) when it was stopped at `limit`. `sibling`:
 /// one of this skill's tools, which stops its own ffmpeg and cleans up when it is asked to.
 fn capture_child(
@@ -241,6 +292,20 @@ fn capture_child(
     use crate::signals;
     if signals::pending() != 0 && !signals::reports() {
         interrupted(&[]);
+    }
+    if basename(&cmd[0]).starts_with("ffprobe")
+        && let Some(stdout) = crate::probe::known(cmd)
+    {
+        let raw = stdout.clone().into_bytes();
+        return (
+            Output {
+                code: 0,
+                stdout,
+                stderr: String::new(),
+                raw,
+            },
+            None,
+        );
     }
     debug_assert!(
         !is_ffmpeg(cmd)
@@ -261,6 +326,7 @@ fn capture_child(
         .args(&cmd[1..])
         .envs(crate::gpu::child_env())
         .envs(sibling.then_some((WHOLE_ENV, "1")))
+        .envs(sibling.then(handed_on).flatten().map(|k| (KNOWN_ENV, k)))
         .envs(env.iter().map(|(k, v)| (*k, v.as_str())))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

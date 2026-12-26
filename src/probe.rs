@@ -520,16 +520,96 @@ fn dry_run_stub(path: &str) -> Value {
            "audio": {"codec": null, "channels": 0, "sample_rate": 0}, "audio_streams": [], "subtitle_streams": []})
 }
 
+/// What makes a file the one that was read before.
+fn same_file(path: &str) -> Option<(String, u64, u64, i128)> {
+    let m = std::fs::metadata(path).ok()?;
+    let id = crate::os::file_id(path).map_or(0, |id| id.1);
+    Some((realpath(path), id, m.len(), crate::os::mtime_ns(&m)))
+}
+
+/// The answer to a smaller question about a file whose whole answer is known already, so that ffprobe is not started
+/// for it: `-show_entries` of streams, format and chapters, as JSON or a single column. None: ask it.
+pub fn known(cmd: &[String]) -> Option<String> {
+    let (mut select, mut entries, mut form, mut path) = (None, None, None, None);
+    let mut words = cmd[1..].iter().map(String::as_str);
+    while let Some(w) = words.next() {
+        match w {
+            "-v" | "-protocol_whitelist" => drop(words.next()),
+            "-select_streams" => select = words.next(),
+            "-show_entries" => entries = words.next(),
+            "-of" | "-print_format" => form = words.next(),
+            _ if w.starts_with('-') || path.is_some() => return None,
+            _ => path = Some(w.strip_prefix("file:").unwrap_or(w)),
+        }
+    }
+    let key = same_file(path?)?;
+    let doc: Value = serde_json::from_str(st().probe_reads.get(&key)?).ok()?;
+    let asked: Vec<(&str, Vec<&str>)> = entries?
+        .split(':')
+        .map(|e| e.split_once('=').map(|(s, k)| (s, k.split(',').collect())))
+        .collect::<Option<_>>()?;
+    let chosen = |streams: &[Value]| -> Option<Vec<Value>> {
+        let Some(s) = select else {
+            return Some(streams.to_vec());
+        };
+        let (kind, nth) = s.split_once(':').map_or((s, None), |(k, n)| (k, Some(n)));
+        let kind = match kind {
+            "v" => "video",
+            "a" => "audio",
+            "s" => "subtitle",
+            _ => return None,
+        };
+        let of = streams.iter().filter(|s| s["codec_type"] == kind).cloned();
+        Some(match nth {
+            Some(n) => of.skip(n.parse().ok()?).take(1).collect(),
+            None => of.collect(),
+        })
+    };
+    let only = |v: &Value, keys: &[&str]| -> Map<String, Value> {
+        let all = v.as_object().into_iter().flatten();
+        let all = all.filter(|(k, _)| keys.contains(&k.as_str()));
+        all.map(|(k, v)| (k.clone(), v.clone())).collect()
+    };
+    let mut out = Map::new();
+    for (section, keys) in &asked {
+        let many = |l: Vec<Value>| -> Value { l.iter().map(|v| only(v, keys)).collect() };
+        let list = |name: &str| doc[name].as_array().cloned().unwrap_or_default();
+        let (name, said) = match *section {
+            "stream" => ("streams", many(chosen(&list("streams"))?)),
+            "chapter" => ("chapters", many(list("chapters"))),
+            "format" => ("format", Value::Object(only(&doc["format"], keys))),
+            _ => return None,
+        };
+        out.insert(name.into(), said);
+    }
+    match form? {
+        "json" => Some(Value::Object(out).to_string()),
+        "csv=p=0" => {
+            let [(_, keys)] = &asked[..] else {
+                return None;
+            };
+            let [key] = keys[..] else { return None };
+            let said = out.values().next()?;
+            let rows = said
+                .as_array()
+                .cloned()
+                .unwrap_or_else(|| vec![said.clone()]);
+            let plain = |v: &Value| {
+                let t = v[key]
+                    .as_str()
+                    .map(String::from)
+                    .or_else(|| Some(v[key].as_i64()?.to_string()))?;
+                (!t.contains([',', '"', '\n'])).then(|| t + "\n")
+            };
+            rows.iter().map(plain).collect()
+        }
+        _ => None,
+    }
+}
+
 /// ffprobe's -show_format -show_streams -show_chapters for a file, kept while the file is the same.
 pub fn probe_read(path: &str) -> (i64, String, String) {
-    let key = std::fs::metadata(path).ok().map(|m| {
-        (
-            realpath(path),
-            crate::os::file_id(path).map_or(0, |id| id.1),
-            m.len(),
-            crate::os::mtime_ns(&m),
-        )
-    });
+    let key = same_file(path);
     if let Some(k) = &key
         && let Some(out) = st().probe_reads.get(k).cloned()
     {
@@ -546,10 +626,16 @@ pub fn probe_read(path: &str) -> (i64, String, String) {
         cmd.push("-show_program_version".into());
     }
     cmd.extend(["-show_format", "-show_streams", "-show_chapters", path].map(String::from));
-    let o = run_quiet(cmd);
+    let mut o = run_quiet(cmd);
     if new {
         crate::runner::version_said(&o.stdout);
         require_tool("ffprobe");
+        // of the file only, as it is when ffprobe was known already
+        if let Some(a) = o.stdout.find("\"program_version\"")
+            && let Some(b) = o.stdout[a..].find("},")
+        {
+            o.stdout.replace_range(a..a + b + 2, "");
+        }
     }
     if let Some(k) = key
         && o.ok()
