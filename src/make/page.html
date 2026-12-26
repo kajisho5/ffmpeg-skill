@@ -286,7 +286,8 @@ let engine = served;
 
 let asking = false, again = false;
 async function replan() {
-  if (!about || !about.words && !about.speech) return;
+  // the words of a file are here before the pauses are: they can be struck, and the plan follows
+  if (!about || about.early || !about.words && !about.speech) return;
   if (asking) { again = true; return; }
   asking = true;
   try {
@@ -330,7 +331,23 @@ function step(by) {
 
 /* which words stay: a stretch of time holds the words whose middle lies in it */
 const middle = w => (w[1] + w[2]) / 2;
-const within = (all, t) => (all || []).some(r => r[0] <= t && t < r[1]);
+// an hour of talk has ten thousand words and may have hundreds of cuts: each list is put in order once, and looked up
+const ordered = new WeakMap();
+function within(all, t) {
+  if (!all || !all.length) return false;
+  let o = ordered.get(all);
+  if (!o) {
+    o = [];
+    for (const r of [...all].filter(r => r[0] < r[1]).sort((x, y) => x[0] - y[0])) {
+      const l = o[o.length - 1];
+      if (l && r[0] <= l[1]) l[1] = Math.max(l[1], r[1]); else o.push([r[0], r[1]]);
+    }
+    ordered.set(all, o);
+  }
+  let a = 0, b = o.length;
+  while (a < b) { const m = (a + b) >> 1; if (o[m][1] <= t) a = m + 1; else b = m; }
+  return a < o.length && o[a][0] <= t;
+}
 function stays() {
   const s = about.words.map(w => !edit.keep);
   for (const k of edit.keep || []) { const r = about.sentences[k - 1]; if (r) s.fill(true, r[0], r[1]); }
@@ -353,8 +370,16 @@ function keepOnly(s) {
     });
     return all;
   };
-  let only = edit.only || null, cut = (edit.cut || []).filter(r => !W.some((w, i) => s[i] && within([r], middle(w))));
-  const quiet = cut.some(r => !W.some(w => within([r], middle(w))));
+  // the words of a stretch that `pick` takes, found by their middles, put in order
+  const mids = W.map((w, i) => [middle(w), i]).sort((x, y) => x[0] - y[0]);
+  const holds = (r, pick) => {
+    let a = 0, b = mids.length;
+    while (a < b) { const m = (a + b) >> 1; if (mids[m][0] < r[0]) a = m + 1; else b = m; }
+    for (; a < mids.length && mids[a][0] < r[1]; a++) if (pick(mids[a][1])) return true;
+    return false;
+  };
+  let only = edit.only || null, cut = (edit.cut || []).filter(r => !holds(r, i => s[i]));
+  const quiet = cut.some(r => !holds(r, () => true));
   if (only) only = joined([...only, ...runs(i => s[i] && !within(edit.only, middle(W[i])))]);
   cut = joined([...cut, ...runs(i => !s[i] && !within(cut, middle(W[i])) && (!only || within(only, middle(W[i]))))]);
   let best = {only, cut};
@@ -666,11 +691,15 @@ function transcript() {
 function words() {
   if (!spans.length) return;
   const s = stays(), fix = fixed();
+  if (spans[lit]) spans[lit].classList.remove('now');
   spans.forEach((w, i) => {
     const f = fix[i], text = f === undefined ? about.words[i][0].trim() : f || about.words[i][0].trim();
     if (!w.firstElementChild && w.textContent !== text) w.textContent = text;
-    w.className = 'w' + (s[i] ? '' : ' gone') + (f === '' ? ' quiet' : f !== undefined ? ' fixed' : about.words[i][3] < 0.45 && s[i] ? ' unsure' : '') + (sel && i >= sel[0] && i <= sel[1] ? ' sel' : '');
-    w.title = f === '' ? say('Said, but not in the captions', '声はあるが、字幕には出さない') : about.words[i][3] < 0.45 && f === undefined && s[i] ? say('Not sure it was heard right', '聞き間違いかもしれません') : '';
+    const looks = 'w' + (s[i] ? '' : ' gone') + (f === '' ? ' quiet' : f !== undefined ? ' fixed' : about.words[i][3] < 0.45 && s[i] ? ' unsure' : '') + (sel && i >= sel[0] && i <= sel[1] ? ' sel' : '');
+    const says = f === '' ? say('Said, but not in the captions', '声はあるが、字幕には出さない') : about.words[i][3] < 0.45 && f === undefined && s[i] ? say('Not sure it was heard right', '聞き間違いかもしれません') : '';
+    // ten thousand of them, and one stroke changes a few
+    if (w.looks !== looks) w.className = w.looks = looks;
+    if (w.says !== says) w.title = w.says = says;
   });
   for (const r of rows) {
     let i = r.a; while (i < r.b && !s[i]) i++;
@@ -769,6 +798,7 @@ function rewrite(i) {
 const tl = $('tl'), tc = tl.getContext('2d');
 let span = [0, 1], hatch = null;
 const xOf = (s, W) => (s - span[0]) / (span[1] - span[0]) * W;
+let loud = {};
 function timeline() {
   if (!about) return;
   const r = tl.getBoundingClientRect(), dpr = Math.min(2, window.devicePixelRatio || 1), W = Math.round(r.width * dpr), H = Math.round(r.height * dpr);
@@ -779,11 +809,18 @@ function timeline() {
   const kept = plan ? plan.kept : [[0, about.seconds]];
   if (stripH) for (const t of thumbs) { const x = xOf(t.from, w), y = xOf(t.to, w); if (y > 0 && x < w) c.drawImage(t.pic, x, top, y - x + 0.5, stripH); }
   const lv = about.levels || [];
-  const bars = Math.floor(w / (3 * dpr));
+  const bars = Math.floor(w / (3 * dpr)), of = `${span[0]}|${span[1]}|${bars}`;
+  if (loud.lv !== lv || loud.of !== of) {
+    loud = {lv, of, peaks: Array.from({length: bars}, (_, i) => {
+      const a = span[0] + (span[1] - span[0]) * i / bars, b = span[0] + (span[1] - span[0]) * (i + 1) / bars;
+      let m = 0; for (let j = Math.floor(a * 20); j < Math.max(b * 20, Math.floor(a * 20) + 1); j++) m = Math.max(m, lv[j] || 0);
+      return m;
+    })};
+  }
+  const peaks = loud.peaks;
   for (let i = 0; i < bars; i++) {
     const a = span[0] + (span[1] - span[0]) * i / bars, b = span[0] + (span[1] - span[0]) * (i + 1) / bars;
-    let m = 0; for (let j = Math.floor(a * 20); j < Math.max(b * 20, Math.floor(a * 20) + 1); j++) m = Math.max(m, lv[j] || 0);
-    const on = kept.some(p => (a + b) / 2 >= p[0] && (a + b) / 2 < p[1]), h = Math.max(1.5 * dpr, Math.pow(m / 99, 2.2) * waveH);
+    const m = peaks[i], on = within(kept, (a + b) / 2), h = Math.max(1.5 * dpr, Math.pow(m / 99, 2.2) * waveH);
     c.fillStyle = on ? '#d8d8df' : '#4b4b57'; c.fillRect(i * w / bars, waveT + (waveH - h) / 2, 2 * dpr, h);
   }
   // what is taken out
@@ -804,8 +841,9 @@ function timeline() {
   c.fillStyle = '#ffffff66';
   for (const t of about.cuts) c.fillRect(xOf(t, w), top - 5 * dpr, 1.5 * dpr, 4 * dpr);
   // the captions, where they are said
-  if (plan) for (const p of plan.pages) {
-    const a = toSource(p[0]), b = toSource(p[1] - 0.001), x = xOf(a, w), y = xOf(b, w), now = pos >= a && pos < b;
+  if (plan && !plan.said) plan.said = plan.pages.map(p => [toSource(p[0]), toSource(p[1] - 0.001)]);
+  if (plan) for (const [a, b] of plan.said) {
+    const x = xOf(a, w), y = xOf(b, w), now = pos >= a && pos < b;
     c.fillStyle = now ? '#ffd60a' : '#4b4b57'; c.beginPath(); c.roundRect(x + 1, H - 14 * dpr, Math.max(2, y - x - 2), 6 * dpr, 3 * dpr); c.fill();
   }
   if (range) {
@@ -1035,7 +1073,7 @@ function film() {
   return URL.createObjectURL(new Blob([Uint8Array.from(atob(t), c => c.charCodeAt(0))], {type: 'video/mp4'}));
 }
 async function begin() {
-  let known = false, looked = -1;
+  let known = false, looked = -1, early = false;
   for (;;) {
     let s; try { s = DATA.live ? await ask('state') : DATA; } catch (e) { return lost(e); }
     const first = !about; about = s.about;
@@ -1052,8 +1090,8 @@ async function begin() {
       transcript(); fit(); load(film() || s.source); buttons(); marks();
     }
     if (about.words && !known) { known = true; transcript(); paint(); await replan(); }
-    else if (known && about.looked !== looked) replan();
-    looked = about.looked; timeline();
+    else if (known && (about.looked !== looked || early && !about.early)) replan();
+    looked = about.looked; early = about.early; timeline();
     const w = document.querySelector('.wait');
     if (w && about.hearing && about.hearing[0]) { w.firstChild.textContent = about.hearing[1]; w.lastChild.textContent = `${say('Listening…', '聞き取っています…')} ${Math.round(about.hearing[0] * 100)}%`; w.lastChild.scrollIntoView({block: 'nearest'}); }
     if (!DATA.live || known && about.ready) break;

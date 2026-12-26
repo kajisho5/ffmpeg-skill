@@ -165,7 +165,7 @@ dependencies = [
 
 [[package]]
 name = "ffmpeg-skill-rs"
-version = "5.2.1"
+version = "5.2.2"
 dependencies = [
  "editing",
  "mimalloc",

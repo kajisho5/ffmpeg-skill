@@ -6,7 +6,9 @@ use super::cache::{Cache, short as few};
 use super::captions;
 use super::checks::Condition;
 use super::facts::{self, Ask};
+use super::listen;
 use super::server::{Answer, Asked, Server};
+use super::sound;
 use super::source::Source;
 use editing::edit::Edit;
 use editing::facts::{Heard, Seen};
@@ -40,13 +42,17 @@ fn about(src: &Source, h: Option<&Heard>, seen: &Seen, levels: &[u8]) -> Value {
     v
 }
 
-/// How loud each 1/20 s is, 0 to 99, for the timeline.
-fn levels(src: &Source) -> Vec<u8> {
-    if !src.sound {
-        return vec![];
+/// The same for a source nobody listens to here.
+fn heard_levels(src: &Source) -> Vec<u8> {
+    match src.sound {
+        true => levels(&sound::for_the_ear(src, None)),
+        false => vec![],
     }
-    super::sound::for_the_ear(src, None)
-        .chunks(800)
+}
+
+/// How loud each 1/20 s is, 0 to 99, for the timeline.
+fn levels(pcm: &[f32]) -> Vec<u8> {
+    pcm.chunks(800)
         .map(|c| {
             let top = c.iter().fold(0f32, |m, v| m.max(v.abs())).max(1e-5);
             // 60 dB of it
@@ -197,7 +203,7 @@ pub fn write(f: &Facts, output: &str, conditions: &[Condition], name: &str) {
         "live": false,
         "source": if film.is_empty() { link(&f.src.path, &folder) } else { String::new() },
         "made": link(output, &folder),
-        "about": about(f.src, Some(f.h), f.seen, &levels(f.src)),
+        "about": about(f.src, Some(f.h), f.seen, &heard_levels(f.src)),
         "edit": f.e.to_json(),
         "plan": editing::page::drawn(f.plan, f.e),
         "conditions": conditions.iter().map(Condition::to_json).collect::<Vec<_>>(),
@@ -245,6 +251,8 @@ struct Session {
     cache: Cache,
     edit: Mutex<Edit>,
     heard: Mutex<Option<Arc<Heard>>>,
+    /// The words of a file of captions: they are known before anybody listened for the pauses.
+    read: Mutex<Option<Arc<Heard>>>,
     /// While it listens: the part done and the words so far.
     hearing: Mutex<(f64, String)>,
     /// What was seen so far, and up to which second.
@@ -267,8 +275,19 @@ impl Session {
     /// Listen and look, the ears first: the words are what the page is made of.
     fn find_out(&self) {
         std::thread::scope(|s| {
-            s.spawn(|| *held(&self.levels) = levels(&self.src));
-            s.spawn(|| {
+            sound::share(&self.src);
+            if self.src.sound {
+                s.spawn(|| *held(&self.levels) = levels(&sound::pcm(&self.src, None)));
+            }
+            // with the words known the pauses are what is waited for: whoever looks for faces lets them go first
+            let (done, listened) = std::sync::mpsc::channel::<()>();
+            s.spawn(move || {
+                let _done = done;
+                if let Some(f) = &self.ask.file {
+                    let said = listen::from_file(f, self.ask.language.as_deref().unwrap_or(""));
+                    let h = Heard::new(said.words, vec![], said.language, said.from, true);
+                    *held(&self.read) = Some(Arc::new(h));
+                }
                 let h = facts::heard(&self.src, &self.ask, &self.cache, |to, words| {
                     let language = editing::breaks::script_of(words.last().map_or("", |w| &w.text));
                     *held(&self.hearing) = (
@@ -279,7 +298,10 @@ impl Session {
                 *held(&self.letters) = Some(Letters::new(&h.language, &[]));
                 *held(&self.heard) = Some(Arc::new(h));
             });
-            s.spawn(|| {
+            s.spawn(move || {
+                if self.ask.file.is_some() {
+                    let _ = listened.recv();
+                }
                 if self.src.seconds <= 180.0 {
                     let all = facts::seen(&self.src, &[], &self.cache);
                     *held(&self.seen) = (all, self.src.seconds);
@@ -297,12 +319,18 @@ impl Session {
                 }
             });
         });
+        sound::forget();
     }
 
     fn state(&self) -> Value {
         let h = held(&self.heard).clone();
+        let read = held(&self.read).clone().filter(|_| h.is_none());
         let seen = held(&self.seen);
-        let mut about = about(&self.src, h.as_deref(), &seen.0, &held(&self.levels));
+        let known = h.as_deref().or(read.as_deref());
+        let mut about = about(&self.src, known, &seen.0, &held(&self.levels));
+        if read.is_some() {
+            about["early"] = json!(true);
+        }
         about["looked"] = few(seen.1);
         if h.is_none() {
             let (part, text) = &*held(&self.hearing);
@@ -793,6 +821,7 @@ pub fn main() {
         src,
         edit: Mutex::new(e),
         heard: Mutex::new(None),
+        read: Mutex::new(None),
         hearing: Mutex::new((0.0, String::new())),
         seen: Mutex::new((Seen::default(), 0.0)),
         levels: Mutex::new(vec![]),

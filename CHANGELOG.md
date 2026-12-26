@@ -1,5 +1,19 @@
 # Changelog
 
+## 5.2.2
+
+### Fixed
+
+- `make short` and `review` ran out of memory and died from about 28 stretches to cut out: every cut doubled what was
+  kept in mind. 280 cuts are planned as quickly as ten now.
+
+### Changed
+
+- `review` with a file of captions shows the words at once and listens for the pauses behind them. For an hour of talk
+  that is 0.2 s, not 38 s; the first plan is there after 25 s, not 43 s.
+- The review page answers faster when there is much to show: with an hour and 10,800 words a stroke takes 89 ms, not
+  160 ms.
+
 ## 5.2.1
 
 ### Fixed
