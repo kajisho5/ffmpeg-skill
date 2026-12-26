@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
-"""Text in every language: the port measures it, names its script and breaks its lines as 4.x does.
+"""Text in every language: its width, its script and where its lines break are what tests/text.jsonl.gz holds.
 
-    python3 tests/text.py --py /path/to/ffmpeg-skill [--program target/debug/examples/text] [--cases 6000] [--seed 1]
+    python3 tests/text.py [--program target/debug/examples/text]
+    python3 tests/text.py --write     # after a change that is meant: hold what the program says now, and look at the difference first
 
-Sentences in seventeen languages, and random pieces of them put together with emoji, hyphens and marks."""
+Sentences in seventeen languages, and random pieces of them put together with emoji, hyphens and marks. The answers were
+those of 4.x, in Python, when they were first written down: 6,600 of 6,600 (2026-12-26)."""
 import argparse
+import gzip
 import json
 import random
 import subprocess
 import sys
 from pathlib import Path
 
+HELD = Path(__file__).with_name("text.jsonl.gz")
 SENTENCES = [
     "We walked down to the water before the sun came up, and nobody else was there.", "state-of-the-art, well-known and half-finished",
     "Hola, ¿cómo estás? Mañana iremos al mar con los niños.", "Où est la bibliothèque ? C'est à côté de l'église.", "Die Straße ist länger, als ich dachte.",
@@ -47,31 +51,31 @@ def cases(n, seed):
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--py", required=True)
     ap.add_argument("--program", default=str(Path(__file__).resolve().parent.parent / "target" / "debug" / "examples" / "text"))
-    ap.add_argument("--cases", type=int, default=6000)
-    ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--write", action="store_true")
     args = ap.parse_args()
-    sys.path.insert(0, str(Path(args.py) / "scripts"))
-    from _common import emoji, fonts, wrap
-    all_ = list(cases(args.cases, args.seed))
-    r = subprocess.run([args.program], input="".join(json.dumps(c) + "\n" for c in all_), capture_output=True, text=True, encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    held = [] if args.write else [json.loads(line) for line in gzip.decompress(HELD.read_bytes()).decode("utf-8").splitlines()]
+    asked = list(cases(6000, 1)) if args.write else [c for c, _ in held]
+    r = subprocess.run([args.program], input="".join(json.dumps(c) + "\n" for c in asked), capture_output=True, text=True, encoding="utf-8")
     if r.returncode:
         print(r.stderr[-2000:])
         return 1
+    said = [json.loads(line) for line in r.stdout.split("\n") if line]
+    assert len(said) == len(asked), (len(said), len(asked))
+    if args.write:
+        text = "".join(json.dumps([c, a], ensure_ascii=False, separators=(",", ":")) + "\n" for c, a in zip(asked, said))
+        HELD.write_bytes(gzip.compress(text.encode("utf-8"), 9, mtime=0))
+        print(f"{len(said)} texts held, {HELD.stat().st_size} bytes")
+        return 0
     wrong = 0
-    for c, line in zip(all_, r.stdout.split("\n")):
-        got, sliced = json.loads(line), []
-        lines = wrap.wrap_text(c["text"], c["em"], mode=c["mode"], lang=c["lang"], slice_overlong=c["slice"], sliced=sliced)
-        want = {"width": wrap.text_width_em(c["text"]), "script": fonts.detect_script(c["text"], c["lang"]), "lines": lines, "sliced": sliced,
-                "variants": [list(v) for v in wrap.wrap_variants(c["text"], c["em"], mode=c["mode"], lang=c["lang"], slice_overlong=c["slice"])],
-                "emoji": [list(e) for e in emoji.emoji_clusters(c["text"])]}
+    for (c, want), got in zip(held, said):
         bad = [k for k in want if (abs(got[k] - want[k]) > 1e-9 if k == "width" else got[k] != want[k])]
         if bad:
             wrong += 1
             if wrong <= 8:
-                print(json.dumps(c, ensure_ascii=False), *(f"\n    {k}: 4.x {want[k]!r}\n       here {got[k]!r}" for k in bad))
-    print(f"{len(all_) - wrong} of {len(all_)} texts come out alike")
+                print(json.dumps(c, ensure_ascii=False), *(f"\n    {k}: held {want[k]!r}\n         now  {got[k]!r}" for k in bad))
+    print(f"{len(held) - wrong} of {len(held)} texts come out alike")
     return bool(wrong)
 
 

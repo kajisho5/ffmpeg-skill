@@ -19,7 +19,6 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import changes
-from words import help_now as now
 
 _AV = "-map 0:v -map 1:a -c:v libx264 -preset ultrafast -pix_fmt yuv420p -g 5 -c:a aac -shortest"
 FIXTURES = [
@@ -492,7 +491,7 @@ _MASKS = [(re.compile(p), r) for p, r in (
     (rf"\.ffskill-{_TMP}(?=[/\\])", ".ffskill-<tmp>"),
     (r"ffskill-(\w+-)?\d+(-\d+)?", r"ffskill-\1<pid>"),
     (r"\.normalize-\d+\.", ".normalize-<pid>."),
-    (rf"(ffmpeg-skill-(?:text|measure|sequence)-)[A-Za-z0-9_]+(?=/|\b)", r"\1<tmp>"),
+    (r"(ffmpeg-skill-(?:text|measure|sequence)-)[A-Za-z0-9_]+(?=/|\b)", r"\1<tmp>"),
     (rf"(ffmpeg-skill-vidstab-|ffskill_[a-z0-9_]*_|ffskill-chapters-){_TMP}", r"\1<tmp>"),
     (rf"/tmp{_TMP}\.txt", "/tmp<tmp>.txt"),
     (r"chapters-\d+-", "chapters-<pid>-"),
@@ -537,7 +536,6 @@ def _mask(value, d: Path):
         value = _without(value, d)
         for pattern, to in _MASKS:
             value = pattern.sub(to, value)
-        value = now(value)
     return value
 
 
@@ -680,8 +678,7 @@ def being_written(at: Path):
     return at.is_file() or any(at.parent.glob(f".{at.stem}.ffskill-*{at.suffix}"))
 
 
-def run_case(base, new, files, tree, argv, d: Path, fx: Path):
-    """`new`: this side is 5.0; None: both are 4.x, and nothing is brought to another form."""
+def run_case(base, files, tree, argv, d: Path, fx: Path):
     d.mkdir()
     (d / "tmp").mkdir()
     (d / "in").mkdir()
@@ -739,12 +736,11 @@ def run_case(base, new, files, tree, argv, d: Path, fx: Path):
             # and its folder in the temporary place if it was at work just then
             o["files"] = {n: f for n, f in o["files"].items() if not n.endswith(".ffskill-lock") and not re.match(r"tmp[\\/]", n)}
         o["outside"] = sorted(n for n in o["files"] if n.startswith("outside/") and n not in had)
-        tool = next((a[5:] for a in run if a.startswith("TOOL:")), "batch")
-        seen.append(o if new is None else changes.batched(o, new, tool))
+        seen.append(changes.alike(o))
     return seen
 
 
-def compare(py_tool: Path, rs_tool: Path, work: Path, py_twice: bool, only: str = "", cases=None, may_vary: bool = False,
+def compare(before: Path, program: Path, work: Path, twice: bool, only: str = "", cases=None, may_vary: bool = False,
             second: list | None = None, every: int = 1):
     fx = work / "batch_fixtures"
     fx.mkdir()
@@ -752,8 +748,8 @@ def compare(py_tool: Path, rs_tool: Path, work: Path, py_twice: bool, only: str 
         subprocess.run(["ffmpeg", "-y", "-v", "error", *shlex.split(spec), name], cwd=fx, check=True)
     for name, text in TEXTS.items():
         (fx / name).write_text(text, encoding="utf-8")
-    py_base, rs_base = [sys.executable, str(py_tool)], [str(rs_tool)]
-    cases = [c for c in (CASES if cases is None else cases) if only in c[0] and (py_twice or not changes.OWN_BATCHES.search(c[0]))]
+    before_base, now_base = [str(before)], [str(program)]
+    cases = [c for c in (CASES if cases is None else cases) if only in c[0]]
     if os.name == "nt":  # a program there is not asked to stop, so it cannot tidy up what it was writing
         asked = [c for c in cases if c[0].startswith("stopped")]
         cases = [c for c in cases if c not in asked]
@@ -764,29 +760,30 @@ def compare(py_tool: Path, rs_tool: Path, work: Path, py_twice: bool, only: str 
         def side(who):
             d = work / f"batch_{i:03d}_{who[0]}"
             try:
-                return run_case(who[1], None if py_twice else who[0] == "rs", files, tree, argv, d, fx)
+                return run_case(who[1], files, tree, argv, d, fx)
             finally:
                 shutil.rmtree(d, ignore_errors=True)
         with ThreadPoolExecutor(2) as pool:
-            got = dict(zip(("py", "rs"), pool.map(side, (("py", py_base), ("rs", py_base if py_twice else rs_base)))))
-        same = got["py"] == got["rs"]
-        if not same and may_vary and not py_twice:  # an encoder that varies: see REFERENCE_MAY_VARY in compare.py
-            of_py, of_rs = [got["py"]], [got["rs"]]
+            got = dict(zip(("old", "new"), pool.map(side, (("old", before_base), ("new", before_base if twice else now_base)))))
+        same = got["old"] == got["new"]
+        if not same and may_vary and not twice:  # an encoder that varies: see REFERENCE_MAY_VARY in compare.py
+            of_before, of_now = [got["old"]], [got["new"]]
             for _ in range(4):
-                of_py.append(side(("py", py_base)))
-                of_rs.append(side(("rs", rs_base)))
-                if same := any(a == b for a in of_py for b in of_rs):
+                of_before.append(side(("old", before_base)))
+                of_now.append(side(("new", now_base)))
+                if same := any(a == b for a in of_before for b in of_now):
                     break
             if same and second is not None:
                 second.append(f"batch {name}")
         escaped = sorted({n for who in got.values() for o in who for n in o["outside"]})
         wrong = bool(escaped) and name not in KNOWN_OUTSIDE
-        failures += not same or wrong
-        ends = ",".join(str(o["exit"]) for o in got["py"])
-        print(f"{'DIFF' if not same else 'ESCAPED' if wrong else 'same'}  batch {name} (exit {ends}){' LEFT OUTSIDE: ' + ', '.join(escaped) if escaped else ''}", flush=True)
-        if not same:
-            a = json.dumps(got["py"], indent=1, sort_keys=True, ensure_ascii=False).splitlines()
-            b = json.dumps(got["rs"], indent=1, sort_keys=True, ensure_ascii=False).splitlines()
-            for line in list(difflib.unified_diff(a, b, "py", "rs", lineterm=""))[2:60]:
+        meant = not same and changes.meant("batch", name)
+        failures += not same and not meant or wrong
+        ends = ",".join(str(o["exit"]) for o in got["old"])
+        print(f"{'ESCAPED' if wrong else 'same' if same else 'meant' if meant else 'DIFF'}  batch {name} (exit {ends}){' LEFT OUTSIDE: ' + ', '.join(escaped) if escaped else ''}", flush=True)
+        if not same and not meant:
+            a = json.dumps(got["old"], indent=1, sort_keys=True, ensure_ascii=False).splitlines()
+            b = json.dumps(got["new"], indent=1, sort_keys=True, ensure_ascii=False).splitlines()
+            for line in list(difflib.unified_diff(a, b, "old", "new", lineterm=""))[2:60]:
                 print("      " + line[:400])
     return len(cases), failures

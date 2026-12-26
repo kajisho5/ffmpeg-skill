@@ -5,10 +5,10 @@
     once.py ask NAME...   todo=true if one of them has to run, todo=false if none has; nothing is run
     once.py check         whether this file still says the truth about the repository
 
-What a check depends on is its command, the system, the commit of 4.x it compares with, and the files behind it, as git
-knows them. The single tools are a library (src/lib.rs) that cannot use the program's other commands (the modules of
-src/main.rs): the compiler sees to that. So a change in `make` cannot change what a tool does, and the comparison with
-4.x has nothing new to say about it.
+What a check depends on is its command, the system, the files behind it, as git knows them, and for a comparison the
+version that is out, which it compares with (REFERENCE, its tag). The single tools are a library (src/lib.rs) that cannot use the program's other commands (the modules of
+src/main.rs): the compiler sees to that. So a change in `make` cannot change what a tool does, and the comparison
+has nothing new to say about it. Nor has it where nothing behind it has changed since that version.
 
 Which FFmpeg, Python and Rust a runner brings is not looked at. Once a week, and whenever somebody starts the tests by
 hand, everything runs again whatever passed before (EVERYTHING=true), and so meets their new versions.
@@ -25,6 +25,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 KEPT = ROOT / ".passed"
+OUT = "python .github/scripts/out.py fetch target/out"
 P, EDIT = "target/release/ffmpeg-skill", "python tests/edit.py --program target/release/ffmpeg-skill"
 
 # how a runner is made ready counts too: a change there runs everything again
@@ -32,6 +33,7 @@ BUILT = ("src", "crates", "templates", "examples", "build.rs", "Cargo.toml", "Ca
 PROGRAM = (*BUILT, "LICENSE")  # skills/ is a page of text in it: "test" reads it, and what reads PAGES
 LIBRARY = BUILT  # and none of the program's own commands: see files()
 PAGES = ("*.md", "site", "assets", "docs")
+MEANT = ("tests/meant.txt",)
 
 # name: (what it is about, files besides, its commands)
 CHECKS = {
@@ -54,14 +56,14 @@ CHECKS = {
     "bounds": (PROGRAM, (), [f"python tests/bounds.py --program {P} --jobs 4"]),
     "npm": (PROGRAM, ("npm", *PAGES), [f"python npm/build.py --try {P}"]),
     # drawn text in 24 scripts, mixed scripts and emoji: the font, the line breaks, the pictures
-    "text": (LIBRARY, (), [
+    "text": (LIBRARY, ("tests/text.jsonl.gz",), [
         "cargo build --release --example text",
-        "python tests/text.py --py reference --program target/release/examples/text",
-        "python tests/compare_words.py --py reference --rs target/release --jobs 4",
+        "python tests/text.py --program target/release/examples/text",
         f"python tests/emoji.py --program {P}",
     ]),
-    "compare": (LIBRARY, (), ["python tests/compare.py --py reference --rs built --shard {SHARD}/6 --every {EVERY}"]),
-    "compare-sample": (LIBRARY, (), ["python tests/compare.py --py reference --rs target/release --every 12"]),
+    "words": (LIBRARY, MEANT, [OUT, "python tests/compare_words.py --before target/out --now target/release --jobs 4"]),
+    "compare": (LIBRARY, MEANT, [OUT, "python tests/compare.py --before target/out --now built --shard {SHARD}/6 --every {EVERY}"]),
+    "compare-sample": (LIBRARY, MEANT, [OUT, "python tests/compare.py --before target/out --now target/release --every 12"]),
 }
 
 
@@ -88,9 +90,14 @@ def scripts(path, seen):
     return seen
 
 
-def but_its_version(path):
+def own_files():
+    """Where the program's own commands lie, which the library cannot see."""
+    return tuple(f"src/{m}{end}" for m in commands_of_the_program() for end in (".rs", "/"))
+
+
+def but_its_version(path, text=None):
     """A file as it is but for the program's own version: a release changes that line and nothing that is checked."""
-    text = (ROOT / path).read_text(encoding="utf-8")
+    text = (ROOT / path).read_text(encoding="utf-8") if text is None else text
     text, times = re.subn(r'(^name = "ffmpeg-skill-rs"\nversion = )"[^"]+"', r"\1", text, flags=re.M)
     assert times == 1, f"{path} names the program's version {times} times"
     return hashlib.sha256(text.encode()).hexdigest()
@@ -101,7 +108,7 @@ def files(name):
     had = tracked(*about, *more)
     had.update({f: but_its_version(f) for f in ("Cargo.toml", "Cargo.lock") if f in had})
     if about is LIBRARY:
-        apart = tuple(f"src/{m}{end}" for m in commands_of_the_program() for end in (".rs", "/"))
+        apart = own_files()
         named = set()  # a file of the program that the library holds as text
         for f in had:
             if f.startswith("src/") and f.endswith(".rs") and not f.startswith(apart):
@@ -122,13 +129,32 @@ def told(name, every=None):
 
 
 def key(name, every=None):
-    whole = [name, platform.system(), platform.machine(), os.environ.get("REFERENCE", ""), told(name, every), sorted(files(name).items())]
+    whole = [name, platform.system(), platform.machine(), os.environ.get("REFERENCE", "") if CHECKS[name][1] is MEANT else "", told(name, every), sorted(files(name).items())]
     return hashlib.sha256(json.dumps(whole).encode()).hexdigest()
+
+
+def as_it_is_out(name):
+    """Whether all that a comparison depends on is what it was in the version it compares with."""
+    tag = os.environ.get("REFERENCE", "")
+    if CHECKS[name][1] is not MEANT or not tag:
+        return False
+    git = lambda *a: subprocess.run(["git", *a], cwd=ROOT, capture_output=True, text=True, encoding="utf-8")  # noqa: E731
+    if git("rev-parse", "-q", "--verify", f"refs/tags/{tag}").returncode:
+        git("fetch", "-q", "--depth", "1", "origin", f"refs/tags/{tag}:refs/tags/{tag}")
+    was = {line.split("\t", 1)[1]: line.split()[2] for line in git("ls-tree", "-r", tag).stdout.splitlines()}
+    was.update({f: but_its_version(f, git("show", f"{tag}:{f}").stdout) for f in ("Cargo.toml", "Cargo.lock") if f in was})
+    now = files(name)
+    about = (*CHECKS[name][0], *MEANT)
+    # what is gone since counts as well: src and crates of that version have nothing this one has not
+    gone = [f for f in was if f not in now and (f in about or f.startswith(tuple(a + "/" for a in about))) and not f.startswith(own_files())]
+    return bool(was) and not gone and all(was.get(f) == h for f, h in now.items())
 
 
 def passed(name):
     if os.environ.get("EVERYTHING") == "true":
         return None
+    if as_it_is_out(name):
+        return {"same": os.environ["REFERENCE"]}
     for every in (None, "1"):  # a round with every case answers for one with every third
         try:
             return json.loads((KEPT / key(name, every)).read_text(encoding="utf-8"))
@@ -139,6 +165,9 @@ def passed(name):
 
 def run(name):
     before = passed(name)
+    if before and "same" in before:
+        print(f"{name}: nothing it depends on has changed since {before['same']}, which it compares with. Not run.")
+        return 0
     if before:
         print(f"{name}: passed at {before['commit'][:7]} (run {before['run']}), and nothing it depends on has changed since. Not run again.")
         return 0
@@ -168,7 +197,7 @@ def check():
     named = {n for m in re.finditer(r"once\.py (?:run|ask) ([\w -]+)", flow) for n in m[1].split()}
     assert named == set(CHECKS), named ^ set(CHECKS)
     of = {n: files(n) for n in CHECKS}
-    for f, all_of, none_of in (("src/make/server.rs", {"test", "edit", "mcp"}, {"compare", "text"}), ("src/tools/cut.rs", set(CHECKS), set()),
+    for f, all_of, none_of in (("src/make/server.rs", {"test", "edit", "mcp"}, {"compare", "text", "words"}), ("src/tools/cut.rs", set(CHECKS), set()),
                                ("tests/compare_batch.py", {"compare", "compare-sample"}, {"edit", "test"}), ("README.md", {"npm", "issues"}, {"compare", "test"})):
         assert all(f in of[n] for n in all_of) and not any(f in of[n] for n in none_of), f
     assert all(any(f.startswith(".github/actions/") for f in had) for had in of.values())

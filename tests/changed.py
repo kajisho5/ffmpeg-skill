@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """What 5.0 does its own way, run by itself: the new forms, and what an old one is answered with.
-docs/changes-5.0.md lists them for a reader, tests/changes.py holds 4.x's answers against them.
+docs/changes-5.0.md lists them for a reader.
 
     python3 tests/changed.py --program target/release/ffmpeg-skill [--only WORD]
 """

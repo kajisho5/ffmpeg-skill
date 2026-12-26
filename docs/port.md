@@ -1,32 +1,31 @@
 # From 4.x to 5.0
 
-5.0 began as a port of ffmpeg-skill 4.x, which is Python, and 4.x is still what it is held against. Every
-one of its 41 tools is here with every mode it has; nothing is refused as not ported. What 5.0 does another
-way on purpose is in [changes-5.0.md](changes-5.0.md) for a reader and in `tests/changes.py` as code.
+5.0 began as a port of ffmpeg-skill 4.x, which is Python. Every one of its 41 tools is here with every mode it has. What
+5.0 does another way on purpose is in [changes-5.0.md](changes-5.0.md). Up to 5.2.2 every change was held against 4.x,
+file by file; what the two had in common is now what the version that is out does.
 
-## How it is held against 4.x
+## How a change is held against the version that is out
 
 `tests/compare.py` runs both on the same inputs and compares all they leave: whether the call succeeds,
 the kind of the error, the result document, every line on stderr, the bytes of every file written (or its
 decoded frames, where an encoder does not repeat itself), and what else lies in the folder afterwards.
-A call and an answer of 4.x are read through `tests/changes.py`, so any difference it does not name is a
-defect in one of the two; find out in which before changing either.
+A difference that is meant has a line in `tests/meant.txt`; any other is a defect.
 
 ```sh
 cargo build --release
-python3 tests/compare.py --py ../ffmpeg-skill --rs target/release            # every tool: two to three hours on four cores
-python3 tests/compare.py --py ../ffmpeg-skill --rs target/release --tool fit --only blur
+python3 .github/scripts/out.py fetch target/out                                   # the version that is out, for this system
+python3 tests/compare.py --before target/out --now target/release                 # every tool
+python3 tests/compare.py --before target/out --now target/release --tool fit --only blur
 ```
 
-`--py` names a checkout of 4.x at the release `ref:` gives in `.github/workflows/ci.yml`; `--py-twice`
-runs 4.x on both sides, which shows that the comparison itself is steady. CI runs every case on Linux
-and a sample on macOS and Windows.
+`--twice` runs the version that is out on both sides, which shows that the comparison itself is steady. CI runs every
+case on Linux and a sample on macOS and Windows; for a pull request every third case.
 
 | Test | What it holds |
 |---|---|
-| `tests/compare.py` | each tool against 4.x, `render` and `batch` with cases of their own |
+| `tests/compare.py` | each tool against the version that is out, `render` and `batch` with cases of their own |
 | `tests/changed.py` | what 5.0 does and 4.x does not: the calls and answers of `changes-5.0.md` |
-| `tests/text.py` | how wide a text is, its script and where its lines break, in 24 languages |
+| `tests/text.py` | how wide a text is, its script and where its lines break, in 24 languages, as `tests/text.jsonl.gz` holds it |
 | `tests/compare_words.py` | the same words drawn by both: the font, the subtitle file, every frame |
 | `tests/emoji.py` | an emoji stands in its gap, and no letter under it |
 | `tests/edit.py` | `edit`: each wish measured in the file that comes out |
@@ -61,8 +60,8 @@ and write), `runner` (starting FFmpeg, checking inputs and outputs), `decision` 
 `emit` (the result document), `state` (the run's flags, warnings and failures), `os` (what differs between
 systems, every path among it), `old` (what 4.x took and 5.0 does not).
 
-`src/helps.rs` and `src/text_tables.rs` are generated, by `tests/gen_helps.py` and
-`tests/gen_text_tables.py`. The range a number may have is read from its help text.
+`src/helps.rs` holds the help of every option of the single tools, `src/text_tables.rs` what a character is. Both were
+written from 4.x and from Unicode 15.1, and are kept by hand now. The range a number may have is read from its help text.
 
 ## Systems
 

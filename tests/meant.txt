@@ -1,0 +1,3 @@
+# Where this version answers another way than the one that is out, on purpose. One line for each:
+#   the version that brings it | the tool | a part of the case's name in tests/compare*.py | what is other, and why
+# A difference that has no line here fails the comparison. A line counts until its version is out, and may go after that.

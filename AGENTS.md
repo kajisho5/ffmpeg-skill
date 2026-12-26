@@ -1,14 +1,13 @@
 # For agents working on this repository
 
-This is ffmpeg-skill 5.0, one Rust program. [docs/port.md](docs/port.md) says what it is made of and how it
-is held against 4.x, [docs/plan-5.0.md](docs/plan-5.0.md) what is left to do.
+This is ffmpeg-skill 5, one Rust program. [docs/port.md](docs/port.md) says what it is made of and how a change is
+held against the version that is out, [docs/plan-5.0.md](docs/plan-5.0.md) what is left to do.
 
-- 4.x (Python) is the reference, at the release `ref:` names in `.github/workflows/ci.yml`. What 5.0 does
-  another way on purpose is in `docs/changes-5.0.md`, in `tests/changes.py` and, by itself, in
-  `tests/changed.py`: a change goes into all three. Any other difference is a defect.
+- The version that is out is the reference: what the single tools answer and write stays as it is there. A difference
+  that is meant gets a line in `tests/meant.txt` and a test of its own in `tests/changed.py`. Any other is a defect.
 - An option that would now mean something else is refused with the whole new call (`args::replaced`).
-- While working, compare the tool you changed: `python3 tests/compare.py --py REF --rs target/release
-  --tool T`. Compare every tool once before the PR, at most three or four at a time.
+- While working, compare the tool you changed: `python3 .github/scripts/out.py fetch target/out`, then
+  `python3 tests/compare.py --before target/out --now target/release --tool T`. CI compares the others.
 - A check that passed is not run again while nothing it depends on has changed, on a pull request or on `main`, whose
   round after each merge is what the next pull request starts from. The checks, their
   commands and what each is about are in `.github/scripts/once.py`: a new check goes into its table and into `ci.yml`,
@@ -16,7 +15,7 @@ is held against 4.x, [docs/plan-5.0.md](docs/plan-5.0.md) what is left to do.
   started by hand run everything.
 - **Do not wait for a check the change cannot reach**, and do not name a time before you have looked: `once.py` says what
   each check is about. A change of pages needs `tests/readme.py`, `tests/issues.py` and `npm/build.py --try`, minutes by hand.
-  The comparison with 4.x needs a change of the library (`src` without the commands of `src/main.rs`, `crates`). A release
+  The comparison with the version that is out needs a change of the library (`src` without the commands of `src/main.rs`, `crates`). A release
   tries what it ships on all five systems by itself and publishes nothing unless they all pass.
 - CI runs FFmpeg 8. Where Python chooses by FFmpeg version, also compare through a PATH wrapper that
   reports that version; a local 6.1 never takes those paths.

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Run the Rust port and ffmpeg-skill's Python tool on the same inputs and compare the results.
+"""Run the version that is out and this one on the same inputs and compare the results.
 
-The Python version is the reference: a case passes when both versions agree on whether the call
-succeeds, on the error's kind when it fails, and on the written file's packets (their hashes), its
-measured length and its notes when it succeeds. A difference is a defect in one of them.
+A case passes when both agree on whether the call succeeds, on the error's kind when it fails, and on the written file's
+packets (their hashes), its measured length and its notes when it succeeds. A difference is a defect, or it is meant and
+has a line in tests/meant.txt.
 For the analysis tools (cropdetect, scenes, check, look, report, verify) a case compares the exit
 code, the whole document (or the text printed without --json), every stderr line, and the bytes of
 every file left (a report's own folder, and verify's step times, masked).
@@ -15,7 +15,8 @@ names masked), what the tool says on stderr (wrote/error/hint/warning lines), th
 (each of `outputs` too), the files left in the folder and the text of an .edl/.json side file the
 run wrote.
 
-    python3 tests/compare.py --py ../ffmpeg-skill --rs target/release
+    python3 .github/scripts/out.py fetch before      # the version that is out, for this system
+    python3 tests/compare.py --before before --now target/release
 
 Needs ffmpeg and ffprobe on PATH. The test clip is made here, so no media is committed.
 """
@@ -27,10 +28,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import changes
-from words import help_now as now
 
 
 MUSIC = [
@@ -92,7 +93,7 @@ PROBE_CASES = [[f] for f, _ in PROBE_FIXTURES] + [
 ]
 
 
-def compare_probe(py_tool, rs_tool, work):
+def compare_probe(before, program, work):
     d = work / "probe"
     d.mkdir()
     (d / "meta.txt").write_text(";FFMETADATA1\ntitle=Chaptered\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=1500\ntitle=One\n"
@@ -108,18 +109,19 @@ def compare_probe(py_tool, rs_tool, work):
     failures = 0
     for argv in PROBE_CASES:
         got = []
-        for new, base in enumerate(([sys.executable, str(py_tool)], [str(rs_tool)])):
+        for base in ([str(before)], [str(program)]):
             proc = subprocess.run(base + argv, cwd=d, capture_output=True, text=True, encoding="utf-8", errors="replace")
             # ffmpeg's log prefixes carry the address of a context, which differs on every run
-            text = "\n".join(now(ln) for ln in re.sub(r"@ (0x)?[0-9a-fA-F]+\]", "@ ADDR]", proc.stdout).split("\n"))
-            got.append((proc.returncode, json.dumps(changes.probed(text, bool(new)), indent=1, sort_keys=True, ensure_ascii=False)))
+            text = re.sub(r"@ (0x)?[0-9a-fA-F]+\]", "@ ADDR]", proc.stdout)
+            got.append((proc.returncode, changes.alike(text)))
         same = got[0] == got[1]
-        failures += not same
-        print(f"{'same' if same else 'DIFF'}  probe {' '.join(argv)}")
+        label = "same" if same else "meant" if changes.meant("probe", " ".join(argv)) else "DIFF"
+        failures += label == "DIFF"
+        print(f"{label}  probe {' '.join(argv)}")
         if not same:
             import difflib
-            print(f"      exit codes: py {got[0][0]}, rs {got[1][0]}")
-            for line in list(difflib.unified_diff(got[0][1].splitlines(), got[1][1].splitlines(), "py", "rs", lineterm=""))[2:40]:
+            print(f"      exit codes: before {got[0][0]}, now {got[1][0]}")
+            for line in list(difflib.unified_diff(got[0][1].splitlines(), got[1][1].splitlines(), "old", "new", lineterm=""))[2:40]:
                 print("      " + line)
     return len(PROBE_CASES), failures
 
@@ -3552,11 +3554,6 @@ def _normalise(value, d: Path):
         value = re.sub(r"(ffskill_2pass_|ffmpeg-skill-sequence-|ffskill_loop_|ffskill_meta_|ffskill-chapters-|ffskill_levels_|ffskill_join_|ffskill_silence_|ffskill_compare_|ffskill_audition_|ffskill_cut_)[A-Za-z0-9_]+", r"\1<tmp>", value)
         value = re.sub(r"\b[A-Z0-9_]{1,6}~\d+", "<8.3>", value)  # a folder's short name on Windows
         value = re.sub(r"\b(I=-?\d+|TP=-?\d+|LRA=\d+)\.0(?=:)", r"\1", value)  # loudnorm's targets, -16 or -16.0
-        value = now(value)  # 4.x names a file, cut.py; 5.0 a command
-        # what is said of an unknown option: 5.0 names the call that lists the options
-        value = re.sub(r"(?:hint: )?(?:--?[\w-]+ is not an option of this tool|ffmpeg-skill [a-z]+ --help lists what it takes)", "<its options>", value)
-        if "invalid choice" in value and len(value) > 250:  # cut off at so many characters, "check.py" and all
-            value = value[:200]
         return _ADDR.sub("@ ADDR]", value)
     return value
 
@@ -3568,7 +3565,7 @@ def write_outcome(rc, stdout, stderr, d: Path):
     except ValueError:
         doc = None
     if rc == 2:
-        # argparse's refusal (or a flag the port refuses): under --json the failure document, its hint
+        # a call that is refused: under --json the failure document, its hint
         # the answer to a mistyped option
         o["json"] = doc is not None
         if isinstance(doc, dict):
@@ -3992,14 +3989,14 @@ REFERENCE_MAY_VARY = set(WRITE_TOOLS)
 SECOND_RUNS = []
 
 
-def compare_write_tool(tool, py_tool, rs_tool, work: Path, fx: Path, py_twice: bool, only: str = ""):
+def compare_write_tool(tool, before, program, work: Path, fx: Path, twice: bool, only: str = ""):
     if tool == "render":  # projects, not one input: its own fixtures, cases and runner
         import compare_render
-        return compare_render.compare(py_tool, rs_tool, work, py_twice, only, EVERY, may_vary=True, second=SECOND_RUNS)
+        return compare_render.compare(before, program, work, twice, only, EVERY, may_vary=True, second=SECOND_RUNS)
     if tool == "batch":  # folders of clips, likewise
         import compare_batch
         # what a run does that is stopped or held up differs from system to system: never less than every fourth
-        return compare_batch.compare(py_tool, rs_tool, work, py_twice, only, may_vary=True, second=SECOND_RUNS, every=min(EVERY, 4))
+        return compare_batch.compare(before, program, work, twice, only, may_vary=True, second=SECOND_RUNS, every=min(EVERY, 4))
     if tool == "background":
         cases = BACKGROUND_CASES
     elif tool == "insert":
@@ -4036,72 +4033,61 @@ def compare_write_tool(tool, py_tool, rs_tool, work: Path, fx: Path, py_twice: b
             cases.append((n, a))
     cases = list(cases) + [(" ".join(argv).replace("\n", " "), argv) for argv in LATER_CASES.get(tool, [])]
     cases = sample([c for c in cases if only in c[0]])
-    failures = 0
-    own = 0
-    for i, (name, argv) in enumerate(cases):
-        asked = changes.call(tool, argv, name)
-        if asked is None and not py_twice:
-            own += 1
-            continue  # tests/changed.py has it
-        results = {}
-        sides = (("py", [sys.executable, str(py_tool)]),
-                 ("rs", [sys.executable, str(py_tool)] if py_twice else [str(rs_tool)]))
-        asked = {"py": asked[0], "rs": asked[0 if py_twice else 1]} if asked else {"py": argv, "rs": argv}
 
-        def run(side, base, name, more=()):
-            words = asked[side] + list(more)
-            # FFmpeg under 4.x stood still once for half an hour (libx265): it is stopped sooner and gets one more try.
-            # This program gets none.
-            own = any(w == "--timeout" or w.startswith("ENV:FFMPEG_SKILL_TIMEOUT") for w in words)
-            if side == "py" and not own:
-                words.append("ENV:FFMPEG_SKILL_TIMEOUT=300")
-            o = run_write_case(base, words, work / name, fx)
-            if side == "py" and not own and '"TIMEOUT"' in json.dumps(o.get("doc")):
-                print(f"stood  {tool} {name}: 4.x stopped its ffmpeg after 300 s, and is asked once more")
-                o = run_write_case(base, words, work / f"{name}_again", fx)
-            return o if py_twice else changes.outcome(tool, o, new=side == "rs")
+    def one(case):
+        """(it counts, it is wrong, what there is to say)"""
+        i, (name, argv) = case
+        out = []
+        asked = changes.call(tool, argv)
+        results = {}
+        sides = (("old", [str(before)]), ("new", [str(before if twice else program)]))
+
+        def run(base, name, more=()):
+            return changes.alike(run_write_case(base, asked + list(more), work / name, fx))
         for side, base in sides:
-            results[side] = run(side, base, f"{tool}_{i:02d}_{side}")
-        same = results["py"] == results["rs"]
+            results[side] = run(base, f"{tool}_{i:02d}_{side}")
+        same = results["old"] == results["new"]
         label = "same" if same else "DIFF"
-        if not same and not py_twice and tool in REFERENCE_MAY_VARY and "NONDET" not in argv:
-            # Run each side once more. A port that builds a different picture differs on every
-            # run; the reference's own variation (an occasional run that comes out different)
-            # does not, so one exact pair of runs, py against rs, is enough to agree. If none
+        if not same and not twice and tool in REFERENCE_MAY_VARY and "NONDET" not in argv:
+            # Run each side once more. A version that builds a different picture differs on every
+            # run; an encoder's own variation (an occasional run that comes out different)
+            # does not, so one exact pair of runs, one of each side, is enough to agree. If none
             # agrees and either side's two runs differ from each other, the picture is not
             # reproducible here and the case is compared as NONDET (all but frame hashes and byte
             # sizes). Two identical runs of each side that still disagree are a DIFF.
-            py2 = run("py", sides[0][1], f"{tool}_{i:02d}_py2")
-            rs2 = run("rs", sides[1][1], f"{tool}_{i:02d}_rs2")
-            of_py, of_rs = [results["py"], py2], [results["rs"], rs2]
+            before2 = run(sides[0][1], f"{tool}_{i:02d}_old2")
+            now2 = run(sides[1][1], f"{tool}_{i:02d}_new2")
+            of_before, of_now = [results["old"], before2], [results["new"], now2]
             # One of a few files, by chance: overlay's letters, and FFmpeg 8 and 9 end --duck in one of three ways (the
             # last 0.03 s; 36, 2 and 2 times of 40 from one command line, 40 of 40 the same with 6.1). Then each side
             # may give the same twice and not the other's. What is really built another way never gives an exact pair.
             for n in range(3):
-                if any(a == b for a in of_py for b in of_rs):
+                if any(a == b for a in of_before for b in of_now):
                     break
-                of_py.append(run("py", sides[0][1], f"{tool}_{i:02d}_py{n + 3}"))
-                of_rs.append(run("rs", sides[1][1], f"{tool}_{i:02d}_rs{n + 3}"))
-            if any(a == b for a in of_py for b in of_rs):
+                of_before.append(run(sides[0][1], f"{tool}_{i:02d}_old{n + 3}"))
+                of_now.append(run(sides[1][1], f"{tool}_{i:02d}_new{n + 3}"))
+            if any(a == b for a in of_before for b in of_now):
                 same, label = True, "same (on a second run)"
                 SECOND_RUNS.append(f"{tool} {name}")
-            elif py2 != results["py"] or rs2 != results["rs"]:
+            elif before2 != results["old"] or now2 != results["new"]:
                 for side, base in sides:
-                    results[side] = run(side, base, f"{tool}_{i:02d}_{side}_nd", ["NONDET"])
-                same = results["py"] == results["rs"]
+                    results[side] = run(base, f"{tool}_{i:02d}_{side}_nd", ["NONDET"])
+                same = results["old"] == results["new"]
                 label = "same (output varies)" if same else "DIFF"
                 SECOND_RUNS.append(f"{tool} {name}")
             else:
-                results["rs"] = rs2
-        failures += not same
-        print(f"{label}  {tool} {name}")
+                results["new"] = now2
+        if not same and changes.meant(tool, name):
+            return True, False, [f"meant  {tool} {name}"]
+        out.append(f"{label}  {tool} {name}")
         if not same:
             import difflib
-            a = json.dumps(results["py"], indent=1, sort_keys=True).splitlines()
-            b = json.dumps(results["rs"], indent=1, sort_keys=True).splitlines()
-            for line in list(difflib.unified_diff(a, b, "py", "rs", lineterm=""))[2:60]:
-                print("      " + line[:300])
-    return len(cases) - own, failures
+            a = json.dumps(results["old"], indent=1, sort_keys=True).splitlines()
+            b = json.dumps(results["new"], indent=1, sort_keys=True).splitlines()
+            for line in list(difflib.unified_diff(a, b, "old", "new", lineterm=""))[2:60]:
+                out.append("      " + line[:300])
+        return True, not same, out
+    return tally(one, cases)
 
 
 # The analysis tools (cropdetect, scenes, check) write no media of their own (scenes' --sheet PNG
@@ -4698,7 +4684,7 @@ def run_analysis_case(base, argv, d: Path, fx: Path, mask=None):
         if p.suffix in (".html", ".md"):
             # a report names the folder it was made in (the --after's absolute path)
             data = data.replace(str(d).encode("utf-8"), b"<dir>").replace(d.name.encode("utf-8"), b"<case>")
-            data = "\n".join(now(changes.ordinary(ln)) for ln in data.decode("utf-8").split("\n")).encode("utf-8")
+            data = changes.alike(data.decode("utf-8")).encode("utf-8")
             if mask:
                 data = mask(data.decode("utf-8")).encode("utf-8")
         elif p.suffix == ".json" and p.name not in before:
@@ -4891,36 +4877,49 @@ SILENCE_CASES += [
 ]
 
 
-def compare_analysis_tool(tool, py_tool, rs_tool, work: Path, fx: Path, py_twice: bool, only: str = ""):
+def compare_analysis_tool(tool, before, program, work: Path, fx: Path, twice: bool, only: str = ""):
     common = {"verify": [], "report": ANALYSIS_PATH_CASES}.get(tool, ANALYSIS_COMMON + ANALYSIS_PATH_CASES)  # their own cases
     later = [(" ".join(argv), argv) for argv in ANALYSIS_LATER[tool]]
     cases = sample([c for c in common + ANALYSIS_CASES[tool] + later if only in c[0]])
-    failures = 0
-    for i, (name, argv) in enumerate(cases):
-        asked = changes.call(tool, argv, name)
-        if asked is None:
-            continue
+
+    def one(case):
+        i, (name, argv) = case
+        asked = changes.call(tool, argv)
         results = {}
-        sides = (("py", [sys.executable, str(py_tool)], asked[0]),
-                 ("rs", [sys.executable, str(py_tool)] if py_twice else [str(rs_tool)], asked[0 if py_twice else 1]))
-        for side, base, words in sides:
-            mask = {"verify": _mask_times, "report": None if py_twice else changes.report_page}.get(tool)
-            o = run_analysis_case(base, words, work / f"{tool}_{i:02d}_{side}", fx, mask)
-            results[side] = o if py_twice else changes.outcome(tool, o, new=side == "rs")
-        same = results["py"] == results["rs"]
-        failures += not same
-        print(f"{'same' if same else 'DIFF'}  {tool} {name}")
+        for side, base in (("old", [str(before)]), ("new", [str(before if twice else program)])):
+            o = run_analysis_case(base, asked, work / f"{tool}_{i:02d}_{side}", fx, _mask_times if tool == "verify" else None)
+            results[side] = changes.alike(o)
+        same = results["old"] == results["new"]
+        if not same and changes.meant(tool, name):
+            return True, False, [f"meant  {tool} {name}"]
+        out = [f"{'same' if same else 'DIFF'}  {tool} {name}"]
         if not same:
             import difflib
-            a = json.dumps(results["py"], indent=1, sort_keys=True).splitlines()
-            b = json.dumps(results["rs"], indent=1, sort_keys=True).splitlines()
-            for line in list(difflib.unified_diff(a, b, "py", "rs", lineterm=""))[2:60]:
-                print("      " + line[:300])
-    return len(cases), failures
+            a = json.dumps(results["old"], indent=1, sort_keys=True).splitlines()
+            b = json.dumps(results["new"], indent=1, sort_keys=True).splitlines()
+            for line in list(difflib.unified_diff(a, b, "old", "new", lineterm=""))[2:60]:
+                out.append("      " + line[:300])
+        return True, not same, out
+    return tally(one, cases)
 
 
 # --every N: a sample, each Nth case of a tool, for a system whose full run is too long for CI
 EVERY = 1
+
+
+# Cases at the same time, each in its own folder
+JOBS = 1
+
+
+def tally(one, cases):
+    """How many cases there are and how many differ; what each has to say is printed in their order."""
+    count = failures = 0
+    with ThreadPoolExecutor(JOBS) as pool:
+        for counts, wrong, out in pool.map(one, enumerate(cases)):
+            count, failures = count + counts, failures + wrong
+            for line in out:
+                print(line)
+    return count, failures
 
 
 def sample(cases):
@@ -4962,34 +4961,34 @@ def shard(tools, i, n):
 
 
 def main() -> int:
-    global EVERY
+    global EVERY, JOBS
     sys.stdout.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--py", required=True, help="an ffmpeg-skill checkout")
-    ap.add_argument("--rs", required=True, help="the folder with the built program (target/release)")
+    ap.add_argument("--before", required=True, help="the folder with the version that is out (.github/scripts/out.py fetches it)")
+    ap.add_argument("--now", required=True, help="the folder with the built program (target/release)")
     ap.add_argument("--tool", choices=["probe", *WRITE_TOOLS, *ANALYSIS_TOOLS, "all"], default="all")
     ap.add_argument("--only", default="", help="run only the writing tools' cases whose name contains this text")
     ap.add_argument("--every", type=int, default=1, help="run only every Nth case of each writing and analysis tool")
+    ap.add_argument("--jobs", type=int, default=os.cpu_count() or 1, help="cases at the same time (default: one for each processor)")
     ap.add_argument("--shard", metavar="I/N", help="with every tool: only the Ith of N parts of about the same length, I from 1")
-    ap.add_argument("--py-twice", action="store_true",
-                    help="run the Python version on both sides of the writing tools' cases: shows the comparison "
-                         "itself is deterministic (x264, x265 and the masks)")
+    ap.add_argument("--twice", action="store_true",
+                    help="run the version that is out on both sides: shows that the comparison itself is steady "
+                         "(x264, x265 and the masks)")
     args = ap.parse_args()
-    EVERY = args.every
-    rs = Path(args.rs).resolve()
+    EVERY, JOBS = args.every, args.jobs
+    rs = Path(args.now).resolve()
     tools = ["probe", *WRITE_TOOLS, *ANALYSIS_TOOLS] if args.tool == "all" else [args.tool]
     if args.shard:
         i, n = map(int, args.shard.split("/"))
         tools = shard(tools, i, n)
         print("tools:", *tools)
-    for t in tools:
-        if not (Path(args.py).resolve() / "scripts" / f"{t}.py").exists():
-            sys.exit(f"not found: {t}.py in {args.py}")
     work = Path(tempfile.mkdtemp(prefix="ffskill-compare-")).resolve()  # as the tools say it: no RUNNER~1
-    rs = named_tools(rs, work / "tools")
+    rs = named_tools(rs, work / "new")
+    before = named_tools(Path(args.before).resolve(), work / "old")
+    changes.read_meant(Path(args.before) / ("ffmpeg-skill" + EXE))
     total, failures = 0, 0
     if "probe" in tools:
-        n, f = compare_probe(Path(args.py).resolve() / "scripts" / "probe.py", rs / ("probe" + EXE), work)
+        n, f = compare_probe(before / ("probe" + EXE), rs / ("probe" + EXE), work)
         total, failures = total + n, failures + f
     writing = [t for t in tools if t in WRITE_TOOLS]
     if writing:
@@ -4997,8 +4996,8 @@ def main() -> int:
         if set(writing) - {"render", "batch"}:
             make_write_fixtures(fx)
         for t in writing:
-            n, f = compare_write_tool(t, Path(args.py).resolve() / "scripts" / f"{t}.py", rs / (t + EXE),
-                                      work, fx, args.py_twice, args.only)
+            n, f = compare_write_tool(t, before / (t + EXE), rs / (t + EXE),
+                                      work, fx, args.twice, args.only)
             print(f"  {t}: {n - f} of {n} cases agree")
             total, failures = total + n, failures + f
     analysis = [t for t in tools if t in ANALYSIS_TOOLS]
@@ -5006,14 +5005,16 @@ def main() -> int:
         afx = work / "analysis_fixtures"
         make_analysis_fixtures(afx)
         for t in analysis:
-            n, f = compare_analysis_tool(t, Path(args.py).resolve() / "scripts" / f"{t}.py", rs / (t + EXE),
-                                         work, afx, args.py_twice, args.only)
+            n, f = compare_analysis_tool(t, before / (t + EXE), rs / (t + EXE),
+                                         work, afx, args.twice, args.only)
             print(f"  {t}: {n - f} of {n} cases agree")
             total, failures = total + n, failures + f
     shutil.rmtree(work, ignore_errors=True)
     for line, call in changes.OF_PYTHON.items():
         print(f"PYTHON {line!r}\n       ... {call}")
     print(f"\n{total - failures} of {total} cases agree")
+    if changes.MET:
+        print(f"{len(changes.MET)} of them differ as tests/meant.txt says: {', '.join(changes.MET)}")
     if SECOND_RUNS:
         print(f"{len(SECOND_RUNS)} of them on a second run, since the first differed: {', '.join(SECOND_RUNS)}")
     return 1 if failures or changes.OF_PYTHON else 0
