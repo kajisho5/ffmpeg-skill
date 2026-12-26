@@ -6,7 +6,9 @@ use crate::lock::Lock;
 use crate::os::{private_folders, write_private};
 use crate::py::sha256_hex;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 
 /// Answers nobody asked for again in this long are thrown away.
@@ -67,21 +69,63 @@ pub fn folder() -> Option<PathBuf> {
     Some(base?.join("ffmpeg-skill").join("senses"))
 }
 
-/// Which file it is: where it lies, how large it is and when it was last written.
+/// Up to so many bytes a file is known by what is in it. Captions, words, edits and logos are all smaller.
+const SMALL: u64 = 4 << 20;
+
+/// Which file it is, and in which state. A small one is known by its content. A larger one by its size, when it was
+/// last written and, where the system keeps it, when it was last touched at all: a program can put the first two back
+/// after it changed the file, and not the third.
 pub fn identity(path: &str) -> Option<String> {
     let real = std::fs::canonicalize(path).ok()?;
     let m = std::fs::metadata(&real).ok()?;
+    if m.is_file() && m.len() <= SMALL {
+        let sum = sha256_hex(&std::fs::read(&real).ok()?);
+        return Some(format!("{}|{sum}", real.display()));
+    }
     let written = m
         .modified()
         .ok()?
         .duration_since(SystemTime::UNIX_EPOCH)
         .ok()?;
+    #[cfg(unix)]
+    let touched = {
+        use std::os::unix::fs::MetadataExt;
+        format!("|{}.{}", m.ctime(), m.ctime_nsec())
+    };
+    #[cfg(not(unix))]
+    let touched = "";
     Some(format!(
-        "{}|{}|{}",
+        "{}|{}|{}{touched}",
         real.display(),
         m.len(),
         written.as_nanos()
     ))
+}
+
+/// Files as they were found when a run first looked at them; one that was not there has no identity.
+pub type Found = BTreeMap<String, Option<String>>;
+
+/// What this run looked at so far; None while nobody wants to know.
+static FOUND: Mutex<Option<Found>> = Mutex::new(None);
+
+/// From now on every file is remembered that the run looks at: the words of a call do not name all of them.
+pub fn watch() {
+    *FOUND.lock().unwrap_or_else(|e| e.into_inner()) = Some(Found::new());
+}
+
+/// The run is about to read this file, or to see that it is not there.
+pub fn noticed(path: &str) {
+    if let Some(found) = &mut *FOUND.lock().unwrap_or_else(|e| e.into_inner())
+        && !found.contains_key(path)
+    {
+        found.insert(path.into(), identity(path));
+    }
+}
+
+/// What it looked at, and nobody watches any longer.
+pub fn found() -> Found {
+    let mut found = FOUND.lock().unwrap_or_else(|e| e.into_inner());
+    found.take().unwrap_or_default()
 }
 
 /// Answers about a sound track, by what it holds and when it begins: reading it takes a thousandth of the time

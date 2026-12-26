@@ -16,8 +16,6 @@ static CALL: Mutex<Option<Call>> = Mutex::new(None);
 
 struct Call {
     cache: Cache,
-    /// Files among its words, as they were when it began.
-    read: Vec<(String, Option<String>)>,
 }
 
 const WHAT: &str = "done";
@@ -70,7 +68,14 @@ pub fn begin(name: &str, words: &[String]) {
     };
     let call = json!([around(name), words]).to_string();
     let cache = Cache::of(&sha256_hex(call.as_bytes()));
-    let answer = || cache.get(WHAT, &Value::Null).filter(as_it_was);
+    // no word but the option itself begins like it: a value that does is written behind a =
+    let fresh = words
+        .iter()
+        .any(|w| w.len() > 5 && "--no-cache".starts_with(w.as_str()));
+    let answer = || {
+        let kept = (!fresh).then(|| cache.get(WHAT, &Value::Null)).flatten();
+        kept.filter(as_it_was)
+    };
     if private_folders(&folder.to_string_lossy()).is_err() {
         return;
     }
@@ -99,12 +104,14 @@ pub fn begin(name: &str, words: &[String]) {
         }
         ffskill::state::leave();
     }
-    let read = named(words)
-        .into_iter()
-        .map(|f| (cache::identity(&f), f))
-        .map(|(i, f)| (f, i))
-        .collect();
-    *CALL.lock().unwrap_or_else(|e| e.into_inner()) = Some(Call { cache, read });
+    if fresh {
+        return;
+    }
+    cache::watch();
+    for f in named(words) {
+        cache::noticed(&f);
+    }
+    *CALL.lock().unwrap_or_else(|e| e.into_inner()) = Some(Call { cache });
 }
 
 /// Every file of that call is the one it was.
@@ -127,13 +134,22 @@ pub fn told(out: &str, err: &str, made: &[String]) {
     let Some(call) = call.filter(|_| !st().dry_run) else {
         return;
     };
-    let written = made.iter().map(|f| (f.clone(), cache::identity(f)));
-    // a file that was read and is written now is no longer the one it was
-    let read = call.read.into_iter().filter(|r| !made.contains(&r.0));
-    let files: Vec<Value> = read.chain(written).map(|(f, i)| json!([f, i])).collect();
-    if files.iter().any(|f| f[1].is_null()) {
+    let written: Vec<(String, Option<String>)> = made
+        .iter()
+        .map(|f| (f.clone(), cache::identity(f)))
+        .collect();
+    if written.iter().any(|f| f.1.is_none()) {
         return;
     }
+    // What was read. A file that is written now is no longer the one it was; what the run made for itself goes with
+    // it: that lies in its own folders, or is gone already.
+    let mut own: Vec<String> = st().temp_dirs.clone();
+    own.extend(cache::folder().map(|f| f.to_string_lossy().into_owned()));
+    let read = cache::found().into_iter().filter(|(f, was)| {
+        let gone = was.is_some() && !Path::new(f).exists();
+        !gone && !made.contains(f) && !own.iter().any(|d| Path::new(f).starts_with(d))
+    });
+    let files: Vec<Value> = read.chain(written).map(|(f, i)| json!([f, i])).collect();
     call.cache.put(
         WHAT,
         &Value::Null,

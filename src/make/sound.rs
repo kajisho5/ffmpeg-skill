@@ -6,7 +6,9 @@ use super::source::Source;
 use ffskill::analysis::run_analysis;
 use ffskill::runner::{fail, limit_for, require_tool, stream_child, timed_out};
 use ffskill::state::die;
+use senses::voice;
 use std::io::{BufWriter, Write};
+use std::sync::{Mutex, MutexGuard};
 
 pub const RATE: u64 = 48000;
 
@@ -63,6 +65,44 @@ pub fn for_the_ear(src: &Source, within: Option<(f64, f64)>) -> Vec<f32> {
         .iter()
         .map(|b| f32::from_le_bytes(*b))
         .collect()
+}
+
+/// A sound as [`for_the_ear`] reads it, and where somebody speaks in it.
+pub struct Ear {
+    pub pcm: Vec<f32>,
+    pub chances: Vec<f32>,
+}
+
+/// All of a sound, for whoever listens to the same file next: an hour of it is 230 MB, so it is kept for one.
+static LENT: Mutex<Option<(String, Ear)>> = Mutex::new(None);
+/// No longer sound than this is kept, in seconds.
+const LEND: f64 = 1800.0;
+
+fn lent() -> MutexGuard<'static, Option<(String, Ear)>> {
+    LENT.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub fn ear(src: &Source, within: Option<(f64, f64)>) -> Ear {
+    if within.is_none()
+        && let Some((_, ear)) = lent().take_if(|l| l.0 == src.path)
+    {
+        return ear;
+    }
+    let pcm = for_the_ear(src, within);
+    let chances = voice::chances(&pcm);
+    Ear { pcm, chances }
+}
+
+/// All of this sound was heard, and somebody else will want it.
+pub fn lend(src: &Source, ear: Ear) {
+    if src.seconds <= LEND {
+        *lent() = Some((src.path.clone(), ear));
+    }
+}
+
+/// Nobody wants it any more.
+pub fn forget() {
+    *lent() = None;
 }
 
 /// Write a sound as a WAV file of 32-bit floats. `mono`: of one channel, both being the same.
