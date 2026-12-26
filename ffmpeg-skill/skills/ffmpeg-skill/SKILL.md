@@ -5,7 +5,7 @@ description: Edits video and sound with one command that checks its own result -
 
 # ffmpeg-skill
 
-Run `ffmpeg-skill` (or `npx -y --prefer-offline ffmpeg-skill@5.2.2`). Put everything that is asked for into **one** call. Do not probe
+Run `ffmpeg-skill` (or `npx -y --prefer-offline ffmpeg-skill@5.3.0`). Put everything that is asked for into **one** call. Do not probe
 before or check afterwards: the answer gives size and length and says whether every check passed.
 
 ## Change a video or a sound
