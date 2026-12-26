@@ -1,6 +1,6 @@
 [package]
 name = "ffmpeg-skill-rs"
-version = "5.1.0"
+version = "5.2.0"
 edition = "2024"
 description = "A Rust port of ffmpeg-skill's tools, checked tool by tool against the Python version"
 license = "MIT"
