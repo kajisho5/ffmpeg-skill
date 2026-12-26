@@ -1,7 +1,7 @@
 {
   "name": "ffmpeg-skill",
   "displayName": "FFmpeg Skill",
-  "version": "5.5.0",
+  "version": "5.5.1",
   "description": "Video editing for your AI agent. Say what should change: one command cuts, frames, captions and levels the video on your machine and checks the file it wrote. No cloud, no account, no API key.",
   "homepage": "https://github.com/kajisho5/ffmpeg-skill",
   "repository": "https://github.com/kajisho5/ffmpeg-skill",
