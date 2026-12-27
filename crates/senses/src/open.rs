@@ -414,7 +414,8 @@ impl Tensor<'_> {
             (BYTE | SIGNED, None) => self.listed.clone(),
             _ => return None,
         };
-        (numbers.len() as i64 == self.shape.iter().product()).then_some(numbers)
+        let many: i64 = self.shape.iter().product();
+        (numbers.len() as i64 == many).then_some(numbers)
     }
 }
 

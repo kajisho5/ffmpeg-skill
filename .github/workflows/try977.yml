@@ -6,24 +6,23 @@ permissions:
   contents: read
 jobs:
   linux:
-    strategy: { fail-fast: false, matrix: { n: [1, 2, 3, 4] } }
+    strategy: { fail-fast: false, matrix: { n: [1, 2, 3, 4, 5, 6] } }
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { fetch-depth: 0 }
       - run: |
           grep -m1 'model name' /proc/cpuinfo; grep -m1 flags /proc/cpuinfo | tr ' ' '\n' | grep -E 'avx|vnni' | tr '\n' ' '
       - run: |
           rustup target add wasm32-unknown-unknown
           cargo build --release --example hear -p senses && cp target/release/examples/hear hear-after
+          cargo clippy --release -p senses --all-targets -- -D warnings
           cargo test --release -p senses --lib open::
-          git checkout -q origin/main -- crates/senses/src
+          git fetch -q --depth 1 origin main; git checkout -q FETCH_HEAD -- crates/senses/src
           cargo build --release --example hear -p senses && cp target/release/examples/hear hear-before
           git checkout -q HEAD -- crates/senses/src
           cargo build --release
       - run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq qemu-user > /dev/null
           pip install -q onnx numpy
       - run: |
           export FFMPEG_SKILL_MODELS=$PWD/models
@@ -41,8 +40,3 @@ jobs:
           for m in $(dirname $(find models -name 'encoder*.onnx')); do for w in before after; do
             echo "== $m $w, this processor"; ./hear-$w $m talk.f32 - | python -c 'import json,sys; d=json.load(sys.stdin); print(d["language"], round(d["took"],2), "s", len(d["words"]), "words:", " ".join(w[0] for w in d["words"]))'
           done; done
-      - if: matrix.n <= 2
-        run: |
-          for m in $(dirname $(find models -name 'encoder*.onnx') | grep base); do for c in Haswell Icelake-Server; do for w in before after; do
-            echo "== $m $w, $c"; timeout 900 qemu-x86_64 -cpu $c ./hear-$w $m talk.f32 en | python -c 'import json,sys; d=json.load(sys.stdin); print(d["language"], round(d["took"],2), "s", len(d["words"]), "words:", " ".join(w[0] for w in d["words"]))' || echo failed
-          done; done; done
