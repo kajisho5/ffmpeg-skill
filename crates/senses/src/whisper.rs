@@ -6,7 +6,7 @@
 //! alone: a mistake in one is not carried into the next.
 
 use crate::mel::{COLUMNS, HOP, log_mel};
-use crate::open::{LATER, elastic, laid_open};
+use crate::open::{LATER, elastic, even, laid_open};
 use crate::voice;
 use editing::breaks;
 pub use editing::facts::Word;
@@ -423,6 +423,7 @@ impl Listener {
             );
         }
         let raw = bytes_of(FILES[0])?;
+        let raw = even(&raw).unwrap_or(raw);
         let (encoder, positions) = match elastic(&raw) {
             Some(e) => {
                 drop(raw);
