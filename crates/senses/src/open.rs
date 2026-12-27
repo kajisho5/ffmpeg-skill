@@ -330,7 +330,10 @@ pub fn even(model: &[u8]) -> Option<Vec<u8>> {
 fn cast_to(kind: u64) -> Vec<u8> {
     let mut b = vec![];
     write(&mut b, CALLED, b"to");
-    b.extend([3 << 3, kind as u8, 20 << 3, 2]); // a plain number, and that it is one
+    // a plain number, and that it is one
+    for n in [3 << 3, kind, 20 << 3, 2] {
+        write_number(&mut b, n);
+    }
     let mut out = vec![];
     write(&mut out, SETTING, &b);
     out
@@ -729,7 +732,8 @@ mod tests {
         let list = |name: &str, numbers: &[u8]| {
             let mut s = named(name);
             write(&mut s, 8, numbers);
-            s.extend([20 << 3, 7]);
+            write_number(&mut s, 20 << 3);
+            write_number(&mut s, 7);
             let mut out = vec![];
             write(&mut out, SETTING, &s);
             out
