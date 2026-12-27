@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   linux:
-    strategy: { fail-fast: false, matrix: { n: [1, 2, 3, 4, 5, 6] } }
+    strategy: { fail-fast: false, matrix: { n: [1, 2, 3, 4, 5] } }
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -16,8 +16,6 @@ jobs:
       - run: |
           rustup target add wasm32-unknown-unknown
           cargo build --release --example hear -p senses && cp target/release/examples/hear hear-after
-          cargo clippy --release -p senses --all-targets -- -D warnings
-          cargo test --release -p senses --lib open::
           git fetch -q --depth 1 origin main; git checkout -q FETCH_HEAD -- crates/senses/src
           cargo build --release --example hear -p senses && cp target/release/examples/hear hear-before
           git checkout -q HEAD -- crates/senses/src
@@ -40,3 +38,7 @@ jobs:
           for m in $(dirname $(find models -name 'encoder*.onnx')); do for w in before after; do
             echo "== $m $w, this processor"; ./hear-$w $m talk.f32 - | python -c 'import json,sys; d=json.load(sys.stdin); print(d["language"], round(d["took"],2), "s", len(d["words"]), "words:", " ".join(w[0] for w in d["words"]))'
           done; done
+      - if: always()
+        run: |
+          cargo clippy --release -p senses --all-targets -- -D warnings
+          cargo test --release -p senses --lib open::

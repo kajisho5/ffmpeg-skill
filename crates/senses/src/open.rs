@@ -731,7 +731,9 @@ mod tests {
     fn layer(kinds: [u64; 2], weights: &[u8], zero: &[u8]) -> Vec<u8> {
         let list = |name: &str, numbers: &[u8]| {
             let mut s = named(name);
-            write(&mut s, 8, numbers);
+            for n in numbers {
+                s.extend([8 << 3, *n]);
+            }
             write_number(&mut s, 20 << 3);
             write_number(&mut s, 7);
             let mut out = vec![];
