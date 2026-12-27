@@ -740,7 +740,12 @@ mod tests {
             write(&mut out, SETTING, &s);
             out
         };
-        let settings = [list("pads", &[1, 1]), list("strides", &[2])].concat();
+        let settings = [
+            list("pads", &[1, 1]),
+            list("strides", &[2]),
+            list("dilations", &[1]),
+        ]
+        .concat();
         let of = ["sound", "weights", "sound zero", "weights zero"];
         let mut g = graph(&[node("ConvInteger", &of, &["sum"], &settings)], &["sum"]);
         let zeros: Vec<i64> = (zero.len() > 1)
