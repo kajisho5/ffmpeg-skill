@@ -251,6 +251,14 @@ ffmpeg-skill review talk.mp4
 
 41個の道具は同じ名前のまま残っています。`python3 scripts/cut.py in.mp4 --start 5` は`ffmpeg-skill cut in.mp4 --start 5` になりました。ほかの違いは [docs/changes-5.0.md](docs/changes-5.0.md)（英語）に1つずつ書いてあります。
 
+## Halfdesk のデスクトップアプリ
+
+https://github.com/user-attachments/assets/c7bc958c-5f8d-4d01-b463-31cec1891d79
+
+ターミナルよりウィンドウで使いたい方へ。[Halfdesk](https://halfdesk.io/suites/transcript-cutter?ref=repo-ffmpeg-skill) の Transcript Cutter は、`ffmpeg-skill` 4.40 の手法をもとにした、無料のサードパーティー製デスクトップアプリです。文字起こしの行を消して動画を切り、構図と音を整えて、プラットフォームごとに確認済みのファイルを1つ作ります。
+
+[![Add to Halfdesk](https://halfdesk.io/add-to-halfdesk.svg)](https://halfdesk.io/add/transcript-cutter)
+
 ## もっと知る
 
 - [skills/ffmpeg-skill/SKILL.md](skills/ffmpeg-skill/SKILL.md): エージェントが読むのはこれだけ
