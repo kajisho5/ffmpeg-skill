@@ -21,14 +21,12 @@ jobs:
           git checkout -q HEAD -- crates/senses/src
           cargo build --release
       - run: |
-          pip install -q onnx numpy
+          pip install -q onnx onnxruntime numpy
       - run: |
           export FFMPEG_SKILL_MODELS=$PWD/models
           target/release/ffmpeg-skill setup speech || true
           target/release/ffmpeg-skill setup speech --model base || true
           find models -type f | xargs ls -la
-      - if: matrix.n == 1
-        run: python .github/try977.py $(find models -name 'encoder*.onnx')
       - run: |
           python - <<'P'
           import numpy as np
@@ -38,6 +36,8 @@ jobs:
           for m in $(dirname $(find models -name 'encoder*.onnx')); do for w in before after; do
             echo "== $m $w, this processor"; ./hear-$w $m talk.f32 - | python -c 'import json,sys; d=json.load(sys.stdin); print(d["language"], round(d["took"],2), "s", len(d["words"]), "words:", " ".join(w[0] for w in d["words"]))'
           done; done
+      - if: matrix.n == 1
+        run: python .github/try977.py $(find models -name 'encoder*.onnx')
       - if: always()
         run: |
           cargo clippy --release -p senses --all-targets -- -D warnings
