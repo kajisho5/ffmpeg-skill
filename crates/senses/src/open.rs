@@ -243,12 +243,12 @@ pub fn elastic(model: &[u8]) -> Option<Elastic> {
 /// What the names begin with that [`even`] gives.
 const EVEN: &str = "even/";
 
-/// The encoder with its first two layers, the convolutions, worked out in floats. They are the model's only
-/// ones, kept in small whole numbers like the rest of it. A processor that knows AVX2 but not AVX-512 VNNI adds
-/// two products of such numbers up in sixteen bits, and what does not fit is cut off. The model's weights use
-/// their whole range, and the silence in a sound lies at the end of its own, so there nearly every sum was cut
-/// off and no word was left (#977). The numbers stay what they are, only the sum is a float: the result is the
-/// one the other processors had all along. Nothing where there is no such layer, or it is built another way.
+/// The encoder with its first two layers, the convolutions, worked out in floats (#977). In the file they are
+/// kept in numbers of eight bits like the rest of it. A processor that knows AVX2 but not AVX-512 VNNI adds two
+/// products of such numbers up in sixteen bits, and what does not fit is cut off. The weights use the whole
+/// range, and silence lies at the very end of what is heard: in these two layers sum after sum was cut off, and
+/// no word was left. The numbers stay what they are, and only their sum is a float, so the result is the one
+/// that other processors had all along. Nothing where there is no such layer, or it is built another way.
 pub fn even(model: &[u8]) -> Option<Vec<u8>> {
     let all = fields(model)?;
     let graph = fields(all.iter().find(|f| f.number == GRAPH)?.inside?)?;
