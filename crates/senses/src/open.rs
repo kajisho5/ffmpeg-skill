@@ -1,5 +1,5 @@
-//! The two halves of the speech model, made to do nothing twice and nothing in vain. [`elastic`] is about the
-//! encoder, [`laid_open`] about the decoder.
+//! The two halves of the speech model, made to do nothing twice and nothing in vain, and to hear the same on
+//! every processor. [`even`] and [`elastic`] are about the encoder, [`laid_open`] about the decoder.
 //!
 //! The decoder, laid open. Its file holds two graphs in one "if": one for the first word of a
 //! window and one for every word after it, and nothing of what is inside an "if" can be worked out ahead. The
@@ -240,12 +240,130 @@ pub fn elastic(model: &[u8]) -> Option<Elastic> {
     })
 }
 
+/// What the names begin with that [`even`] gives.
+const EVEN: &str = "even/";
+
+/// The encoder with its first two layers, the convolutions, worked out in floats (#977). In the file they are
+/// kept in numbers of eight bits like the rest of it. A processor that knows AVX2 but not AVX-512 VNNI adds two
+/// products of such numbers up in sixteen bits, and what does not fit is cut off. The weights use the whole
+/// range, and silence lies at the very end of what is heard: in these two layers sum after sum was cut off, and
+/// no word was left. The numbers stay what they are, and only their sum is a float, so the result is the one
+/// that other processors had all along. Nothing where there is no such layer, or it is built another way.
+pub fn even(model: &[u8]) -> Option<Vec<u8>> {
+    let all = fields(model)?;
+    let graph = fields(all.iter().find(|f| f.number == GRAPH)?.inside?)?;
+    let kept = |name: &str| {
+        let mut tensors = graph.iter().filter(|f| f.number == TENSOR);
+        tensors.find_map(|f| Tensor::read(f.inside?).filter(|t| t.name == name))
+    };
+    let node = |kind: &str, of: &[&str], to: &str, settings: &[u8]| {
+        let mut b = vec![];
+        of.iter().for_each(|n| write(&mut b, IN, n.as_bytes()));
+        write(&mut b, OUT, to.as_bytes());
+        write(&mut b, NAME, to.as_bytes());
+        write(&mut b, KIND, kind.as_bytes());
+        b.extend_from_slice(settings);
+        b
+    };
+    let mut out = Vec::with_capacity(model.len() + model.len() / 8);
+    let mut found = false;
+    for f in &graph {
+        let kind = match f.number {
+            NODE => texts(f.inside?, KIND)?.into_iter().next(),
+            _ => None,
+        };
+        if kind.as_deref() != Some("ConvInteger") {
+            out.extend_from_slice(f.whole);
+            continue;
+        }
+        let layer = f.inside?;
+        let (of, to) = (texts(layer, IN)?, texts(layer, OUT)?);
+        let ([sound, weights, sound_zero, weights_zero], [to]) = (&of[..], &to[..]) else {
+            return None;
+        };
+        let (weights, zero) = (kept(weights)?, kept(weights_zero)?);
+        let (numbers, zero) = (weights.small()?, zero.small()?);
+        // one zero for all of them, or one for each row
+        if zero.len() != 1 && Some(zero.len() as i64) != weights.shape.first().copied() {
+            return None;
+        }
+        let row = (numbers.len() / zero.len()).max(1);
+        let floats: Vec<u8> = numbers
+            .chunks(row)
+            .zip(&zero)
+            .flat_map(|(row, zero)| row.iter().map(move |n| (n - zero) as f32))
+            .flat_map(f32::to_le_bytes)
+            .collect();
+        let name = |what: &str| format!("{EVEN}{to}/{what}");
+        let (w, x, z, d, y) = (
+            name("weights"),
+            name("sound"),
+            name("zero"),
+            name("from zero"),
+            name("sum"),
+        );
+        write(
+            &mut out,
+            TENSOR,
+            &tensor(&w, FLOAT, &weights.shape, &floats),
+        );
+        let settings: Vec<u8> = fields(layer)?
+            .iter()
+            .filter(|f| f.number == SETTING)
+            .flat_map(|f| f.whole.to_vec())
+            .collect();
+        for n in [
+            node("Cast", &[sound], &x, &cast_to(FLOAT)),
+            node("Cast", &[sound_zero], &z, &cast_to(FLOAT)),
+            node("Sub", &[&x, &z], &d, &[]),
+            node("Conv", &[&d, &w], &y, &settings),
+            node("Cast", &[&y], to, &cast_to(MIDDLE)),
+        ] {
+            write(&mut out, NODE, &n);
+        }
+        found = true;
+    }
+    found.then(|| with_graph(&all, &out))
+}
+
+/// The setting of a "Cast": what its result is made of.
+fn cast_to(kind: u64) -> Vec<u8> {
+    let mut b = vec![];
+    write(&mut b, CALLED, b"to");
+    // a plain number, and that it is one
+    for n in [3 << 3, kind, 20 << 3, 2] {
+        write_number(&mut b, n);
+    }
+    let mut out = vec![];
+    write(&mut out, SETTING, &b);
+    out
+}
+
+fn tensor(name: &str, kind: u64, shape: &[i64], raw: &[u8]) -> Vec<u8> {
+    let mut b = vec![];
+    for n in shape {
+        write_number(&mut b, DIMENSION << 3);
+        write_number(&mut b, *n as u64);
+    }
+    write_number(&mut b, KIND_OF_TENSOR << 3);
+    write_number(&mut b, kind);
+    write(&mut b, TENSOR_NAME, name.as_bytes());
+    write(&mut b, RAW, raw);
+    b
+}
+
 // of a tensor: its dimensions, what its numbers are, and the numbers, as bytes or one by one
 const DIMENSION: u64 = 1;
 const KIND_OF_TENSOR: u64 = 2;
 const NUMBERS: u64 = 7;
 const RAW: u64 = 9;
+/// Small numbers one by one, not as bytes.
+const SMALL_ONES: u64 = 5;
 const FLOAT: u64 = 1;
+/// Whole numbers: of eight bits from 0 up, of eight bits with a sign, of 32 and of 64.
+const BYTE: u64 = 2;
+const SIGNED: u64 = 3;
+const MIDDLE: u64 = 6;
 const WHOLE: u64 = 7;
 
 struct Tensor<'a> {
@@ -269,7 +387,7 @@ impl Tensor<'_> {
             match f.number {
                 DIMENSION => t.shape.extend(f.numbers()?),
                 KIND_OF_TENSOR => t.kind = *f.numbers()?.first()? as u64,
-                NUMBERS => t.listed.extend(f.numbers()?),
+                NUMBERS | SMALL_ONES => t.listed.extend(f.numbers()?),
                 TENSOR_NAME => t.name = text(&f)?,
                 RAW => t.raw = f.inside,
                 _ => {}
@@ -289,6 +407,18 @@ impl Tensor<'_> {
                 .collect(),
             None => self.listed.clone(),
         })
+    }
+
+    /// The numbers of eight bits in it, as many as its shape says.
+    fn small(&self) -> Option<Vec<i64>> {
+        let numbers: Vec<i64> = match (self.kind, self.raw) {
+            (BYTE, Some(r)) => r.iter().map(|b| *b as i64).collect(),
+            (SIGNED, Some(r)) => r.iter().map(|b| *b as i8 as i64).collect(),
+            (BYTE | SIGNED, None) => self.listed.clone(),
+            _ => return None,
+        };
+        let many: i64 = self.shape.iter().product();
+        (numbers.len() as i64 == many).then_some(numbers)
     }
 }
 
@@ -512,19 +642,6 @@ mod tests {
         assert_eq!(names(INPUT), ["later/turned"]);
     }
 
-    fn tensor(name: &str, kind: u64, shape: &[i64], raw: &[u8]) -> Vec<u8> {
-        let mut b = vec![];
-        for n in shape {
-            write_number(&mut b, DIMENSION << 3);
-            write_number(&mut b, *n as u64);
-        }
-        write_number(&mut b, KIND_OF_TENSOR << 3);
-        write_number(&mut b, kind);
-        write(&mut b, TENSOR_NAME, name.as_bytes());
-        write(&mut b, RAW, raw);
-        b
-    }
-
     fn whole(numbers: &[i64]) -> Vec<u8> {
         numbers.iter().flat_map(|n| n.to_le_bytes()).collect()
     }
@@ -607,5 +724,104 @@ mod tests {
             &graph(&[node("Add", &["a"], &["b"], &[])], &["b"]),
         );
         assert!(laid_open(&plain).is_none());
+    }
+
+    /// A layer like the encoder's first two: `sound` (two bands) and the weights (three rows for them, three
+    /// wide) are bytes that use their whole range.
+    fn layer(kinds: [u64; 2], weights: &[u8], zero: &[u8]) -> Vec<u8> {
+        let list = |name: &str, numbers: &[u8]| {
+            let mut s = named(name);
+            for n in numbers {
+                s.extend([8 << 3, *n]);
+            }
+            write_number(&mut s, 20 << 3);
+            write_number(&mut s, 7);
+            let mut out = vec![];
+            write(&mut out, SETTING, &s);
+            out
+        };
+        let settings = [
+            list("pads", &[1, 1]),
+            list("strides", &[2]),
+            list("dilations", &[1]),
+        ]
+        .concat();
+        let of = ["sound", "weights", "sound zero", "weights zero"];
+        let mut g = graph(&[node("ConvInteger", &of, &["sum"], &settings)], &["sum"]);
+        let zeros: Vec<i64> = (zero.len() > 1)
+            .then_some(zero.len() as i64)
+            .into_iter()
+            .collect();
+        for t in [
+            tensor("weights", kinds[1], &[3, 2, 3], weights),
+            tensor("weights zero", kinds[1], &zeros, zero),
+        ] {
+            write(&mut g, TENSOR, &t);
+        }
+        for name in ["sound", "sound zero"] {
+            let mut input = named(name);
+            write(&mut input, 2, &[0x0a, 2, 8, kinds[0] as u8]);
+            write(&mut g, INPUT, &input);
+        }
+        let mut m = vec![8, 8];
+        write(&mut m, GRAPH, &g);
+        write(&mut m, 8, &[16, 17]); // the edition of the operators
+        m
+    }
+
+    #[test]
+    fn the_first_layers_are_the_same_on_every_processor() {
+        use rten_tensor::prelude::*;
+        use rten_tensor::{NdTensor, Tensor};
+        // silence, and something loud: what was cut off most
+        let sound: Vec<u8> = [0, 0, 0, 255, 0, 0, 0, 0, 255, 255, 0, 3].to_vec();
+        let weights: Vec<u8> = (0..18)
+            .map(|n| [255, 251, 128, 130, 0, 254][n % 6])
+            .collect();
+        for zero in [vec![131u8], vec![131, 0, 255]] {
+            let right: Vec<i32> = (0..9)
+                .map(|n| {
+                    let (row, column) = (n / 3, n % 3 * 2);
+                    let zero = zero[row % zero.len()] as i32;
+                    (0..6)
+                        .map(|k| {
+                            let (band, at) = (k / 3, column + k % 3);
+                            let inside = (1..=6).contains(&at);
+                            let s = if inside {
+                                sound[band * 6 + at - 1] as i32 - 60
+                            } else {
+                                0
+                            };
+                            s * (weights[row * 6 + k] as i32 - zero)
+                        })
+                        .sum()
+                })
+                .collect();
+            let model = even(&layer([BYTE, BYTE], &weights, &zero)).unwrap();
+            let model = rten::Model::load(model).unwrap();
+            let of = |n: &str| model.node_id(n).unwrap();
+            let sound = NdTensor::from_data([1, 2, 6], sound.clone());
+            let inputs = vec![
+                (of("sound"), sound.into()),
+                (of("sound zero"), Tensor::from(60u8).into()),
+            ];
+            let got = model.run(inputs, &[of("sum")], None).unwrap().remove(0);
+            let got: NdTensor<i32, 3> = got.try_into().unwrap();
+            assert_eq!(got.shape(), [1, 3, 3]);
+            assert_eq!(got.to_vec(), right);
+        }
+    }
+
+    #[test]
+    fn layers_built_another_way_are_run_as_they_are() {
+        let m = layer([BYTE, SIGNED], &[7; 18], &[0]);
+        assert!(even(&m).is_some());
+        for n in 0..m.len() - 4 {
+            assert!(even(&m[..n]).is_none(), "{n}");
+        }
+        assert!(even(&model()).is_none());
+        assert!(even(&layer([BYTE, BYTE], &[7; 17], &[0])).is_none());
+        assert!(even(&layer([BYTE, BYTE], &[7; 18], &[0, 1])).is_none());
+        assert!(even(&layer([BYTE, WHOLE], &[7; 18], &[0])).is_none());
     }
 }

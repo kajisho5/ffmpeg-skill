@@ -1,5 +1,13 @@
 # Changelog
 
+## 5.5.2
+
+### Fixed
+
+- Speech was not heard at all, not a word of it, on a PC or an Intel Mac whose processor knows AVX2 but not AVX-512 VNNI:
+  Intel's Core of the 12th to 14th generation, AMD's Ryzen up to Zen 3 and others. The first two layers of the speech model
+  are worked out in floats now, which is the same on every processor. No model has to be fetched again (#977).
+
 ## 5.5.1
 
 ### Fixed
