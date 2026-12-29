@@ -248,7 +248,7 @@ fn composite(
     dir: &str,
     edl: &Edl,
     base: &str,
-    input: &str,
+    sound: &sound::Output,
     plan: &Plan,
     (preset, crf, size): (&str, &str, (u32, u32)),
     output: &str,
@@ -259,7 +259,7 @@ fn composite(
         .enumerate()
         .map(|(i, o)| o.plate(dir, base, i, size, &plan.rate))
         .collect::<Result<_, _>>()?;
-    let mut args = vec!["-i", input];
+    let mut args = vec!["-i", sound.input];
     let mut chain = String::new();
     let mut last = "0:v:0".to_string();
     for (i, (ov, path)) in edl.overlays.iter().zip(&inputs).enumerate() {
@@ -302,7 +302,10 @@ fn composite(
         ]);
     }
     args.extend(["-map", "0:a:0"]);
-    if output.ends_with(".mov") {
+    let trim = format!("volume=-{:.9}dB", sound.attenuation_db);
+    if sound.attenuation_db > 0. {
+        args.extend(["-af", &trim, "-c:a", "pcm_f32le"]);
+    } else if output.ends_with(".mov") {
         args.extend(["-c:a", "copy"])
     } else {
         args.extend(["-c:a", "aac", "-b:a", "192k"])
@@ -407,11 +410,12 @@ pub(super) fn process(file: &str, opts: Option<Options>) -> Answer {
         )?;
         let filename = format!("{}.mp4", opts.quality);
         let output = join(dir, &filename);
+        let sound = layout.render(dir, opts.normalize)?;
         composite(
             dir,
             &edl,
             &base,
-            layout.render(dir)?,
+            &sound,
             &p,
             (preset, crf, size),
             if opts.normalize { "mix.mov" } else { &filename },
@@ -520,7 +524,7 @@ pub(super) fn process(file: &str, opts: Option<Options>) -> Answer {
             "edl.snapshot.json",
             &serde_json::to_string_pretty(&original).unwrap(),
         )?;
-        let mut evidence = json!({"status":"needs_review","cuts":reviews,"width":m.width,"height":m.height,"frames":m.frames,"audio_tracks":m.tracks,"duration":m.duration,"audio_duration":m.audio_duration,"inspection":null});
+        let mut evidence = json!({"status":"needs_review","cuts":reviews,"pre_master_attenuation_db":sound.attenuation_db,"width":m.width,"height":m.height,"frames":m.frames,"audio_tracks":m.tracks,"duration":m.duration,"audio_duration":m.audio_duration,"inspection":null});
         let ranges = p.report["ranges"].as_array().unwrap();
         if opts.inspect {
             evidence["inspection"] = review::inspect(dir, &output, &m, &p.words, ranges)?;
@@ -553,7 +557,7 @@ pub(super) fn process(file: &str, opts: Option<Options>) -> Answer {
         }
         log.push('\n');
         write(dir, "project.md", &log)?;
-        for name in ["base.mov", "list.txt", "mix.mov", "mixed.mov", "bed.wav"] {
+        for name in ["base.mov", "list.txt", "mix.mov", "mixed.mov"] {
             let _ = fs::remove_file(join(dir, name));
         }
         for i in 0..p.shots.len() {

@@ -1296,6 +1296,10 @@ def spoken_takes_folder_word_sync_mix_inspection_and_history(run):
     words = [{"type": "audio_event", "text": "breath", "start": .1, "end": .2},
              {"text": "Here", "start": .6, "end": .9}]
     (edit / "transcripts" / "B.json").write_text(json.dumps({"words": words}), encoding="utf-8")
+    if os.name == "posix":
+        for name in (b".hidden-\xff.mp4", b"notes-\xff.txt"):
+            with open(os.path.join(os.fsencode(shoot), name), "wb") as f:
+                f.write(b"ignore")
     scanned = ask("prepare", directory="shoot")
     assert scanned["sources"]["B"]["entries"] == 0
     prepared = ask("prepare", directory="shoot", reuse_transcripts=True, listen=True)
@@ -1303,7 +1307,10 @@ def spoken_takes_folder_word_sync_mix_inspection_and_history(run):
     assert prepared["sources"]["A"]["peak_dbfs"] < -60 and len(prepared["warnings"]) == 1, prepared
     assert prepared["sources"]["B"]["entries"] == 2, prepared
     strip = ask("timeline", input="shoot/B.mp4", transcript="shoot/edit/transcripts/B.json", start=0, end=2, n_frames=11)
-    assert strip["n_frames"] == 11 and strip["gaps"][-1] == [.9, 2] and Path(strip["image"]).exists()
+    assert strip["n_frames"] == 11 and strip["gaps"] == [[.2, .6], [.9, 2]] and Path(strip["image"]).exists()
+    for end, expected in [(.6, [[.2, .6]]), (.599, [])]:
+        short = ask("timeline", input="shoot/B.mp4", transcript="shoot/edit/transcripts/B.json", start=0, end=end)
+        assert short["gaps"] == expected, short
     run.make("-f lavfi -i color=red:s=320x180:r=25:d=1 -c:v libx264", "shoot/edit/title.mp4")
     run.make("-f lavfi -i anoisesrc=d=1:a=0.01:s=1:r=48000", "shoot/edit/bed.wav")
     with wave.open(str(edit / "click.wav"), "wb") as w:
@@ -1372,6 +1379,30 @@ def spoken_takes_folder_word_sync_mix_inspection_and_history(run):
     assert Path(job["project"]).read_text(encoding="utf-8") == history
     updated = Path(another["project"]).read_text(encoding="utf-8")
     assert updated.startswith(history) and "Second pass" in updated
+
+
+@case
+def spoken_takes_preserve_music_headroom_until_mastering(run):
+    import math
+    from array import array
+    # Each channel peaks near -1 dBFS. Doubling it exceeds full scale. A
+    # clipped intermediate introduces a strong third harmonic after mastering.
+    run.make("-f lavfi -i sine=f=1000:r=48000:d=2 -af volume=7.2,pan=stereo|c0=c0|c1=c0 -c:a pcm_s16le", "peak.wav")
+    run.make("-f lavfi -i color=black:s=320x180:r=25:d=2 -i peak.wav -c:v libx264 -c:a copy", "peak.mov")
+    edl = dict(sources={"A": "peak.mov"}, ranges=[dict(source="A", start=0, end=2)],
+               canvas=[320, 180], mix=dict(music=dict(file="peak.wav", gain_db=0)))
+    (run.at / "peak.json").write_text(json.dumps(edl), encoding="utf-8")
+    request = dict(action="render", edl="peak.json", quality="draft", approved=True)
+    job = run(["video-editing/takes", "-", "--no-overwrite"], stdin=json.dumps(request))["result"]
+    proof = json.loads(Path(job["evidence"]).read_text(encoding="utf-8"))
+    assert proof["pre_master_attenuation_db"] > 8, proof
+    samples = array("h", subprocess.check_output(["ffmpeg", "-v", "error", "-i", job["output"],
+                    "-vn", "-ac", "1", "-ar", "48000", "-f", "s16le", "-"]))[24000:72000]
+    def magnitude(harmonic):
+        phase = math.tau * harmonic / 48
+        return abs(sum(v * complex(math.cos(i*phase), math.sin(i*phase)) for i, v in enumerate(samples)))
+    fundamental, third = magnitude(1), magnitude(3)
+    assert fundamental > 0 and third < .01 * fundamental, (fundamental, third)
 
 
 def main() -> int:

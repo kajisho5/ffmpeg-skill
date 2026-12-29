@@ -141,15 +141,17 @@ pub(super) fn gaps(words: &[Word], start: f64, end: f64) -> Vec<[f64; 2]> {
     if words.is_empty() {
         return vec![];
     }
+    // Decimal timestamps such as 0.6 - 0.2 can fall just below 400 ms.
+    const GAP: f64 = 0.4 - 1e-9;
     let mut gaps = vec![];
     let mut last = start;
     for w in words.iter().filter(|w| w.start < end && w.end > start) {
-        if w.start - last >= 0.4 {
+        if w.start - last >= GAP {
             gaps.push([last, w.start])
         }
         last = last.max(w.end);
     }
-    if end - last >= 0.4 {
+    if end - last >= GAP {
         gaps.push([last, end])
     }
     gaps

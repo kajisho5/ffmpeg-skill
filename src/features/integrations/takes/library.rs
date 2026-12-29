@@ -10,10 +10,10 @@ pub(super) fn discover(folder: &str) -> Result<Paths, String> {
         if !e.file_type().map_err(|e| e.to_string())?.is_file() {
             continue;
         }
-        let name = e
-            .file_name()
-            .into_string()
-            .map_err(|_| "expected UTF-8 video names")?;
+        let file = e.file_name();
+        // Filter on the ASCII suffix first. A non-UTF-8 name on an unrelated
+        // file must not block the rest of the folder.
+        let name = file.to_string_lossy();
         if name.starts_with('.')
             || !matches!(
                 os::ext_of(&name).to_ascii_lowercase().as_str(),
@@ -22,6 +22,9 @@ pub(super) fn discover(folder: &str) -> Result<Paths, String> {
         {
             continue;
         }
+        let name = file
+            .into_string()
+            .map_err(|_| "expected UTF-8 video names")?;
         if found
             .insert(os::path_stem(&name), source(folder, &name))
             .is_some()

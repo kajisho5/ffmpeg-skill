@@ -35,8 +35,69 @@ struct Cue {
     delay_samples: usize,
 }
 pub(super) struct Layout {
-    music: Option<Vec<String>>,
+    music: Option<Music>,
     effects: Vec<Cue>,
+}
+struct Music {
+    path: String,
+    repeat: bool,
+    duck: Option<f64>,
+    filters: String,
+}
+impl Bed {
+    fn prepare(&self, base: &str, duration: f64) -> Result<Music, String> {
+        let path = source(base, &self.file);
+        regular(&path)?;
+        let out = runner::ffprobe_quiet(&[
+            "-v",
+            "error",
+            "-select_streams",
+            "a:0",
+            "-show_entries",
+            "stream=index,duration",
+            "-of",
+            "json",
+            &path,
+        ])
+        .filter(|r| r.code == 0)
+        .ok_or_else(|| format!("cannot probe music: {path}"))?;
+        let info: Value = serde_json::from_str(&out.stdout).map_err(|e| e.to_string())?;
+        let audio = &info["streams"][0];
+        if audio["index"].as_u64().is_none() {
+            return Err(format!("missing music audio: {path}"));
+        }
+        let db = gain(self.gain_db.unwrap_or(-14.))?;
+        if self.duck_db.is_some_and(|v| !(0. ..=60.).contains(&v)) {
+            return Err("duck_db outside 0..60".into());
+        }
+        let mut filters = format!(
+            "aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,asetpts=N/SR/TB,atrim=end_sample={},volume={db}dB",
+            (duration * 48000.).round() as u64
+        );
+        if let Some(s) = self.fade_out {
+            if s <= 0. || s > duration {
+                return Err("invalid music fade_out".into());
+            }
+            let end = if self.repeat {
+                duration
+            } else {
+                audio["duration"]
+                    .as_str()
+                    .and_then(|s| s.parse::<f64>().ok())
+                    .filter(|d| d.is_finite() && *d > 0.)
+                    .ok_or("music fade_out requires a measured bed duration")?
+                    .min(duration)
+            };
+            let fade = s.min(end);
+            filters.push_str(&format!(",afade=t=out:st={:.9}:d={fade:.9}", end - fade));
+        }
+        Ok(Music {
+            path,
+            repeat: self.repeat,
+            duck: self.duck_db,
+            filters,
+        })
+    }
 }
 fn gain(value: f64) -> Result<f64, String> {
     if !(-96. ..=24.).contains(&value) {
@@ -76,32 +137,11 @@ impl Mix {
         if self.effects.len() > 16 {
             return Err("maximum 16 effects per edit".into());
         }
-        let mut music = None;
-        if let Some(b) = &self.music {
-            let path = source(base, &b.file);
-            regular(&path)?;
-            let mut args = vec![
-                "--music".into(),
-                path,
-                format!("--music-volume={}", gain(b.gain_db.unwrap_or(-14.))?),
-            ];
-            if let Some(db) = b.duck_db {
-                if !(0. ..=60.).contains(&db) {
-                    return Err("duck_db outside 0..60".into());
-                }
-                args.extend(["--duck".into(), format!("--duck-amount={db}")]);
-            }
-            if let Some(s) = b.fade_out {
-                if s <= 0. || s > duration {
-                    return Err("invalid music fade_out".into());
-                }
-                args.push(format!("--music-fade-out={s}"));
-            }
-            if b.repeat {
-                args.push("--music-loop".into())
-            }
-            music = Some(args);
-        }
+        let music = self
+            .music
+            .as_ref()
+            .map(|b| b.prepare(base, duration))
+            .transpose()?;
         let mut effects = vec![];
         for e in &self.effects {
             let at = moment(words, e.at, e.land_on_word)?;
@@ -124,35 +164,56 @@ impl Mix {
         Ok(Layout { music, effects })
     }
 }
+pub(super) struct Output {
+    pub input: &'static str,
+    pub attenuation_db: f64,
+}
 impl Layout {
     pub(super) fn report(&self) -> Value {
         json!({"music":self.music.is_some(),"sample_rate":48000,"effects":self.effects})
     }
-    pub(super) fn render(&self, dir: &str) -> Result<&'static str, String> {
+    pub(super) fn render(&self, dir: &str, normalize: bool) -> Result<Output, String> {
         if self.music.is_none() && self.effects.is_empty() {
-            return Ok("base.mov");
+            return Ok(Output {
+                input: "base.mov",
+                attenuation_db: 0.,
+            });
         }
         let mut args = vec!["-i", "base.mov"];
-        let voice = if let Some(options) = &self.music {
-            let mut a = vec![join(dir, "base.mov")];
-            a.extend(options.iter().cloned());
-            a.extend(["-o".into(), join(dir, "bed.wav")]);
-            tool("audio", &a)?;
-            args.extend(["-i", "bed.wav"]);
-            1
-        } else {
-            0
-        };
-        let mut graph = format!("[{voice}:a:0]aresample=48000,asetpts=N/SR/TB[main];");
-        let mut inputs = "[main]".to_owned();
+        // Keep sums above 0 dBFS through the final mastering pass. An
+        // intermediate integer WAV here would permanently clip those peaks.
+        let mut graph =
+            String::from("[0:a:0]aresample=48000,aformat=sample_fmts=fltp,asetpts=N/SR/TB[main];");
+        let mut inputs = String::from("[main]");
+        if let Some(b) = &self.music {
+            if b.repeat {
+                args.extend(["-stream_loop", "-1"])
+            }
+            args.extend(["-i", &b.path]);
+            graph.push_str(&format!("[1:a:0]{}[music];", b.filters));
+            if let Some(db) = b.duck {
+                graph.push_str("[main]asplit=2[mainA][sc];");
+                graph.push_str(&ffskill::tools::audio::speech_duck_graph(db).join(";"));
+                graph.push(';');
+                inputs = "[mainA][ducked]".into();
+            } else {
+                inputs.push_str("[music]");
+            }
+        }
+        let tracks = 1 + usize::from(self.music.is_some());
         for (i, c) in self.effects.iter().enumerate() {
             args.extend(["-i", &c.file]);
-            graph.push_str(&format!("[{}:a:0]aresample=48000,aformat=sample_fmts=s16:channel_layouts=stereo,atrim=start_sample={},asetpts=N/SR/TB,volume={}dB,adelay={}S:all=1[e{i}];",voice+i+1,c.trim_samples,c.gain_db,c.delay_samples));
+            graph.push_str(&format!("[{}:a:0]aresample=48000,aformat=sample_fmts=s16:channel_layouts=stereo,atrim=start_sample={},asetpts=N/SR/TB,volume={}dB,adelay={}S:all=1[e{i}];",tracks+i,c.trim_samples,c.gain_db,c.delay_samples));
             inputs.push_str(&format!("[e{i}]"));
         }
+        let measure = if normalize {
+            ",astats=metadata=1:reset=0,ametadata=print:key=lavfi.astats.Overall.Peak_level:file=-"
+        } else {
+            ""
+        };
         graph.push_str(&format!(
-            "{inputs}amix=inputs={}:duration=first:normalize=0[mix]",
-            self.effects.len() + 1
+            "{inputs}amix=inputs={}:duration=first:normalize=0{measure}[mix]",
+            self.effects.len() + tracks
         ));
         args.extend([
             "-filter_complex",
@@ -167,7 +228,24 @@ impl Layout {
             "pcm_f32le",
             "mixed.mov",
         ]);
-        ff(dir, &args)?;
-        Ok("mixed.mov")
+        let stats = ff(dir, &args)?;
+        // loudnorm rejects positive measured_I in pass two. Leave room for
+        // stereo summation and K weighting before measuring the floating mix.
+        let attenuation_db = if normalize {
+            let peak = String::from_utf8_lossy(&stats)
+                .lines()
+                .rev()
+                .find_map(|s| s.strip_prefix("lavfi.astats.Overall.Peak_level="))
+                .and_then(|s| s.parse::<f64>().ok())
+                .filter(|p| p.is_finite() || *p == f64::NEG_INFINITY)
+                .ok_or("missing mix peak")?;
+            (peak + 8.).max(0.)
+        } else {
+            0.
+        };
+        Ok(Output {
+            input: "mixed.mov",
+            attenuation_db,
+        })
     }
 }

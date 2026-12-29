@@ -131,13 +131,18 @@ Choose a word with room on both sides for the graphic.
   (name, optional title), `title` (title, optional subtitle), `chapter` or `bug`
   (title), and `sticker` (text). These use `graphics` and retain the transparent
   `graphic-N.mov` for review. Use a canvas of at least 64 pixels per side.
-* Supply local audio you have permission to use. The optional bed uses `audio`
-  with a default gain of -14 dB. `duck_db` (0–60) reduces the bed under speech.
+* Supply local audio you have permission to use. The optional bed defaults
+  to -14 dB. `duck_db` (0–60) reduces the bed under speech.
   `fade_out` is in seconds. Gains range from -96 to +24 dB. Up to 16 effects
   of at most 30 seconds each use the first stereo sample above -30 dB relative
   to that effect's peak. Inspect `mix.effects` for the delay or leading trim
   at 48 kHz. Silent effects are rejected. Effects end at the end of the edit.
-  Normalization runs once on the full mix.
+  Ducking shares the audio tool's speech detector. The mix remains floating
+  point through to the mastering pass, even for coincident peaks. Normalization
+  runs once on the full mix. Hot mixes receive a uniform gain reduction before
+  measurement to stay within the loudness filter's input range. See
+  `pre_master_attenuation_db` in the review. If you disable normalization,
+  allow headroom for summed peaks.
 
 ## Render, inspect, resume
 
