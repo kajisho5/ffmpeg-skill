@@ -1478,6 +1478,12 @@ def spoken_takes_pack_grade_export_and_overlay_checks(run):
     doc["overlays"] = [dict(file=str(directory / "A.mp4"), start_in_output=0, duration=1, require_alpha=True)]
     save()
     assert "alpha" in ask("render", 2, **job)["message"]
+    # The second stream is bigger and transparent. The first is composited.
+    run.make("-f lavfi -i color=black:s=160x90:r=25:d=1 -f lavfi -i color=red@0.5:s=320x180:r=25:d=1,format=argb "
+             "-map 0:v -map 1:v -c:v:0 libx264 -c:v:1 qtrle -disposition:v:0 0 -disposition:v:1 default", "layers.mov")
+    doc["overlays"][0]["file"] = str(run.at / "layers.mov")
+    save()
+    assert "alpha" in ask("render", 2, **job)["message"]
     assert len(list(path.parent.glob("render-*"))) == 1
 
 

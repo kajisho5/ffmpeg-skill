@@ -53,8 +53,10 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\
     let at = |i: usize| {
         if i == n {
             span + 1
+        } else if n == 1 {
+            reveal
         } else {
-            (reveal as f64 * i as f64 / n.saturating_sub(1).max(1) as f64).round() as usize
+            (reveal as f64 * i as f64 / (n - 1) as f64).round() as usize
         }
     };
     for (i, end) in parts.into_iter().enumerate() {
@@ -75,6 +77,15 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_single_grapheme_appears_at_the_word() {
+        for text in ["A", "e\u{301}", "日"] {
+            let data = script(text, "Sans", "FFFFFF", 25, 10, (640, 360));
+            assert_eq!(data.matches("Dialogue:").count(), 1);
+            assert!(data.contains("Dialogue: 0,0:00:00.10,"));
+        }
+    }
+
     #[test]
     fn combining_marks_stay_with_their_letter_and_full_text_lands_on_frame_eleven() {
         let data = script("e\u{301}日", "Sans", "FFFFFF", 25, 11, (640, 360));

@@ -179,7 +179,8 @@ pub(super) fn verify_alpha(
         args.extend(["-c:v", "libvpx-vp9"])
     }
     let span = duration.to_string();
-    args.extend(["-i", path]);
+    // Inspect the same video as the overlay, irrespective of resolution.
+    args.extend(["-i", path, "-map", "0:v:0"]);
     if still {
         args.extend(["-frames:v", "1"])
     }

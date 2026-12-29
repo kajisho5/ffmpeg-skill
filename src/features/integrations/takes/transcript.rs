@@ -108,11 +108,13 @@ impl Choices {
             return "  _No timed entries._\n\n".into();
         }
         let mut start = 0;
+        let mut end = 0.0_f64;
         let mut out = String::new();
         for (i, w) in words.iter().enumerate() {
+            end = end.max(w.end);
             if words
                 .get(i + 1)
-                .is_some_and(|n| n.start - w.end + 1e-9 < gap && n.speaker_id == w.speaker_id)
+                .is_some_and(|n| n.start - end + 1e-9 < gap && n.speaker_id == w.speaker_id)
             {
                 continue;
             }
@@ -122,9 +124,10 @@ impl Choices {
                 .trim_end_matches([',', '.', '?', '!', ':', ';', '、', '。', '！', '？'])
                 .to_lowercase();
             if !key.is_empty() && group.iter().all(|x| x.kind == "word") {
-                self.0.entry(key).or_default().push(
-                    json!({"source":id,"start":words[start].start,"end":w.end,"quote":phrase}),
-                );
+                self.0
+                    .entry(key)
+                    .or_default()
+                    .push(json!({"source":id,"start":words[start].start,"end":end,"quote":phrase}));
             }
             let who = w
                 .speaker_id
@@ -133,9 +136,10 @@ impl Choices {
                 .unwrap_or_default();
             out.push_str(&format!(
                 "  [{:06.2}-{:06.2}]{who} {}\n",
-                words[start].start, w.end, phrase
+                words[start].start, end, phrase
             ));
             start = i + 1;
+            end = 0.;
         }
         out.push('\n');
         out
@@ -294,6 +298,19 @@ mod tests {
             kind: word(),
         }
     }
+    #[test]
+    fn overlapping_words_share_the_latest_end_in_candidates_and_notes() {
+        let mut words = [token("hello", 0.4), token("world", 0.64)];
+        words[0].end = 0.96;
+        let mut choices = Choices::default();
+        for take in ["A", "B"] {
+            let view = choices.add(take, &words, 0.5);
+            assert!(view.contains("000.40-000.96"), "{view}");
+        }
+        let repeated = choices.repeats();
+        assert_eq!(repeated[0]["ranges"][1]["end"], 0.96);
+    }
+
     #[test]
     fn pack_preserves_events_and_splits_on_speaker_and_gap() {
         let mut a = token("laughs", 0.3);
