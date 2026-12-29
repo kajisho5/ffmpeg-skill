@@ -826,7 +826,8 @@ def ducking_repeats_and_multitrack_projects(run):
     for i in range(3):
         dest = f"duck-{i}.wav"
         doc = run(f"audio key.wav --music bed.wav --music-volume 0 --duck --duck-amount 8 -o {dest}")
-        assert doc["commands"][0].count("asetnsamples=n=1024:p=0") == 2
+        command = doc["commands"][0]
+        assert "asetnsamples=n=1024:p=0[mwet]" in command and "asetnsamples=n=1024:p=0[key]" in command
         results.append((run.at / dest).read_bytes())
     assert results[0] == results[1] == results[2]
 
@@ -847,6 +848,15 @@ def ducking_repeats_and_multitrack_projects(run):
             run(mix + f" --duck --duck-amount {amount} -o checked.wav")
             samples = pcm("checked.wav")
             assert len(samples) == len(ref) and samples == ref, (voice, len(samples), len(ref))
+
+    # Keep a short replacement's mix boundary even when the output is longer.
+    run.make("-f lavfi -i sine=frequency=380:sample_rate=48000:d=1", "short-voice.wav")
+    mix = "audio key.wav --replace short-voice.wav --music bed.wav --music-volume 0"
+    run(mix + " -o plain.wav")
+    run(mix + " --duck --duck-amount 0 -o checked.wav")
+    ref = pcm("plain.wav")
+    assert len(ref) == 3 * 48000 * 2 and any(ref) and not any(ref[48000 * 2:])
+    assert pcm("checked.wav") == ref
 
     def query(kind, p, fails=0):
         project = dict(project_id="mix", sources=[dict(source_id=x, path=x + ".wav") for x in ("key", "bed")],

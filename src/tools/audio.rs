@@ -577,12 +577,12 @@ fn voice_chain(level: &str, floor: Option<f64>) -> String {
     chain.replacen("highpass=f=80,", &format!("highpass=f=80,{stage},"), 1)
 }
 
-/// FFmpeg 6.1 may stop pulling the split voice before the final partial
-/// gate block reaches amix. Give it one pad packet to drain the graph.
-/// Only use this with a known length and trim the mixed output to it.
-pub fn speech_duck_split(bounded: bool) -> &'static str {
-    if bounded && crate::runner::ffmpeg_version().0 == 6 {
-        "[main]apad=pad_len=4096,asplit=2[mainA][sc]"
+/// FFmpeg 6.1 can lose the final partial block in amix when the voice
+/// and gate have different packet sizes. Reblock the dry branch after
+/// splitting. Keep its exact length even for a short replacement track.
+pub fn speech_duck_split() -> &'static str {
+    if crate::runner::ffmpeg_version().0 == 6 {
+        "[main]asplit=2[voice][sc];[voice]asetnsamples=n=1024:p=0[mainA]"
     } else {
         "[main]asplit=2[mainA][sc]"
     }
@@ -2633,7 +2633,7 @@ pub fn main() {
         }
         graph.push(format!("[{m}]{}[music]", mfx.join(",")));
         if a.b("duck") {
-            graph.push(speech_duck_split(main_dur > 0.).into());
+            graph.push(speech_duck_split().into());
             graph.extend(duck_graph(
                 a.f0("duck_threshold"),
                 a.f0("duck_amount"),

@@ -35,7 +35,6 @@ struct Cue {
     delay_samples: usize,
 }
 pub(super) struct Layout {
-    samples: usize,
     music: Option<Music>,
     effects: Vec<Cue>,
 }
@@ -162,11 +161,7 @@ impl Mix {
                 delay_samples: target.saturating_sub(attack_samples),
             });
         }
-        Ok(Layout {
-            samples: (duration * 48000.).round() as usize,
-            music,
-            effects,
-        })
+        Ok(Layout { music, effects })
     }
 }
 pub(super) struct Output {
@@ -197,7 +192,7 @@ impl Layout {
             args.extend(["-i", &b.path]);
             graph.push_str(&format!("[1:a:0]{}[music];", b.filters));
             if let Some(db) = b.duck {
-                graph.push_str(ffskill::tools::audio::speech_duck_split(true));
+                graph.push_str(ffskill::tools::audio::speech_duck_split());
                 graph.push(';');
                 graph.push_str(&ffskill::tools::audio::speech_duck_graph(db).join(";"));
                 graph.push(';');
@@ -218,9 +213,8 @@ impl Layout {
             ""
         };
         graph.push_str(&format!(
-            "{inputs}amix=inputs={}:duration=first:normalize=0,atrim=end_sample={}{measure}[mix]",
-            self.effects.len() + tracks,
-            self.samples
+            "{inputs}amix=inputs={}:duration=first:normalize=0{measure}[mix]",
+            self.effects.len() + tracks
         ));
         args.extend([
             "-filter_complex",
