@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use std::{env, fs};
 mod ocr;
 mod render;
+mod takes;
 mod workers;
 type Answer = Result<Value, String>;
 const WORKERS: [&str; 6] = [
@@ -19,6 +20,7 @@ const WORKERS: [&str; 6] = [
 ];
 pub(super) fn catalog() -> Value {
     let mut v = json!({
+      "video-editing/takes":"Local CLI. action: prepare (sources, optional listen or transcripts), timeline (input, start, end), plan or render (edl path, render requires approved). See docs/takes.md.",
       "remotion-ffmpeg/render":"project, composition, timeline, output, width, height, fps, frames, alpha, audio; optional workers, options, overlay, font, frame, codec, crf, fast, frame_range (inclusive)",
       "hyperframes/render":"project, output, width, height, fps, frames, alpha, audio; optional workers",
       "detection/ocr":"input, lang, optional at (seconds array), psm, level, min_score, vertical, analysis_width; Tesseract"
@@ -35,7 +37,7 @@ pub(super) fn catalog() -> Value {
 pub(super) fn contains(name: &str) -> bool {
     matches!(
         name,
-        "remotion-ffmpeg/render" | "hyperframes/render" | "detection/ocr"
+        "remotion-ffmpeg/render" | "hyperframes/render" | "detection/ocr" | "video-editing/takes"
     ) || name
         .strip_suffix("/infer")
         .is_some_and(|d| WORKERS.contains(&d))
@@ -53,6 +55,7 @@ pub(super) fn run(name: &str, v: &Value) -> Answer {
     }
     match name {
         "detection/ocr" => ocr::run(v),
+        "video-editing/takes" => takes::run(v),
         "remotion-ffmpeg/render" | "hyperframes/render" => render::run(name, v),
         _ => workers::run(name.trim_end_matches("/infer"), v),
     }

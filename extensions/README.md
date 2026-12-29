@@ -5,6 +5,8 @@ use `cut --cut-params` and `cut --ripple`. Use `render` for an existing project.
 There is one executable. A prebuilt binary needs no Rust toolchain or Python.
 Media work needs FFmpeg and ffprobe. The JSON computations can run alone.
 
+For multi-take dialogue, see [transcript-led editing and join review](../docs/takes.md).
+
 ## Discover what is present
 
 ```sh
