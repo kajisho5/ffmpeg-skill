@@ -129,7 +129,10 @@ units, including when their timestamps overlap slightly.
 The phrase search follows the [upstream matching rules](https://github.com/kajisho5/transcription-skill/blob/5485c60100ec525d804f79e2533bdb1748d68ecc/src/transcription_skill/search.py).
 It folds width, case, kana dashes and punctuation. Set `context` to 0–10
 segments per side (default 1). Optional `fuzzy` accepts 0.5–1.0. Exact and
-normalized hits take precedence over approximate matches. Up to 100 documents
+normalized hits take precedence over approximate matches. Each hit is checked
+for literal spelling at its own position, ignoring whitespace. A query such
+as `design!` requires the adjacent `!` for an exact match even though the
+displayed span ends at the last letter. Up to 100 documents
 and 500 phrase characters are supported. Fuzzy search is restricted to 64
 normalized characters and a work limit per document.
 

@@ -232,7 +232,6 @@ impl<'a> Stream<'a> {
         let mut speakers = vec![];
         let mut words = vec![];
         let mut segments = vec![];
-        let mut covered = String::new();
         let mut same = true;
         let mut timed = true;
         let mut previous = None;
@@ -256,7 +255,6 @@ impl<'a> Stream<'a> {
                 speakers.push(s)
             }
             same &= left.speaker == u.speaker;
-            covered.push_str(u.text);
         }
         let mut text = String::new();
         let pieces = &self.pieces[first.piece..=last.piece];
@@ -272,9 +270,25 @@ impl<'a> Stream<'a> {
             };
             text.push_str(&u.text[a..b]);
         }
+        // The folded span excludes leading and trailing punctuation. A query
+        // like "design!" is still literal if the ! immediately follows this
+        // hit. A literal elsewhere in the same word or segment cannot count.
+        let exact = || {
+            let span = text.replace(char::is_whitespace, "");
+            phrase.split_once(&span).is_some_and(|(before, after)| {
+                (before.is_empty()
+                    || left.text[..first.start]
+                        .replace(char::is_whitespace, "")
+                        .ends_with(before))
+                    && (after.is_empty()
+                        || right.text[last.end..]
+                            .replace(char::is_whitespace, "")
+                            .starts_with(after))
+            })
+        };
         let kind = if h.score < 1. {
             "approximate"
-        } else if covered.replace(char::is_whitespace, "").contains(phrase) {
+        } else if exact() {
             "exact"
         } else {
             "normalized"
@@ -419,6 +433,26 @@ mod tests {
 
     fn transcript(text: &str) -> Value {
         json!({"segments":[{"id":"s","start":1,"end":3,"text":text}]})
+    }
+
+    #[test]
+    fn exact_matches_are_local_to_the_hit() {
+        let r = find(&json!({"phrase":"ガード","transcript":transcript("ｶﾞｰﾄﾞ ガード")})).unwrap();
+        assert_eq!(r["hits"][0]["match"], "normalized");
+        assert_eq!(r["hits"][1]["match"], "exact");
+        let r =
+            find(&json!({"phrase":"design!","transcript":transcript("design design!")})).unwrap();
+        assert_eq!(r["hits"][0]["match"], "normalized");
+        assert_eq!(r["hits"][1]["match"], "exact");
+        let r = find(&json!({"phrase":"音響設計","transcript":{"segments":[
+            {"id":"s","start":1,"end":3,"text":"音響、設計","words":[
+                {"text":"音響","start":1,"end":2},{"text":"、","start":2,"end":2.1},
+                {"text":"設計","start":2.1,"end":3}
+            ]}
+        ]}}))
+        .unwrap();
+        assert_eq!(r["hits"][0]["text"], "音響、設計");
+        assert_eq!(r["hits"][0]["match"], "normalized");
     }
 
     #[test]

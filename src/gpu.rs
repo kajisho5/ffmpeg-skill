@@ -731,6 +731,17 @@ pub fn is_of_chip(doc: &Value, note: &str) -> bool {
 }
 
 impl Gpu {
+    /// Limit only x264, including a saved CPU retry if the chip refuses a proxy.
+    pub(crate) fn single_thread_x264(&mut self, line: &mut Vec<String>) {
+        let cpu = match self.swaps.last_mut() {
+            Some((chip, cpu)) if line.starts_with(chip) => cpu,
+            _ => line,
+        };
+        if encoder_of(cpu) == Some("libx264") {
+            cpu.extend(own(&["-threads:v", "1"]));
+        }
+    }
+
     /// Whether a result has anything to say of the chip.
     pub fn concerned(&self) -> bool {
         self.on || self.env_ignored || !self.steps.is_empty() || !self.unasked.is_empty()
@@ -853,6 +864,27 @@ pub fn note_alpha(name: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeatable_proxies_limit_the_saved_x264_retry_only() {
+        for (chip, cpu) in [
+            ("h264_nvenc", "libx264"),
+            ("h264_videotoolbox", "libx264"),
+            ("hevc_nvenc", "libx265"),
+        ] {
+            let mut gpu = Gpu::default();
+            let mut line = own(&["-c:v", chip]);
+            gpu.swaps.push((line.clone(), own(&["-c:v", cpu])));
+            line.extend(own(&["-colorspace", "bt709"]));
+            let original = line.clone();
+            gpu.single_thread_x264(&mut line);
+            assert_eq!(line, original);
+            assert_eq!(
+                after(&gpu.swaps[0].1, "-threads:v"),
+                (cpu == "libx264").then_some("1")
+            );
+        }
+    }
 
     #[test]
     fn the_chip_refuses_in_its_own_words_or_not_at_all() {

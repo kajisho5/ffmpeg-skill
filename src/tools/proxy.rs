@@ -181,15 +181,11 @@ pub fn main() {
         "-vf".into(),
         with_cfr(&chain, &meta, fps.as_ref()),
     ]);
-    let encoder = video_args(&meta, crf, "veryfast");
-    // Even with identical scaled frames, concurrent x264 frame encoding can
-    // change a chroma sample. Limit only the output encoder for ingest.
-    let single =
-        a.flag("x264_single_thread") && encoder.windows(2).any(|pair| pair == ["-c:v", "libx264"]);
-    cmd.extend(encoder);
-    if single {
-        cmd.extend(["-threads:v".into(), "1".into()]);
+    let mut encoder = video_args(&meta, crf, "veryfast");
+    if a.flag("x264_single_thread") {
+        crate::state::st().gpu.single_thread_x264(&mut encoder);
     }
+    cmd.extend(encoder);
     cmd.extend(cfr_args(&meta, fps.as_ref()));
     cmd.extend(["-map".into(), "0:v:0".into()]);
     if has_audio {
