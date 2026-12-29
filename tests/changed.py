@@ -1447,7 +1447,7 @@ def spoken_takes_pack_grade_export_and_overlay_checks(run):
                max_duration_s=1.5, padding=.04, overlays=[
                    dict(graphic=dict(template="typewriter", text="EDIT"), land_on_word=0, reveal=.37,
                         duration=1, require_alpha=True),
-                   dict(graphic=dict(template="sticker", text="NEXT"), start_in_output=1, duration=1, require_alpha=True)])
+                   dict(graphic=dict(template="sticker", text="NEXT"), start_in_output=1.12, duration=.88, require_alpha=True)])
     def save():
         path.write_text(json.dumps(doc), encoding="utf-8")
     save()
@@ -1474,6 +1474,8 @@ def spoken_takes_pack_grade_export_and_overlay_checks(run):
         return [i % 320 for i, value in enumerate(raw[stride*frame:stride*(frame+1)]) if value > 120]
     before, after = pixels(2), pixels(10)
     assert len(pixels(9)) < .95*len(after) and len(pixels(11)) > .95*len(after)
+    # The slot [0.03, 1.03) includes frame 25 but not frame 26.
+    assert pixels(25) and not pixels(26)
     assert before and len(after) > 2*len(before) and abs(min(before)-min(after)) <= 2
     doc["overlays"] = [dict(file=str(directory / "A.mp4"), start_in_output=0, duration=1, require_alpha=True)]
     save()

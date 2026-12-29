@@ -141,6 +141,10 @@ impl Overlay {
                     &format!(
                         "format=yuva444p,settb=1/100,setpts=N,ass={name}:alpha=1,settb=1/({rate}),setpts=N"
                     ),
+                    // Reset the frame duration too. The ASS clock can otherwise
+                    // leave the MOV ending at the last frame's start.
+                    "-r",
+                    rate,
                     "-c:v",
                     "qtrle",
                     &asset,
