@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttp="http://www.w3.org/ns/ttml#parameter" xmlns:tts="http://www.w3.org/ns/ttml#styling" xmlns:ttm="http://www.w3.org/ns/ttml#metadata" ttp:timeBase="media" xml:lang="{language}" ttp:contentProfiles="http://www.w3.org/ns/ttml/profile/imsc1.1/text">
+  <head>
+    <metadata>
+      <ttm:title>{title}</ttm:title>
+    </metadata>
+    <styling>
+      <style xml:id="s_base" tts:fontFamily="proportionalSansSerif" tts:fontSize="100%" tts:lineHeight="normal" tts:color="#ffffff" tts:backgroundColor="#000000c2"/>
+{styles}    </styling>
+    <layout>
+{layout}    </layout>
+  </head>
+  <body>
+    <div>
+{rows}    </div>
+  </body>
+</tt>

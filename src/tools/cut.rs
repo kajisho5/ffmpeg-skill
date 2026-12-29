@@ -47,6 +47,8 @@ use crate::state::{DieOpts, die, die_hint, die_with, info, record_fallback, refu
 use crate::words;
 use serde_json::{Map, Value, json};
 
+mod request;
+
 const TOOL: &str = "cut";
 
 pub fn options() -> Vec<Opt> {
@@ -55,6 +57,20 @@ pub fn options() -> Vec<Opt> {
         opt(&["--start"], "start", Ty::Str, "", Val::None),
         opt(&["--end"], "end", Ty::Str, "", Val::None),
         opt(&["--duration"], "duration", Ty::Str, "", Val::None),
+        opt(
+            &["--ripple"],
+            "ripple",
+            Ty::Str,
+            "JSON job file with source spans to remove and optional transcript and SRT/VTT text. Use --json for retimed text and --dry-run to plan.",
+            Val::None,
+        ),
+        opt(
+            &["--cut-params"],
+            "cut_params",
+            Ty::Str,
+            "video-editing CUT params as JSON: keep ranges in order, frame precision only (decimal seconds or rational times)",
+            Val::None,
+        ),
         opt(&["--segments"], "segments", Ty::Str, "", Val::None),
         opt(&["--remove"], "remove", Ty::Str, "", Val::None),
         opt(&["--smart"], "smart", Ty::Flag, "", Val::Bool(false)),
@@ -1035,6 +1051,9 @@ pub fn main() {
     }
     a.vals.insert("crf", Val::Int(18));
     apply_common(TOOL, &opts, &mut a);
+    let ripple_meta = a.str("ripple").map(|_| probe(&a.input, Role::Input));
+    let ripple = ripple_meta.as_ref().map(|meta| request::ripple(&a, meta));
+    let typed = request::apply(&mut a, ripple.as_ref());
     let crf = a.int("crf").unwrap_or(18) as i64;
     let preset = a.str("preset").unwrap();
     let s = |k: &str| a.str(k);
@@ -1044,7 +1063,7 @@ pub fn main() {
     let vfr_guard = s("vfr_guard").unwrap();
     let mut accurate = a.flag("accurate");
 
-    let meta = probe(&input, Role::Input);
+    let meta = ripple_meta.unwrap_or_else(|| probe(&input, Role::Input));
     refuse_still(
         &meta,
         &input,
@@ -1242,6 +1261,9 @@ pub fn main() {
     if snapping {
         snap_result = snap_segments(&a, &input, &mut segments, &meta, total);
     }
+    if typed && !dry_run_input_pending(&input) {
+        request::check_input(&meta, &out_for_check, total, &segments);
+    }
     for (s0, _) in &segments {
         if total != 0.0 && *s0 >= total {
             die(format!(
@@ -1296,7 +1318,7 @@ pub fn main() {
         .clone()
         .unwrap_or_else(|| default_output(&input, "cut"));
     let mut others = vec![input.clone()];
-    for k in ["snap_source", "words"] {
+    for k in ["snap_source", "words", "ripple"] {
         if let Some(p) = s(k).filter(|p| !p.is_empty()) {
             others.push(p);
         }
@@ -1306,6 +1328,9 @@ pub fn main() {
         let e = ext_of(&output).to_lowercase();
         if e.is_empty() { ".mp4".to_string() } else { e }
     };
+    if ripple.is_some() && !EDIT_LIST_EXTS.contains(&ext.as_str()) {
+        die("--ripple needs MP4, MOV or M4V output with a verifiable frame count");
+    }
     if a.float("audition_seconds").is_some() && !nonempty(&s("audition")) {
         die("--audition-seconds sizes the --audition clips: pass --audition DIR as well");
     }
@@ -1792,6 +1817,18 @@ pub fn main() {
     }
 
     let result = probe(&output, Role::Output);
+    if typed
+        && !dry
+        && let Err(reason) = request::verify_streams(&meta, &result)
+    {
+        die_with("verification", reason, DieOpts::default());
+    }
+    if !dry
+        && let Some(plan) = &ripple
+        && let Err(reason) = request::verify_ripple(plan, &result, &output)
+    {
+        die_with("verification", reason, DieOpts::default());
+    }
     let expected: f64 = requested.iter().map(|(s0, e)| e - s0).sum();
     let reencoded = join_reencoded || outcomes.iter().any(|o| o.reencoded);
     // report_precision
@@ -2369,6 +2406,9 @@ pub fn main() {
     extra.push(("snap".into(), snap_result));
     if let Some(doc) = smart_doc {
         extra.push(("smart".into(), Value::Object(doc)));
+    }
+    if let Some(plan) = ripple {
+        extra.push(("ripple".into(), plan));
     }
     extra.push(("verification".into(), json!(verification)));
     extra.push(("audition".into(), auditioned));

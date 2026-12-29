@@ -1,0 +1,137 @@
+--- a/src/motion_graphics/adapter.py
++++ b/src/motion_graphics/adapter.py
+@@ -29,6 +29,7 @@
+ margin in a destination's safe zone, when the checkout has that flag."""
+ from __future__ import annotations
+
++import ff_native
+ import json
+ import os
+ import re
+@@ -354,7 +355,7 @@
+         tried = []
+         for c in cls.candidates(explicit):
+             tried.append(str(c))
+-            if all((c / "scripts" / f"{t}.py").is_file() for t in TOOLS_USED):
++            if ff_native.supports(c, TOOLS_USED):
+                 return cls(c.resolve(), timeout)
+         raise MotionGraphicsError("TOOL_ERROR", "ffmpeg-skill not found (need scripts/{probe,graphics,overlay}.py)",
+                                    {"reason": "ffmpeg_skill_missing", "tried": tried}, retryable=False)
+@@ -362,37 +363,19 @@
+     def script(self, tool: str) -> str:
+         if tool not in TOOLS_USED and tool not in GENERATOR_TOOLS and tool not in LAYER_TOOLS:
+             raise MotionGraphicsError("INTERNAL_ERROR", f"tool {tool!r} is not on the adapter allowlist")
+-        return str(self.directory / "scripts" / f"{tool}.py")
++        return tool
+
+     # ---- what the located skill can do
+     def _read_contract(self, timeout: float) -> Tuple[Optional[Dict[str, Any]], str, List[str]]:
+-        """The first contract document one of ffmpeg-skill's contract entry points prints, newest first."""
+-        errors: List[str] = []
+-        scripts = self.directory / "scripts"
+-        attempts = [("contract", scripts / "_contract.py", ["--json", "--static"]),
+-                    ("contract (with detection)", scripts / "_contract.py", ["--json"]),
+-                    ("contract.py", scripts / "contract.py", ["--json"])]
+-        for label, path, extra in attempts:
+-            if not path.is_file():
+-                continue
+-            try:
+-                code, out, _, _ = self._popen([sys.executable, str(path), *extra], timeout)
+-                doc = json.loads(out or "{}")
+-            except (MotionGraphicsError, ValueError, OSError) as e:
+-                errors.append(f"{path.name} {' '.join(extra)}: {getattr(e, 'message', str(e))}")
+-                continue
+-            if code == 0 and isinstance(doc, dict) and isinstance(doc.get("tools"), list):
+-                return doc, label, errors
+-            errors.append(f"{path.name} {' '.join(extra)}: exit {code}, no tools list")
+-        return None, "", errors
++        return ff_native.contract(), "contract", []
+
+     def _tools_from_help(self, timeout: float) -> Dict[str, Dict[str, Any]]:
+         tools: Dict[str, Dict[str, Any]] = {}
+         for tool in TOOLS_USED + tuple(GENERATOR_TOOLS) + LAYER_TOOLS:
+-            if tool not in TOOLS_USED and not Path(self.script(tool)).is_file():
++            if tool not in TOOLS_USED and tool not in ff_native.tools():
+                 continue
+             try:
+-                code, out, _, _ = self._popen([sys.executable, self.script(tool), "--help"], timeout)
++                code, out, _, _ = self._popen(ff_native.call(self.script(tool), "--help"), timeout)
+             except (MotionGraphicsError, OSError):
+                 continue
+             if code == 0 and out.strip():
+@@ -454,7 +437,7 @@
+         return proc.returncode, out or "", err or "", round(time.monotonic() - t0, 3)
+
+     def run_tool(self, tool: str, args: Sequence[str], timeout: Optional[float] = None, cwd: Optional[str] = None) -> ToolRun:
+-        argv = [sys.executable, self.script(tool), *args, "--json"]
++        argv = ff_native.call(self.script(tool), *args)
+         code, out, err, seconds = self._popen(argv, timeout or self.timeout, cwd)
+         data = _parse_json(out)
+         tail = "\n".join(err.strip().splitlines()[-12:])
+@@ -475,9 +458,9 @@
+         `--fps 30000/1001` must succeed and its planned command must carry the rational. Asked once per checkout (ADR-36)."""
+         if self._rational_fps is None:
+             ok = False
+-            if Path(self.script("background")).is_file():
++            if "background" in ff_native.tools():
+                 with tempfile.TemporaryDirectory(prefix="mg-fps-") as tmp:
+-                    argv = [sys.executable, self.script("background"), "-o", os.path.join(tmp, "canvas.mov"), "--transparent", "--width", "2",
++                    argv = [ff_native.ENGINE, self.script("background"), "-o", os.path.join(tmp, "canvas.mov"), "--transparent", "--width", "2",
+                             "--height", "2", "--duration", "1", "--fps", "30000/1001", "--dry-run", "--json"]
+                     try:
+                         code, out, _, _ = self._popen(argv, timeout or min(self.timeout, 60.0))
+@@ -490,7 +473,7 @@
+
+     def probe(self, path: str, timeout: Optional[float] = None) -> Dict[str, Any]:
+         """ffmpeg-skill/probe prints its document directly (no status envelope)."""
+-        argv = [sys.executable, self.script("probe"), path]
++        argv = ff_native.call(self.script("probe"), path)
+         code, out, err, seconds = self._popen(argv, timeout or min(self.timeout, 120.0))
+         data = _parse_json(out)
+         self.runs.append(ToolRun("probe", argv, code, data, "\n".join(err.strip().splitlines()[-12:]), seconds))
+--- a/src/motion_graphics/doctor.py
++++ b/src/motion_graphics/doctor.py
+@@ -5,6 +5,7 @@
+ "unsupported" -- ffmpeg still accepts a font name it cannot enumerate through fc-list on some platforms."""
+ from __future__ import annotations
+
++import ff_native
+ import json
+ import platform
+ import subprocess
+@@ -25,10 +26,7 @@
+ def ffmpeg_skill_doctor(skill: FfmpegSkill, timeout: float = 120.0) -> Dict[str, Any]:
+     """ffmpeg-skill's own environment detection. A checkout without `_contract.py doctor` yields {"_unavailable": True}:
+     every capability is then `unknown` (not detected either way), never `unsupported`."""
+-    script = skill.directory / "scripts" / "_contract.py"
+-    if not script.is_file():
+-        return {"_exit_code": None, "_unavailable": True}
+-    argv = [sys.executable, str(script), "doctor", "--json"]
++    argv = ff_native.call("_contract", "doctor")
+     code, out, err, _ = skill._popen(argv, timeout)
+     try:
+         doc = json.loads(out or "{}")
+--- a/src/motion_graphics/executor.py
++++ b/src/motion_graphics/executor.py
+@@ -870,7 +870,7 @@
+         assert el.fit is not None
+         info = self.skill.info() if self.skill is not None else None
+         if info is not None:
+-            needed = ["scale", "wrap"] + (["lang"] if el.fit.get("lang") else [])
++            needed = ["scale"] + (["lang"] if el.fit.get("lang") else [])
+             missing = [f for f in needed if not info.takes_flag("graphics", f)]
+             if missing:
+                 raise MotionGraphicsError("TOOL_ERROR", f"elements[{el.element_id}]: a text fit needs ffmpeg-skill/graphics {['--' + f for f in missing]}, which the "
+--- a/tests/test_text_fit.py
++++ b/tests/test_text_fit.py
+@@ -187,7 +187,9 @@
+     doc = lower_thirds_document(CSV.read_text(encoding="utf-8"), "gray.mp4", "out/lt.mp4", fit_width=BOX, start=0.0, duration=1.0, gap=0.15)
+     doc["options"] = {"preset": "ultrafast", "reuse_intermediates": False}
+     info = _skill_info(skill_dir)
+-    if not (info.takes_flag("graphics", "scale") and info.takes_flag("graphics", "wrap") and info.takes_flag("graphics", "lang")):
++    # The V5 graphics tool always wraps. Exercise the rendered widths and
++    # line-break assertions below without requiring the retired switch.
++    if not (info.takes_flag("graphics", "scale") and info.takes_flag("graphics", "lang")):
+         with pytest.raises(MotionGraphicsError) as e:
+             _executor(skill_dir, workspace).response(doc)
+         assert e.value.code == "TOOL_ERROR" and e.value.details["reason"] == "ffmpeg_skill_lacks_flag"

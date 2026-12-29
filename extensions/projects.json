@@ -1,0 +1,8 @@
+{
+  "video-editing/run": ["TRIM", "CUT", "SPEED", "FIT", "FILL", "RESIZE", "ROTATE", "FREEZE", "REVERSE", "CROP", "IMAGE_INSERT"],
+  "audio-production/run": ["GAIN", "TRIM", "CUT", "FADE_IN", "FADE_OUT", "NORMALIZE", "MONO", "STEREO", "DOWNMIX", "NOISE_REDUCTION", "VOICE_CLEANUP", "FILLER_REMOVE"],
+  "color-grading/run": ["HDR_TO_SDR", "LUT_APPLY", "PRIMARY_CORRECTION", "RETAG", "STRIP_DOVI", "LEGALIZE"],
+  "motion-graphics/run": ["title", "lower_third", "chapter", "progress", "countdown", "bug", "sticker", "hook", "meme", "text_overlay"],
+  "thumbnail/run": ["extract_frame"],
+  "subtitle/run": ["generate"]
+}

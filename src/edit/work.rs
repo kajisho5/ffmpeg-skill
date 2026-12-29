@@ -12,6 +12,7 @@ use editing::captions::Frame;
 use editing::edit::{Edit, Old};
 use editing::facts::{Face, Seen};
 use editing::pace::{self, Pace};
+use editing::placement::placed;
 use editing::places::Place;
 use editing::plan::{WHOLE, Window, framed, whole};
 use ffskill::state::{die, die_hint, note, st};
@@ -54,16 +55,9 @@ impl Part {
         let all: u64 = self.pieces.iter().map(|x| x.1 - x.0).sum();
         let at = |n: u64| (n as f64 * all as f64 / self.frames.max(1) as f64).round() as u64;
         let (from, to) = (at(from), at(to));
-        let mut before = 0;
-        let mut out = vec![];
-        for (a, b) in &self.pieces {
-            let (x, y) = (from.max(before), to.min(before + b - a));
-            if x < y {
-                out.push((a + x - before, a + y - before));
-            }
-            before += b - a;
-        }
-        out
+        placed(self.pieces.iter().copied())
+            .filter_map(|p| p.source_between(from, to))
+            .collect()
     }
     /// The stretches in seconds of the source.
     pub fn stretches(&self) -> Vec<(f64, f64)> {
@@ -115,22 +109,14 @@ impl Work {
         let before: u64 = self.parts[..i].iter().map(|p| p.frames).sum();
         before - i as u64 * self.overlap
     }
-    /// Where the time from `a` to `b` of the inputs' own clock went: nowhere, to one place, or to several where
-    /// the stretches change their order.
-    pub fn went(&self, a: f64, b: f64, speed: f64) -> Vec<(f64, f64)> {
-        let mut out: Vec<(f64, f64)> = vec![];
-        for (i, p) in self.parts.iter().enumerate() {
-            let begins = self.frame.seconds(self.begins(i));
-            for (x, y) in pace::went(a, b, &p.stretches()) {
-                let one = (begins + x / speed, begins + y / speed);
-                match out.last_mut() {
-                    // parts that melt into each other overlap
-                    Some(l) if one.0 - l.1 < 0.02 && one.1 > l.0 => l.1 = l.1.max(one.1),
-                    _ => out.push(one),
-                }
-            }
+    /// Map the chosen pieces of one input to their part of the output. A crossfade
+    /// changes where the part starts, not how the words inside it are placed.
+    pub fn timing(&self, i: usize, speed: f64) -> Timing {
+        Timing {
+            stretches: self.parts[i].stretches(),
+            begins: self.frame.seconds(self.begins(i)),
+            speed,
         }
-        out
     }
     pub fn sound_only(&self) -> bool {
         self.kind == Kind::Sound
@@ -143,6 +129,33 @@ impl Work {
             && p.pieces.len() == 1
             && p.pieces[0].0 == 0
             && p.pieces[0].1 >= p.src.frame(p.src.seconds)
+    }
+}
+
+/// Reuse one clock per part for words, external cues and chapters.
+pub struct Timing {
+    pub stretches: Vec<(f64, f64)>,
+    begins: f64,
+    speed: f64,
+}
+
+impl Timing {
+    pub fn went(&self, a: f64, b: f64) -> impl Iterator<Item = (f64, f64)> {
+        pace::went(a, b, &self.stretches)
+            .into_iter()
+            .map(|(x, y)| (self.begins + x / self.speed, self.begins + y / self.speed))
+    }
+
+    /// A file of captions for a single input can cross several overlapping parts.
+    pub fn across(parts: &[Self], a: f64, b: f64) -> Vec<(f64, f64)> {
+        let mut out: Vec<(f64, f64)> = vec![];
+        for one in parts.iter().flat_map(|p| p.went(a, b)) {
+            match out.last_mut() {
+                Some(l) if one.0 - l.1 < 0.02 && one.1 > l.0 => l.1 = l.1.max(one.1),
+                _ => out.push(one),
+            }
+        }
+        out
     }
 }
 
@@ -1082,4 +1095,35 @@ fn say(w: &Wish, work: &mut Work) {
         did.push(all.into_iter().flatten().collect::<Vec<_>>().join(", "));
     }
     work.did = did;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Timing;
+
+    #[test]
+    fn repeated_source_words_have_separate_positions_after_a_speed_change() {
+        let timing = Timing {
+            stretches: vec![(2.0, 3.0), (0.0, 1.0), (2.0, 3.0)],
+            begins: 0.5,
+            speed: 2.0,
+        };
+        assert_eq!(
+            timing.went(2.25, 2.5).collect::<Vec<_>>(),
+            [(0.625, 0.75), (1.625, 1.75)]
+        );
+        assert_eq!(timing.went(1.0, 2.0).count(), 0);
+    }
+
+    #[test]
+    fn a_cue_crossing_a_crossfade_is_one_interval() {
+        let part = |start, begins| Timing {
+            stretches: vec![(start, start + 2.0)],
+            begins,
+            speed: 1.0,
+        };
+        let parts = [part(0.0, 0.0), part(3.0, 1.5)];
+        assert_eq!(Timing::across(&parts, 1.25, 4.0), [(1.25, 2.5)]);
+        assert!(Timing::across(&parts, 2.0, 3.0).is_empty());
+    }
 }

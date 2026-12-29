@@ -1,0 +1,405 @@
+--- a/src/video_editing_skill/compiler.py
++++ b/src/video_editing_skill/compiler.py
+@@ -39,7 +39,7 @@
+     "TRIM": ("--start", "--end"), "CUT": ("--segments",), "CONCAT": ("--transition", "--duration", "--fit", "--pad-color"),
+     "SPEED": ("--duration", "--method", "--max-speed"), "FIT": ("--aspect", "--fit", "--pad-color"), "FILL": ("--aspect", "--fit"),
+     "RESIZE": ("--width",), "ROTATE": ("--rotate", "--flip"), "OVERLAY": ("--image", "--position", "--margin"),
+-    "FREEZE": ("--hold", "--mode"), "REVERSE": (), "IMAGE_INSERT": ("--duration", "--fps"), "CROP": ("--x", "--y", "--width", "--height"),
++    "FREEZE": ("--hold", "--at"), "REVERSE": (), "IMAGE_INSERT": ("--duration", "--fps"), "CROP": ("--x", "--y", "--width", "--height"),
+     "PUNCH_IN": ("--x", "--y", "--width", "--height"),
+     "CONDENSE": ("--start", "--end", "--accurate"),
+ }
+@@ -191,9 +191,9 @@
+         # freeze.py: --at + --mode insert holds the frame at `at` and pushes the rest later; no --at + --mode extend holds the
+         # last frame past the end. Audio is padded with silence for the hold either way (the engine's choice, not ours).
+         if "at" in p:
+-            args = {"at": p["at"].tool_arg(), "hold": p["hold"].tool_arg(), "mode": "insert"}
++            args = {"at": p["at"].tool_arg(), "hold": p["hold"].tool_arg()}
+         else:
+-            args = {"hold": p["hold"].tool_arg(), "mode": "extend"}
++            args = {"hold": p["hold"].tool_arg()}
+         return Step(op, "ffmpeg-skill/freeze", args, video_inputs)
+     if op.type == "REVERSE":
+         return Step(op, "ffmpeg-skill/reverse", {}, video_inputs)   # audio is reversed with the picture (no --no-audio)
+--- a/src/video_editing_skill/contract.py
++++ b/src/video_editing_skill/contract.py
+@@ -358,7 +358,7 @@
+                    "tools_used": [f"ffmpeg-skill/{t}" for t in ENGINE_TOOLS],
+                    "tools_optional": [f"ffmpeg-skill/{t}" for t in OPTIONAL_TOOLS],
+                    "location": "VIDEO_EDITING_FFMPEG_SKILL_DIR | --ffmpeg-skill-dir | ~/.claude/skills/ffmpeg-skill | ./vendor/ffmpeg-skill | ../ffmpeg-skill",
+-                   "invocation": "[python, <ffmpeg-skill>/scripts/<tool>.py, typed argv, --json]; process group; scrubbed env; timeout",
++                   "invocation": "[ffmpeg-skill, <tool>, typed argv, --json]; process group; scrubbed env; timeout",
+                    "compatibility": {"upper_bound": None,
+                                      "detected": ["tools present (scripts/<tool>.py)",
+                                                   "CLI flags per tool (scripts/_contract.py --json input_schema, else <tool>.py --help)",
+--- a/src/video_editing_skill/executor.py
++++ b/src/video_editing_skill/executor.py
+@@ -18,6 +18,7 @@
+ from .canonical import sha256_file, stable_hash
+ from fractions import Fraction
+
++from . import native_ripple
+ from .compiler import ALLOWED_FLAGS, Step, _fps_text, compile_project, output_extension
+ from .errors import EditError
+ from .ffmpeg_skill import FfmpegSkill, cancelled, missing_capabilities, probe, run_tool, tool_error
+@@ -662,6 +663,9 @@
+     def _preview(self, ref: str) -> Dict[str, Any]:
+         """ffmpeg-skill --dry-run for one step: the commands it would run. Nothing is written."""
+         if self.project.operations[ref].type == "CONDENSE":
++            if native_ripple.supported(self.project.operations[ref]):
++                run = self._native_ripple(ref)
++                return {"ok": run.ok, "commands": run.commands, "note": None if run.ok else run.stderr_tail}
+             return {"ok": True, "commands": [], "note": "CONDENSE runs ffmpeg-skill cut per piece, fit --duration per sped piece and join; each call's commands are recorded when it runs"}
+         if self.project.operations[ref].type == "PUNCH_IN":
+             return {"ok": True, "commands": [], "note": "PUNCH_IN runs ffmpeg-skill cut, crop, fit and join in turn; each call's commands are recorded when it runs"}
+@@ -820,16 +824,18 @@
+             commands, seconds, segments = self._run_segments(ref, partial, t0)
+         elif op.type == "PUNCH_IN":
+             commands, seconds = self._run_punch_in(ref, partial, t0)
+-        elif op.type == "CONDENSE":
++        elif op.type == "CONDENSE" and not native_ripple.supported(op):
+             commands, seconds = self._run_condense(ref, partial, t0)
+         elif op.stinger is not None:
+             commands, seconds = self._run_stinger(ref, partial, t0)
+         elif self.joins_whole_frames(ref):
+             commands, seconds = self._run_concat(ref, partial, t0)
+         else:
+-            argv = self._argv(ref)
+             self.log(f"run {ref}: {st.tool}")
+-            run = run_tool(self.skill, st.script, argv, timeout=self.project.options.timeout_seconds)
++            if op.type == "CONDENSE":
++                run = self._native_ripple(ref, partial)
++            else:
++                run = run_tool(self.skill, st.script, self._argv(ref), timeout=self.project.options.timeout_seconds)
+             commands, seconds = run.commands, run.seconds
+             engine_doc = run.document if isinstance(run.document, dict) else None
+             if not run.ok:
+@@ -1450,6 +1456,11 @@
+             raise err
+         return out
+
++    def _native_ripple(self, ref: str, output: Optional[str] = None):
++        op = self.project.operations[ref]
++        return native_ripple.call(self.skill, self.project.policy.workspace, self._path_of(op.inputs[0], False),
++                                  native_ripple.approved(op), output, self.project.options.timeout_seconds)
++
+     def _run_condense(self, ref: str, partial: str, t0: str) -> tuple:
+         """Each piece that is kept is cut out frame-accurately; a sped one is then retimed by fit.py --duration (method speed:
+         picture and pitch-preserved sound, as SPEED); the pieces are joined in order with no transition."""
+--- a/src/video_editing_skill/ffmpeg_skill.py
++++ b/src/video_editing_skill/ffmpeg_skill.py
+@@ -8,6 +8,7 @@
+ Location (first hit wins): VIDEO_EDITING_FFMPEG_SKILL_DIR, --ffmpeg-skill-dir (CLI), ~/.claude/skills/ffmpeg-skill,
+ ./vendor/ffmpeg-skill, ../ffmpeg-skill, ../kajisho5/ffmpeg-skill. A directory counts when it has scripts/probe.py.
+ """
++import ff_native
+ import json
+ import os
+ import re
+@@ -68,7 +69,7 @@
+     flag_source: Dict[str, str] = field(default_factory=dict, repr=False, compare=False)
+
+     def script(self, tool: str) -> str:
+-        return os.path.join(self.root, "scripts", f"{tool}.py")
++        return tool
+
+     def below_floor(self) -> bool:
+         v = parse_version(self.version)
+@@ -184,73 +185,26 @@
+
+
+ def detect_flags(skill: FfmpegSkill, timeout: float = 60.0) -> Tuple[Dict[str, FrozenSet[str]], Dict[str, str]]:
+-    """Which CLI flags each ENGINE_TOOLS tool of this checkout takes, and where that was read. ffmpeg-skill's own
+-    machine-readable contract first (`scripts/_contract.py --json`; `scripts/contract.py --json` in a checkout that
+-    names it so); for a tool the contract does not describe, its argparse `--help`. A tool neither source describes
+-    is left out (undetected), never guessed."""
+-    flags: Dict[str, FrozenSet[str]] = {}
+-    source: Dict[str, str] = {}
+-    for name in ("_contract.py", "contract.py"):
+-        script = os.path.join(skill.root, "scripts", name)
+-        if not os.path.isfile(script):
+-            continue
+-        out = _run_quiet([sys.executable, script, "--json"], timeout)
+-        found = _flags_from_contract(_parse_json(out or ""))
+-        for tool in ENGINE_TOOLS:
+-            if tool in found and tool not in flags:
+-                flags[tool], source[tool] = found[tool], "contract"
+-        if all(t in flags for t in ENGINE_TOOLS if t in skill.tools):
+-            break
+-    for tool in ENGINE_TOOLS:
+-        if tool in flags or tool not in skill.tools:
+-            continue
+-        out = _run_quiet([sys.executable, skill.script(tool), "--help"], timeout)
+-        found_help = set(_FLAG_RE.findall(out or "")) - {"--help"}
+-        if found_help:
+-            flags[tool], source[tool] = frozenset(found_help), "help"
+-    return flags, source
++    found = _flags_from_contract(ff_native.contract())
++    return found, {name: "contract" for name in found}
+
+
+ def _candidate(path: str) -> Optional[FfmpegSkill]:
+-    if not os.path.isfile(os.path.join(path, "scripts", "probe.py")):
++    if not ff_native.supports(path, ["probe"]):
+         return None
+-    version = "unknown"
+-    pj = os.path.join(path, "package.json")
+-    if os.path.isfile(pj):
+-        try:
+-            with open(pj, encoding="utf-8") as fh:
+-                version = str(json.load(fh).get("version", "unknown"))
+-        except (OSError, ValueError):
+-            pass
+-    tools = sorted(f[:-3] for f in os.listdir(os.path.join(path, "scripts")) if f.endswith(".py") and not f.startswith("_"))
+-    return FfmpegSkill(os.path.realpath(path), version, tools)
++    return FfmpegSkill(str(ff_native.ROOT), ff_native.contract()["version"], sorted(ff_native.tools()))
+
+
+ def locate(explicit: Optional[str] = None) -> Optional[FfmpegSkill]:
+-    candidates: List[str] = []
+-    if explicit:
+-        candidates.append(explicit)
+-    if os.environ.get(ENV_DIR):
+-        candidates.append(os.environ[ENV_DIR])
+-    candidates += [os.path.expanduser("~/.claude/skills/ffmpeg-skill"), os.path.join(os.getcwd(), "vendor", "ffmpeg-skill"),
+-                   os.path.join(os.getcwd(), "..", "ffmpeg-skill"), os.path.join(os.getcwd(), "..", "kajisho5", "ffmpeg-skill")]
+-    for c in candidates:
+-        found = _candidate(c)
+-        if found:
+-            return found
+-    return None
++    return _candidate(explicit or str(ff_native.ROOT))
+
+
+ def engine_doctor(skill: FfmpegSkill, timeout: float = 60.0) -> Dict[str, Any]:
+     """ffmpeg-skill's own doctor (`scripts/_contract.py doctor --json`): ffmpeg / ffprobe versions and whether
+     its required capabilities are present. This skill never runs ffmpeg or ffprobe itself, not even for a
+     version string; ffmpeg-skill is the only FFmpeg boundary."""
+-    script = os.path.join(skill.root, "scripts", "_contract.py")
+     result: Dict[str, Any] = {"ffmpeg": None, "ffprobe": None, "ok": False, "missing": [], "available": None, "detail": None}
+-    if not os.path.isfile(script):
+-        result["detail"] = "ffmpeg-skill has no scripts/_contract.py doctor"
+-        return result
+-    cmd = [sys.executable, script, "doctor", "--json"]
++    cmd = ff_native.call("_contract", "doctor")
+     try:
+         proc = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, env=clean_env(), timeout=timeout, **_group_kwargs())
+     except (OSError, subprocess.SubprocessError) as exc:
+@@ -368,7 +322,7 @@
+     for a in argv:
+         if not isinstance(a, str) or "\x00" in a:
+             raise EditError("INTERNAL_ERROR", "argument is not a clean string")
+-    cmd = [sys.executable, skill.script(tool)] + list(argv) + ["--json"] + (["--dry-run"] if dry_run else [])
++    cmd = ff_native.call(skill.script(tool), *argv) + (["--dry-run"] if dry_run else [])
+     t0 = time.monotonic()
+     try:
+         proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=clean_env(), **_group_kwargs())
+--- a/src/video_editing_skill/ripple.py
++++ b/src/video_editing_skill/ripple.py
+@@ -444,7 +444,7 @@
+                     raise EditError("INVALID_REQUEST", f"silence.{k}: must be a number between {lo} and {hi}")
+                 cfg[k] = float(v)
+     sil_cfg: Optional[Dict[str, float]] = None if doc.get("silence") is False else cfg
+-    # the source's rate and duration: given, or measured by ffmpeg-skill's probe
++    native = skill is not None
+     # the source's rate and frame count: given (fps, duration), or measured by ffmpeg-skill's probe (r_frame_rate, the video stream's
+     # nb_frames, else its duration): the picture's own frames, not the container's duration, which the sound can make longer
+     rate_raw, dur_raw = doc.get("fps"), doc.get("duration")
+@@ -488,48 +488,24 @@
+         from .proposals import _engine_json, _secs
+         argv = [src, "--list", f"--threshold={sil_cfg['threshold_db']:g}", "--min-silence", f"{sil_cfg['min_seconds']:g}"]
+         sdoc = _engine_json(skill, "silence", argv, "ripple silence")
++        if native and not isinstance(sdoc.get("silences"), list):
++            raise EditError("TOOL_ERROR", f"{skill.program}: silence --list returned no measurement")
+         silences = [(_secs(a), _secs(b)) for a, b in (sdoc.get("silences") or []) if float(b) > float(a)]
+         measured = {"threshold_db": sil_cfg["threshold_db"], "min_seconds": sil_cfg["min_seconds"], "silences": len(silences),
+                     "engine": f"ffmpeg-skill@{skill.version}"}
+-    cuts, dropped = place_cuts(spans, rate, total, margins, silences)
+-    if not cuts:
+-        raise EditError("INVALID_INPUT", "no span keeps a whole frame to cut once placed", {"reason": "nothing_to_cut", "dropped": dropped})
+-    tl = Timeline(cuts, rate, total)
+-    if tl.record_frames <= 0:
+-        raise EditError("INVALID_INPUT", "the cuts remove the whole source; nothing would be kept", {"reason": "nothing_kept"})
+-    rs = rate_str(rate)
+-
+-    def fr(n: int) -> Dict[str, Any]:
+-        return {"frame": n, "seconds": _sec(Fraction(n) / rate)}
+-
+-    cut_rows = []
+-    for i, c in enumerate(cuts, 1):
+-        n = c["out_frame"] - c["in_frame"]
+-        texts = [sp.text for sp in c["spans"] if sp.text]
+-        speakers: List[str] = []
+-        for sp in c["spans"]:
+-            speakers += [x for x in sp.speakers if x not in speakers]
+-        cut_rows.append({"id": f"c{i}", "span_ids": c["span_ids"], "source_in": fr(c["in_frame"]), "source_out": fr(c["out_frame"]),
+-                         "frames": n, "seconds": _sec(Fraction(n) / rate), "text": " ".join(texts), "speaker_ids": speakers,
+-                         "segment_ids": [s for sp in c["spans"] for s in sp.segments], "edges": c["edges"]})
+-    events = [{"event": i, "source_in": fr(a), "source_out": fr(b), "record_in": fr(rec), "record_out": fr(rec + (b - a))}
+-              for i, (a, b, rec) in enumerate(tl.kept, 1)]
+-    removed_frames = sum(c["frames"] for c in cut_rows)
+     stem = os.path.splitext(os.path.basename(src))[0]
+     outs = doc.get("outputs") or {}
+     _keys(outs, "outputs", ("edl", "transcript", "subtitles", "video"))
+     pending: List[Tuple[str, str]] = []   # (path, text): written only once every input is read and every output path is allowed
+-    # retimed files
+     transcript_out = None
+     tcounts = None
++    tpath = None
++    tracks: List[Dict[str, str]] = []
++    job: Dict[str, Any] = {"subtitles": tracks}
+     if doc.get("transcript") is not None:
+         tpath = policy.resolve_input(doc["transcript"], "transcript", (".json",))
+         inputs.append({"role": "transcript", "file": os.path.basename(tpath), "path": tpath, "sha256": sha256_file(tpath)})
+-        retimed, tcounts = retime_transcript(_read_json(tpath, "transcript"), tl)
+-        tstem = os.path.splitext(os.path.basename(tpath))[0]
+-        transcript_out = policy.resolve_output(outs.get("transcript") or f"ripple/{tstem}.rippled.json", "outputs.transcript",
+-                                               [i["path"] for i in inputs], overwrite=overwrite, extensions=(".json",))
+-        pending.append((transcript_out, json.dumps(retimed, ensure_ascii=False, indent=2) + "\n"))
++        job["transcript"] = _read_json(tpath, "transcript")
+     subs = doc.get("subtitles") or []
+     if not isinstance(subs, list) or len(subs) > MAX_SUBTITLES or not all(isinstance(x, str) for x in subs):
+         raise EditError("INVALID_REQUEST", f"subtitles: a list of at most {MAX_SUBTITLES} .srt / .vtt paths")
+@@ -537,6 +513,7 @@
+     if sub_outs is not None and (not isinstance(sub_outs, list) or len(sub_outs) != len(subs)):
+         raise EditError("INVALID_REQUEST", "outputs.subtitles: one path per subtitles entry")
+     sub_rows = []
++    subtitle_paths = []
+     for k, sp_ in enumerate(subs):
+         spath = policy.resolve_input(sp_, f"subtitles[{k}]", SUBTITLE_EXTENSIONS)
+         inputs.append({"role": "subtitles", "file": os.path.basename(spath), "path": spath, "sha256": sha256_file(spath)})
+@@ -548,12 +525,68 @@
+                 text = fh.read()
+         except UnicodeDecodeError as exc:
+             raise EditError("INVALID_INPUT", f"subtitles[{k}]: not UTF-8: {exc}", {"reason": "subtitle_unreadable"}) from exc
+-        new, counts = retime_subtitles(text, ext, tl)
++        subtitle_paths.append(spath)
++        tracks.append({"format": ext[1:], "text": text})
++    result = None
++    tl = None
++    if native:
++        from .native_ripple import plan
++        job.update(spans=sel["spans"] if selection_meta else doc["spans"],
++                   margins={k: str(v) for k, v in margins.items()}, silences=[[str(a), str(b)] for a, b in silences])
++        result = plan(skill, policy.workspace, src, job)
++        rs = rate_str(rate)
++        if parse_rate(result["rate"]) != rate or result["source"]["frames"] != total:
++            raise EditError("INVALID_INPUT", "ripple: rate or duration differs from the measured source")
++        cut_rows, dropped, events = result["cuts"], result["dropped"], result["events"]
++        record_frames = result["record"]["frames"]
++    else:
++        cuts, dropped = place_cuts(spans, rate, total, margins, silences)
++        if not cuts:
++            raise EditError("INVALID_INPUT", "no span keeps a whole frame to cut once placed", {"reason": "nothing_to_cut", "dropped": dropped})
++        tl = Timeline(cuts, rate, total)
++        if tl.record_frames <= 0:
++            raise EditError("INVALID_INPUT", "the cuts remove the whole source; nothing would be kept", {"reason": "nothing_kept"})
++        rs = rate_str(rate)
++
++        def fr(n: int) -> Dict[str, Any]:
++            return {"frame": n, "seconds": _sec(Fraction(n) / rate)}
++
++        cut_rows = []
++        for i, c in enumerate(cuts, 1):
++            n = c["out_frame"] - c["in_frame"]
++            texts = [sp.text for sp in c["spans"] if sp.text]
++            speakers: List[str] = []
++            for sp in c["spans"]:
++                speakers += [x for x in sp.speakers if x not in speakers]
++            cut_rows.append({"id": f"c{i}", "span_ids": c["span_ids"], "source_in": fr(c["in_frame"]), "source_out": fr(c["out_frame"]),
++                             "frames": n, "seconds": _sec(Fraction(n) / rate), "text": " ".join(texts), "speaker_ids": speakers,
++                             "segment_ids": [s for sp in c["spans"] for s in sp.segments], "edges": c["edges"]})
++        events = [{"event": i, "source_in": fr(a), "source_out": fr(b), "record_in": fr(rec), "record_out": fr(rec + (b - a))}
++                  for i, (a, b, rec) in enumerate(tl.kept, 1)]
++        record_frames = tl.record_frames
++    if tpath is not None:
++        if result is not None:
++            retimed, tcounts = result["transcript"]["document"], result["transcript"]["counts"]
++        else:
++            assert tl is not None
++            retimed, tcounts = retime_transcript(job["transcript"], tl)
++        tstem = os.path.splitext(os.path.basename(tpath))[0]
++        transcript_out = policy.resolve_output(outs.get("transcript") or f"ripple/{tstem}.rippled.json", "outputs.transcript",
++                                               [i["path"] for i in inputs], overwrite=overwrite, extensions=(".json",))
++        pending.append((transcript_out, json.dumps(retimed, ensure_ascii=False, indent=2) + "\n"))
++    for k, spath in enumerate(subtitle_paths):
++        ext = "." + tracks[k]["format"]
++        if result is not None:
++            new, counts = result["subtitles"][k]["text"], result["subtitles"][k]["counts"]
++        else:
++            assert tl is not None
++            new, counts = retime_subtitles(tracks[k]["text"], ext, tl)
+         sstem = os.path.splitext(os.path.basename(spath))[0]
+         target = (sub_outs[k] if sub_outs is not None else f"ripple/{sstem}.rippled{ext}")
+         opath = policy.resolve_output(target, f"outputs.subtitles[{k}]", [i["path"] for i in inputs], overwrite=overwrite, extensions=(ext,))
+         pending.append((opath, new))
+         sub_rows.append({"input": os.path.basename(spath), "path": opath, **counts})
++    removed_frames = sum(c["frames"] for c in cut_rows)
+     video_out = outs.get("video") or f"ripple/{stem}.rippled{os.path.splitext(src)[1].lower() if os.path.splitext(src)[1].lower() in ('.mp4', '.mov', '.mkv') else '.mp4'}"
+     edit_request = {"schema": "video-editing/request@1",
+                     "project": {"id": f"ripple-{stem}"[:64],
+@@ -571,7 +604,7 @@
+            "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "inputs": pub_inputs, "rule": RULE_VERSION,
+            "rate": rs, "source": {"file": os.path.basename(src), "frames": total, "seconds": _sec(Fraction(total) / rate)},
+            "events": events, "removed": [{k: c[k] for k in ("id", "span_ids", "source_in", "source_out", "frames", "seconds")} for c in cut_rows],
+-           "record": {"frames": tl.record_frames, "seconds": _sec(Fraction(tl.record_frames) / rate)}}
++           "record": {"frames": record_frames, "seconds": _sec(Fraction(record_frames) / rate)}}
+     pending.append((edl_path, json.dumps(edl, ensure_ascii=False, indent=2) + "\n"))
+     if len({os.path.normcase(p_) for p_, _ in pending}) != len(pending):
+         raise EditError("PATH_NOT_ALLOWED", "outputs: two outputs have the same path", {"reason": "duplicate_output"})
+@@ -585,7 +618,7 @@
+             "source": {"file": os.path.basename(src), "frames": total, "seconds": _sec(Fraction(total) / rate)},
+             "selection": selection_meta, "cuts": cut_rows, "dropped": dropped,
+             "removed": {"frames": removed_frames, "seconds": _sec(Fraction(removed_frames) / rate)},
+-            "record": {"frames": tl.record_frames, "seconds": _sec(Fraction(tl.record_frames) / rate)},
++            "record": {"frames": record_frames, "seconds": _sec(Fraction(record_frames) / rate)},
+             "events": events, "edl": edl_path, "transcript": ({"path": transcript_out, **(tcounts or {})} if transcript_out else None),
+             "subtitles": sub_rows, "edit_request": edit_request, "inputs": pub_inputs, "warnings": warnings,
+             "next": "show the cuts (text, speakers, seconds) and get a yes; then `video-editing run` with edit_request cuts the media"}
+--- /dev/null
++++ b/src/video_editing_skill/native_ripple.py
+@@ -0,0 +1,44 @@
++"""Bridge an explicit native engine to ripple@1, including its approved CONDENSE."""
++import json
++import os
++import tempfile
++from typing import Any, Dict, Optional
++
++from .errors import EditError
++from .ffmpeg_skill import FfmpegSkill, ToolRun, run_tool, tool_error
++
++
++def supported(op: Any) -> bool:
++    # Only the single, cut-only CONDENSE emitted by ripple. Never discard a speed rule or a review request.
++    return bool(op.type == "CONDENSE" and op.params["rules"] == {"transcript": {"action": "cut"}}
++                and op.params["default"] == {"action": "keep"} and op.params["output"] == "result")
++
++
++def call(skill: FfmpegSkill, workspace: str, src: str, job: Dict[str, Any],
++         output: Optional[str] = None, timeout: float = 3600) -> ToolRun:
++    if "--ripple" not in (skill.cli_flags("cut") or ()):
++        raise EditError("TOOL_ERROR", f"{skill.root}: missing cut --ripple", retryable=False)
++    with tempfile.TemporaryDirectory(prefix=".ripple-", dir=workspace) as tmp:
++        path = os.path.join(tmp, "job.json")
++        with open(path, "w", encoding="utf-8") as fh:
++            json.dump(job, fh, ensure_ascii=False, allow_nan=False)
++        argv = [src, "--ripple", path, "-o", output or os.path.join(tmp, "preview.mp4")]
++        return run_tool(skill, "cut", argv, timeout, dry_run=output is None)
++
++
++def approved(op: Any) -> Dict[str, Any]:
++    if not supported(op):
++        raise EditError("INVALID_REQUEST", "unsupported native CONDENSE")
++    return {"spans": [{k: str(s[k].value) for k in ("start", "end")} for s in op.params["segments"]]}
++
++
++def plan(skill: FfmpegSkill, workspace: str, src: str, job: Dict[str, Any]) -> Dict[str, Any]:
++    run = call(skill, workspace, src, job)
++    if not run.ok or not run.document:
++        raise tool_error(run, f"{skill.root}: ripple planning")
++    result = run.document.get("ripple")
++    if (run.document.get("dry_run") is not True or not isinstance(result, dict) or result.get("rule") != "ripple@1"
++            or not result.get("cuts") or not result.get("events") or len(result.get("subtitles", [])) != len(job["subtitles"])
++            or bool(result.get("transcript")) != ("transcript" in job)):
++        raise EditError("TOOL_ERROR", f"{skill.root}: incomplete ripple plan")
++    return result

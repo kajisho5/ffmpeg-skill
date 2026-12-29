@@ -3,7 +3,7 @@
 
 use super::picture::Graph;
 use super::wish::{At, LetterSize, Letters as Wanted, Wish};
-use super::work::Work;
+use super::work::{Timing, Work};
 use crate::make::cache::Cache;
 use crate::make::captions as drawn;
 use crate::make::facts::{self, Ask};
@@ -109,21 +109,22 @@ fn listened(w: &Wish, work: &Work) -> Vec<Heard> {
     }
     let mut out = vec![];
     for (i, p) in work.parts.iter().enumerate() {
-        let (stretches, begins) = (p.stretches(), work.frame.seconds(work.begins(i)));
         if !p.src.sound {
             continue;
         }
-        let mut h = hear(&p.src, &stretches);
-        let own = |x: &Word| {
-            let to = pace::went(x.start, x.end, &stretches).into_iter();
-            to.map(|(from, to)| Word {
-                start: begins + from / w.speed,
-                end: begins + to / w.speed,
-                ..x.clone()
+        let timing = work.timing(i, w.speed);
+        let mut h = hear(&p.src, &timing.stretches);
+        h.words = h
+            .words
+            .iter()
+            .flat_map(|x| {
+                timing.went(x.start, x.end).map(move |(start, end)| Word {
+                    start,
+                    end,
+                    ..x.clone()
+                })
             })
-            .collect::<Vec<_>>()
-        };
-        h.words = h.words.iter().flat_map(own).collect();
+            .collect();
         h.words.sort_by(|a, b| a.start.total_cmp(&b.start));
         later(&mut h);
         out.push(h);
@@ -205,8 +206,13 @@ pub fn of(w: &Wish, work: &Work, wanted: &str) -> Said {
     }
     // from the source's clock to the output's: a single input's words move with its cuts
     let end = work.seconds();
-    let went = |a: f64, b: f64| match w.inputs.len() {
-        1 => work.went(a, b, w.speed),
+    let parts = (w.inputs.len() == 1).then(|| {
+        (0..work.parts.len())
+            .map(|i| work.timing(i, w.speed))
+            .collect::<Vec<_>>()
+    });
+    let went = |a: f64, b: f64| match &parts {
+        Some(parts) => Timing::across(parts, a, b),
         _ if a < end => vec![(a, b)],
         _ => vec![],
     };

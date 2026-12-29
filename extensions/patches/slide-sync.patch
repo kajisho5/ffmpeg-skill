@@ -1,0 +1,67 @@
+--- a/src/slide_sync/engine.py
++++ b/src/slide_sync/engine.py
+@@ -6,6 +6,7 @@
+ """
+ from __future__ import annotations
+
++import ff_native
+ import json
+ import os
+ import subprocess
+@@ -29,22 +30,13 @@
+     tools: List[str]
+
+     def script(self, tool: str) -> str:
+-        return os.path.join(self.root, "scripts", f"{tool}.py")
++        return tool
+
+
+ def _candidate(path: str) -> Optional[FfmpegSkill]:
+-    path = os.path.expanduser(path)
+-    scripts = os.path.join(path, "scripts")
+-    if not os.path.isfile(os.path.join(scripts, "scenes.py")):
++    if not ff_native.supports(path, ["probe"]):
+         return None
+-    version = "unknown"
+-    try:
+-        with open(os.path.join(path, "package.json"), encoding="utf-8") as fh:
+-            version = str(json.load(fh).get("version", "unknown"))
+-    except (OSError, ValueError):
+-        pass
+-    tools = sorted(f[:-3] for f in os.listdir(scripts) if f.endswith(".py") and not f.startswith("_"))
+-    return FfmpegSkill(os.path.realpath(path), version, tools)
++    return FfmpegSkill(str(ff_native.ROOT), ff_native.contract()["version"], sorted(ff_native.tools()))
+
+
+ def candidates(explicit: Optional[str] = None) -> List[str]:
+@@ -56,11 +48,7 @@
+
+
+ def locate(explicit: Optional[str] = None) -> Optional[FfmpegSkill]:
+-    for c in candidates(explicit):
+-        found = _candidate(c)
+-        if found:
+-            return found
+-    return None
++    return _candidate(explicit or str(ff_native.ROOT))
+
+
+ def subprocess_runner(argv: List[str], timeout: float) -> Tuple[int, str, str]:
+@@ -79,7 +67,7 @@
+ def engine_doctor(skill: FfmpegSkill, *, timeout: float = 60.0, runner: Runner = subprocess_runner) -> Dict[str, Any]:
+     """ffmpeg-skill's own doctor (`scripts/_contract.py doctor --json`): ffmpeg / ffprobe versions, overall ok, and
+     which of the tools this skill needs are usable. Never raises; an unreadable doctor reads as not ok."""
+-    argv = [sys.executable, os.path.join(skill.root, "scripts", "_contract.py"), "doctor", "--json"]
++    argv = ff_native.call("_contract", "doctor")
+     try:
+         rc, out, err = runner(argv, timeout)
+         doc = json.loads(out)
+@@ -101,7 +89,7 @@
+     JSON object is an ENGINE_FAILED error carrying the tool's last stderr line."""
+     if tool not in skill.tools:
+         raise EngineError("ENGINE_TOOL_MISSING", f"ffmpeg-skill {skill.version} has no '{tool}' tool")
+-    argv = [sys.executable, skill.script(tool)] + list(args) + ["--json"]
++    argv = ff_native.call(skill.script(tool), *args)
+     try:
+         rc, out, err = runner(argv, timeout)
+     except subprocess.TimeoutExpired:

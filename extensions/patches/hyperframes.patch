@@ -1,0 +1,195 @@
+--- a/lib/ffmpeg-skill.mjs
++++ b/lib/ffmpeg-skill.mjs
+@@ -7,15 +7,15 @@
+ //   PASSED     ffmpeg-skill/probe read the file and every requested property matched
+ //   FAILED     ffmpeg-skill/probe refused the file (corrupt, empty, no video stream) or a
+ //              measured property differs from what was requested
+-//   UNCHECKED  nothing was compared, or not everything could be: no ffmpeg-skill, no Python,
++//   UNCHECKED  nothing was compared, or not everything could be: no ffmpeg-skill,
+ //              ffmpeg-skill did not run or printed no readable result, or a requested property
+ //              is one ffmpeg-skill/probe does not report (VP9 alpha). `reason` says which.
+ // UNCHECKED is never reported as a pass: it adds no step to `verification[]`.
+ //
+ // ffmpeg-skill is never modified and never imported: it is run as
+-//   [python3, <dir>/scripts/probe.py, --json, --, <file>]
++//   [ffmpeg-skill, probe, --json, --, <file>]
+ // with no shell, and its JSON document is parsed.
+-import { existsSync, readFileSync, statSync } from "node:fs";
++import { existsSync, statSync } from "node:fs";
+ import { homedir } from "node:os";
+ import { dirname, join, resolve } from "node:path";
+ import { ROOT, which } from "./deps.mjs";
+@@ -26,7 +26,7 @@
+ export const FFMPEG_SKILL_TOOL = "ffmpeg-skill/probe";
+ export const FFMPEG_SKILL_TIMEOUT_MS = 120000;
+ /** The ffmpeg-skill releases this was checked against (informational; not a gate, see D3). */
+-export const FFMPEG_SKILL_RANGE = ">=2.0.0 <5.0.0";   // 3.0.0 (D11) and 4.0.0 (D19) checked too: probe's keys read here are unchanged
++export const FFMPEG_SKILL_RANGE = ">=2.0.0 <6.0.0";   // 3.0.0 (D11) and 4.0.0 (D19) checked too: probe's keys read here are unchanged
+
+ // The pixel formats HyperFrames encodes alpha into (yuva420p for VP9, yuva444p10le for ProRes
+ // 4444; prores_ks reads back as yuva444p12le). Same family test HyperFrames itself applies.
+@@ -66,7 +66,7 @@
+   const tried = [];
+   for (const c of ffmpegSkillCandidates(explicit, search)) {
+     tried.push(`${c.source}: ${c.path}`);
+-    if (isFile(join(c.path, "scripts", "probe.py"))) return { dir: c.path, source: c.source, tried };
++    if (process.env.FFMPEG_SKILL_ENGINE && c.path === dirname(process.env.FFMPEG_SKILL_ENGINE) && isFile(process.env.FFMPEG_SKILL_ENGINE)) return { dir: c.path, source: c.source, tried };
+   }
+   return { dir: null, source: null, tried };
+ }
+@@ -75,7 +75,7 @@
+ export function requireExplicitFfmpegSkill(explicit) {
+   if (!explicit) return;
+   const loc = locateFfmpegSkill(explicit);
+-  if (!loc.dir) throw new ToolError("input", `--ffmpeg-skill ${explicit} is not an ffmpeg-skill checkout (no scripts/probe.py)`, { hint: "pass the directory that contains scripts/probe.py, or leave the flag out to use the default search" });
++  if (!loc.dir) throw new ToolError("input", `--ffmpeg-skill ${explicit} is not an ffmpeg-skill checkout (engine path mismatch)`, { hint: "pass the directory of the current ffmpeg-skill executable, or leave the flag out to use the default search" });
+ }
+
+ /** python3 for ffmpeg-skill: HYPERFRAMES_SKILL_PYTHON, else python3, else python on PATH. */
+@@ -86,21 +86,21 @@
+ }
+
+ /**
+- * ffmpeg-skill's version, read from its package.json (its probe document does not carry one).
+- * "unknown" when the checkout has no readable package.json; never guessed.
++ * ffmpeg-skill's version, read from its contract (its probe document does not carry one).
++ * "unknown" when the checkout has no readable contract; never guessed.
+  */
+ export function ffmpegSkillVersion(dir) {
+   try {
+-    const v = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")).version;
+-    if (typeof v === "string" && v) return { version: v, version_source: "package.json" };
++    const v = JSON.parse(runSync([process.env.FFMPEG_SKILL_ENGINE, "contract", "--json"], {timeoutMs: 30000}).stdout).version;
++    if (typeof v === "string" && v) return { version: v, version_source: "contract" };
+   } catch {
+     /* fall through */
+   }
+   return { version: "unknown", version_source: null };
+ }
+
+-export function probeArgv(python, dir, file) {
+-  return [python, join(dir, "scripts", "probe.py"), "--json", "--", file];
++export function probeArgv(engine, dir, file) {
++  return [engine, "probe", "--json", "--", file];
+ }
+
+ function num(v) {
+@@ -156,13 +156,13 @@
+ export function planFfmpegSkill({ file, explicit, search, env = process.env } = {}) {
+   const loc = locateFfmpegSkill(explicit, search);
+   if (!loc.dir) return { status: "UNCHECKED", reason: "dry run: nothing was rendered; ffmpeg-skill not found", tool: FFMPEG_SKILL_TOOL, skill: null, tried: loc.tried };
+-  const py = resolvePython(env);
++  const engine = process.env.FFMPEG_SKILL_ENGINE;
+   return {
+     status: "UNCHECKED",
+     reason: "dry run: nothing was rendered",
+     tool: FFMPEG_SKILL_TOOL,
+     skill: { dir: loc.dir, source: loc.source, ...ffmpegSkillVersion(loc.dir) },
+-    planned_command: probeArgv(py.path ?? "python3", loc.dir, file),
++    planned_command: probeArgv(engine, loc.dir, file),
+   };
+ }
+
+@@ -176,9 +176,9 @@
+   const loc = locateFfmpegSkill(explicit, search);
+   if (!loc.dir) return { status: "UNCHECKED", reason: "ffmpeg-skill not found", ...base, skill: null, tried: loc.tried };
+   const skill = { dir: loc.dir, source: loc.source, ...ffmpegSkillVersion(loc.dir) };
+-  const py = resolvePython(env);
+-  if (!py.path) return { status: "UNCHECKED", reason: `ffmpeg-skill found but Python is not (${py.source}: ${py.requested})`, ...base, skill };
+-  const argv = probeArgv(py.path, loc.dir, file);
++  const engine = process.env.FFMPEG_SKILL_ENGINE;
++  if (!engine) return { status: "UNCHECKED", reason: "engine unavailable", ...base, skill };
++  const argv = probeArgv(engine, loc.dir, file);
+   const entry = ctx.record(argv, { exit_code: null, role: FFMPEG_SKILL_TOOL });
+   const r = runSync(argv, { timeoutMs });
+   entry.exit_code = r.status;
+--- a/lib/tools/doctor.mjs
++++ b/lib/tools/doctor.mjs
+@@ -1,3 +1,4 @@
++import { fileURLToPath } from "node:url";
+ import { statfsSync } from "node:fs";
+ import { tmpdir } from "node:os";
+ import { addOpt, baseCommand } from "../cli.mjs";
+@@ -5,7 +6,7 @@
+ import { runSync } from "../proc.mjs";
+ import { EXIT, printJson } from "../result.mjs";
+ import { hyperframesEnv } from "../render-core.mjs";
+-import { ffmpegSkillVersion, locateFfmpegSkill, resolvePython } from "../ffmpeg-skill.mjs";
++import { ffmpegSkillVersion, locateFfmpegSkill } from "../ffmpeg-skill.mjs";
+
+ export const meta = {
+   name: "doctor",
+@@ -37,7 +38,9 @@
+ const WEBGL_FLAGS = ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--enable-webgl", "--ignore-gpu-blocklist", "--disable-gpu-compositing"];
+ const WEBGL_HTML =
+   'data:text/html,<body><script>var c=document.createElement("canvas"),g=c.getContext("webgl2")||c.getContext("webgl"),o="none";if(g){var e=g.getExtension("WEBGL_debug_renderer_info");o=JSON.stringify({version:g.getParameter(g.VERSION),vendor:e?g.getParameter(e.UNMASKED_VENDOR_WEBGL):g.getParameter(g.VENDOR),renderer:e?g.getParameter(e.UNMASKED_RENDERER_WEBGL):g.getParameter(g.RENDERER)})}document.body.textContent="hfs-webgl:"+o</script>';
+-const webglArgv = (path) => [path, "--headless", "--no-sandbox", "--no-first-run", ...WEBGL_FLAGS, "--dump-dom", WEBGL_HTML];
++const driver = fileURLToPath(new URL("../browser-probe.mjs", import.meta.url));
++const browserArgv = path => [process.execPath, driver, path, PROBE_HTML, "--disable-gpu"];
++const webglArgv = path => [process.execPath, driver, path, WEBGL_HTML, ...WEBGL_FLAGS];
+
+ function nodeCap() {
+   const major = Number(process.versions.node.split(".")[0]);
+@@ -102,10 +105,10 @@
+   if (!c.path) return { status: "missing", detail: "no Chromium found in any searched location", searched };
+   if (!c.exists) return { status: "missing", path: c.path, source: c.source, detail: `${c.source} points at ${c.path}, which does not exist`, searched };
+   if (!probe) return { status: "unknown", path: c.path, source: c.source, detail: "found; not launched (--no-chromium-probe)", searched };
+-  const argv = [c.path, "--headless", "--no-sandbox", "--disable-gpu", "--no-first-run", "--dump-dom", PROBE_HTML];
++  const argv = browserArgv(c.path);
+   const r = probeRun(ctx, argv, { timeoutMs: 60000 });
+   if (r.ok && r.stdout.includes("hyperframes-skill-headless-ok")) {
+-    return { status: "available", path: c.path, source: c.source, detail: "launched headless and rendered a probe page (--dump-dom)", searched };
++    return { status: "available", path: c.path, source: c.source, detail: "launched headless and rendered a probe page (Puppeteer)", searched };
+   }
+   return {
+     status: "unknown",
+@@ -149,15 +152,12 @@
+ }
+
+ // Optional: render cross-checks its output with ffmpeg-skill/probe when this finds a checkout.
+-// Located the same way render locates it (lib/ffmpeg-skill.mjs); nothing is run here, so
+-// `available` means "found, with a Python to run it", not "probed". Never affects `ok`.
+ function ffmpegSkillCap() {
+   const loc = locateFfmpegSkill();
+   if (!loc.dir) return { status: "missing", detail: "no ffmpeg-skill checkout found (optional: render reports ffmpeg_skill.status UNCHECKED)", searched: loc.tried };
+   const v = ffmpegSkillVersion(loc.dir);
+-  const py = resolvePython();
+-  if (!py.path) return { status: "missing", path: loc.dir, source: loc.source, version: v.version, detail: `ffmpeg-skill ${v.version} at ${loc.dir}, but no Python to run it (${py.source}: ${py.requested})` };
+-  return { status: "available", path: loc.dir, source: loc.source, version: v.version, python: py.path, detail: `ffmpeg-skill ${v.version} at ${loc.dir} (${loc.source}); render cross-checks its output with ffmpeg-skill/probe` };
++  if (v.version === "unknown") return { status: "unknown", detail: "could not read the engine contract" };
++  return { status: "available", path: loc.dir, source: loc.source, version: v.version, executable: process.env.FFMPEG_SKILL_ENGINE, detail: `ffmpeg-skill ${v.version} at ${loc.dir} (${loc.source}); render cross-checks its output with ffmpeg-skill/probe` };
+ }
+
+ // CJK coverage from fontconfig, which is what headless Chrome on Linux asks for fallback fonts.
+@@ -223,7 +223,7 @@
+       [ff.path ?? "ffmpeg", "-hide_banner", "-version"],
+       [ff.path ?? "ffmpeg", "-hide_banner", "-encoders"],
+       [fp.path ?? "ffprobe", "-hide_banner", "-version"],
+-      ...(opts.chromiumProbe === false ? [] : [[c.path ?? "chromium", "--headless", "--no-sandbox", "--disable-gpu", "--no-first-run", "--dump-dom", PROBE_HTML], webglArgv(c.path ?? "chromium")]),
++      ...(opts.chromiumProbe === false ? [] : [browserArgv(c.path ?? "chromium"), webglArgv(c.path ?? "chromium")]),
+     ];
+     const doc = { status: "completed", exit_code: EXIT.ok, dry_run: true, ok: null, planned_commands: planned, commands: ctx.commands, requirements: REQUIREMENTS };
+     if (ctx.json) printJson(doc);
+--- /dev/null
++++ b/lib/browser-probe.mjs
+@@ -0,0 +1,20 @@
++// Chrome builds vary in support for --dump-dom. Use the same automation
++// library as capture, with the two fixed offline pages supplied by doctor.
++import puppeteer from "puppeteer-core";
++
++const [executablePath, url, ...flags] = process.argv.slice(2);
++if (!url.startsWith("data:text/html,")) throw new Error("expected inline test page");
++const browser = await puppeteer.launch({
++  executablePath,
++  headless: true,
++  args: ["--no-sandbox", "--no-first-run", ...flags],
++  timeout: 20000,
++});
++try {
++  const page = await browser.newPage();
++  await page.setOfflineMode(true);
++  await page.goto(url, {timeout: 15000});
++  process.stdout.write(await page.content());
++} finally {
++  await browser.close();
++}

@@ -1,0 +1,395 @@
+{
+  "video-editing": {
+    "group": "A",
+    "repository": "video-editing-skill",
+    "version": "0.10.5",
+    "commit": "4512dbf5c904402354ef396b39233f12cdb8678a",
+    "module": "video_editing_skill.cli",
+    "runtime": "python3",
+    "operations": [
+      "CONCAT",
+      "CONDENSE",
+      "CROP",
+      "CUT",
+      "FILL",
+      "FIT",
+      "FREEZE",
+      "IMAGE_INSERT",
+      "OVERLAY",
+      "PUNCH_IN",
+      "RESIZE",
+      "REVERSE",
+      "ROTATE",
+      "SPEED",
+      "TRIM"
+    ],
+    "tools": [
+      "video-editing/concat",
+      "video-editing/condense",
+      "video-editing/crop",
+      "video-editing/cut",
+      "video-editing/fill",
+      "video-editing/fit",
+      "video-editing/freeze",
+      "video-editing/image_insert",
+      "video-editing/overlay",
+      "video-editing/punch_in",
+      "video-editing/resize",
+      "video-editing/reverse",
+      "video-editing/rotate",
+      "video-editing/speed",
+      "video-editing/trim"
+    ]
+  },
+  "audio-production": {
+    "group": "A",
+    "repository": "audio-production-skill",
+    "version": "1.7.0",
+    "commit": "85e3d976385537f164996a571ad7664ec289c917",
+    "module": "audio_production.cli",
+    "runtime": "python3",
+    "operations": [
+      "GAIN",
+      "TRIM",
+      "CUT",
+      "SILENCE_REMOVE",
+      "FADE_IN",
+      "FADE_OUT",
+      "NORMALIZE",
+      "MIX",
+      "MIX_TRACKS",
+      "MIX_AT",
+      "AUTOMIX",
+      "MONO",
+      "STEREO",
+      "DOWNMIX",
+      "NOISE_REDUCTION",
+      "DYNAMICS",
+      "VOICE_CLEANUP",
+      "FILLER_REMOVE",
+      "LOUDNESS_SET",
+      "STEMS",
+      "CONCAT",
+      "MATCH_REFERENCE"
+    ],
+    "tools": [
+      "audio-production/run"
+    ]
+  },
+  "color-grading": {
+    "group": "A",
+    "repository": "color-grading-skill",
+    "version": "1.2.1",
+    "commit": "07e40a42ea7ae62d25174fd83cbd732a4f40ff5a",
+    "module": "color_grading.cli",
+    "runtime": "python3",
+    "operations": [
+      "HDR_TO_SDR",
+      "LUT_APPLY",
+      "RETAG",
+      "STRIP_DOVI",
+      "PRIMARY_CORRECTION",
+      "OCIO_TRANSFORM",
+      "LEGALIZE",
+      "MATCH_CAMERA"
+    ],
+    "tools": [
+      "color-grading/run"
+    ]
+  },
+  "motion-graphics": {
+    "group": "A",
+    "repository": "motion-graphics-skill",
+    "version": "1.1.1",
+    "commit": "66a496c6a1ad2923d268732966ce37f754e54bda",
+    "module": "motion_graphics.cli",
+    "runtime": "python3",
+    "tools": [
+      "motion-graphics/run"
+    ],
+    "element_types": [
+      "title",
+      "lower_third",
+      "text_overlay",
+      "image_overlay",
+      "video_overlay",
+      "bug",
+      "chapter",
+      "progress",
+      "countdown",
+      "sticker",
+      "hook",
+      "meme",
+      "shape",
+      "logo",
+      "rendered_layer"
+    ]
+  },
+  "subtitle": {
+    "group": "A",
+    "repository": "subtitle-skill",
+    "version": "1.1.1",
+    "commit": "77355f55b23f371832b5d7b2d45b41a0d7ad61e4",
+    "module": "subtitle_skill.cli",
+    "runtime": "python3",
+    "operations": [
+      "generate",
+      "mux",
+      "render",
+      "translate"
+    ]
+  },
+  "thumbnail": {
+    "group": "A",
+    "repository": "thumbnail-skill",
+    "version": "1.0.1",
+    "commit": "f0d26d4cb037cb84a3c27f78607f62d7a06c0b75",
+    "module": "thumbnail_skill.cli",
+    "runtime": "python3",
+    "tools": [
+      "thumbnail/validate",
+      "thumbnail/render",
+      "thumbnail/extract_frame",
+      "thumbnail/render_batch",
+      "thumbnail/render_layers",
+      "thumbnail/render_variants",
+      "thumbnail/choose_frame",
+      "thumbnail/place_text",
+      "thumbnail/generate_background"
+    ]
+  },
+  "nle-bridge": {
+    "group": "B",
+    "repository": "nle-bridge-skill",
+    "version": "0.1.5",
+    "commit": "0bffc614bc2f5b272a9921f517b827872e498b78",
+    "module": "nle_bridge.cli",
+    "runtime": "python3",
+    "tools": [
+      "nle-bridge/export",
+      "nle-bridge/conform",
+      "nle-bridge/diff",
+      "nle-bridge/import"
+    ]
+  },
+  "slide-sync": {
+    "group": "B",
+    "repository": "slide-sync-skill",
+    "version": "0.1.4",
+    "commit": "e3045c5c158f2fbb38db61b48ef28f0cdd574620",
+    "module": "slide_sync.cli",
+    "runtime": "python3",
+    "tools": [
+      "slide-sync/detect",
+      "slide-sync/chapters",
+      "slide-sync/import",
+      "slide-sync/match",
+      "slide-sync/insert",
+      "slide-sync/layout",
+      "slide-sync/clean"
+    ]
+  },
+  "media-analysis": {
+    "group": "B",
+    "repository": "media-analysis-skill",
+    "version": "0.3.1",
+    "commit": "cdfaf427fc026835991494a106fdaae58feeae45",
+    "module": "media_analysis.cli",
+    "runtime": "python3",
+    "tools": [
+      "media-analysis/audio",
+      "media-analysis/events",
+      "media-analysis/integrity",
+      "media-analysis/loudness",
+      "media-analysis/noise",
+      "media-analysis/picture",
+      "media-analysis/probe",
+      "media-analysis/scenes",
+      "media-analysis/signals",
+      "media-analysis/silence",
+      "media-analysis/streams",
+      "media-analysis/style",
+      "media-analysis/timing",
+      "media-analysis/vad",
+      "media-analysis/video"
+    ]
+  },
+  "qc": {
+    "group": "B",
+    "repository": "qc-skill",
+    "version": "1.4.5",
+    "commit": "df73a07105fba979192273cfb863dc72cbd634b6",
+    "module": "qc_skill.cli",
+    "runtime": "python3",
+    "operations": [
+      "inspect",
+      "check",
+      "validate"
+    ],
+    "tools": [
+      "qc/check",
+      "qc/inspect",
+      "qc/run"
+    ]
+  },
+  "transcription": {
+    "group": "B",
+    "repository": "transcription-skill",
+    "version": "0.16.3",
+    "commit": "5485c60100ec525d804f79e2533bdb1748d68ecc",
+    "module": "transcription_skill.cli",
+    "runtime": "python3",
+    "tools": [
+      "transcription/transcribe",
+      "transcription/segments",
+      "transcription/export",
+      "transcription/speakers",
+      "transcription/find",
+      "transcription/select",
+      "transcription/check",
+      "transcription/microphones",
+      "transcription/batch"
+    ]
+  },
+  "ingest": {
+    "group": "B",
+    "repository": "ingest-skill",
+    "version": "1.1.1",
+    "commit": "2cf296f99ade63d1ff7e6f88ae3d582073224c74",
+    "module": "ingest_skill.cli",
+    "runtime": "python3",
+    "tools": [
+      "ingest/offload",
+      "ingest/verify",
+      "ingest/inventory",
+      "ingest/fetch",
+      "ingest/rename"
+    ]
+  },
+  "voice-enhance": {
+    "group": "C",
+    "repository": "voice-enhance-skill",
+    "version": "1.1.1",
+    "commit": "42a95bb70889edaa43fc6cf78c40c0d40d336dc0",
+    "module": "voice_enhance_skill.cli",
+    "runtime": "python3",
+    "tools": [
+      "voice-enhance/isolate",
+      "voice-enhance/dereverb",
+      "voice-enhance/bleed-reduce",
+      "voice-enhance/remux",
+      "voice-enhance/doctor",
+      "voice-enhance/engines",
+      "voice-enhance/contract"
+    ]
+  },
+  "detection": {
+    "group": "C",
+    "repository": "detection-skill",
+    "version": "0.2.8",
+    "commit": "3b5ca8415d43c1f8f675056bb5ec02c4fb8f25c1",
+    "module": "detection_skill.cli",
+    "runtime": "python3",
+    "tools": [
+      "detection/faces",
+      "detection/text",
+      "detection/objects",
+      "detection/tracks",
+      "detection/shots",
+      "detection/reframe",
+      "detection/speakers",
+      "detection/pii",
+      "detection/rank",
+      "detection/check"
+    ]
+  },
+  "diarization": {
+    "group": "C",
+    "repository": "diarization-skill",
+    "version": "1.0.2",
+    "commit": "231f1fefb10c2b8137bef7b100e8df26dc9a7674",
+    "module": "diarization_skill.cli",
+    "runtime": "python3",
+    "tools": [
+      "diarization/diarize",
+      "diarization/assign",
+      "diarization/enroll",
+      "diarization/name",
+      "diarization/check",
+      "diarization/score"
+    ]
+  },
+  "dubbing": {
+    "group": "C",
+    "repository": "dubbing-skill",
+    "version": "1.1.5",
+    "commit": "f5ff3a538fc68f0f13af40fa483a6e27647af772",
+    "module": "dubbing_skill.cli",
+    "runtime": "python3",
+    "tools": [
+      "dubbing/narrate",
+      "dubbing/dub",
+      "dubbing/audio-description",
+      "dubbing/fit",
+      "dubbing/terms",
+      "dubbing/watermark",
+      "dubbing/doctor",
+      "dubbing/engines",
+      "dubbing/contract"
+    ]
+  },
+  "sound-design": {
+    "group": "C",
+    "repository": "sound-design-skill",
+    "version": "0.3.8",
+    "commit": "67a5c18f490244279e2da8d26e7a9d1e86d6d3ad",
+    "module": "sound_design_skill.cli",
+    "runtime": "python3",
+    "tools": [
+      "sound-design/generate-bgm",
+      "sound-design/generate-sfx",
+      "sound-design/library-import",
+      "sound-design/library-index",
+      "sound-design/library-pick",
+      "sound-design/loop-bed",
+      "sound-design/stinger",
+      "sound-design/seam-check",
+      "sound-design/sfx-cues",
+      "sound-design/doctor",
+      "sound-design/engines",
+      "sound-design/contract"
+    ]
+  },
+  "remotion-ffmpeg": {
+    "group": "C",
+    "repository": "remotion-ffmpeg-skill",
+    "version": "0.21.1",
+    "commit": "104fdd1f62d122d4decba8759fc7e56c475af1f5",
+    "runtime": "python3",
+    "tools": [
+      "analyze",
+      "init",
+      "still",
+      "render",
+      "deliver",
+      "pipeline",
+      "doctor"
+    ]
+  },
+  "hyperframes": {
+    "group": "C",
+    "repository": "hyperframes-skill",
+    "version": "0.15.2",
+    "commit": "e71726f01211b41c2de51e9d04b2f32cf20e8683",
+    "runtime": "node",
+    "tools": [
+      "batch",
+      "doctor",
+      "preview",
+      "probe",
+      "render",
+      "scene",
+      "template"
+    ]
+  }
+}

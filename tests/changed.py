@@ -510,18 +510,522 @@ def a_batch_answers_what_it_cannot_do(run):
     assert not run("batch bin1 --recipe r1.json", env={"FFMPEG_SKILL_ENCODE": "quality=30"})["results"][0].get("cached")
 
 
+@case
+def typed_cut_params(run):
+    keep = [{"start": {"frames": 60, "fps": "25/1"}, "end": 3.4}, {"start": 0.4, "end": 1.4}]
+    args = ["cut", "a.mp4", "-o", "typed.mp4", "--cut-params", json.dumps({"keep": keep})]
+    doc = run(args)
+    assert doc["probe"]["duration"] == 2, doc
+    assert doc["probe"]["audio"], doc
+    for more in [["--smart"], ["--start", "1"], ["--segments", "1-2"]]:
+        assert run(args + more, fails=1)["error"]["kind"] == "input"
+    for params in [{"keep": keep, "precision": "smart"}, {"keep": [{"start": 1, "end": 4.11}]}]:
+        assert run(args[:-1] + [json.dumps(params)], fails=1)["error"]["kind"] == "input"
+
+
+def make_markers(run):
+    video = "nullsrc=s=160x90:r=25:d=4,geq=lum='25+2*N':cb=128:cr=128"
+    audio = r"aevalsrc=0.6*sin(2*PI*1000*t)*between(mod(t\,1)\,0.7+0.05*floor(t)\,0.78+0.05*floor(t)):s=48000:d=4"
+    run.make(f'-f lavfi -i "{video}" -f lavfi -i "{audio}" -c:v libx264 -crf 0 -pix_fmt yuv420p -c:a aac', "markers.mp4")
+
+
+def measured_frames(run, path):
+    def decode(*flags):
+        return subprocess.check_output(["ffmpeg", "-v", "error", "-i", path, *flags, "-"], cwd=run.at)
+
+    raw = decode("-vf", "extractplanes=y", "-fps_mode", "passthrough", "-f", "rawvideo")
+    frames = [round(sum(raw[i:i+14400]) / 14400) for i in range(0, len(raw), 14400)]
+    return [(y - 25) / 2 for y in frames]
+
+
+def measured_pulses(run, path):
+    from array import array
+    samples = array("h", subprocess.check_output(
+        ["ffmpeg", "-v", "error", "-i", path, "-ac", "1", "-ar", "48000", "-f", "s16le", "-"], cwd=run.at))
+    if sys.byteorder != "little":
+        samples.byteswap()
+    last, pulses = -48000, []
+    for i, sample in enumerate(samples):
+        if abs(sample) > 6000:
+            if i - last > 2400:
+                pulses.append(i / 48000)
+            last = i
+    return pulses
+
+
+@case
+def ripple_uses_the_same_clock_for_frames_sound_words_and_cues(run):
+    make_markers(run)
+    words = [{"start": v, "end": round(v + 0.08, 3), "text": t}
+             for v, t in zip([0.7, 1.1, 1.75, 2.3, 2.8, 3.85], "一消二消三四")]
+    job = {"spans": [{"start": 1, "end": 1.4}, {"start": 2, "end": 2.6}],
+           "transcript": {"language": "ja", "segments": [{"start": 0.7, "end": 3.93, "words": words}]},
+           "subtitles": [{"format": "vtt", "text": "WEBVTT\n\nID\n00:00.700 --> 00:02.800 align:start\nabc\n"}]}
+    (run.at / "job.json").write_text(json.dumps(job), encoding="utf-8")
+    args = "cut markers.mp4 --ripple job.json -o result.mp4"
+    plan = run(args + " --dry-run")["ripple"]
+    assert not (run.at / "result.mp4").exists()
+    assert run(args + " --remove 1-2", fails=1)["error"]["kind"] == "input"
+    doc = run(args)
+    assert doc["ripple"] == plan and plan["record"]["frames"] == 75
+    segment = plan["transcript"]["document"]["segments"][0]
+    assert segment["text"] == "一二三四"
+    times = [w["start"] for w in segment["words"]]
+    assert times == [0.7, 1.35, 1.8, 2.85]
+    assert plan["subtitles"][0]["text"] == "WEBVTT\n\nID\n00:00:00.700 --> 00:00:01.800 align:start\nabc\n"
+
+    frames = measured_frames(run, "result.mp4")
+    assert frames == [*range(25), *range(35, 50), *range(65, 100)], frames
+    pulses = measured_pulses(run, "result.mp4")
+    assert len(pulses) == 4 and all(abs(p - t) < 0.002 for p, t in zip(pulses, times)), pulses
+
+@case
+def ripple_and_edit_keep_their_boundary_and_order_rules(run):
+    make_markers(run)
+    # Both cuts fall between frames. Measuring the duration alone misses the changed join.
+    remove = "1.011-1.431,2.021-2.611"
+    vtt = "WEBVTT\n\nidentifier\n00:01.750 --> 00:02.800 align:start\nacross\n"
+    job = {"spans": [{"start": 1.011, "end": 1.431}, {"start": 2.021, "end": 2.611}],
+           "subtitles": [{"format": "vtt", "text": vtt}]}
+    (run.at / "source.vtt").write_text(vtt)
+    (run.at / "off.json").write_text(json.dumps(job))
+    run(f"edit markers.mp4 --cut {remove} --captions source.vtt --captions-to edited.vtt -o edited.mp4")
+    plan = run("cut markers.mp4 --ripple off.json -o moved.mp4")["ripple"]
+    run(f"cut markers.mp4 --remove {remove} --accurate -o accurate.mp4")
+    for path in ("edited.mp4", "moved.mp4", "accurate.mp4"):
+        first, second, tone = (26, 66, 1.35) if path == "accurate.mp4" else (25, 65, 1.31)
+        assert measured_frames(run, path) == [*range(first), *range(36, 51), *range(second, 100)], path
+        pulses = measured_pulses(run, path)
+        assert len(pulses) == 4 and abs(pulses[1] - tone) < 0.002, (path, pulses)
+    cue = "00:00:01.310 --> 00:00:01.800"
+    assert (run.at / "edited.vtt").read_text().strip() == f"WEBVTT\n\n{cue}\nacross"
+    assert plan["subtitles"][0]["text"].strip() == f"WEBVTT\n\nidentifier\n{cue} align:start\nacross"
+
+    order = "2.4-3.4,0.4-1.4,0.4-1.4"
+    run(f"edit markers.mp4 --only {order} -o once.mp4")
+    run(f"cut markers.mp4 --segments {order} --accurate -o twice.mp4")
+    keep = [{"start": 2.4, "end": 3.4}] + [{"start": 0.4, "end": 1.4}] * 2
+    run(["cut", "markers.mp4", "--cut-params", json.dumps({"keep": keep}), "-o", "params.mp4"])
+    once = [*range(60, 85), *range(10, 35)]
+    assert measured_frames(run, "once.mp4") == once
+    for path in ("twice.mp4", "params.mp4"):
+        assert measured_frames(run, path) == once + list(range(10, 35)), path
+
+
+@case
+def short_middle_clip_needs_room_for_two_transitions(run):
+    make_markers(run)
+    project = {"clips": [{"src": "markers.mp4", "in": a, "out": b}
+                         for a, b in [(0, 1), (1.4, 2), (2.6, 4)]], "output": "joined.mp4"}
+    path = run.at / "short.json"
+    path.write_text(json.dumps(project))
+    assert "too short" in run("render short.json", fails=1)["error"]["message"]
+    project["transition"] = {"type": "none"}
+    path.write_text(json.dumps(project))
+    run("render short.json")
+    assert measured_frames(run, "joined.mp4") == [*range(25), *range(35, 50), *range(65, 100)]
+
+
+
+@case
+def native_operations_share_the_same_answers_with_mcp(run):
+    from mcp import Client
+
+    examples = Path(__file__).resolve().parents[1] / "extensions" / "examples.json"
+    jobs = json.loads(examples.read_text(encoding="utf-8"))
+    env = {"FFMPEG_SKILL_EXTENSIONS": str(run.at / "missing"), "PATH": str(run.at)}
+    contract = run(["contract", "--no-overwrite"], env=env)
+    assert set(contract["providers"]) == {key.split("/")[0] for key in jobs}
+    assert {op["name"] for op in contract["native"]} == jobs.keys()
+    assert not any(p["located"] for p in contract["providers"].values())
+    failure = run(["provider/thumbnail", "doctor", "--no-overwrite"], fails=2, env=env)
+    assert failure["error"]["kind"] == "dependency" and "thumbnail" in failure["error"]["message"]
+    client = Client(run.program, run.at, **env)
+    answers = {}
+    try:
+        client.ask("initialize", {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}})
+        client.send("notifications/initialized", note=True)
+        for name, job in jobs.items():
+            request = json.dumps(job)
+            cli = run([name, "-", "--no-overwrite"], env=env, stdin=request)
+            mcp = client.ask("tools/call", {"name": "tool", "arguments": {"name": name, "args": [request, "--json"]}})["result"]
+            assert not mcp["isError"] and json.loads(mcp["content"][0]["text"]) == cli, (name, mcp)
+            answers.setdefault(name.split("/")[0], cli["result"])
+            answers[name] = cli["result"]
+        blocked = client.ask("tools/call", {"name": "tool", "arguments": {"name": "provider/thumbnail", "args": ["contract"]}})
+        assert "there is no tool" in str(blocked), blocked
+    finally:
+        client.p.stdin.close()
+        client.p.wait(timeout=20)
+    a = answers
+    assert a["video-editing"]["record"]["frames"] == 75
+    assert a["audio-production"]["eq_file"]["gains_db"] == {"125": 3, "250": -3}
+    assert a["color-grading"]["matrix"] == [[0.8, 0, 0, 0], [0, 0.9, 0, 0], [0, 0, 1, 0]]
+    assert a["motion-graphics"]["rect"] == [430, 300, 200, 50]
+    assert "A &amp; B<br/>次の行" in a["subtitle"]["ttml"]
+    assert a["thumbnail"]["crop"] == [840, 0, 1080, 1080]
+    assert [(e["source_in"], e["source_out"]) for e in a["nle-bridge"]["ranges"]] == [(20, 25), (50, 55)]
+    assert [c["slides"] for c in a["slide-sync"]["chapters"]] == [[1, 2], [1]]
+    assert [e["reason"] for e in a["media-analysis"]["evidence"]] == ["speech", "motion"]
+    assert a["qc"]["verdict"] == "FAIL" and a["qc"]["lost"] == ["data"]
+    assert a["transcription"]["matches"] == [{"from": 0, "to_exclusive": 2, "start": 0.3, "end": 1.2}]
+    assert a["ingest"]["changed"] == ["clip.mp4"]
+    assert a["voice-enhance"]["verdict"] == "PASS"
+    assert a["detection"]["boxes"] == [None, [0, 0, 1920, 1080]]
+    assert [w["speaker_id"] for w in a["diarization"]["words"]] == ["A", None]
+    assert a["dubbing"]["tempo_factor"] == 1.5 and a["dubbing"]["needs_review"]
+    assert a["sound-design"]["mix"][0]["offset"] == 2
+    assert a["remotion-ffmpeg"]["sequences"][1] == {"from": 30, "durationInFrames": 30}
+    assert a["hyperframes"]["verdict"] == "UNKNOWN" and a["hyperframes"]["missing"] == ["alpha"]
+    assert a["audio-production/fillers"]["spans"] == [{"start": 0, "end": 0.5}]
+    assert a["dubbing/timing"]["summary"]["unfit"] == 2
+    assert a["voice-enhance/blocks"]["blocks"] == [[0, 18000], [14000, 32000]]
+    assert "cue-1_x005F__x7A7A_" in a["subtitle/generate"]["text"]
+    assert len(a["color-grading/legal_lut"]["text"].splitlines()) == 17**3 + 4
+    assert a["qc/cuts"]["missing"] == [2] and a["qc/cuts"]["extra"] == [2.1]
+    assert a["qc/word_sync"]["groups"]["1"][0]["position"] == 1
+    assert a["qc/word_sync"]["unassigned"][0]["position"] == 2
+    assert a["media-analysis/budget"]["effective_timeout"] == 1
+    assert a["slide-sync/decide"]["page"] is None and a["slide-sync/decide"]["reason"] == "ambiguous"
+    assert a["motion-graphics/lower_thirds"]["elements"][0]["parameters"]["name"] == "甲, 乙"
+    assert a["detection/score"]["missed"] == [1]
+    assert a["detection/cer"]["distance"] == 1
+    assert a["diarization/score"]["missed"] == 0.5
+    assert a["nle-bridge/export"]["edl"] == jobs["nle-bridge/import"]["edl"]
+    assert a["nle-bridge/import"] == jobs["nle-bridge/export"]
+    assert a["nle-bridge/diff"]["changes"][0]["after"]["record_out"] == 1805
+    assert a["transcription/select"]["spans"][0]["text"] == "中"
+    assert set(contract["single_operation_importers"]) == {
+        "video-editing/run", "audio-production/run", "motion-graphics/run",
+        "color-grading/run", "subtitle/run", "thumbnail/run",
+    }
+    assert not jobs.keys() & contract["media"].keys()
+
+    def query(name, doc, fails=0):
+        return run([name, "-", "--no-overwrite"], env=env, stdin=json.dumps(doc), fails=fails)
+
+    word = {"start": 0.3747544920633644, "end": 0.38475449206336443, "position": 5}
+    assert query("qc/word_sync", {"cues": [], "words": [word]})["result"]["unassigned"] == [word]
+    assert query("qc/cuts", dict(jobs["qc/cuts"], detected=None))["result"]["verdict"] == "UNKNOWN"
+    edl = jobs["nle-bridge/import"]
+    query("nle-bridge/import", dict(edl, edl=edl["edl"].replace("00:01:00;04", "00:01:00;00")), 2)
+    query("audio-production/fillers", dict(jobs["audio-production/fillers"], lexicon={}), 2)
+    query("motion-graphics/lower_thirds", dict(jobs["motion-graphics/lower_thirds"], text='name\n"not closed'), 2)
+    query("subtitle/generate", dict(jobs["subtitle/generate"], cues=jobs["subtitle/generate"]["cues"] * 2), 2)
+    query("transcription/select", dict(jobs["transcription/select"], words=[[0, 2]]), 2)
+
+    for name, change in [("dubbing/fit", {"cloned_voice": True}), ("color-grading/matrix", {"target": [[0, 0, 0]] * 4}),
+                         ("video-editing/ripple", {"unsupported": True}), ("remotion-ffmpeg/frames", {"fps": [1, 0]})]:
+        answer = run([name, "-", "--no-overwrite"], fails=2, env=env, stdin=json.dumps(dict(jobs[name], **change)))
+        assert answer["error"]["kind"] == "input", answer
+    zero = {"stream_counts": {"data": 0, "subtitle": 0}}
+    for before, expected in [(zero, "PASS"), ({}, "UNKNOWN"), (dict(zero, data_streams=1), "UNKNOWN")]:
+        job = json.dumps({"input": before, "output": zero})
+        assert run(["qc/streams", "-", "--no-overwrite"], stdin=job)["result"]["verdict"] == expected
+
+
+@case
+def specialist_media_round_trip_and_refusals(run):
+    def query(name, doc, fails=0):
+        return run([name, "-", "--no-overwrite"], stdin=json.dumps(doc), fails=fails)
+
+    dest = run.at / "offloaded.mp4"
+    job = {"input": "a.mp4", "output": dest.name}
+    assert query("ingest/copy", job)["result"]["verified"]
+    assert dest.read_bytes() == (run.at / "a.mp4").read_bytes()
+    query("ingest/copy", job, 2)
+    job["params"] = {"resume": True}
+    assert query("ingest/copy", job)["result"]["resumed"]
+    dest.write_bytes(b"changed after copy")
+    query("ingest/copy", job, 2)
+    assert dest.read_bytes() == b"changed after copy"
+    query("ingest/copy", dict(job, output="a.mp4"), 2)
+
+    run.make("-f lavfi -i sine=frequency=523:sample_rate=48000:d=3", "loop-source.wav")
+    job = {"input": "loop-source.wav", "output": "loop-bed.wav", "params": {"duration": 2, "search": 0}}
+    loop = query("sound-design/loop-bed", job)["result"]
+    assert loop["seam"]["passed"] and loop["loop"]["frames"] == 96000, loop
+    query("sound-design/loop-bed", dict(job, output="too-long.wav", params={"duration": 10}), 2)
+    assert not (run.at / "too-long.wav").exists()
+    test = {"input": job["input"], "params": {"seams": [0.1]}}
+    assert not query("sound-design/seam-check", test)["result"]["passed"]
+    fillers = {"words": [{"start": 1, "end": 1.5, "text": "Ｕｍ…"}], "lexicon": {"presets": ["en"]}}
+    answer = query("audio-production/filler_remove", dict(job, output="short.wav", params=fillers))["result"]
+    assert answer["plan"]["selection"]["spans"] == [{"start": 1, "end": 1.5}]
+    assert abs(answer["probe"]["duration"] - 2.5) < 0.001
+
+    request = {"input": "a.mp4", "output": "media-trim.mp4", "params": {"start": 0.2, "end": 1.2}}
+    query("video-editing/trim", dict(request, params=dict(request["params"], extra=0)), 2)
+    query("video-editing/trim", dict(request, dry_run=True))
+    assert not (run.at / request["output"]).exists()
+    answer = query("video-editing/trim", request)["result"]
+    assert abs(answer["probe"]["duration"] - 1) < 0.05
+    assert answer["probe"]["stream_counts"] == {"audio": 1, "video": 1, "data": 0, "subtitle": 0}
+    project = {"id": "demo", "sources": [{"id": "cam", "path": "a.mp4"}],
+               "operations": [{"id": "e", "type": "TRIM", "params": request["params"], "input": "cam"}],
+               "outputs": [{"id": "clip", "path": "imported.mp4", "operation": "e"}]}
+    req = {"schema": "video-editing/request@1", "project": project}
+    query("video-editing/run", dict(req, project=dict(project, operations=project["operations"] * 2)), 2)
+    assert not (run.at / "imported.mp4").exists()
+    answer = query("video-editing/run", req)["result"]
+    assert answer["route"] == "video-editing/trim"
+    assert (run.at / "imported.mp4").read_bytes() == (run.at / "media-trim.mp4").read_bytes()
+
+
+@case
+def multi_source_graph_and_source_timing(run):
+    def query(job, status=0):
+        return run(["video-editing/run", "-", "--no-overwrite"], stdin=json.dumps(job), fails=status)
+
+    sequence = dict(id="edit", type="CONCAT", inputs=["b", "take", "b"])
+    clip = dict(id="take", type="TRIM", input="a", params=dict(start=1, end=2))
+    project = dict(id="demo", sources=[dict(id="a", path="a.mp4"), dict(id="b", path="b.mp4")],
+                   operations=[sequence, clip],
+                   outputs=[dict(id="film", path="full.mp4", operation="edit"),
+                            dict(id="short", path="take.mp4", operation="take")])
+    timing = {"a": {"words": [dict(start=.2, end=.3, text="out"), dict(start=1.25, end=1.5, text="in")],
+                    "subtitles": [dict(start=.2, end=1.5, text="cross")]},
+              "b": {"words": [dict(start=.1, end=.2, text="twice")]}}
+    job = {"schema": "video-editing/request@1", "project": project, "timing": timing}
+    for bad in [dict(sequence, inputs=["b", "gone"]), dict(sequence, inputs=["edit", "b"]),
+                dict(sequence, params={"transition": {"type": "stinger", "stinger": "a"}}),
+                dict(sequence, params={"unexpected": True})]:
+        query(dict(job, project=dict(project, operations=[clip, bad])), 2)
+        assert not any((run.at / name).exists() for name in ("full.mp4", "take.mp4"))
+    query(dict(job, timing={"unknown": {}}), 2)
+    query(dict(job, project=dict(project, outputs=project["outputs"] * 2)), 2)
+    (run.at / "take.mp4").write_bytes(b"keep")
+    query(job, 2)
+    assert (run.at / "take.mp4").read_bytes() == b"keep" and not (run.at / "full.mp4").exists()
+    (run.at / "take.mp4").unlink()
+    doc = query(job)["result"]
+    assert [op["operation"] for op in doc["operations"]] == ["take", "edit"]
+    full, take = doc["outputs"]
+    assert full["probe"]["video"]["nb_frames"] == 175
+    assert take["probe"]["video"]["nb_frames"] == 25
+    assert [v["source"] for v in full["timeline"]["tracks"][0]["segments"]] == ["b", "a", "b"]
+    assert [v["start"] for v in full["timing"]["words"]] == [.1, 3.25, 4.1], full["timing"]
+    assert full["timing"]["subtitles"] == [dict(start=3, end=3.5, source="a", text="cross")]
+    assert take["timing"]["words"][0]["start"] == .25
+    query(job, 2)
+    assert not list(run.at.glob(".ffskill-*"))
+
+
+@case
+def ducking_repeats_and_multitrack_projects(run):
+    run.make("-f lavfi -i sine=frequency=440:sample_rate=48000:d=3", "key.wav")
+    run.make("-f lavfi -i sine=frequency=1320:sample_rate=48000:d=3", "bed.wav")
+    results = []
+    for i in range(3):
+        dest = f"duck-{i}.wav"
+        doc = run(f"audio key.wav --music bed.wav --music-volume 0 --duck --duck-amount 8 -o {dest}")
+        assert doc["commands"][0].count("asetnsamples=n=1024:p=0") == 2
+        results.append((run.at / dest).read_bytes())
+    assert results[0] == results[1] == results[2]
+
+    def query(kind, p, fails=0):
+        project = dict(project_id="mix", sources=[dict(source_id=x, path=x + ".wav") for x in ("key", "bed")],
+                       tracks=[dict(track_id=x, source_id=x) for x in ("key", "bed")],
+                       operations=[dict(op_id="main", type=kind, inputs=["track:key", "track:bed"], parameters=p)],
+                       outputs=[dict(output_id="one", operation="op:main", format="wav", path=kind + ".wav")])
+        job = {"schema": "audio-production/request@1", "project": project}
+        return run(["audio-production/run", "-", "--no-overwrite"], stdin=json.dumps(job), fails=fails)
+    query("MIX_TRACKS", dict(duck=dict(input=1, amount_db=8)), 2)
+    query("MIX_AT", dict(starts=[1, 0]), 2)
+    query("MIX", dict(duck=dict(input=1, amount_db=8)))
+    assert (run.at / "MIX.wav").read_bytes() == results[0]
+    response = query("AUTOMIX", dict(window_ms=24, max_gain_rate_db_per_s=200))
+    assert response["result"]["operations"][0]["measurements"]["samples"] == 144000
+    response = query("MIX_AT", dict(starts=[0, .5], levels=[{"pan": -1}, {"pan": 1}]))
+    assert response["result"]["outputs"][0]["probe"]["audio"]["channels"] == 2
+    import wave
+    with wave.open(str(run.at / "MIX_AT.wav"), "rb") as wav:
+        assert wav.getnframes() == 144000
+        quiet, sounding = wav.readframes(24000), wav.readframes(24000)
+        assert not any(quiet[2::4]) and not any(quiet[3::4]) and any(sounding[3::4])
+
+
+@case
+def recursive_ingest_rechecks_existing_files(run):
+    import xml.etree.ElementTree as ET
+
+    src, out = run.at / "card", run.at / "backup"
+    (src / "a & b").mkdir(parents=True)
+    (src / "a & b" / "empty.txt").write_bytes(b"")
+    (src / "clip").write_bytes(b"test")
+    (src / "z.txt").write_bytes(b"last")
+    out.mkdir()
+    (out / "clip").write_bytes(b"lost")
+
+    def copy(resume, code=0):
+        payload = dict(input="card", output="backup", params=dict(recursive=True, resume=resume))
+        return run(["ingest/copy", "-", "--no-overwrite"], stdin=json.dumps(payload), fails=code)
+    copy(True, 2)
+    assert (out / "clip").read_bytes() == b"lost"
+    assert not (out / "ingest-manifest.json").exists()
+    assert not (out / "ascmhl").exists()
+    # The inventory is ordered. Verified files before the conflict remain
+    # available for resume. Later files still need to be transferred.
+    assert (out / "a & b" / "empty.txt").read_bytes() == b""
+    assert not (out / "z.txt").exists()
+    (out / "clip").write_bytes(b"test")
+    copy(False, 2)
+    report = copy(True)["result"]
+    assert report["verified"] and report["files"] == 3 and report["resumed"] == 2, report
+    assert (out / "z.txt").read_bytes() == b"last"
+    assert (out / "a & b" / "empty.txt").read_bytes() == b""
+    ET.parse(out / "ascmhl" / "ascmhl_chain.xml")
+    copy(True, 2)
+
+
+@case
+def match_reference_remeasures_output(run):
+    run.make("-f lavfi -i anoisesrc=d=5:c=pink:r=48000:a=0.2:s=221 -ac 2", "reference.wav")
+    run.make("-i reference.wav -af lowshelf=f=250:g=-4,highshelf=f=4000:g=4,volume=-6dB", "target.wav")
+    sources = ["target", "reference"]
+    params = dict(grid="octave", max_band_gain_db=12, loudness_target="reference",
+                  true_peak_db=-1, tolerance_lufs=.5)
+    project = dict(project_id="mix", sources=[dict(source_id=x, path=x + ".wav") for x in sources],
+                   tracks=[dict(track_id=x, source_id=x) for x in sources],
+                   operations=[dict(op_id="master", type="MATCH_REFERENCE",
+                                    inputs=["track:" + x for x in sources], parameters=params)],
+                   outputs=[dict(output_id="one", operation="op:master", format="wav", path="master.wav")])
+    job = {"schema": "audio-production/request@1", "project": project}
+    doc = run(["audio-production/run", "-", "--no-overwrite"], stdin=json.dumps(job))
+    m = doc["result"]["operations"][0]["measurements"]
+    measured = run("loudness master.wav --measure-only")["measured"]
+    assert m["target_after"]["integrated_lufs"] == measured["lufs"]
+    assert abs(m["target_lufs"] - measured["lufs"]) <= .5 and measured["tp"] <= -1
+    assert m["bands"] and m["after_db"]
+
+
+@case
+def observed_silences_and_typed_dynamics(run):
+    run.make("-f lavfi -i sine=frequency=440:sample_rate=48000:d=3", "observed.wav")
+    params = dict(ranges=[dict(start=.2, end=.4), dict(start=1, end=2)],
+                  margin=.1, min_duration=.2, threshold_db=-42)
+    first = dict(op_id="shorten", type="SILENCE_REMOVE", inputs=["track:a"], parameters=params)
+    finish = dict(op_id="finish", type="DYNAMICS", inputs=["op:shorten"],
+                  parameters=dict(gate=dict(threshold_db=-39), compressor=dict(ratio=4),
+                                  limiter=dict(ceiling_db=-1)))
+    project = dict(project_id="test", sources=[dict(source_id="a", path="observed.wav")],
+                   tracks=[dict(track_id="a", source_id="a")], operations=[first, finish],
+                   outputs=[dict(output_id="out", operation="op:finish", path="speech.wav", format="wav")])
+
+    def query(code):
+        payload = {"schema": "audio-production/request@1", "project": project}
+        return run(["audio-production/run", "-", "--no-overwrite"], stdin=json.dumps(payload), fails=code)
+    params["ranges"].reverse()
+    query(2)
+    params["ranges"].reverse()
+    finish["parameters"]["gate"]["unexpected"] = 1
+    query(2)
+    assert not (run.at / "speech.wav").exists()
+    del finish["parameters"]["gate"]["unexpected"]
+    doc = query(0)["result"]
+    assert doc["operations"][0]["measurements"]["effective_ranges"] == [{"start": 1.1, "end": 1.9}]
+    assert abs(doc["outputs"][0]["probe"]["duration"] - 2.2) < .001
+
+
+@case
+def shape_window_and_even_dimensions(run):
+    p = dict(width=65, height=40, color="FF8000", opacity=.6)
+    element = dict(id="box", type="shape", start=.4, end=1.6, parameters=p)
+    job = {"schema": "motion-graphics/request@1", "video": {"path": "a.mp4"},
+           "elements": [element], "output": {"path": "rectangle.mp4"}}
+
+    def query(code):
+        return run(["motion-graphics/run", "-", "--no-overwrite"], stdin=json.dumps(job), fails=code)
+    query(2)
+    p["width"] = 64
+    assert query(0)["result"]["outputs"][0]["probe"]["video"]["nb_frames"] == 100
+
+
+@case
+def advanced_color_text_and_interchange(run):
+    def ask(name, request, fails=0, env=None):
+        return run([name, "-", "--no-overwrite"], fails=fails, env=env, stdin=json.dumps(request))
+
+    ops = run(["contract", "--no-overwrite"])["integrations"]
+    assert {"remotion-ffmpeg/render", "hyperframes/render", "detection/ocr"} <= set(ops)
+    assert len([k for k in ops if k.endswith("/infer")]) == 6
+    for key in ops:
+        err = ask(key, {}, 2, {"FFMPEG_SKILL_ROOTS": str(run.at)})
+        assert "root restrictions" in err["error"]["message"], err
+    err = ask("dubbing/infer", {"engine_id": "unknown", "request": {}}, 2)
+    assert "consent" in err["error"]["message"]
+    err = ask("sound-design/infer", {"engine_id": "ezaudio", "request": {}}, 2)
+    assert "acknowledge_ezaudio_training_data" in err["error"]["message"]
+    ask("detection/ocr", {"input": "a.mp4", "analysis_width": 0}, 2)
+
+    examples = Path(__file__).resolve().parents[1] / "extensions" / "examples.json"
+    doc = json.loads(examples.read_text(encoding="utf-8"))["nle-bridge/otio"]
+    timeline = doc["timeline"]
+    timeline.update(rate="30000/1001", drop_frame=True, start_timecode="01:00:00;00")
+    timeline["tracks"][0]["items"][0]["source_out"] = 30
+    timeline["assets"]["a"]["path"] = "/media/映像 A.mov"
+    otio = ask("nle-bridge/otio", doc)["result"]["otio"]
+    read = ask("nle-bridge/otio", {"otio": otio})["result"]["timeline"]
+    assert read["start_timecode"] == timeline["start_timecode"] and read["drop_frame"]
+    assert list(read["assets"].values())[0]["path"] == "/media/映像 A.mov"
+    item = timeline["tracks"][0]["items"][0]
+    back = read["tracks"][0]["items"][0]
+    for k in ["source_in", "source_out", "record_in", "record_out"]:
+        assert item[k] == back[k]
+    invalid = dict(otio, tracks=dict(otio["tracks"], children=None))
+    ask("nle-bridge/otio", {"otio": invalid}, 2)
+    timeline["assets"]["a"]["path"] = "camera/A.mov"
+    relative = ask("nle-bridge/otio", doc)["result"]["otio"]
+    assert "file://camera/A.mov" not in json.dumps(relative)
+    legacy = ask("nle-bridge/otio", dict(doc, legacy_file_urls=True))["result"]["otio"]
+    assert "file://camera/A.mov" in json.dumps(legacy)
+    item["source_out"] += 1
+    ask("nle-bridge/otio", doc, 2)
+
+    cue = dict(id="a", start=.25, end=1.5, text="東京へ", ruby=[dict(base="東京", text="とうきょう")],
+               style=dict(bold=True, vertical=True))
+    sub = dict(format="ttml", language="ja", id="example", cues=[cue])
+    text = ask("subtitle/generate", sub)["result"]["text"]
+    assert 'tts:ruby="text">とうきょう' in text and "writingMode" in text
+    assert "東京（とうきょう）" in ask("subtitle/generate", dict(sub, format="ebu-tt-d"))["result"]["text"]
+    ask("subtitle/generate", dict(sub, format="srt"), 2)
+    del cue["style"]["vertical"]
+    ass = ask("subtitle/generate", dict(sub, format="ass", width=1280, height=720))["result"]["text"]
+    assert ass.count("Dialogue:") >= 2 and "とうきょう" in ass
+    cue["ruby"][0]["base"] = "不在"
+    ask("subtitle/generate", sub, 2)
+    del cue["ruby"]
+    cue["text"] = "今日は、東京へ。"
+    assert "<br/>" in ask("subtitle/generate", dict(sub, max_width=4))["result"]["text"]
+
+    op = dict(type="MATCH_CAMERA", op_id="grade", input="source",
+              parameters=dict(reference_path="b.mp4", at=1, reference_at=1, lut_size=17))
+    project = dict(project_id="test", source=dict(source_id="a", path="a.mp4"), operations=[op],
+                   outputs=[dict(output_id="final", operation="op:grade", path="matched.mp4", format="mp4")])
+    job = dict(schema="color-grading/request@1", project=project)
+    result = ask("color-grading/run", job)["result"]["operations"][0]["measurements"]
+    assert result["delta_e2000"]["after"]["samples"] > 0 and len(result["lut_sha256"]) == 64
+    project["outputs"][0]["path"] = "refused.mp4"
+    op.update(type="OCIO_TRANSFORM", parameters=dict(source_space="ACEScct", destination_space="ACEScg",
+                                                     output_tags="bt709", lut_size=17))
+    failure = ask("color-grading/run", job, 2, {"PATH": str(run.at)})
+    assert "ociobakelut" in failure["error"]["message"], failure
+    assert not (run.at / "refused.mp4").exists()
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--program", type=Path, required=True)
     ap.add_argument("--only", default="")
     args = ap.parse_args()
     at = Path(tempfile.mkdtemp(prefix="ffskill-changed-"))
-    failed = 0
+    checked = failed = 0
     run = Box(args.program.resolve(), at.resolve())
     for f in CASES:
         name = f.__name__.replace("_", " ")
         if args.only not in name:
             continue
+        checked += 1
         try:
             f(run)
             print(f"ok    {name}")
@@ -529,8 +1033,8 @@ def main() -> int:
             failed += 1
             print(f"FAIL  {name}\n      " + str(e)[:1500].replace("\n", "\n      "))
     shutil.rmtree(at, ignore_errors=True)
-    print(f"{len(CASES) - failed} of {len(CASES)} hold")
-    return 1 if failed else 0
+    print(f"{checked - failed} of {checked} hold")
+    return 1 if failed or not checked else 0
 
 
 if __name__ == "__main__":

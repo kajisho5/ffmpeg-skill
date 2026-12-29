@@ -579,10 +579,13 @@ fn voice_chain(level: &str, floor: Option<f64>) -> String {
 
 /// duck_graph(threshold_db, amount_db, attack, release)
 fn duck_graph(threshold: f64, amount: f64, attack: f64, release: f64) -> Vec<String> {
+    // sidechaingate can read mismatched frame lengths from the padded bed
+    // and the key. On FFmpeg 7.1 the same PCM then gives different samples
+    // on consecutive runs. Reblock both without extending the last key.
     let cut = 1.0 - 10f64.powf(-amount / 20.0);
     vec![
-        "[music]asplit=2[mdry][mraw];[mraw]apad[mwet]".into(),
-        format!("[sc]{DUCK_KEY_DC}[key]"),
+        "[music]asplit=2[mdry][mraw];[mraw]apad,asetnsamples=n=1024:p=0[mwet]".into(),
+        format!("[sc]{DUCK_KEY_DC},asetnsamples=n=1024:p=0[key]"),
         format!(
             "[mwet][key]sidechaingate=threshold={}:ratio={}:range=0:knee=1:attack={}:release={}[mspeech]",
             fmt_g(db_to_linear(threshold), 6),

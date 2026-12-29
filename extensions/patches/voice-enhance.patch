@@ -1,0 +1,32 @@
+--- a/src/voice_enhance_skill/ffmpeg_skill.py
++++ b/src/voice_enhance_skill/ffmpeg_skill.py
+@@ -22,6 +22,7 @@
+ """
+ from __future__ import annotations
+
++import ff_native
+ import json
+ import os
+ import sys
+@@ -120,7 +121,7 @@
+         tried = []
+         for c in candidates(explicit):
+             tried.append(str(c))
+-            if (c / "scripts" / "_contract.py").is_file() and all((c / "scripts" / f"{t}.py").is_file() for t in TOOLS_USED):
++            if ff_native.supports(c, TOOLS_USED):
+                 return cls(c.resolve(), timeout)
+         raise VoiceEnhanceError("FFMPEG_SKILL_UNAVAILABLE", "ffmpeg-skill not found (need scripts/_contract.py and "
+                                 f"scripts/{{{','.join(TOOLS_USED)}}}.py)", {"tried": tried})
+@@ -128,10 +129,10 @@
+     def script(self, name: str) -> str:
+         if name not in TOOLS_USED + ("_contract",):
+             raise VoiceEnhanceError("INTERNAL_ERROR", f"{name!r} is not on the adapter allowlist")
+-        return str(self.directory / "scripts" / f"{name}.py")
++        return name
+
+     def _run(self, args: List[str], timeout: float) -> Tuple[int, str, str]:
+-        code, out, err = run_process_group([sys.executable, *args], timeout, cwd=str(self.directory))
++        code, out, err = run_process_group(ff_native.call(*args), timeout, cwd=str(self.directory))
+         if code == TIMEOUT_EXIT:
+             raise VoiceEnhanceError("TOOL_ERROR", f"ffmpeg-skill/{Path(args[0]).stem} exceeded {timeout}s", {"reason": "timeout"})
+         return code, out, err

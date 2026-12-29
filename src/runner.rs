@@ -219,13 +219,13 @@ pub fn capture_plain(cmd: &[String], limit: Option<f64>, progress: bool) -> Opti
 }
 
 /// capture_plain() with variables added to the child's environment.
-fn capture_env(
+pub fn capture_env(
     cmd: &[String],
     limit: Option<f64>,
     progress: bool,
     env: &[(&str, String)],
 ) -> Option<Output> {
-    let (out, stopped) = capture_child(cmd, limit, progress, env, false);
+    let (out, stopped) = capture_child(cmd, limit, progress, env, false, None);
     stopped.is_none().then_some(out)
 }
 
@@ -282,12 +282,20 @@ pub fn take_over() {
 
 /// A child run to its end, and Some(it ended on SIGTERM) when it was stopped at `limit`. `sibling`:
 /// one of this skill's tools, which stops its own ffmpeg and cleans up when it is asked to.
+/// Run a trusted local renderer from its own project without changing
+/// the host process working directory or its environment.
+pub fn capture_in(cmd: &[String], project: &str, limit: f64) -> Option<Output> {
+    let (out, stopped) = capture_child(cmd, Some(limit), false, &[], false, Some(project));
+    stopped.is_none().then_some(out)
+}
+
 fn capture_child(
     cmd: &[String],
     limit: Option<f64>,
     progress: bool,
     env: &[(&str, String)],
     sibling: bool,
+    directory: Option<&str>,
 ) -> (Output, Option<bool>) {
     use crate::signals;
     if signals::pending() != 0 && !signals::reports() {
@@ -321,6 +329,9 @@ fn capture_child(
         (cmd.to_vec(), Default::default())
     };
     let mut program = Command::new(&cmd[0]);
+    if let Some(dir) = directory {
+        program.current_dir(dir);
+    }
     crate::signals::ends_with_us(&mut program, sibling);
     let mut child = match program
         .args(&cmd[1..])
@@ -3429,7 +3440,7 @@ fn run_sibling_env(
 ) -> (i32, String, String, Option<bool>) {
     let mut cmd = sibling_tool(name);
     cmd.extend(args.iter().cloned());
-    let (out, stopped) = capture_child(&cmd, limit, false, env, true);
+    let (out, stopped) = capture_child(&cmd, limit, false, env, true, None);
     (out.code as i32, out.stdout, out.stderr, stopped)
 }
 

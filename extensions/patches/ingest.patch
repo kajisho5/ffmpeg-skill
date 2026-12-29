@@ -1,0 +1,37 @@
+--- a/src/ingest_skill/proxies.py
++++ b/src/ingest_skill/proxies.py
+@@ -12,6 +12,7 @@
+ """
+ from __future__ import annotations
+
++import ff_native
+ import json
+ import os
+ import queue
+@@ -46,7 +47,7 @@
+     for cand in (skill_dir, os.environ.get(ENV_DIR), str(DEFAULT_DIR)):
+         if cand:
+             p = Path(cand).expanduser()
+-            if (p / "scripts" / "proxy.py").is_file():
++            if ff_native.supports(p, ["proxy"]):
+                 return p.resolve()
+             if skill_dir and cand == skill_dir:
+                 return None   # an explicit folder that is not ffmpeg-skill is not silently replaced by another one
+@@ -65,7 +66,7 @@
+ def skill_doctor(skill: Path) -> Dict:
+     """ffmpeg-skill's own doctor (scripts/_contract.py doctor --json): its version, hw and gpu_encoders, or why not."""
+     try:
+-        r = subprocess.run([sys.executable, str(skill / "scripts" / "_contract.py"), "doctor", "--json"], capture_output=True, text=True, timeout=DOCTOR_TIMEOUT_S)
++        r = subprocess.run(ff_native.call("_contract", "doctor"), capture_output=True, text=True, timeout=DOCTOR_TIMEOUT_S)
+         doc = json.loads(r.stdout)
+         if not isinstance(doc, dict):
+             raise ValueError("not a JSON object")
+@@ -166,7 +167,7 @@
+         item["args"] = [a if a not in (str(root / rel), str(tmp)) else ("<original>" if a == str(root / rel) else "<proxy>") for a in args]
+         try:
+             final.parent.mkdir(parents=True, exist_ok=True)
+-            r = subprocess.run([sys.executable, str(self.skill / "scripts" / "proxy.py"), *args], capture_output=True, text=True)
++            r = subprocess.run(ff_native.call("proxy", *args), capture_output=True, text=True)
+         except (OSError, subprocess.SubprocessError) as e:
+             return {**item, "status": "failed", "detail": f"ffmpeg-skill proxy did not run: {e}"}
+         try:
