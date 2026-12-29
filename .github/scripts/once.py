@@ -30,7 +30,7 @@ P, EDIT = "target/release/ffmpeg-skill", "python tests/edit.py --program target/
 
 # how a runner is made ready counts too: a change there runs everything again
 BUILT = ("src", "crates", "templates", "examples", "build.rs", "Cargo.toml", "Cargo.lock", "clippy.toml", "rust-toolchain.toml", ".cargo", ".github/actions")
-PROGRAM = (*BUILT, "LICENSE")  # skills/ is a page of text in it: "test" reads it, and what reads PAGES
+PROGRAM = (*BUILT, "extensions", "LICENSE")  # skills/ is a page of text in it: "test" reads it, and what reads PAGES
 LIBRARY = BUILT  # and none of the program's own commands: see files()
 PAGES = ("*.md", "site", "assets", "docs")
 MEANT = ("tests/meant.txt",)

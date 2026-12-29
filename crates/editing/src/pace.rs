@@ -3,6 +3,7 @@
 //! the first or last sound of a word.
 
 use crate::facts::Word;
+use crate::placement::placed;
 use crate::speaking;
 
 #[derive(Clone, Copy, Debug)]
@@ -474,35 +475,31 @@ pub fn keep_parts(
 
 /// A moment of the source on the clock of what was kept; None when it was taken out.
 pub fn moved(t: f64, kept: &[(f64, f64)]) -> Option<f64> {
-    let mut before = 0.0;
-    for (a, b) in kept {
-        if t < *a {
+    for p in placed(kept.iter().copied()) {
+        if t < p.start {
             return None;
         }
-        if t <= *b {
-            return Some(before + t - a);
+        if t <= p.end {
+            return Some(p.record + t - p.start);
         }
-        before += b - a;
     }
     None
 }
 
 /// `moved`, with a moment that was taken out put at the join: where that begins which follows it in the source.
 pub fn moved_near(t: f64, kept: &[(f64, f64)]) -> f64 {
-    let mut before = 0.0;
     // a moment of the source, and where it is now
     type Known = Option<(f64, f64)>;
     let (mut next, mut last): (Known, Known) = (None, None);
-    for (a, b) in kept {
-        if (*a..=*b).contains(&t) {
-            return before + t - a;
+    for p in placed(kept.iter().copied()) {
+        if (p.start..=p.end).contains(&t) {
+            return p.record + t - p.start;
         }
-        if t < *a && next.is_none_or(|n| *a < n.0) {
-            next = Some((*a, before));
+        if t < p.start && next.is_none_or(|n| p.start < n.0) {
+            next = Some((p.start, p.record));
         }
-        before += b - a;
-        if *b < t && last.is_none_or(|l| l.0 < *b) {
-            last = Some((*b, before));
+        if p.end < t && last.is_none_or(|l| l.0 < p.end) {
+            last = Some((p.end, p.record_end));
         }
     }
     next.or(last).map_or(0.0, |n| n.1)
@@ -511,17 +508,16 @@ pub fn moved_near(t: f64, kept: &[(f64, f64)]) -> f64 {
 /// Where a stretch of the source went: what of it was kept, on the clock of what was kept and in its order.
 /// Parts that follow each other there are one.
 pub fn went(from: f64, to: f64, kept: &[(f64, f64)]) -> Vec<(f64, f64)> {
-    let (mut before, mut out) = (0.0, Vec::<(f64, f64)>::new());
-    for (a, b) in kept {
-        let (x, y) = (from.max(*a), to.min(*b));
+    let mut out = Vec::<(f64, f64)>::new();
+    for p in placed(kept.iter().copied()) {
+        let (x, y) = (from.max(p.start), to.min(p.end));
         if y > x {
-            let one = (before + x - a, before + y - a);
+            let one = (p.record + x - p.start, p.record + y - p.start);
             match out.last_mut() {
                 Some(l) if one.0 - l.1 < 0.02 => l.1 = one.1,
                 _ => out.push(one),
             }
         }
-        before += b - a;
     }
     out
 }

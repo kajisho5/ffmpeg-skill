@@ -1,0 +1,143 @@
+--- a/src/color_grading/adapter.py
++++ b/src/color_grading/adapter.py
+@@ -20,6 +20,7 @@
+   check   LEGALIZE's out-of-range shares, `--levels` (optional, ADR-29)"""
+ from __future__ import annotations
+
++import ff_native
+ import json
+ import os
+ import re
+@@ -307,7 +308,7 @@
+         tried = []
+         for c in cls.candidates(explicit):
+             tried.append(str(c))
+-            if all((c / "scripts" / f"{t}.py").is_file() for t in REQUIRED_TOOLS):
++            if ff_native.supports(c, REQUIRED_TOOLS):
+                 return cls(c.resolve(), timeout)
+         raise ColorError("TOOL_ERROR", "ffmpeg-skill not found (need scripts/{probe,color}.py)",
+                          {"reason": "ffmpeg_skill_missing", "tried": tried}, retryable=False)
+@@ -315,35 +316,17 @@
+     def script(self, tool: str) -> str:
+         if tool not in TOOLS_USED:
+             raise ColorError("INTERNAL_ERROR", f"tool {tool!r} is not on the adapter allowlist")
+-        return str(self.directory / "scripts" / f"{tool}.py")
++        return tool
+
+     # ---- what the located skill can do
+     def _read_contract(self, timeout: float) -> Tuple[Optional[Dict[str, Any]], str, List[str]]:
+-        """The first contract document one of ffmpeg-skill's contract entry points prints, newest first."""
+-        errors: List[str] = []
+-        scripts = self.directory / "scripts"
+-        attempts = [("contract", scripts / "_contract.py", ["--json", "--static"]),
+-                    ("contract (with detection)", scripts / "_contract.py", ["--json"]),
+-                    ("contract.py", scripts / "contract.py", ["--json"])]
+-        for label, path, extra in attempts:
+-            if not path.is_file():
+-                continue
+-            try:
+-                code, out, err, _ = self._popen([sys.executable, str(path), *extra], timeout)
+-                doc = json.loads(out or "{}")
+-            except (ColorError, ValueError, OSError) as e:
+-                errors.append(f"{path.name} {' '.join(extra)}: {getattr(e, 'message', str(e))}")
+-                continue
+-            if code == 0 and isinstance(doc, dict) and isinstance(doc.get("tools"), list):
+-                return doc, label, errors
+-            errors.append(f"{path.name} {' '.join(extra)}: exit {code}, no tools list")
+-        return None, "", errors
++        return ff_native.contract(), "contract", []
+
+     def _tools_from_help(self, timeout: float) -> Dict[str, Dict[str, Any]]:
+         tools: Dict[str, Dict[str, Any]] = {}
+         for tool in TOOLS_USED:
+             try:
+-                code, out, _, _ = self._popen([sys.executable, self.script(tool), "--help"], timeout)
++                code, out, _, _ = self._popen(ff_native.call(self.script(tool), "--help"), timeout)
+             except (ColorError, OSError):
+                 continue
+             if code == 0 and out.strip():
+@@ -425,7 +408,7 @@
+         return proc.returncode, out or "", err or "", round(time.monotonic() - t0, 3)
+
+     def run_tool(self, tool: str, args: Sequence[str], timeout: Optional[float] = None, cwd: Optional[str] = None) -> ToolRun:
+-        argv = [sys.executable, self.script(tool), *args, "--json"]
++        argv = ff_native.call(self.script(tool), *args)
+         code, out, err, seconds = self._popen(argv, timeout or self.timeout, cwd)
+         data = _parse_json(out)
+         tail = "\n".join(err.strip().splitlines()[-12:])
+@@ -455,7 +438,7 @@
+         tolerance is set to 100 % so it never fails the run: the shares are reported here, not judged (LEGALIZE's
+         clamp has its own verification step, ADR-29). `--platform custom --no-loudness` keeps the other rows to the
+         cheap ones; check exits non-zero when one of those fails, and the `levels` document is still read then."""
+-        argv = [sys.executable, self.script("check"), path, "--platform", "custom", "--no-loudness", "--levels", standard,
++        argv = [ff_native.ENGINE, self.script("check"), path, "--platform", "custom", "--no-loudness", "--levels", standard,
+                 "--levels-window", "10", "--levels-tolerance", "100", "--json"]
+         try:
+             code, out, err, seconds = self._popen(argv, timeout or self.timeout)
+@@ -479,14 +462,17 @@
+
+     def probe(self, path: str, timeout: Optional[float] = None) -> Dict[str, Any]:
+         """ffmpeg-skill/probe prints its document directly (no status envelope)."""
+-        argv = [sys.executable, self.script("probe"), path]
++        argv = ff_native.call(self.script("probe"), path)
+         code, out, err, seconds = self._popen(argv, timeout or min(self.timeout, 120.0))
+         data = _parse_json(out)
+         self.runs.append(ToolRun("probe", argv, code, data, "\n".join(err.strip().splitlines()[-12:]), seconds))
+         if code != 0 or not isinstance(data, dict) or "duration" not in data:
+             raise ColorError("INVALID_INPUT", f"ffmpeg-skill/probe could not read {os.path.basename(path)}: {err.strip().splitlines()[-1] if err.strip() else 'no output'}",
+                              {"reason": "unreadable_media", "path": path, "exit_code": code})
+-        return data
++        try:
++            return ff_native.counts(data)
++        except (ValueError, subprocess.SubprocessError) as exc:
++            raise ColorError("TOOL_ERROR", "stream counts were not measured") from exc
+
+
+ def _package_version(directory: Path) -> str:
+--- a/src/color_grading/doctor.py
++++ b/src/color_grading/doctor.py
+@@ -3,6 +3,7 @@
+ and `_contract.py --json --static`): this skill runs no ffmpeg of its own."""
+ from __future__ import annotations
+
++import ff_native
+ import json
+ import platform
+ import sys
+@@ -38,10 +39,7 @@
+ def ffmpeg_skill_doctor(skill: FfmpegSkill, timeout: float = 120.0) -> Dict[str, Any]:
+     """ffmpeg-skill's own environment detection. A checkout without `_contract.py doctor` yields {} -- every
+     capability is then `unknown` (not detected either way), never `unsupported`."""
+-    script = skill.directory / "scripts" / "_contract.py"
+-    if not script.is_file():
+-        return {"_exit_code": None, "_unavailable": True}
+-    argv = [sys.executable, str(script), "doctor", "--json"]
++    argv = ff_native.call("_contract", "doctor")
+     code, out, err, _ = skill._popen(argv, timeout)
+     try:
+         doc = json.loads(out or "{}")
+--- a/src/color_grading/match.py
++++ b/src/color_grading/match.py
+@@ -12,6 +12,7 @@
+               (gamma 2.4) and D65 white: an observed number, never a judgement"""
+ from __future__ import annotations
+
++import ff_native
+ import math
+ import struct
+ import zlib
+@@ -218,10 +219,10 @@
+
+
+ def fit_matrix(b: List[RGB], a: List[RGB]) -> List[List[float]]:
+-    """3 rows of [m_r, m_g, m_b, offset]: least squares a ~ M b + o."""
+-    xs = [p + [1.0] for p in b]
+-    ata = [[sum(x[i] * x[j] for x in xs) for j in range(4)] for i in range(4)]
+-    return [[round(c, 6) for c in _solve(ata, [sum(x[i] * t[ch] for x, t in zip(xs, a)) for i in range(4)])] for ch in range(3)]
++    try:
++        return ff_native.compute("color-grading/matrix", reference=a, target=b)["matrix"]
++    except ValueError as exc:
++        raise ColorError("INVALID_INPUT", str(exc), {"reason": "matrix_singular" if "matrix_singular" in str(exc) else "invalid_matrix"}) from exc
+
+
+ def fit(model: str, reference: List[RGB], target: List[RGB]) -> Dict[str, Any]:

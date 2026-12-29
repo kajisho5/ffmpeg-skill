@@ -1,0 +1,49 @@
+--- a/scripts/_common.py
++++ b/scripts/_common.py
+@@ -13,6 +13,7 @@
+
+ Python 3.10+ standard library only.
+ """
++import ff_native
+ import argparse
+ import hashlib
+ import json
+@@ -145,10 +146,7 @@
+
+
+ def find_ffmpeg_skill() -> Optional[Path]:
+-    for c in _skill_candidates():
+-        if (c / "scripts" / "probe.py").is_file() and (c / "scripts" / "check.py").is_file():
+-            return c.resolve()
+-    return None
++    return ff_native.ROOT if ff_native.supports(ff_native.ROOT, ["probe","check"]) else None
+
+
+ def require_ffmpeg_skill() -> Path:
+@@ -161,15 +159,11 @@
+
+
+ def ffmpeg_skill_version(skill_dir: Path) -> Optional[str]:
+-    try:
+-        return json.loads((skill_dir / "package.json").read_text(encoding="utf-8")).get("version")
+-    except (OSError, ValueError):
+-        return None
++    return ff_native.contract()["version"]
+
+
+ def ffskill_cmd(script: str, args: Sequence[str]) -> List[str]:
+-    skill = require_ffmpeg_skill()
+-    return [sys.executable, str(skill / "scripts" / f"{script}.py"), *[str(a) for a in args], "--json"]
++    return ff_native.call(script, *map(str, args))
+
+
+ def ffskill(script: str, args: Sequence[str], allow_fail: bool = False) -> Dict[str, Any]:
+@@ -532,7 +526,7 @@
+     skill = find_ffmpeg_skill()
+     if skill is None:
+         return None
+-    proc = subprocess.run([sys.executable, str(skill / "scripts" / "_contract.py"), "doctor", "--json"],
++    proc = subprocess.run(ff_native.call("_contract", "doctor"),
+                           capture_output=True, text=True, timeout=120)
+     try:
+         entry = json.loads(proc.stdout)["fonts"]["scripts"].get(script) or {}

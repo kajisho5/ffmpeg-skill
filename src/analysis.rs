@@ -288,8 +288,21 @@ pub fn decode_pcm_mono_at(path: &str, rate: i64, seconds: Option<f64>, start: f6
 
 /// The samples, or what ffmpeg says when there are none.
 fn decoded(path: &str, rate: i64, seconds: Option<f64>, start: f64) -> Result<Vec<f64>, String> {
+    decode_channel(path, rate, seconds, start, None)
+}
+
+pub fn decode_channel(
+    path: &str,
+    rate: i64,
+    seconds: Option<f64>,
+    start: f64,
+    channel: Option<usize>,
+) -> Result<Vec<f64>, String> {
     crate::planfile::reads(path);
     let ffmpeg = require_tool("ffmpeg");
+    let pan = channel
+        .map(|n| format!(",pan=mono|c0=c{n}"))
+        .unwrap_or_default();
     let origin = num(&probe_soft(path)["start_time"]).unwrap_or(0.0) + start;
     let mut cmd: Vec<String> = [
         ffmpeg.as_str(),
@@ -315,7 +328,7 @@ fn decoded(path: &str, rate: i64, seconds: Option<f64>, start: f64) -> Result<Ve
             &format!("0:{PROBED_AUDIO}"),
             "-vn",
             "-af",
-            &format!("asetpts=PTS-{origin:.6}/TB,aresample=async=1:first_pts=0"),
+            &format!("asetpts=PTS-{origin:.6}/TB,aresample=async=1:first_pts=0{pan}"),
             "-ac",
             "1",
             "-ar",

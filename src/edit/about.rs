@@ -5,7 +5,6 @@ use super::out::Kind;
 use super::wish::Wish;
 use super::work::Work;
 use crate::make::checks::Condition;
-use editing::pace;
 use ffskill::runner::ffprobe_quiet;
 use ffskill::state::die;
 use serde_json::{Value, json};
@@ -80,11 +79,10 @@ fn chapters(w: &Wish, work: &Work) -> Vec<Chapter> {
     }
     let mut all = vec![];
     for (i, p) in work.parts.iter().enumerate() {
-        let (kept, begins) = (p.stretches(), work.frame.seconds(work.begins(i)));
+        let timing = work.timing(i, w.speed);
         for c in p.src.meta["chapters"].as_array().into_iter().flatten() {
             let time = |t: &Value| t.as_f64().unwrap_or(0.0);
-            for (from, to) in pace::went(time(&c["start"]), time(&c["end"]), &kept) {
-                let (from, to) = (begins + from / w.speed, begins + to / w.speed);
+            for (from, to) in timing.went(time(&c["start"]), time(&c["end"])) {
                 // of a chapter that was cut out nothing is left to name
                 if to - from >= 0.2 {
                     let name = c["title"].as_str().unwrap_or("").to_string();

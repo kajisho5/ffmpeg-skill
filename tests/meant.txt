@@ -1,3 +1,7 @@
 # Where this version answers another way than the one that is out, on purpose. One line for each:
 #   the version that brings it | the tool | a part of the case's name in tests/compare*.py | what is other, and why
 # A difference that has no line here fails the comparison. A line counts until its version is out, and may go after that.
+5.5.3 | audio | --music --duck | Reblock the bed and sidechain key at equal sample counts to stop run-dependent gating on PCM inputs.
+5.5.3 | audio | --duck options | The same deterministic sidechain blocking also applies to explicit parameters.
+5.5.3 | audio | --duck-amount 0 (PCM) | Keep one sidechain graph at zero attenuation, without adding samples.
+5.5.3 | audio | --duck on a silent voice | Keep the silent key in step with the bed, without extending it.

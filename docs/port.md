@@ -1,5 +1,7 @@
 # From 4.x to 5.0
 
+See [Updating one media feature](feature-map.md) for file ownership and focused tests.
+
 5.0 began as a port of ffmpeg-skill 4.x, which is Python. Every one of its 41 tools is here with every mode it has. What
 5.0 does another way on purpose is in [changes-5.0.md](changes-5.0.md). Up to 5.2.2 every change was held against 4.x,
 file by file; what the two had in common is now what the version that is out does.

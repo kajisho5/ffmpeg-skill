@@ -1,0 +1,176 @@
+--- a/src/audio_production/doctor.py
++++ b/src/audio_production/doctor.py
+@@ -3,6 +3,7 @@
+ and `_contract.py --json --static`): this skill runs no ffmpeg of its own."""
+ from __future__ import annotations
+
++import ff_native
+ import json
+ import platform
+ import sys
+@@ -22,7 +23,7 @@
+
+
+ def ffmpeg_skill_doctor(skill: FfmpegSkill, timeout: float = 120.0) -> Dict[str, Any]:
+-    argv = [sys.executable, str(skill.directory / "scripts" / "_contract.py"), "doctor", "--json"]
++    argv = ff_native.call("_contract", "doctor")
+     code, out, err, _ = skill._popen(argv, timeout)
+     try:
+         doc = json.loads(out or "{}")
+--- a/src/audio_production/executor.py
++++ b/src/audio_production/executor.py
+@@ -625,7 +625,7 @@
+         if node.type == "DOWNMIX":
+             return [("audio", [src, "--downmix", "--audio-stream", str(int(p["audio_stream"])), "-o", o])]
+         if node.type == "NOISE_REDUCTION":
+-            return [("audio", [src, "--denoise", "--denoise-strength", fmt_db(p["strength_db"]), "--audio-stream", str(int(p["audio_stream"])), "-o", o])]
++            return [("audio", [src, "--denoise", "--denoise-floor", fmt_db(-p["strength_db"]), "--audio-stream", str(int(p["audio_stream"])), "-o", o])]
+         if node.type == "VOICE_CLEANUP":
+             # --voice only: never with --denoise (ffmpeg-skill ignores --denoise / --denoise-strength under --voice)
+             return [("audio", [src, *self._voice_flag(p["level"], f"operation {node.node_id}"), "--audio-stream", str(int(p["audio_stream"])), "-o", o])]
+--- a/src/audio_production/matching.py
++++ b/src/audio_production/matching.py
+@@ -15,6 +15,7 @@
+ above EQ_NYQUIST_SHARE x the target's sample rate (ffmpeg-skill's EQ places no band there)."""
+ from __future__ import annotations
+
++import ff_native
+ import math
+ from typing import Any, Dict, List, Optional, Tuple
+
+@@ -58,39 +59,7 @@
+
+ def match_curve(reference: Dict[float, Optional[float]], target: Dict[float, Optional[float]], grid: str, max_gain_db: float,
+                 target_rate: float) -> List[Dict[str, Any]]:
+-    """One row per band of the grid that either file reports: centre, levels, the gain asked before and after the limit,
+-    whether it was limited, whether it was matched (and why not)."""
+-    centres = sorted(set(reference) | set(target))
+-    top = {c: max((v for v in levels.values() if v is not None), default=None) for c, levels in (("ref", reference), ("tgt", target))}
+-    rows: List[Dict[str, Any]] = []
+-    for c in centres:
+-        r, t = reference.get(c), target.get(c)
+-        reason = None
+-        if r is None or t is None:
+-            reason = "no level in the " + ("reference" if r is None else "target") + " (left out at Nyquist, or silent)"
+-        elif r < (top["ref"] or r) - BAND_FLOOR_DB or t < (top["tgt"] or t) - BAND_FLOOR_DB:
+-            reason = f"more than {BAND_FLOOR_DB:g} dB below the loudest band of the " + ("reference" if r < (top["ref"] or r) - BAND_FLOOR_DB else "target")
+-        elif c > EQ_NYQUIST_SHARE * target_rate:
+-            reason = f"centre above {EQ_NYQUIST_SHARE:g} x the target's sample rate ({target_rate:g} Hz)"
+-        rows.append({"centre_hz": c, "reference_db": r, "target_db": t, "matched": reason is None, **({"reason": reason} if reason else {})})
+-    matched = [row for row in rows if row["matched"]]
+-    if matched:
+-        diffs = [row["reference_db"] - row["target_db"] for row in matched]
+-        mean = sum(diffs) / len(diffs)
+-        rel = [d - mean for d in diffs]
+-        kernel = SMOOTHING[grid]
+-        if kernel and len(rel) > 1:
+-            a, b, k = kernel
+-            rel = [(a * rel[max(i - 1, 0)] + b * rel[i] + k * rel[min(i + 1, len(rel) - 1)]) / (a + b + k) for i in range(len(rel))]
+-        for row, d, g in zip(matched, diffs, rel):
+-            row["difference_db"] = round(d, 2)
+-            row["asked_db"] = round(g, 2)
+-            row["gain_db"] = round(max(-max_gain_db, min(max_gain_db, g)), 2)
+-            row["limited"] = abs(g) > max_gain_db
+-    for row in rows:
+-        if not row["matched"]:
+-            row.update(gain_db=0.0, limited=False)
+-    return rows
++    return ff_native.compute("audio-production/match", reference=reference, target=target, grid=grid, max_gain_db=max_gain_db, target_rate=int(target_rate))["rows"]
+
+
+ def curve_document(rows: List[Dict[str, Any]], grid: str) -> Dict[str, Any]:
+--- a/src/audio_production/adapter.py
++++ b/src/audio_production/adapter.py
+@@ -36,6 +36,7 @@
+ either, for the same reason."""
+ from __future__ import annotations
+
++import ff_native
+ import json
+ import os
+ import signal
+@@ -59,7 +60,7 @@
+ # flags of the ffmpeg-skill input_schema this adapter emits; checked against the live contract in doctor
+ FLAGS_USED: Dict[str, Tuple[str, ...]] = {
+     "probe": ("inputs",),
+-    "audio": ("input", "output", "gain", "fade_in", "fade_out", "mono", "stereo", "downmix", "denoise", "denoise_strength", "voice", "music", "music_volume", "json",
++    "audio": ("input", "output", "gain", "fade_in", "fade_out", "mono", "stereo", "downmix", "denoise", "denoise_floor", "voice", "music", "music_volume", "json",
+               "compress", "comp_threshold", "comp_ratio", "comp_attack", "comp_release", "comp_makeup", "comp_knee",
+               "limit", "limit_ceiling", "limit_attack", "limit_release",
+               "gate", "gate_threshold", "gate_ratio", "gate_attack", "gate_release", "gate_range", "gate_knee",
+@@ -223,7 +224,7 @@
+         tried = []
+         for c in cls.candidates(explicit):
+             tried.append(str(c))
+-            if (c / "scripts" / "_contract.py").is_file() and all((c / "scripts" / f"{t}.py").is_file() for t in TOOLS_USED):
++            if ff_native.supports(c, TOOLS_USED):
+                 return cls(c.resolve(), timeout)
+         raise AudioError("TOOL_ERROR", "ffmpeg-skill not found (need scripts/_contract.py and scripts/{probe,audio,cut,loudness}.py)",
+                          {"reason": "ffmpeg_skill_missing", "tried": tried}, retryable=False)
+@@ -231,7 +232,7 @@
+     def script(self, tool: str) -> str:
+         if tool not in TOOLS_USED:
+             raise AudioError("INTERNAL_ERROR", f"tool {tool!r} is not on the adapter allowlist")
+-        return str(self.directory / "scripts" / f"{tool}.py")
++        return tool
+
+     # ---- contract of the located skill
+     def info(self, timeout: float = 60.0) -> SkillInfo:
+@@ -239,7 +240,7 @@
+             return self._info
+         problems: List[str] = []
+         version, contract_version, tools = "unknown", "unknown", {}
+-        argv = [sys.executable, str(self.directory / "scripts" / "_contract.py"), "--json", "--static"]
++        argv = ff_native.call("_contract")
+         try:
+             r = self._popen(argv, timeout)
+             doc = json.loads(r[1] or "{}")
+@@ -298,9 +299,11 @@
+         return proc.returncode, out or "", err or "", round(time.monotonic() - t0, 3)
+
+     def run_tool(self, tool: str, args: Sequence[str], timeout: Optional[float] = None) -> ToolRun:
+-        argv = [sys.executable, self.script(tool), *args, "--json"]
++        argv = ff_native.call(self.script(tool), *args)
+         code, out, err, seconds = self._popen(argv, timeout or self.timeout)
+         data = _parse_json(out)
++        if tool == "loudness":
++            data = ff_native.loudness(data)
+         tail = "\n".join(err.strip().splitlines()[-12:])
+         run = ToolRun(tool, argv, code, data, tail, seconds, list(data.get("commands", [])) if isinstance(data.get("commands"), list) else [])
+         self.runs.append(run)
+@@ -314,7 +317,7 @@
+     # ---- typed helpers
+     def probe(self, path: str, timeout: Optional[float] = None) -> Dict[str, Any]:
+         """ffmpeg-skill/probe prints its document directly (no status envelope)."""
+-        argv = [sys.executable, self.script("probe"), path]
++        argv = ff_native.call(self.script("probe"), path)
+         code, out, err, seconds = self._popen(argv, timeout or min(self.timeout, 120.0))
+         data = _parse_json(out)
+         self.runs.append(ToolRun("probe", argv, code, data, "\n".join(err.strip().splitlines()[-12:]), seconds))
+--- a/tests/test_match_reference.py
++++ b/tests/test_match_reference.py
+@@ -3,9 +3,9 @@
+ run here independently of the skill's own report). On an ffmpeg-skill without the EQ / band flags the operation is refused
+ at planning with the missing flags: that is what those CI cells check."""
+ import json
+ import subprocess
+-import sys
++import ff_native
+
+ import pytest
+
+ from audio_production.adapter import FfmpegSkill
+@@ -29,11 +29,11 @@
+
+
+ def measure(skill_dir, path, grid="third_octave"):
+     """ffmpeg-skill/loudness --measure-only --bands GRID on a file the skill wrote: the test's own measurement."""
+-    out = subprocess.run([sys.executable, str(skill_dir / "scripts" / "loudness.py"), str(path), "--measure-only", "--bands", grid, "--json"],
++    out = subprocess.run([ff_native.ENGINE, "loudness", str(path), "--measure-only", "--bands", grid, "--json"],
+                          capture_output=True, text=True, check=True).stdout
+-    doc = json.loads(out)
++    doc = ff_native.loudness(json.loads(out))
+     return loudness_numbers(doc), band_levels(doc)
+
+
+ @pytest.fixture

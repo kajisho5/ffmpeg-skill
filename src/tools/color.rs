@@ -11,11 +11,11 @@
 use crate::alpha::{self, Done};
 use crate::analysis::run_analysis;
 use crate::args::{Opt, Ty, Val, apply_common, choice, common, opt, parse, refuse_unread};
-use crate::color::{bt2020_sdr_to_bt709_chain, hdr_to_sdr_chain, is_bt2020_sdr, keeps_source_tags};
+use crate::color::{bt2020_sdr_to_bt709_chain, hdr_to_sdr_chain, is_bt2020_sdr};
 use crate::decision::{
     X264_PRESETS, aac_args, cfr_args, cfr_at_input, default_output, default_output_ext,
-    escape_filter_path, fmt_secs, is_rgb, rgb_to_bt709_filter, truthy, video_args_for_source,
-    with_cfr, x264_args_untagged,
+    escape_filter_path, fmt_secs, rgb_to_bt709_filter, truthy, video_args_for_source, with_cfr,
+    x264_args_untagged,
 };
 use crate::emit::emit;
 use crate::levels::{LEGAL_RANGE_CHOICES, analyze_levels, legal_limits, measure_signal_range};
@@ -28,38 +28,11 @@ use crate::runner::{
 use crate::state::{DieOpts, die, die_with, info, parse_py_float, refuse, st, warn};
 use serde_json::{Value, json};
 
+mod grading;
+use grading::{CORRECTION, CURVES_PRESETS, LEVELS, correction_chain, lut_legs, working_matrix};
+
 const TOOL: &str = "color";
 const TONEMAPS: [&str; 6] = ["hable", "mobius", "reinhard", "clip", "linear", "gamma"];
-const CURVES_PRESETS: [&str; 10] = [
-    "color_negative",
-    "cross_process",
-    "darker",
-    "increase_contrast",
-    "lighter",
-    "linear_contrast",
-    "medium_contrast",
-    "negative",
-    "strong_contrast",
-    "vintage",
-];
-// flag, default, lo, hi, unit
-const CORRECTION: [(&str, f64, f64, f64, &str); 8] = [
-    ("exposure", 0.0, -3.0, 3.0, "stops"),
-    ("contrast", 1.0, 0.0, 2.0, "x"),
-    ("saturation", 1.0, 0.0, 2.0, "x"),
-    ("temperature", 6500.0, 2000.0, 12000.0, "K"),
-    ("tint", 0.0, -1.0, 1.0, "x"),
-    ("gamma", 1.0, 0.1, 10.0, "x"),
-    ("lift", 0.0, -1.0, 1.0, "x"),
-    ("gain", 0.0, -1.0, 1.0, "x"),
-];
-const LEVELS: [(&str, i128); 4] = [
-    ("levels_in_black", 0),
-    ("levels_in_white", 255),
-    ("levels_out_black", 0),
-    ("levels_out_white", 255),
-];
-
 fn fopt(name: &'static str, dest: &'static str, help: &'static str, default: f64) -> Opt {
     opt(&[name], dest, Ty::Float, help, Val::Float(default))
 }
@@ -80,6 +53,11 @@ pub fn options() -> Vec<Opt> {
         opt(&["-o", "--output"], "output", Ty::Str, "", Val::None),
         opt(&["--to-sdr"], "to_sdr", Ty::Flag, "", Val::Bool(false)),
         opt(&["--lut"], "lut", Ty::Str, "", Val::None),
+        copt(
+            "--lut-target",
+            "lut_target",
+            &["bt709", "bt2020-pq", "bt2020-hlg", "bt601"],
+        ),
         copt(
             "--retag",
             "retag",
@@ -552,19 +530,6 @@ fn refuse_bad_cube(path: &str) {
     }
 }
 
-/// A run of filters that take RGB between two matching conversions, or their matrices would differ.
-/// `rgb_in`: the picture comes in as RGB, so the way in has no matrix.
-fn rgb_stage(filters: &[String], out_fmt: &str, matrix: &str, rgb_in: bool) -> String {
-    let way_in = match rgb_in {
-        true => String::new(),
-        false => format!("scale=in_color_matrix={matrix},"),
-    };
-    format!(
-        "{way_in}format=gbrpf32le,{},scale=out_color_matrix={matrix},format={out_fmt}",
-        filters.join(",")
-    )
-}
-
 /// More checks for a result that may have some.
 fn verified(extra: &mut Vec<(String, Value)>, steps: Value) {
     match extra.iter_mut().find(|(k, _)| k == "verification") {
@@ -582,6 +547,7 @@ pub fn main() {
     apply_common(TOOL, &opts, &mut a);
     let to_sdr = a.flag("to_sdr");
     let lut = a.str("lut");
+    let target = a.str("lut_target");
     let retag_to = a.str("retag");
     let strip_dovi = a.flag("strip_dovi");
     let correct = a.flag("correct");
@@ -593,6 +559,7 @@ pub fn main() {
             ("peak", to_sdr, "with --to-sdr"),
             ("desat", to_sdr, "with --to-sdr"),
             ("lut_strength", lut.is_some(), "with --lut FILE"),
+            ("lut_target", lut.is_some(), "with --lut FILE"),
         ],
     );
     let peak = a.float("peak").unwrap();
@@ -816,7 +783,7 @@ pub fn main() {
         };
     } else {
         let lut = lut.unwrap();
-        if truthy(&v["bt2020_or_hdr"]) && !force {
+        if truthy(&v["bt2020_or_hdr"]) && !force && target.is_none() {
             die(format!(
                 "{input} is HDR ({}); a LUT made for SDR applied to PQ/HLG pixels gives a wrong picture tagged BT.709. Run --to-sdr first (or chain it), or --force if the LUT expects HDR input",
                 py_str(&v["hdr_format"])
@@ -832,7 +799,16 @@ pub fn main() {
             die(format!("--lut-strength {} is outside 0..1", g(strength)));
         }
         let lut3d = format!("lut3d=file={}:interp=tetrahedral", escape_filter_path(&lut));
-        let (to_rgb, to_yuv) = lut_legs(&meta, out_fmt);
+        let (to_rgb, to_yuv) = if let Some(dest) = target.as_deref() {
+            if keep_alpha || strength != 1. || legalize.is_some() {
+                die(
+                    "--lut-target needs a full-strength transform without --keep-alpha or --legalize",
+                );
+            }
+            grading::transform_legs(&meta, out_fmt, dest)
+        } else {
+            lut_legs(&meta, out_fmt)
+        };
         vf = if strength == 0.0 && alpha::rgb_to_bt709_line(&meta, None) {
             let palette = v["pix_fmt"] == "pal8";
             let first = if palette { "format=rgb24," } else { "" };
@@ -847,6 +823,11 @@ pub fn main() {
         } else {
             format!("{to_rgb},{lut3d},{to_yuv}")
         };
+        if let Some(dest) = target.as_deref() {
+            let (_, [matrix, primaries, transfer], _) =
+                *RETAG.iter().find(|r| r.0 == dest).unwrap();
+            vf.push_str(&format!(",setparams=range=limited:colorspace={matrix}:color_primaries={primaries}:color_trc={transfer}"));
+        }
         output = output_arg.unwrap_or_else(|| named("lut"));
         tag = "lut";
     }
@@ -897,11 +878,15 @@ pub fn main() {
         cmd.extend(["-i".into(), input.clone()]);
         cmd.extend(["-vf".into(), with_cfr(&vf, &meta, None)]);
         cmd.extend(["-map", "0:v:0", "-map", &sound].map(String::from));
-        cmd.extend(video_args_for_source(
-            ctx.crf,
-            &ctx.preset,
-            if to_sdr { &Value::Null } else { &meta },
-        ));
+        if target.is_some() {
+            cmd.extend(x264_args_untagged(ctx.crf, &ctx.preset));
+        } else {
+            cmd.extend(video_args_for_source(
+                ctx.crf,
+                &ctx.preset,
+                if to_sdr { &Value::Null } else { &meta },
+            ));
+        }
         cmd.extend(cfr_args(&meta, None));
         if has_audio {
             cmd.extend(aac_args());
@@ -939,129 +924,6 @@ pub fn main() {
         verified(&mut extra, check);
     }
     emit(&output, extra);
-}
-
-/// working_matrix(): the matrix of the YUV that the grade of an RGB source writes on a line with an
-/// alpha plane; None everywhere else. A line that stores RGB takes the grade's own YUV back by FFmpeg's
-/// BT.601.
-fn working_matrix(meta: &Value) -> Option<&'static str> {
-    if alpha::rgb_to_bt709_line(meta, None) {
-        return Some("bt709");
-    }
-    (alpha::rgb_line() && is_rgb(meta)).then_some("bt601")
-}
-
-/// lut_legs(): to RGB and back to YUV around a LUT, in the matrix the picture has there.
-fn lut_legs(meta: &Value, out_fmt: &str) -> (String, String) {
-    let own = working_matrix(meta).filter(|_| keeps_source_tags());
-    let kept = match meta["video"]["color_space"].as_str() {
-        _ if !keeps_source_tags() => "bt709",
-        Some("smpte170m" | "bt470bg") => "bt601",
-        Some("smpte240m") => "smpte240m",
-        Some("fcc") => "fcc",
-        _ => "bt709",
-    };
-    let matrix = own.unwrap_or(kept);
-    // a picture that is RGB already has no matrix to name on the way in
-    let to_rgb = match own {
-        Some(_) => "format=gbrpf32le".to_string(),
-        None => format!("scale=in_color_matrix={matrix},format=gbrpf32le"),
-    };
-    let to_yuv = format!("scale=out_color_matrix={matrix}:out_range=tv,format={out_fmt}");
-    (to_rgb, to_yuv)
-}
-
-/// correction_chain(args, out_fmt, matrix, rgb_in): the always-present stages, then colorlevels
-/// and curves when asked for. `own`: [`working_matrix`].
-fn correction_chain(
-    fv: &dyn Fn(&str) -> f64,
-    iv: &dyn Fn(&str) -> i128,
-    curves: Option<String>,
-    out_fmt: &str,
-    own: Option<&str>,
-) -> String {
-    let matrix = own.unwrap_or("bt601");
-    let mut vals = std::collections::HashMap::new();
-    for (k, _, lo, hi, unit) in CORRECTION {
-        let x = fv(k);
-        if !(lo <= x && x <= hi) {
-            die(format!(
-                "--{k} {} is outside {}..{} {unit} (the safe range this tool guarantees)",
-                g(x),
-                g(lo),
-                g(hi)
-            ));
-        }
-        vals.insert(k, x);
-    }
-    let mut lv = std::collections::HashMap::new();
-    for (k, _) in LEVELS {
-        let x = iv(k);
-        if !(0..=255).contains(&x) {
-            die(format!(
-                "--{} {x} is outside 0..255 (8-bit units, scaled to colorlevels' own 0..1 range)",
-                k.replace('_', "-")
-            ));
-        }
-        lv.insert(k, x);
-    }
-    let (ib, iw, ob, ow) = (
-        lv["levels_in_black"],
-        lv["levels_in_white"],
-        lv["levels_out_black"],
-        lv["levels_out_white"],
-    );
-    if ib >= iw {
-        die(format!(
-            "--levels-in-black {ib} must be less than --levels-in-white {iw}"
-        ));
-    }
-    if ob >= ow {
-        die(format!(
-            "--levels-out-black {ob} must be less than --levels-out-white {ow}"
-        ));
-    }
-    let tint = vals["tint"];
-    let (gm, rm, bm) = (-tint, tint / 2.0, tint / 2.0);
-    let num = |v: f64| crate::decision::no_negative_zero(g(v), "0");
-    let (l, gn) = (num(vals["lift"]), num(vals["gain"]));
-    let mut rgb = vec![format!("exposure=exposure={}", num(vals["exposure"]))];
-    if vals["temperature"] != 6500.0 {
-        rgb.push(format!(
-            "colortemperature=temperature={}",
-            g(vals["temperature"])
-        ));
-    }
-    rgb.push(format!(
-        "colorbalance=rs={l}:gs={l}:bs={l}:rm={}:gm={}:bm={}:rh={gn}:gh={gn}:bh={gn}",
-        num(rm),
-        num(gm),
-        num(bm)
-    ));
-    let mut terms = vec![
-        rgb_stage(&rgb, out_fmt, matrix, own.is_some()),
-        format!(
-            "eq=contrast={}:saturation={}:gamma={}",
-            g(vals["contrast"]),
-            g(vals["saturation"]),
-            g(vals["gamma"])
-        ),
-    ];
-    let mut rgb2: Vec<String> = vec![];
-    if (ib, iw, ob, ow) != (0, 255, 0, 255) {
-        let (rimin, rimax) = (g(ib as f64 / 255.0), g(iw as f64 / 255.0));
-        let (romin, romax) = (g(ob as f64 / 255.0), g(ow as f64 / 255.0));
-        rgb2.push(format!(
-            "colorlevels=rimin={rimin}:gimin={rimin}:bimin={rimin}:rimax={rimax}:gimax={rimax}:bimax={rimax}:romin={romin}:gomin={romin}:bomin={romin}:romax={romax}:gomax={romax}:bomax={romax}"
-        ));
-    }
-    if let Some(c) = curves {
-        rgb2.push(format!("curves=preset={c}"));
-    }
-    if !rgb2.is_empty() {
-        terms.push(rgb_stage(&rgb2, out_fmt, matrix, false));
-    }
-    terms.join(",")
 }
 
 /// legalize_report(standard, output): the written file measured against `standard`.

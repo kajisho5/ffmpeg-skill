@@ -1,0 +1,82 @@
+--- a/src/detection_skill/frames.py
++++ b/src/detection_skill/frames.py
+@@ -10,6 +10,7 @@
+ """
+ from __future__ import annotations
+
++import ff_native
+ import json
+ import math
+ import os
+@@ -24,8 +25,8 @@
+
+ ENV_DIRS = ("DETECTION_FFMPEG_SKILL_DIR", "FFMPEG_SKILL_DIR")
+ REQUIRED_TOOLS = ("probe", "look", "scenes")
+-SUPPORTED_MAJORS = (2, 3, 4)
+-VERSION_RANGE = ">=2.0.0 <5.0.0"
++SUPPORTED_MAJORS = (2, 3, 4, 5)
++VERSION_RANGE = ">=2.0.0 <6.0.0"
+ # ffmpeg-skill 3.0.0 dropped Python 3.9 (4.x keeps 3.10+): its scripts run under this interpreter (sys.executable),
+ # so a 3.x or 4.x checkout needs Python 3.10+ here too. On Python 3.9, use an ffmpeg-skill 2.x checkout (ADR-002, ADR-013).
+ PYTHON_FLOOR_BY_MAJOR = {3: (3, 10), 4: (3, 10)}
+@@ -43,7 +44,7 @@
+     tools: List[str]
+
+     def script(self, tool: str) -> str:
+-        return os.path.join(self.root, "scripts", f"{tool}.py")
++        return tool
+
+     @property
+     def major(self) -> Optional[int]:
+@@ -58,18 +59,9 @@
+
+
+ def _candidate(path: str) -> Optional[FfmpegSkill]:
+-    path = os.path.expanduser(path)
+-    scripts = os.path.join(path, "scripts")
+-    if not os.path.isfile(os.path.join(scripts, "look.py")):
++    if not ff_native.supports(path, ["probe"]):
+         return None
+-    version = "unknown"
+-    try:
+-        with open(os.path.join(path, "package.json"), encoding="utf-8") as fh:
+-            version = str(json.load(fh).get("version", "unknown"))
+-    except (OSError, ValueError):
+-        pass
+-    tools = sorted(f[:-3] for f in os.listdir(scripts) if f.endswith(".py") and not f.startswith("_"))
+-    return FfmpegSkill(os.path.realpath(path), version, tools)
++    return FfmpegSkill(str(ff_native.ROOT), ff_native.contract()["version"], sorted(ff_native.tools()))
+
+
+ def candidates(explicit: Optional[str] = None) -> List[str]:
+@@ -81,11 +73,7 @@
+
+
+ def locate(explicit: Optional[str] = None) -> Optional[FfmpegSkill]:
+-    for c in candidates(explicit):
+-        found = _candidate(c)
+-        if found:
+-            return found
+-    return None
++    return _candidate(explicit or str(ff_native.ROOT))
+
+
+ def require(explicit: Optional[str] = None) -> FfmpegSkill:
+@@ -122,7 +110,7 @@
+ def run_tool(skill: FfmpegSkill, tool: str, args: List[str], *, timeout: float = 1800.0,
+              runner: Runner = subprocess_runner) -> Dict[str, Any]:
+     """Run one ffmpeg-skill tool with --json and return its document."""
+-    argv = [sys.executable, skill.script(tool)] + list(args) + ["--json"]
++    argv = ff_native.call(skill.script(tool), *args)
+     try:
+         rc, out, err = runner(argv, timeout)
+     except subprocess.TimeoutExpired:
+@@ -142,7 +130,7 @@
+
+ def engine_doctor(skill: FfmpegSkill, *, timeout: float = 60.0, runner: Runner = subprocess_runner) -> Dict[str, Any]:
+     """ffmpeg-skill's own doctor (`scripts/_contract.py doctor --json`). Never raises."""
+-    argv = [sys.executable, os.path.join(skill.root, "scripts", "_contract.py"), "doctor", "--json"]
++    argv = ff_native.call("_contract", "doctor")
+     try:
+         _rc, out, _err = runner(argv, timeout)
+         doc = json.loads(out)

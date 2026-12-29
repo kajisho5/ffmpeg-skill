@@ -1064,3 +1064,37 @@ pub fn size_said(video: &Value) -> String {
         false => format!("{shown} (stored {stored})"),
     }
 }
+
+/// Counts from the legacy and current probe formats. Absence, a malformed value
+/// and conflicting measurements cannot certify stream retention.
+pub fn data_count(meta: &Value) -> Option<u64> {
+    let current = match meta.get("stream_counts") {
+        Some(counts) => counts.as_object()?.get("data"),
+        None => None,
+    };
+    match (meta.get("data_streams"), current) {
+        (Some(a), Some(b)) if a == b => a.as_u64(),
+        (Some(a), None) | (None, Some(a)) => a.as_u64(),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod stream_tests {
+    use super::*;
+
+    #[test]
+    fn distinguish_loss_from_an_unknown_count() {
+        let before = json!({"data_streams":1});
+        let after = json!({"stream_counts":{"data":0}});
+        assert_eq!(data_count(&before).zip(data_count(&after)), Some((1, 0)));
+        for invalid in [
+            json!({}),
+            json!({"data_streams":false}),
+            json!({"data_streams":null}),
+            json!({"data_streams":1, "stream_counts":{"data":0}}),
+        ] {
+            assert_eq!(data_count(&invalid), None);
+        }
+    }
+}

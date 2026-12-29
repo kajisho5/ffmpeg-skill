@@ -1,0 +1,174 @@
+--- a/src/subtitle_skill/doctor.py
++++ b/src/subtitle_skill/doctor.py
+@@ -11,6 +11,7 @@
+ """
+ from __future__ import annotations
+
++import ff_native
+ import json
+ import subprocess
+ import sys
+@@ -35,10 +36,9 @@
+     Returns {"checked": bool, "missing": [...], "unknown": [...], "detail": ...}.
+     Never raises: a failure here is reported as a problem, not a crash.
+     """
+-    script = root / "scripts" / "_contract.py"
+     try:
+         proc = subprocess.run(
+-            [sys.executable, str(script), "doctor", "--json"],
++            ff_native.call("_contract", "doctor"),
+             capture_output=True,
+             text=True,
+             timeout=30,
+--- a/src/subtitle_skill/engine.py
++++ b/src/subtitle_skill/engine.py
+@@ -84,6 +84,7 @@
+ """
+ from __future__ import annotations
+
++import ff_native
+ import hashlib
+ import json
+ import math
+@@ -184,16 +185,7 @@
+
+
+ def _caption_takes_overwrite(root: Path) -> bool:
+-    """ffmpeg-skill 1.10+ refuses to replace an existing output unless
+-    `--overwrite` is passed; earlier releases always replaced it and reject
+-    the unknown flag. The flag is defined in the shared argument helpers."""
+-    for path in [root / "scripts" / "caption.py", *_common_sources(root)]:
+-        try:
+-            if '"--overwrite"' in path.read_text(encoding="utf-8"):
+-                return True
+-        except OSError:
+-            continue
+-    return False
++    return "--overwrite" in ff_native.flags("caption")
+
+
+ #: How ffmpeg-skill's caption tool words its refusal to burn text no installed
+@@ -260,7 +252,7 @@
+
+
+ def _looks_like_ffmpeg_skill(root: Path) -> bool:
+-    return (root / "scripts" / "caption.py").is_file() and bool(_common_sources(root))
++    return ff_native.supports(root, FFMPEG_SKILL_TOOLS)
+
+
+ def resolve_ffmpeg_skill_root() -> Optional[Path]:
+@@ -294,49 +286,11 @@
+
+
+ def ffmpeg_skill_version(root: Path) -> str:
+-    """Read the installed ffmpeg-skill's own version from its package.json,
+-    for human-readable provenance only. ffmpeg-skill's installer
+-    (bin/install.js) copies package.json alongside scripts/ into every
+-    install target; its absence (e.g. a hand-built scripts/ directory, or
+-    this repo's own test fixture) is not an error -- provenance records
+-    `UNKNOWN_ENGINE_VERSION` rather than a missing/null field.
+-
+-    This is deliberately NOT used as the determinism/cache anchor: a
+-    self-reported version string is only as trustworthy as whoever last
+-    edited package.json. A hand-patched `scripts/caption.py` with a stale
+-    package.json would silently keep reporting the old version. See
+-    `ffmpeg_skill_script_hash` for the content-addressed anchor actually
+-    used in identity/reuse.
+-    """
+-    manifest = root / "package.json"
+-    try:
+-        data = json.loads(manifest.read_text(encoding="utf-8"))
+-        return str(data["version"])
+-    except (OSError, ValueError, KeyError):
+-        return UNKNOWN_ENGINE_VERSION
++    return ff_native.contract()["version"]
+
+
+ def ffmpeg_skill_script_hash(root: Path) -> str:
+-    """sha256 of the exact `caption.py` and `_common.py` bytes that will
+-    actually be executed (`_common` is imported by `caption.py` and holds
+-    the shared ffmpeg invocation logic, so a change there changes behavior
+-    too even if `caption.py` itself is untouched).
+-
+-    This -- not `ffmpeg_skill_version`'s self-reported package.json string
+-    -- is what subtitle-skill uses as the render determinism/cache anchor:
+-    it changes if and only if the code that will actually run changes,
+-    regardless of whether whoever changed it also remembered to bump
+-    package.json.
+-    """
+-    parts = [sha256_file(root / "scripts" / "caption.py")]
+-    common = _common_sources(root)
+-    if len(common) == 1 and common[0].name == "_common.py":
+-        parts.append(sha256_file(common[0]))
+-    else:
+-        # a package: name each file too, so a moved helper changes the hash
+-        for path in common:
+-            parts.append(path.relative_to(root).as_posix() + ":" + sha256_file(path))
+-    return hashlib.sha256("".join(parts).encode("ascii")).hexdigest()
++    return sha256_file(Path(ff_native.ENGINE))
+
+
+ def _run_tool(root: Path, tool: str, argv: list[str], *, timeout_seconds: int) -> dict:
+@@ -349,8 +303,7 @@
+     with and without `--json`) -- so passing it explicitly, for every tool,
+     is what actually gets a machine-readable failure document every time.
+     """
+-    script = root / "scripts" / f"{tool}.py"
+-    cmd = [sys.executable, str(script), *argv, "--json"]
++    cmd = ff_native.call(tool, *argv)
+
+     try:
+         proc = subprocess.run(
+@@ -411,8 +364,7 @@
+     "probe") -- it *is* the measurement document -- so this does not go
+     through `_run_tool`'s envelope checks, only its failure handling.
+     """
+-    script = root / "scripts" / "probe.py"
+-    cmd = [sys.executable, str(script), str(media_path), "--json"]
++    cmd = ff_native.call("probe", str(media_path))
+     try:
+         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_seconds, shell=False)
+     except subprocess.TimeoutExpired as exc:
+@@ -792,10 +744,7 @@
+
+
+ def _caption_source(root: Path) -> str:
+-    try:
+-        return (root / "scripts" / "caption.py").read_text(encoding="utf-8")
+-    except OSError:
+-        return ""
++    return " ".join(chr(34) + flag + chr(34) for flag in sorted(ff_native.flags("caption")))
+
+
+ # ffmpeg-skill 4.1+ (its A55): `--mode mux` adds the cues as they are, never
+@@ -805,11 +754,7 @@
+
+
+ def _caption_splits_mux_cues(source: str) -> bool:
+-    """True when this caption.py splits a cue past `--max-lines` in
+-    `--mode mux` too, so mux_tracks must raise `--max-lines` above the
+-    tallest cue. False for a caption.py with no `--max-lines` at all, and for
+-    ffmpeg-skill 4.1+, which leaves mux cues as they are and refuses the flag."""
+-    return '"--max-lines"' in source and _MUX_KEEPS_CUES_MARKER not in source
++    return False  # V5 mux keeps the supplied cues.
+
+
+ def caption_supports_multitrack(root: Path) -> bool:
+--- a/tests/test_regional.py
++++ b/tests/test_regional.py
+@@ -167,12 +167,13 @@
+     assert "佐藤: 今日は字幕の話です" in plain and "\\c&H00FFFF&" not in plain
+
+
+ @pytest.fixture
+ def ffmpeg_skill_install(tmp_path, monkeypatch):
+-    install_dir = tmp_path / "ffmpeg-skill-install"
+-    shutil.copytree(VENDOR_ROOT / "scripts", install_dir / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
++    # Resolve the pinned engine under test instead of copying V4 scripts.
++    import ff_native
++    install_dir = ff_native.ROOT
+     monkeypatch.setenv("SUBTITLE_SKILL_FFMPEG_SKILL_DIR", str(install_dir))
+     return install_dir
+
+
+ def _rgb_frame(path, t, width, height):

@@ -5,8 +5,8 @@ description: Edits video and sound with one command that checks its own result -
 
 # ffmpeg-skill
 
-Run `ffmpeg-skill` (or `npx -y ffmpeg-skill`). Put everything that is asked for into **one** call. Do not probe
-before or check afterwards: the answer gives size and length and says whether every check passed.
+Run `ffmpeg-skill` (or `npx -y ffmpeg-skill`). Put everything that is asked for into **one** call. The answer gives
+size, length and check results. Save extra calls for explicit verification or unresolved checks.
 
 ## Change a video or a sound
 
@@ -52,6 +52,14 @@ person can change the clip and gets a line to paste back to you).
     ffmpeg-skill cropdetect IN                # finds black bars and writes out the call that takes them off
 
 `ffmpeg-skill` lists all 41 (denoise, color, multicam, ...), `ffmpeg-skill NAME --help` says what one takes.
+
+## Subtitles with approved timing
+
+With an existing SRT, use `edit IN --captions subs.srt -o OUT.mp4` to follow cuts.
+For a finished picture, `caption IN --srt subs.srt --language ja --min-duration 0 -o OUT.mp4`
+keeps short cues at their supplied times. Substitute the actual language. The default minimum is one second.
+Add `--mode mux` for a switchable track. When asked to verify it, check language and count with `probe OUT.mp4`.
+For burned text, check a frame inside a cue and one in the gap. A successful encode alone cannot confirm glyphs.
 
 ## Look
 

@@ -38,7 +38,7 @@ fn asked() -> Result<Value, String> {
 }
 
 /// Where the page writes a question of so many bytes.
-#[unsafe(no_mangle)]
+#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
 pub extern "C" fn buffer(bytes: usize) -> *mut u8 {
     let mut t = held(&TEXT);
     t.clear();
@@ -47,13 +47,13 @@ pub extern "C" fn buffer(bytes: usize) -> *mut u8 {
 }
 
 /// How many bytes the answer has.
-#[unsafe(no_mangle)]
+#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
 pub extern "C" fn answered() -> usize {
     held(&TEXT).len()
 }
 
 /// Take in what is known of a source. 1 when it was understood.
-#[unsafe(no_mangle)]
+#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
 pub extern "C" fn open() -> u32 {
     let source = asked().ok().and_then(|v| page::read(&v));
     let known = source.is_some();
@@ -62,7 +62,7 @@ pub extern "C" fn open() -> u32 {
 }
 
 /// The plan of the edit in the buffer, as the program would answer it.
-#[unsafe(no_mangle)]
+#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
 pub extern "C" fn plan() -> *const u8 {
     let answer = || -> Result<Value, String> {
         let e = Edit::from_json(&asked()?)?;

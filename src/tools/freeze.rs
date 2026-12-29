@@ -22,6 +22,51 @@ use serde_json::json;
 
 const TOOL: &str = "freeze";
 
+pub struct Placement {
+    v0: f64,
+    pub rate: f64,
+    conform: String,
+    pub cut_at: f64,
+    pub holds_end: bool,
+    pub at_start: bool,
+    pub duration: f64,
+}
+pub fn placement(meta: &serde_json::Value, dur: f64, at: f64, hold: f64, mode: &str) -> Placement {
+    let fps = meta["video"]["fps"]
+        .as_f64()
+        .filter(|f| *f != 0.)
+        .unwrap_or(30.);
+    let v0 = stream_starts(meta).0;
+    let mut rate = Some(frame_rate(meta)).filter(|r| *r != 0.0).unwrap_or(fps);
+    let conform = cfr_filter(meta, None);
+    if !conform.is_empty() {
+        rate = delivered_rate(meta).filter(|r| *r != 0.0).unwrap_or(rate);
+    }
+    let cut_at = grid_at_or_after(on_frame(at, v0, rate), v0, rate);
+    let vend = v0
+        + meta["video"]["duration"]
+            .as_f64()
+            .filter(|d| *d != 0.0)
+            .unwrap_or(dur - v0);
+    let holds_end = mode == "extend" || cut_at >= vend - 0.5 / rate;
+    let at_start = at == 0.0 || cut_at <= v0 + 1e-6;
+
+    let duration = if holds_end || (at_start && conform.is_empty()) {
+        tpad_length(hold, meta)
+    } else {
+        round_int(hold * rate).max(1) as f64 / rate
+    };
+    Placement {
+        v0,
+        rate,
+        conform,
+        cut_at,
+        holds_end,
+        at_start,
+        duration,
+    }
+}
+
 pub fn options() -> Vec<Opt> {
     let mut o = vec![
         opt(&["-o", "--output"], "output", Ty::Str, "", Val::None),
@@ -61,7 +106,7 @@ pub fn main() {
     let file = meta["file"].as_str().unwrap_or("the input").to_string();
     let dur = input_length(&meta, &file);
     let vfps = meta["video"]["fps"].as_f64();
-    let fps = vfps.filter(|f| *f != 0.0).unwrap_or(30.0);
+
     let at = match a.str("at") {
         Some(t) => time_arg(&t, "--at", vfps),
         None => dur,
@@ -87,20 +132,15 @@ pub fn main() {
         .unwrap_or_else(|| default_output(&a.input, "freeze"));
     let sample_rate = meta["audio"]["sample_rate"].as_i64();
 
-    let v0 = stream_starts(&meta).0;
-    let mut rate = Some(frame_rate(&meta)).filter(|r| *r != 0.0).unwrap_or(fps);
-    let conform = cfr_filter(&meta, None);
-    if !conform.is_empty() {
-        rate = delivered_rate(&meta).filter(|r| *r != 0.0).unwrap_or(rate);
-    }
-    let cut_at = grid_at_or_after(on_frame(at, v0, rate), v0, rate);
-    let vend = v0
-        + meta["video"]["duration"]
-            .as_f64()
-            .filter(|d| *d != 0.0)
-            .unwrap_or(dur - v0);
-    let holds_end = mode == "extend" || cut_at >= vend - 0.5 / rate;
-    let at_start = at == 0.0 || cut_at <= v0 + 1e-6;
+    let Placement {
+        v0,
+        rate,
+        conform,
+        cut_at,
+        holds_end,
+        at_start,
+        ..
+    } = placement(&meta, dur, at, hold, &mode);
     let mut lead = 0.0;
     let mut actual_hold = 0.0;
     let mut cmd = ffmpeg_base();

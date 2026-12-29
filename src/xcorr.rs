@@ -109,6 +109,16 @@ impl C {
     }
 }
 
+/// Power at each nonnegative frequency of a real, radix-two frame.
+pub fn power_spectrum(frame: &[f64]) -> Vec<f64> {
+    assert!(frame.len().is_power_of_two());
+    fft(frame.iter().map(|&re| C { re, im: 0. }).collect())
+        .into_iter()
+        .take(frame.len() / 2 + 1)
+        .map(|v| v.re * v.re + v.im * v.im)
+        .collect()
+}
+
 /// sync.fft(): iterative radix-2 Cooley-Tukey, len a power of two.
 pub(crate) fn fft(mut a: Vec<C>) -> Vec<C> {
     let n = a.len();

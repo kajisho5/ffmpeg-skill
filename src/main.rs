@@ -5,6 +5,7 @@
 
 mod again;
 mod edit;
+mod features;
 mod install;
 mod make;
 mod mcp;
@@ -39,6 +40,9 @@ fn overview() -> String {
         let line: String = row.iter().map(|(n, _)| format!("{n:width$}")).collect();
         out.push_str(&format!("  {}\n", line.trim_end()));
     }
+    out.push_str(
+        "\nffmpeg-skill contract --json lists native operations and optional CLI providers.\n",
+    );
     out.trim_end().to_string()
 }
 
@@ -164,7 +168,10 @@ fn main() {
         }
         None => name,
     };
-    let Some(start) = own(&name).or_else(|| find(&name)) else {
+    let Some(start) = own(&name)
+        .or_else(|| find(&name))
+        .or_else(|| features::find(&name))
+    else {
         let near = ffskill::brand::close_match(
             &name,
             &TOOLS
