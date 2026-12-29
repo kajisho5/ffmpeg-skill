@@ -1182,6 +1182,98 @@ def japanese_caption_tracks_and_visible_frames(run):
         assert sum((a > 128) != (b > 128) for a, b in zip(frames[15], frames[40])) > 30, tool
 
 
+@case
+def spoken_takes_keep_words_fades_and_review_every_rendered_join(run):
+    from array import array
+
+    def ask(action, code=0, **options):
+        reply = run(["video-editing/takes", "-", "--no-overwrite"], fails=code,
+                    stdin=json.dumps({"action": action, **options}))
+        return reply["error" if code else "result"]
+
+    word = {"type": "word", "speaker_id": "speaker_0", "text": "hello", "start": .2, "end": .45}
+    data = {"words": [word, dict(word, text="world", start=.48, end=.72),
+                      dict(word, type="audio_event", text="laugh", start=.76, end=.90),
+                      dict(word, speaker_id="speaker_1", text="Later", start=2, end=2.4)]}
+    (run.at / "take.json").write_text(json.dumps(data), encoding="utf-8")
+    job = ask("prepare", sources={"A": "a.mp4", "B": "b.mp4"},
+              transcripts={"A": "take.json", "B": "take.json"})
+    packed = Path(job["packed"]).read_text(encoding="utf-8")
+    assert packed.count("S0 hello world (laugh)") == 2 and "S1 Later" in packed, packed
+    image = ask("timeline", input="a.mp4", transcript="take.json", start=0, end=2.8)
+    assert Path(image["image"]).read_bytes()[:4] == b"\x89PNG"
+    path = Path(job["edl"])
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    ranges = [{"source": "A", "start": 0, "end": 1},
+              # Half a source frame after a presentation timestamp.
+              {"source": "B", "start": 1.78, "end": 2.78, "grade": "neutral_punch"},
+              {"source": "A", "start": .27, "end": .69}]
+    doc.update(ranges=ranges, grade="auto", subtitles="auto")
+    def save():
+        path.write_text(json.dumps(doc), encoding="utf-8")
+    save()
+    plan = ask("plan", edl=str(path))
+    assert plan["frames"] == 67 and plan["cue_count"] == 3, plan
+    assert abs([w for w in plan["words"] if w["type"] == "word"][-1]["start"] - 2.36) < .001, plan
+    assert "confirm" in ask("render", 2, edl=str(path), approved=False)["message"]
+    assert not list(path.parent.glob("render-*"))
+    request = dict(edl=str(path), approved=True, quality="draft", normalize=False, note="Keep the greeting")
+    result = ask("render", **request)
+    assert result["frames"] == 67 and len(result["cuts"]) == 2, result
+    assert abs(result["duration"] - 2.68) < .001 and abs(result["audio_duration"] - 2.68) < .01, result
+    assert all(item["status"] == "needs_review" and Path(item["image"]).is_file() for item in result["cuts"])
+    assert [item["at"] for item in result["cuts"]] == [1, 2]
+    assert "Keep the greeting" in Path(result["project"]).read_text(encoding="utf-8")
+    srt = (Path(result["directory"]) / "master.srt").read_text(encoding="utf-8")
+    assert srt.count("HELLO WORLD") == 2 and "00:00:01,220" in srt and "00:00:02,080" in srt, srt
+    pcm = array("h", subprocess.check_output(["ffmpeg", "-v", "error", "-i", result["output"],
+                 "-ar", "48000", "-ac", "1", "-f", "s16le", "-"]))
+    for cut in (48000, 96000):
+        assert max(map(abs, pcm[cut-96:cut+96])) < max(map(abs, pcm[cut+2400:cut+4800])) * .25
+    doc["grade"] = "movie=not-a-grade"
+    save()
+    assert "unsupported grade" in ask("plan", 2, edl=str(path))["message"]
+    doc["grade"] = "none"
+    doc["fingerprints"]["A"] = "changed"
+    save()
+    assert "source changed" in ask("plan", 2, edl=str(path))["message"]
+
+
+@case
+def spoken_takes_suggestions_keep_the_source_words_and_timed_overlays(run):
+    def ask(action, code=0, **options):
+        reply = run(["video-editing/takes", "-", "--no-overwrite"], fails=code,
+                    stdin=json.dumps(dict(action=action, **options)))
+        return reply["error" if code else "result"]
+
+    run.make("-f lavfi -i color=black:s=320x180:r=25:d=2 -f lavfi -i sine=440:d=2 -c:v libx264 -c:a aac", "talk.mp4")
+    run.make("-f lavfi -i color=red:s=1280x720:r=25:d=1 -c:v libx264", "plate.mp4")
+    words = [{"text": w, "start": a, "end": b} for w, a, b in
+             [("um", .1, .25), ("hello", .4, .8), ("えー", 1., 1.25), ("again", 1.4, 1.8)]]
+    (run.at / "words-takes.json").write_text(json.dumps({"words": words}), encoding="utf-8")
+    source = {"A": "talk.mp4"}
+    job = ask("prepare", sources=source, transcripts={"A": "words-takes.json"}, suggest=True)
+    path = Path(job["edl"])
+    edl = json.loads(path.read_text(encoding="utf-8"))
+    assert [(r["start"], r["end"]) for r in edl["ranges"]] == [(.4, .8), (1.4, 1.8)], edl
+    assert "um" in Path(job["packed"]).read_text(encoding="utf-8")
+    assert "audio track" in ask("prepare", 2, sources=source, audio_track=5)["message"]
+    edl.update(subtitles="auto", overlays=[{"file": str(run.at / "plate.mp4"), "start_in_output": .56, "duration": .56}])
+    path.write_text(json.dumps(edl), encoding="utf-8")
+    job = ask("render", edl=str(path), quality="draft", approved=True, normalize=False)
+    assert job["frames"] == 28 and len(job["cuts"]) == 1
+    cut = job["cuts"][0]
+    assert cut["peak_1ms"] < cut["peak_10ms"] and not cut["check_audio"], cut
+    # Check decoded pixels on both sides of the join. The opaque overlay
+    # must start on frame 14 and the second white subtitle must be above it.
+    raw = subprocess.check_output(["ffmpeg", "-v", "error", "-i", job["output"], "-vf", "scale=320:180",
+                                   "-pix_fmt", "rgb24", "-f", "rawvideo", "-"])
+    size = 320 * 180 * 3
+    red = [i for i in range(28) if raw[i * size] > 160]
+    assert red == list(range(14, 28)), red
+    assert max(raw[19*size+1:20*size:3]) > 130 and max(raw[14*size+1:15*size:3]) < 60
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--program", type=Path, required=True)

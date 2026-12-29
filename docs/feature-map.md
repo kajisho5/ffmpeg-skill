@@ -16,6 +16,7 @@ change [quality.rs](../src/features/native/quality.rs) and the probe normalizer.
 
 | Change | Owner | Regression |
 |---|---|---|
+| Conversation, packed takes, word-safe cuts and join previews | [takes.rs](../src/features/integrations/takes.rs), [render](../src/features/integrations/takes/render.rs), [workflow](takes.md) | Reordered dialogue, audio fades, captions after overlays and decoded cut images |
 | Parameter translation to an existing tool | [media.json](../extensions/media.json) and [media.rs](../src/features/media.rs) | Media option registry and specialist media case |
 | Older project envelopes and graph restrictions | [projects.rs](../src/features/projects.rs), [operation list](../extensions/projects.json) | One-step import and rejected unknown options |
 | Ordering, shared outputs and project validation | [graph.rs](../src/features/projects/graph.rs) | Forward references, cycles, late failure and existing files |
