@@ -149,25 +149,27 @@ impl Shot<'_> {
         dir: &str,
         name: &str,
         rate: &str,
-        size: &str,
+        size: (u32, u32),
         preset: &str,
         crf: &str,
     ) -> Result<(), String> {
         let t = self.take;
-        let color = if self.grade == "auto" {
-            grade::auto(dir, &t.path, self.start, self.duration)?
-        } else {
-            grade::preset(self.grade)?.into()
-        };
         let tone = if t.meta.hdr {
             "zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p,"
         } else {
             ""
         };
+        let color = if self.grade == "auto" {
+            grade::auto(dir, &t.path, self.start, self.duration, tone)?
+        } else {
+            grade::preset(self.grade)?.into()
+        };
+        let (w, h) = t.meta.fit(size.0, size.1);
+        let canvas = format!("{}:{}", size.0, size.1);
         // A seek between source frames may leave a positive first video PTS.
         // Start the frame grid at zero before stream-copy concatenation.
         let vf = format!(
-            "{tone}scale={size}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad={size}:(ow-iw)/2:(oh-ih)/2,setsar=1,{color},tpad=stop_mode=clone:stop_duration=1,fps={rate}:start_time=0,trim=end_frame={},format=yuv420p",
+            "{tone}scale={w}:{h},setsar=1,pad={canvas}:(ow-iw)/2:(oh-ih)/2,{color},tpad=stop_mode=clone:stop_duration=1,fps={rate}:start_time=0,trim=end_frame={},format=yuv420p",
             self.frames
         );
         let af = format!(
@@ -327,9 +329,7 @@ pub(super) fn process(file: &str, opts: Option<Options>) -> Answer {
         "final" => (1920, "fast", "20"),
         _ => return Err("expected draft, preview or final".into()),
     };
-    let scale = f64::from(long) / f64::from(first.width.max(first.height));
-    let even = |n: u32| ((f64::from(n) * scale / 2.).round() as u32).max(1) * 2;
-    let size = format!("{}:{}", even(first.width), even(first.height));
+    let size = first.fit(long, long);
     work(&base, "render-", |dir| {
         let mut list = String::new();
         if let Some(text) = &srt {
@@ -337,7 +337,7 @@ pub(super) fn process(file: &str, opts: Option<Options>) -> Answer {
         }
         for (i, shot) in p.shots.iter().enumerate() {
             let name = format!("segment{i}.mov");
-            shot.extract(dir, &name, &p.rate, &size, preset, crf)?;
+            shot.extract(dir, &name, &p.rate, size, preset, crf)?;
             list.push_str(&format!("file '{name}'\nduration {:.9}\n", shot.duration));
         }
         write(dir, "list.txt", &list)?;

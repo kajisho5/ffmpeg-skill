@@ -72,8 +72,9 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\
         lane[row] = left + text.chars().count() as i32 * 15 + 10;
         prev = prev.max(w.end);
     }
+    let (w, h) = m.fit(180, 104);
     let mut graph = format!(
-        "[0:v:0]fps={:.9}:round=up,scale=180:104:force_original_aspect_ratio=decrease,pad=180:104:(ow-iw)/2:(oh-ih)/2,setsar=1,tile=8x1,pad=1440:360:0:0:color=0x141A22,format=rgb24,setpts=PTS-STARTPTS[strip];",
+        "[0:V:0]fps={:.9}:round=up,scale={w}:{h},setsar=1,pad=180:104:(ow-iw)/2:(oh-ih)/2,setsar=1,tile=8x1,pad=1440:360:0:0:color=0x141A22,format=rgb24,setpts=PTS-STARTPTS[strip];",
         8. / span
     );
     if m.audio {

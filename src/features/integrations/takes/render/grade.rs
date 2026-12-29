@@ -24,9 +24,15 @@ pub(super) fn preset(s: &str) -> Result<&str, String> {
         _ => Err(format!("unsupported grade: {s}")),
     }
 }
-pub(super) fn auto(dir: &str, path: &str, start: f64, duration: f64) -> Result<String, String> {
+pub(super) fn auto(
+    dir: &str,
+    path: &str,
+    start: f64,
+    duration: f64,
+    tone: &str,
+) -> Result<String, String> {
     let graph = format!(
-        "fps={:.6}:round=up,format=yuv420p,signalstats,metadata=print:file=-",
+        "fps={:.6}:round=up,{tone}format=yuv420p,signalstats,metadata=print:file=-",
         (10. / duration).clamp(0.5, 10.)
     );
     let raw = ff(
@@ -38,6 +44,8 @@ pub(super) fn auto(dir: &str, path: &str, start: f64, duration: f64) -> Result<S
             &duration.to_string(),
             "-i",
             path,
+            "-map",
+            "0:V:0",
             "-an",
             "-vf",
             &graph,

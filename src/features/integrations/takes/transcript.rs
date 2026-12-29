@@ -37,15 +37,21 @@ pub(super) fn read_words(path: &str, duration: f64) -> Result<Vec<Word>, String>
         );
     }
     let mut out = Vec::new();
-    let mut last = 0.;
     for item in entries {
-        if item["type"] == "spacing" {
-            continue;
+        if item["type"] != "spacing" {
+            out.push(decode(item)?)
         }
-        let mut w: Word = decode(item)?;
-
+    }
+    validate(&mut out, path, duration)?;
+    Ok(out)
+}
+pub(super) fn validate(words: &mut [Word], path: &str, duration: f64) -> Result<(), String> {
+    let mut last = 0.;
+    for w in words {
         w.text = w.text.split_whitespace().collect::<Vec<_>>().join(" ");
         if !matches!(w.kind.as_str(), "word" | "audio_event")
+            || !w.start.is_finite()
+            || !w.end.is_finite()
             || w.start < last
             || w.end <= w.start
             || w.end > duration + 0.001
@@ -60,9 +66,8 @@ pub(super) fn read_words(path: &str, duration: f64) -> Result<Vec<Word>, String>
             ));
         }
         last = w.start;
-        out.push(w);
     }
-    Ok(out)
+    Ok(())
 }
 fn text(words: &[Word]) -> String {
     let mut out = String::new();
@@ -164,6 +169,12 @@ impl Style {
             if self.uppercase.unwrap_or(true) {
                 line = line.to_uppercase()
             }
+            // FFmpeg treats unknown tags as markup and burns HTML entities
+            // literally. A word joiner after the opening bracket preserves it.
+            let line = line
+                .replace('<', "<\u{2060}")
+                .replace('{', "{\u{2060}")
+                .replace('\\', "\\\u{2060}");
             cues.push((words[start].start, w.end, line));
             start = i + 1;
         }
@@ -235,6 +246,13 @@ mod tests {
         let p = pack(&w, 0.5);
         assert!(p.contains("uh (laughs)\n") && p.contains("S2 no\n") && p.lines().count() == 4);
         assert_eq!(Style::default().cues(&w).len(), 3);
+    }
+    #[test]
+    fn no_unreadable_listener_results() {
+        let mut w = [token("late", 0.9)];
+        assert!(validate(&mut w, "voice", 0.95).is_err());
+        w[0].end = w[0].start;
+        assert!(validate(&mut w, "voice", 2.).is_err());
     }
     #[test]
     fn compact_captions() {

@@ -27,8 +27,8 @@ ffmpeg-skill video-editing/takes '{"action":"prepare","sources":{"A":"a.mp4","B"
   Lines split at speaker changes and gaps of at least `silence` seconds (default
   0.5). Recorded gaps between words can contain other sounds.
 * `suggest` uses the existing English and Japanese filler lexicon to propose
-  retained ranges, in take ID order. It needs timed speech with no overlapping
-  words. Review and reorder these candidates, especially laughter, intentional
+  retained ranges, in take ID order. It skips takes without words and needs
+  non-overlapping word timestamps in the other takes. Review and reorder these candidates, especially laughter, intentional
   pauses, false starts and overlapping speakers. Otherwise `ranges` starts empty.
 * To inspect a small window, use the source and its transcript, for example
   `{"action":"timeline","input":"a.mp4","start":1,"end":4,"transcript":"a.json"}`.
@@ -96,7 +96,8 @@ ffmpeg-skill video-editing/takes '{"action":"render","edl":"edit/edl.json","appr
   Custom executable filters are outside the EDL. For other looks prepare a
   graded source first. Capture the approved file in the source hashes.
 * Use `subtitles:"auto"` with timed words, a path to an output-timed SRT, or
-  omit subtitles. Auto creates uppercase pairs, splitting at pauses, speaker
+  omit subtitles. Automatic captions use invisible word joiners to protect literal
+  angle brackets, braces and backslashes from subtitle markup. Auto creates uppercase pairs, splitting at pauses, speaker
   changes and punctuation, allowing a third word for very fast speech. Set
   `captions.words` and `captions.uppercase` to override grouping and case.
 * For animation, agree on content, size, timing and alpha at each placement.
@@ -106,7 +107,7 @@ ffmpeg-skill video-editing/takes '{"action":"render","edl":"edit/edl.json","appr
   They start at the top left. Their audio is excluded.
 * Every render gets a fresh directory beside its EDL. Read `timeline.json`,
   `project.md`, the optional `master.srt` and the video. The command counts
-  decoded frames and checks duration and the presence of audio. Each join has
+  decoded frames and compares picture and sound duration. Each join has
   a PNG from the **rendered video** covering up to 1.5 seconds either side.
   Compare the stereo sample peaks within 1 and 10 ms of the join.
   `check_audio` flags a high central peak for listening. This heuristic cannot

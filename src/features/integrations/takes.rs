@@ -97,6 +97,7 @@ struct Meta {
     tracks: usize,
     audio_duration: Option<f64>,
     wave_track: u32,
+    aspect: f64,
     fps: String,
     width: u32,
     height: u32,
@@ -137,14 +138,24 @@ fn probe(path: &str, count: bool) -> Result<Meta, String> {
         .ok_or("unknown video duration")?;
     let mut width = video["width"].as_u64().ok_or("unknown width")? as u32;
     let mut height = video["height"].as_u64().ok_or("unknown height")? as u32;
+    if width == 0 || height == 0 {
+        return Err("empty picture".into());
+    }
+    let sar = video["sample_aspect_ratio"]
+        .as_str()
+        .and_then(|v| v.split_once(':'))
+        .and_then(|(a, b)| {
+            Some(f64::from(a.parse::<u32>().ok()?) / f64::from(b.parse::<u32>().ok()?))
+        })
+        .filter(|s| s.is_finite() && *s > 0.)
+        .unwrap_or(1.);
+    let mut aspect = f64::from(width) * sar / f64::from(height);
     if video["side_data_list"].as_array().is_some_and(|a| {
         a.iter()
             .any(|s| s["rotation"].as_i64().unwrap_or(0) % 180 != 0)
     }) {
-        std::mem::swap(&mut width, &mut height)
-    }
-    if width == 0 || height == 0 {
-        return Err("empty picture".into());
+        std::mem::swap(&mut width, &mut height);
+        aspect = aspect.recip();
     }
     let fps = ["avg_frame_rate", "r_frame_rate"]
         .into_iter()
@@ -159,6 +170,7 @@ fn probe(path: &str, count: bool) -> Result<Meta, String> {
             .find(|v| v["codec_type"] == "audio")
             .and_then(|v| seconds(&v["duration"])),
         wave_track: 0,
+        aspect,
         tracks: streams
             .iter()
             .filter(|v| v["codec_type"] == "audio")
@@ -175,6 +187,14 @@ fn probe(path: &str, count: bool) -> Result<Meta, String> {
             .as_str()
             .and_then(|s| s.parse().ok()),
     })
+}
+impl Meta {
+    fn fit(&self, width: u32, height: u32) -> (u32, u32) {
+        let even = |v: f64| ((v / 2.).round() as u32).max(1) * 2;
+        let w = f64::from(width);
+        let h = f64::from(height);
+        (even(w.min(h * self.aspect)), even(h.min(w / self.aspect)))
+    }
 }
 fn rate(s: &str) -> Result<f64, String> {
     let (a, b) = s.split_once('/').unwrap_or((s, "1"));
@@ -302,6 +322,9 @@ pub(super) fn run(v: &Value) -> Answer {
                 let mut inventory = json!({});
                 let mut edl = json!({"audio_track":audio_track.unwrap_or(0),"sources":{},"ranges":[],"transcripts":{},"fingerprints":{}});
                 for (i, (id, path)) in sources.iter().enumerate() {
+                    let original = source(".", path);
+                    regular(&original)?;
+                    let fingerprint = sha256::of_file(&original).map_err(|e| e.to_string())?;
                     let mut take = load(
                         ".",
                         id,
@@ -330,17 +353,20 @@ pub(super) fn run(v: &Value) -> Answer {
                                 kind: "word".into(),
                             })
                             .collect();
+                        transcript::validate(&mut take.words, &take.path, m.duration)?;
                     }
-                    inventory[id] = json!({"duration":m.duration,"width":m.width,"height":m.height,"fps":m.fps,"audio":m.audio,"hdr":m.hdr,"entries":take.words.len()});
+                    if sha256::of_file(&take.path).map_err(|e| e.to_string())? != fingerprint {
+                        return Err(format!("source changed during preparation: {id}"));
+                    }
+                    inventory[id] = json!({"duration":m.duration,"width":m.width,"height":m.height,"display_aspect":m.aspect,"fps":m.fps,"audio":m.audio,"hdr":m.hdr,"entries":take.words.len()});
                     edl["sources"][id] = json!(take.path);
-                    edl["fingerprints"][id] =
-                        json!(sha256::of_file(&take.path).map_err(|e| e.to_string())?);
+                    edl["fingerprints"][id] = json!(fingerprint);
                     if !take.words.is_empty() {
                         let name = format!("words-{i}.json");
                         write(dir, &name, &json!({"words":take.words}).to_string())?;
                         edl["transcripts"][id] = json!(name);
                     }
-                    if suggest {
+                    if suggest && take.words.iter().any(|w| w.kind == "word") {
                         let ranges = transcript::suggestions(id, &take.words, m.duration, gap)?;
                         edl["ranges"].as_array_mut().unwrap().extend(ranges);
                     }

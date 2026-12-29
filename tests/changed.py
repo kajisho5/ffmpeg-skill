@@ -1246,12 +1246,12 @@ def spoken_takes_suggestions_keep_the_source_words_and_timed_overlays(run):
                     stdin=json.dumps(dict(action=action, **options)))
         return reply["error" if code else "result"]
 
-    run.make("-f lavfi -i color=black:s=320x180:r=25:d=2 -f lavfi -i sine=440:d=2 -c:v libx264 -c:a aac", "talk.mp4")
+    run.make("-f lavfi -i color=black:s=320x240:r=25:d=2 -f lavfi -i sine=440:d=2 -vf setsar=4/3 -c:v libx264 -c:a aac", "talk.mp4")
     run.make("-f lavfi -i color=red:s=1280x720:r=25:d=1 -c:v libx264", "plate.mp4")
     words = [{"text": w, "start": a, "end": b} for w, a, b in
-             [("um", .1, .25), ("hello", .4, .8), ("えー", 1., 1.25), ("again", 1.4, 1.8)]]
+             [("um", .1, .25), ("hello", .4, .8), ("えー", 1., 1.25), ("<again>", 1.4, 1.8)]]
     (run.at / "words-takes.json").write_text(json.dumps({"words": words}), encoding="utf-8")
-    source = {"A": "talk.mp4"}
+    source = {"A": "talk.mp4", "B": "plate.mp4"}
     job = ask("prepare", sources=source, transcripts={"A": "words-takes.json"}, suggest=True)
     path = Path(job["edl"])
     edl = json.loads(path.read_text(encoding="utf-8"))
@@ -1262,6 +1262,9 @@ def spoken_takes_suggestions_keep_the_source_words_and_timed_overlays(run):
     path.write_text(json.dumps(edl), encoding="utf-8")
     job = ask("render", edl=str(path), quality="draft", approved=True, normalize=False)
     assert job["frames"] == 28 and len(job["cuts"]) == 1
+    size = subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "v:0",
+                                    "-show_entries", "stream=width,height", "-of", "csv=p=0", job["output"]])
+    assert size.strip() == b"1280,720", size
     cut = job["cuts"][0]
     assert cut["peak_1ms"] < cut["peak_10ms"] and not cut["check_audio"], cut
     # Check decoded pixels on both sides of the join. The opaque overlay
