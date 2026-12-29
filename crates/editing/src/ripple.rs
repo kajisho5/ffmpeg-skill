@@ -321,6 +321,23 @@ fn cuts(job: &mut Job, clock: &Clock) -> Result<(Vec<Cut>, Vec<Value>), String> 
             }
         }
         cut.segments.extend(sp.segment_ids.into_iter().take(200));
+        // The millisecond tolerance can move a placed edge back across
+        // another cut. Preserve the input order of all merged metadata.
+        while result.len() >= 2 && result[result.len() - 2].end >= result.last().unwrap().start {
+            let last = result.pop().unwrap();
+            let prev = result.last_mut().unwrap();
+            prev.start = prev.start.min(last.start);
+            prev.end = prev.end.max(last.end);
+            prev.ids.extend(last.ids);
+            prev.edges.extend(last.edges);
+            prev.texts.extend(last.texts);
+            prev.segments.extend(last.segments);
+            for speaker in last.speakers {
+                if !prev.speakers.contains(&speaker) {
+                    prev.speakers.push(speaker);
+                }
+            }
+        }
     }
     if result.is_empty() {
         return Err("no whole frame to cut".into());
@@ -489,6 +506,21 @@ mod tests {
         assert_eq!(result["cuts"][0]["source_in"]["frame"], 43);
         assert_eq!(result["cuts"][0]["source_out"]["frame"], 54);
         assert_eq!(result["cuts"][0]["edges"][0]["in"]["silence"], true);
+    }
+
+    #[test]
+    fn window_can_join_two_previous_cuts() {
+        let input = json!({"spans":[
+            {"start":0.100,"end":0.1001,"out":{"lo":0.1001,"hi":0.101},"text":"one"},
+            {"start":0.1002,"end":0.1003,"in":{"lo":0.1011,"hi":0.1012},"out":{"lo":0.100,"hi":0.103},"text":"two"},
+            {"start":0.101,"end":0.106,"in":{"lo":0.099,"hi":0.101},"text":"three"}
+        ]});
+        let out = plan(&input.to_string(), "1000/1", 1000).unwrap();
+        assert_eq!(out["cuts"].as_array().unwrap().len(), 1);
+        assert_eq!(out["cuts"][0]["text"], "one two three");
+        assert_eq!(out["cuts"][0]["source_in"]["frame"], 99);
+        assert_eq!(out["cuts"][0]["source_out"]["frame"], 106);
+        assert_eq!(out["events"][0]["source_out"]["frame"], 99);
     }
 
     #[test]

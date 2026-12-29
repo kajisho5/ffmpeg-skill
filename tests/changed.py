@@ -1089,14 +1089,33 @@ def native_review_boundaries(run):
     track["children"][-1]["media_references"]["DEFAULT_MEDIA"]["metadata"]["nle_bridge"]["origin_frames"] = 0
     ask(name, dict(otio=otio), 2)
 
-    def edit(kind, params):
+    # Two full 25-frame sources at 24 fps consume 31 + 32 record frames.
+    clip["source_range"]["start_time"].update(rate=24, value=0)
+    clip["source_range"]["duration"].update(rate=24, value=25)
+    ref = clip["media_references"]["DEFAULT_MEDIA"]
+    ref["available_range"] = deepcopy(clip["source_range"])
+    track["children"] = [clip, deepcopy(clip)]
+    known = ask(name, dict(otio=otio))["timeline"]
+    first, second = known["tracks"][0]["items"]
+    assert first["record_out"] == 31 and second["record_out"] == 63
+    assert second["source_out"] <= known["assets"][second["asset"]]["duration_frames"]
+    track["children"][-1]["source_range"]["duration"]["value"] = 26
+    ask(name, dict(otio=otio), 2)
+
+    def edit(kind, params, path="a.mp4", start=1.25):
         op = dict(id="take", type=kind, input="a", params=params)
         output = dict(id="film", path=f"{kind}.mp4", operation="take")
-        project = dict(id="demo", sources=[dict(id="a", path="a.mp4")], operations=[op], outputs=[output])
-        interval = dict(start=1.25, end=1.5, text="sample")
+        project = dict(id="demo", sources=[dict(id="a", path=path)], operations=[op], outputs=[output])
+        interval = dict(start=start, end=start + .25, text="sample")
         timing = dict(a=dict(words=[interval], subtitles=[interval]))
         return ask("video-editing/run", dict(schema="video-editing/request@1", project=project, timing=timing))["outputs"][0]
 
+    run.make("-f lavfi -i testsrc2=s=160x90:r=30:d=1 -f lavfi -i sine=d=1.6 -c:v libx264 -c:a aac", "long-audio.mp4")
+    held = edit("CUT", dict(keep=[dict(start=0, end=1.5), dict(start=0, end=.5)]), "long-audio.mp4", .1)
+    assert held["probe"]["video"]["nb_frames"] == 60, held
+    assert held["timeline"]["tracks"][0]["segments"][1]["speed"] == "0/1"
+    for k in ["words", "subtitles"]:
+        assert [v["start"] for v in held["timing"][k]] == [.1, 1.6], held["timing"]
     trimmed = edit("TRIM", dict(start=1, end=10))
     assert trimmed["probe"]["video"]["nb_frames"] == 75, trimmed
     frozen = edit("FREEZE", dict(at=1.015, hold=.101))
@@ -1120,6 +1139,36 @@ def lut_target_converts_pixels_and_accepts_hdr(run):
         pixels = subprocess.check_output(["ffmpeg", "-v", "error", "-i", f"{dst}.mp4", "-frames:v", "1",
                                           "-pix_fmt", "yuv420p", "-f", "rawvideo", "-"], cwd=run.at)
         assert len(pixels) == 64 * 64 * 3 // 2 and abs(pixels[0] - y) <= 3, (dst, pixels[:8])
+
+
+@case
+def japanese_caption_tracks_and_visible_frames(run):
+    run.make("-f lavfi -i color=black:s=320x180:r=25:d=2.4 -c:v libx264", "jp-black.mp4")
+    cues = [dict(id="a", start=.4, end=1., text="東京へ"), dict(id="b", start=1.4, end=2., text="字幕です")]
+    request = dict(id="jp", language="ja", format="srt", cues=cues)
+    srt = run(["subtitle/generate", "-", "--no-overwrite"], stdin=json.dumps(request))["result"]["text"]
+    (run.at / "jp.srt").write_text(srt, encoding="utf-8")
+    run("caption jp-black.mp4 --srt jp.srt --language ja --min-duration 0 --mode mux -o jp-track.mp4")
+    streams = run("probe jp-track.mp4")
+    assert streams["stream_counts"]["subtitle"] == 1, streams
+    extracted = subprocess.check_output(["ffmpeg", "-v", "error", "-i", "jp-track.mp4", "-map", "0:s:0",
+                                         "-f", "srt", "-"], cwd=run.at).decode("utf-8").replace("\r\n", "\n")
+    assert extracted.strip() == srt.strip(), (extracted, srt)
+    fonts = run(["contract", "--diagnose", "--no-overwrite"])["fonts"]["scripts"]
+    if fonts["ja"]["status"] != "available":
+        print("unmeasured Japanese burn-in (no confirmed Japanese font)")
+        return
+    for tool, args in [("caption", "--srt jp.srt --language ja --min-duration 0"), ("edit", "--captions jp.srt")]:
+        name = f"jp-{tool}.mp4"
+        run(f"{tool} jp-black.mp4 {args} -o {name}")
+        pixels = subprocess.check_output(["ffmpeg", "-v", "error", "-i", name, "-pix_fmt", "gray",
+                                          "-f", "rawvideo", "-"], cwd=run.at)
+        size = 320 * 180
+        assert len(pixels) == 60 * size, (tool, len(pixels))
+        frames = [pixels[i:i+size] for i in range(0, len(pixels), size)]
+        visible = [i for i, frame in enumerate(frames) if max(frame) > 128]
+        assert visible == [*range(10, 25), *range(35, 50)], (tool, visible)
+        assert sum((a > 128) != (b > 128) for a, b in zip(frames[15], frames[40])) > 30, tool
 
 
 def main() -> int:

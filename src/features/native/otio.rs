@@ -380,13 +380,13 @@ fn export(t: &Value, legacy_file_urls: bool) -> Answer {
 struct Reader {
     r: Rate,
     assets: Value,
-    paths: BTreeMap<String, (String, i64)>,
+    paths: BTreeMap<String, (String, f64, Option<f64>)>,
     ids: BTreeSet<String>,
     warnings: Vec<Value>,
     mc: Value,
 }
 impl Reader {
-    fn asset(&mut self, c: &Value) -> Result<(String, i64), String> {
+    fn asset(&mut self, c: &Value) -> Result<(String, f64), String> {
         let a = if c["media_references"].is_null() {
             &c["media_reference"]
         } else {
@@ -408,32 +408,47 @@ impl Reader {
             id.push('_')
         }
         let range = &a["available_range"];
-        let (start, len) = if range.is_null() {
+        // Validate in the unquantized source clock. On a mixed-rate
+        // timeline a full clip may occupy either floor or ceil frames.
+        let (origin, available) = if range.is_null() {
             (
                 a["metadata"]["nle_bridge"]
                     .get("origin_frames")
                     .map(frames)
                     .transpose()?
-                    .unwrap_or(0),
+                    .unwrap_or(0) as f64,
                 None,
             )
         } else {
             (
-                self.r.read(&range["start_time"])?,
-                Some(self.r.read(&range["duration"])?),
+                self.r.exact(&range["start_time"])?,
+                Some(self.r.exact(&range["duration"])?),
             )
         };
+        let relative = self.r.exact(&c["source_range"]["start_time"])? - origin;
+        let span = self.r.exact(&c["source_range"]["duration"])?;
+        const EPS: f64 = 1e-6;
         check(
-            start >= 0 && len.is_none_or(|n| n > 0),
-            "invalid available range",
+            origin >= 0.
+                && relative >= -EPS
+                && span > 0.
+                && available.is_none_or(|n| n > 0. && relative + span <= n + EPS),
+            "invalid or exceeded available_range",
         )?;
-        if let Some((id, origin)) = self.paths.get(&p) {
+        if let Some((id, prior, length)) = self.paths.get(&p) {
             check(
-                start == *origin && len == self.assets[id]["duration_frames"].as_i64(),
+                (origin - prior).abs() <= EPS
+                    && match (available, *length) {
+                        (Some(a), Some(b)) => (a - b).abs() <= EPS,
+                        (None, None) => true,
+                        _ => false,
+                    },
                 "conflicting available ranges for media URL",
             )?;
-            return Ok((id.clone(), *origin));
+            return Ok((id.clone(), relative));
         }
+        let start = origin.round() as i64;
+        let len = available.map(|n| ((n - EPS).ceil() as i64).max(1));
         let tc = if start == 0 {
             None
         } else {
@@ -444,8 +459,8 @@ impl Reader {
             label = p.rsplit(['/', '\\']).next().unwrap_or("")
         }
         self.assets[&id] = json!({"path":p,"name":label,"duration_frames":len,"start_timecode":tc});
-        self.paths.insert(p, (id.clone(), start));
-        Ok((id, start))
+        self.paths.insert(p, (id.clone(), origin, available));
+        Ok((id, relative))
     }
     fn multicam(&mut self, c: &Value, meta: &Value, start: i64) -> Result<(String, i64), String> {
         let mut layout = vec![];
@@ -465,10 +480,8 @@ impl Reader {
                     "unsupported nested multicam edits",
                 )?;
                 track_media = true;
-                let (asset, base) = self.asset(piece)?;
-                let first = self.r.read(&range["start_time"])?;
-                check(first >= base, "camera starts before available range")?;
-                offset -= first - base;
+                let (asset, relative) = self.asset(piece)?;
+                offset -= relative.round() as i64;
                 layout.push(json!({"angle":angle,"asset":asset,"name":name(tr,"name"),"offset_frames":offset}));
                 if *angle == meta["multicam"]["angle"] {
                     check(
@@ -544,8 +557,12 @@ impl Reader {
             let raw = r.read(&range["start_time"])?;
             let (asset, start) = match ty {
                 "Clip" => {
-                    let (a, b) = self.asset(c)?;
-                    (a, raw - b)
+                    let (a, relative) = self.asset(c)?;
+                    let first = relative.round() as i64;
+                    let offset = self.assets[&a]["duration_frames"]
+                        .as_i64()
+                        .map_or(first, |n| first.min(n - len));
+                    (a, offset)
                 }
                 "Stack" if !meta["multicam"].is_null() => self.multicam(c, meta, raw)?,
                 _ => return Err(format!("unsupported OTIO item {ty}")),

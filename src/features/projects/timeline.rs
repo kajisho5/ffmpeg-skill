@@ -148,15 +148,48 @@ impl Clip {
                         .ok_or("missing keep ranges")?
                         .as_slice()
                 };
-                let ranges = list
-                    .iter()
-                    .map(|r| Ok((seconds(&r["start"])?, seconds(&r["end"])?.min(c.duration))))
-                    .collect::<Result<Vec<_>, String>>()?;
-                if ranges.iter().any(|(a, b)| a >= b) {
-                    return Err("cut outside source".into());
+                let mut ranges = Vec::with_capacity(list.len());
+                let fps = probe["video"]["fps"]
+                    .as_f64()
+                    .filter(|v| *v > 0.)
+                    .ok_or("missing cut frame rate")?;
+                let frame = 1. / fps;
+                for (i, r) in list.iter().enumerate() {
+                    let start = seconds(&r["start"])?;
+                    // Only an interior segment with more than a frame of
+                    // trailing audio gets a held frame in the joined picture.
+                    let end = if i + 1 < list.len() {
+                        let capped = seconds(&result["result"]["requested_segments"][i][1])?;
+                        if capped > c.duration + frame + 1e-6 {
+                            capped
+                        } else {
+                            capped.min(c.duration)
+                        }
+                    } else {
+                        seconds(&r["end"])?.min(c.duration)
+                    };
+                    if start >= end {
+                        return Err("cut outside source".into());
+                    }
+                    ranges.push((start, end));
                 }
                 for r in placed(ranges) {
                     new.append(c, r.start, r.end, r.record, 1.)?;
+                    if r.end > c.duration {
+                        let source_time = (c.duration - frame).max(0.);
+                        let last = c
+                            .segments
+                            .iter()
+                            .rfind(|s| !s.image && s.start <= source_time && s.end > source_time)
+                            .ok_or("no frame to hold")?;
+                        new.segments.push(Segment {
+                            start: r.record + c.duration - r.start,
+                            end: new.duration,
+                            offset: last.at(source_time),
+                            rate: 0.,
+                            ..last.clone()
+                        });
+                    }
                 }
             }
             "CONDENSE" => {
