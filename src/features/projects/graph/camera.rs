@@ -255,7 +255,7 @@ pub(super) fn run(src: &str, dst: &str, p: &Value) -> Answer {
             }
         }
     }
-    let mut res = super::apply_cube(src, dst, &dir, &cube)?;
+    let mut res = super::apply_cube(src, dst, &dir, &cube, None)?;
     let (actual, ho, fo) = sample(dst, req.at, &dir.file("output"), &rects, 1)?;
     if ho != h2 || actual.len() != a.len() {
         return Err("output frame geometry changed".into());

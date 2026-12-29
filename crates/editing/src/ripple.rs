@@ -308,6 +308,7 @@ fn cuts(job: &mut Job, clock: &Clock) -> Result<(Vec<Cut>, Vec<Value>), String> 
             });
         }
         let cut = result.last_mut().unwrap();
+        cut.start = cut.start.min(start);
         cut.end = cut.end.max(end);
         cut.ids.push(id);
         cut.edges.push(edge);
@@ -490,6 +491,13 @@ mod tests {
         assert_eq!(result["cuts"][0]["edges"][0]["in"]["silence"], true);
     }
 
+    #[test]
+    fn merge_keeps_earliest_snapped_boundary() {
+        let input = json!({"spans":[{"start":1.0405,"end":1.0406,"out":{"lo":1.0406,"hi":1.2}},{"start":1.05,"end":1.3,"in":{"lo":1.0396,"hi":1.05}}]});
+        let out = plan(&input.to_string(), "25/1", 100).unwrap();
+        assert_eq!(out["cuts"][0]["source_in"]["frame"], 26);
+        assert_eq!(out["cuts"][0]["source_out"]["frame"], 32);
+    }
     #[test]
     fn sort_merge_and_list_dropped_edges() {
         let doc = json!({"spans":[{"start":1.24,"end":1.5},{"start":1,"end":1.24},{"start":2,"end":2.001}]});

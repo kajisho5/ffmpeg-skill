@@ -66,13 +66,16 @@ impl Rate {
         json!({"OTIO_SCHEMA":"TimeRange.1","start_time":self.rt(start),"duration":self.rt(len)})
     }
     fn read(self, t: &Value) -> Result<i64, String> {
+        Ok(self.exact(t)?.round() as i64)
+    }
+    fn exact(self, t: &Value) -> Result<f64, String> {
         let rate = t["rate"]
             .as_f64()
             .filter(|v| *v > 0.)
             .ok_or("missing RationalTime rate")?;
         let value = t["value"].as_f64().ok_or("missing RationalTime value")? * self.fps() / rate;
         check(value.abs() < 1e9, "OTIO time out of bounds")?;
-        Ok(value.round() as i64)
+        Ok(value)
     }
     fn gap(self, n: i64) -> Value {
         json!({"OTIO_SCHEMA":"Gap.1","name":"","source_range":self.range(0,n),"metadata":{},"markers":[],"effects":[],"enabled":true})
@@ -166,7 +169,10 @@ impl Writer<'_> {
             check(start + n <= dur, "clip exceeds available_range")?;
             r.range(base, dur)
         };
-        let reference = json!({"OTIO_SCHEMA":"ExternalReference.1","metadata":{"nle_bridge":{"asset":id}},"name":name(a,"name"),"available_range":avail,"available_image_bounds":null,"target_url":url(name(a,"path"),self.legacy_file_urls)});
+        let mut reference = json!({"OTIO_SCHEMA":"ExternalReference.1","metadata":{"nle_bridge":{"asset":id}},"name":name(a,"name"),"available_range":avail,"available_image_bounds":null,"target_url":url(name(a,"path"),self.legacy_file_urls)});
+        if avail.is_null() && base != 0 {
+            reference["metadata"]["nle_bridge"]["origin_frames"] = json!(base);
+        }
         Ok(
             json!({"OTIO_SCHEMA":"Clip.2","metadata":{"nle_bridge":meta},"name":label,"source_range":r.range(base+start,n),"effects":[],"markers":[],"enabled":on,"media_references":{"DEFAULT_MEDIA":reference},"active_media_reference_key":"DEFAULT_MEDIA"}),
         )
@@ -191,10 +197,19 @@ impl Writer<'_> {
                 at = Some(offset + start)
             }
             let pos = offset.max(0);
+            let extent = if on {
+                self.length.max(offset + start + len)
+            } else {
+                self.length.max(pos + 1)
+            };
             let end = media["duration_frames"]
                 .as_i64()
-                .map(|d| self.length.min(offset.saturating_add(d)))
-                .unwrap_or(self.length);
+                .map(|d| extent.min(offset.saturating_add(d)))
+                .unwrap_or(extent);
+            check(
+                end > pos && (!on || (offset + start >= pos && offset + start + len <= end)),
+                "multicam angle cannot cover source range",
+            )?;
             let mut clips = vec![];
             if pos > 0 {
                 clips.push(self.r.gap(pos))
@@ -204,7 +219,7 @@ impl Writer<'_> {
                 asset,
                 label,
                 pos - offset,
-                (end - pos).max(1),
+                end - pos,
                 json!({"angle":a["angle"],"offset_frames":offset}),
                 true,
             )?);
@@ -385,9 +400,6 @@ impl Reader {
         )?;
         let p = path(name(a, "target_url"))?;
         check(!p.is_empty(), "missing media URL")?;
-        if let Some(v) = self.paths.get(&p) {
-            return Ok(v.clone());
-        }
         let mut id = name(&a["metadata"]["nle_bridge"], "asset").to_string();
         if id.is_empty() {
             id = format!("m{}", self.paths.len() + 1)
@@ -397,7 +409,14 @@ impl Reader {
         }
         let range = &a["available_range"];
         let (start, len) = if range.is_null() {
-            (0, None)
+            (
+                a["metadata"]["nle_bridge"]
+                    .get("origin_frames")
+                    .map(frames)
+                    .transpose()?
+                    .unwrap_or(0),
+                None,
+            )
         } else {
             (
                 self.r.read(&range["start_time"])?,
@@ -408,6 +427,13 @@ impl Reader {
             start >= 0 && len.is_none_or(|n| n > 0),
             "invalid available range",
         )?;
+        if let Some((id, origin)) = self.paths.get(&p) {
+            check(
+                start == *origin && len == self.assets[id]["duration_frames"].as_i64(),
+                "conflicting available ranges for media URL",
+            )?;
+            return Ok((id.clone(), *origin));
+        }
         let tc = if start == 0 {
             None
         } else {
@@ -441,7 +467,8 @@ impl Reader {
                 track_media = true;
                 let (asset, base) = self.asset(piece)?;
                 let first = self.r.read(&range["start_time"])?;
-                offset -= if first >= base { first - base } else { first };
+                check(first >= base, "camera starts before available range")?;
+                offset -= first - base;
                 layout.push(json!({"angle":angle,"asset":asset,"name":name(tr,"name"),"offset_frames":offset}));
                 if *angle == meta["multicam"]["angle"] {
                     check(
@@ -477,6 +504,7 @@ impl Reader {
         let r = self.r;
         let label = name(tr, "name");
         let mut pos = 0;
+        let mut elapsed = 0.;
         let mut items = vec![];
         let mut pending = None;
         let mut prev = false;
@@ -502,7 +530,9 @@ impl Reader {
                 continue;
             }
             let range = &c["source_range"];
-            let len = r.read(&range["duration"])?;
+            // Quantize edit points, carrying each fractional frame into the next item.
+            elapsed += r.exact(&range["duration"])?;
+            let len = elapsed.round() as i64 - pos;
             check(len > 0, "missing or invalid clip length")?;
             if ty == "Gap" {
                 check(pending.is_none(), "transition into gap")?;
@@ -515,7 +545,7 @@ impl Reader {
             let (asset, start) = match ty {
                 "Clip" => {
                     let (a, b) = self.asset(c)?;
-                    (a, if raw >= b { raw - b } else { raw })
+                    (a, raw - b)
                 }
                 "Stack" if !meta["multicam"].is_null() => self.multicam(c, meta, raw)?,
                 _ => return Err(format!("unsupported OTIO item {ty}")),

@@ -24,10 +24,10 @@ const FULL_SCALE_DBFS: f64 = -0.01;
 #[allow(clippy::approx_constant)]
 const SHELF_Q: f64 = 0.7071;
 const BAND_HINT: &str = "TYPE:FREQ[:GAIN][:q=Q][:order=1|2], e.g. peak:1000:+3:q=1.0, lowshelf:120:-2, highshelf:8000:+1.5, highpass:40:order=1";
-const OCTAVE: [f64; 10] = [
+pub const OCTAVE: [f64; 10] = [
     31.5, 63.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0,
 ];
-const THIRD_OCTAVE: [f64; 30] = [
+pub const THIRD_OCTAVE: [f64; 30] = [
     25.0, 31.5, 40.0, 50.0, 63.0, 80.0, 100.0, 125.0, 160.0, 200.0, 250.0, 315.0, 400.0, 500.0,
     630.0, 800.0, 1000.0, 1250.0, 1600.0, 2000.0, 2500.0, 3150.0, 4000.0, 5000.0, 6300.0, 8000.0,
     10000.0, 12500.0, 16000.0, 20000.0,

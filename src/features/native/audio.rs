@@ -27,16 +27,21 @@ pub(super) fn match_eq(doc: &Value) -> Answer {
     check(
         matches!(grid.as_str(), "octave" | "third_octave")
             && rate > 0
-            && (0.0..=60.).contains(&limit),
+            && (0.0..=24.).contains(&limit),
         "invalid EQ grid, sample rate or gain limit",
     )?;
+    let centres: &[f64] = if grid == "octave" {
+        &ffskill::eq::OCTAVE
+    } else {
+        &ffskill::eq::THIRD_OCTAVE
+    };
     let mut bands = vec![];
     let mut top = [f64::NEG_INFINITY; 2];
     let mut levels = [vec![], vec![]];
     for (i, map) in [reference, target].into_iter().enumerate() {
         for (key, level) in map {
             let hz: f64 = key.parse().map_err(|_| "invalid center frequency")?;
-            check(hz > 0. && hz <= 1e6, "invalid center frequency")?;
+            check(centres.contains(&hz), "invalid center frequency")?;
             if let Some(v) = level {
                 check(v.abs() < 1e4, "invalid band level")?;
                 top[i] = top[i].max(v);
@@ -101,7 +106,11 @@ pub(super) fn match_eq(doc: &Value) -> Answer {
         row["difference_db"] = json!(db(d));
         row["asked_db"] = json!(db(g));
         row["limited"] = json!(g.abs() > limit);
-        let gain = db(g.clamp(-limit, limit));
+        let mut gain = db(g.clamp(-limit, limit));
+        if gain.abs() > limit {
+            gain = gain.signum() * (limit * 100.).floor() / 100.;
+            row["limited"] = json!(true);
+        }
         row["gain_db"] = json!(gain);
         if gain != 0. {
             gains[row["centre_hz"].as_f64().unwrap().to_string()] = json!(gain)

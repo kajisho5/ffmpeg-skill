@@ -153,7 +153,10 @@ fn contract() -> Value {
         let name = tool["name"].as_str().unwrap();
         let mut props = json!({});
         match name {
-            "probe" | "join" => props["inputs"] = json!({"type":"array","items":{"type":"string"}}),
+            "verify" => props["paths"] = json!({"type":"array","items":{"type":"string"}}),
+            "probe" | "join" | "grid" | "multicam" => {
+                props["inputs"] = json!({"type":"array","items":{"type":"string"}})
+            }
             "background" | "batch" | "render" | "sequence" => (),
             _ => props["input"] = json!({"type":"string"}),
         }
@@ -207,9 +210,10 @@ fn contract() -> Value {
 }
 
 fn diagnose() -> Value {
-    let me = env::current_exe().unwrap_or_else(|e| failure("dependency", e));
-    let output = Command::new(me)
-        .args(["doctor", "--json"])
+    let cmd = runner::sibling_tool("doctor");
+    let output = Command::new(&cmd[0])
+        .args(&cmd[1..])
+        .arg("--json")
         .output()
         .unwrap_or_else(|e| failure("dependency", e));
     let mut doc: Value = serde_json::from_slice(&output.stdout)
@@ -228,6 +232,9 @@ fn diagnose() -> Value {
         )
         .collect();
     caps.sort();
+    for lang in ["ja", "zh", "zh-hant", "ko"] {
+        doc["fonts"]["scripts"][lang] = json!({"status":ffskill::fonts::script_font_status(lang),"file":ffskill::fonts::script_font_file(lang)});
+    }
     doc["ffprobe"] = json!(os::which("ffprobe"));
     doc["ok"] = json!(doc["ffprobe"].is_string());
     // The legacy frame and slide adapters ask for these specific filter chains.

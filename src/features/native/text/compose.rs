@@ -183,14 +183,32 @@ pub(super) fn generate(doc: &Value) -> Answer {
             "invalid time, text or duplicate cue id",
         )?;
         if let Some(width) = d.max_width {
+            let anchors = |cue: &Cue| -> Result<Vec<usize>, String> {
+                let mut at = 0;
+                let mut result = vec![];
+                for (text, reading) in parts(cue)? {
+                    if reading.is_some() {
+                        result.push(at);
+                    }
+                    at += text.chars().filter(|c| !c.is_whitespace()).count();
+                }
+                Ok(result)
+            };
+            let before = anchors(c)?;
+            let bases: Vec<_> = c.ruby.iter().flatten().map(|r| r.base.as_str()).collect();
             c.text = lines::wrap(
                 &c.text,
                 &primary,
                 width,
                 d.legacy_codepoint_wrap.unwrap_or(false),
+                &bases,
             )?
             .join("\n");
-            check(valid(&c.text), "empty reflowed cue")?
+            check(valid(&c.text), "empty reflowed cue")?;
+            check(
+                anchors(c)? == before,
+                "wrapping would move ruby to another occurrence",
+            )?
         }
         advanced |= c.ruby.is_some() || c.style.is_some() || c.speaker.is_some();
     }
@@ -212,14 +230,19 @@ pub(super) fn generate(doc: &Value) -> Answer {
         let sep = if format == "srt" { ',' } else { '.' };
         let (start, end) = (clock(c.start, sep), clock(c.end, sep));
         let mut body = String::new();
-        for (base, reading) in parts(c)? {
-            let x = if advanced && format == "srt" {
-                base
+        // FFmpeg's SubRip decoder leaves literal ampersands alone,
+        // including the five characters in an encoded ampersand.
+        let literal = |text: &str| {
+            if format == "srt" {
+                text.replace('<', "&lt;").replace('>', "&gt;")
             } else {
-                esc(&base)
-            };
+                esc(text)
+            }
+        };
+        for (base, reading) in parts(c)? {
+            let x = literal(&base);
             if let Some(r) = reading {
-                let r = if format == "srt" { r } else { esc(&r) };
+                let r = literal(&r);
                 match format{
  "ttml"=>write!(body,r#"<span tts:ruby="container"><span tts:ruby="base">{x}</span><span tts:ruby="text">{r}</span></span>"#),
  "vtt"=>write!(body,"<ruby>{x}<rt>{r}</rt></ruby>"),

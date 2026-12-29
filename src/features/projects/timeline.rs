@@ -97,6 +97,7 @@ impl Clip {
     pub(super) fn apply(
         kind: &str,
         inputs: &[&Self],
+        source: &str,
         p: &Value,
         result: &Value,
         probe: &Value,
@@ -149,8 +150,11 @@ impl Clip {
                 };
                 let ranges = list
                     .iter()
-                    .map(|r| Ok((seconds(&r["start"])?, seconds(&r["end"])?)))
+                    .map(|r| Ok((seconds(&r["start"])?, seconds(&r["end"])?.min(c.duration))))
                     .collect::<Result<Vec<_>, String>>()?;
+                if ranges.iter().any(|(a, b)| a >= b) {
+                    return Err("cut outside source".into());
+                }
                 for r in placed(ranges) {
                     new.append(c, r.start, r.end, r.record, 1.)?;
                 }
@@ -197,18 +201,39 @@ impl Clip {
             "FREEZE" => {
                 let at = p.get("at").map(seconds).transpose()?.unwrap_or(c.duration);
                 let hold = seconds(&p["hold"])?;
+                let input = media::tool("probe", &[source.into()])?;
+                let grid = ffskill::tools::freeze::placement(
+                    &input,
+                    c.duration,
+                    at,
+                    hold,
+                    p["mode"].as_str().unwrap_or("insert"),
+                );
+                let at = if grid.holds_end {
+                    c.duration
+                } else if grid.at_start {
+                    0.
+                } else {
+                    grid.cut_at
+                };
+                let frame = if grid.holds_end {
+                    (at - 1. / grid.rate).max(0.)
+                } else {
+                    at
+                };
+                let hold = grid.duration;
                 let s = c
                     .segments
                     .iter()
                     .filter(|s| !s.image)
-                    .find(|s| s.start <= at && s.end > at)
+                    .find(|s| s.start <= frame && s.end > frame)
                     .or_else(|| c.segments.iter().rfind(|s| !s.image))
                     .ok_or("no frame to freeze")?;
                 new.append(c, 0., at, 0., 1.)?;
                 new.segments.push(Segment {
                     start: at,
                     end: at + hold,
-                    offset: s.at(at),
+                    offset: s.at(frame),
                     rate: 0.,
                     ..s.clone()
                 });

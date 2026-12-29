@@ -282,7 +282,7 @@ pub(super) fn budget(doc: &Value) -> Answer {
     let calls = elapsed.len() as u64;
     let allowed = budget.max_analysis_calls.is_none_or(|n| calls < n)
         && budget.max_total_seconds.is_none_or(|s| seconds < s);
-    let left = budget.max_total_seconds.map(|s| (s - seconds).max(0.001));
+    let left = budget.max_total_seconds.map(|s| (s - seconds).max(0.));
     let timeout = [request_timeout, budget.timeout, left]
         .into_iter()
         .flatten()

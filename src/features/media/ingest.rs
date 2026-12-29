@@ -114,13 +114,34 @@ fn hashes(path: &str) -> Result<(String, String, u64, String), String> {
         utc_text(modified),
     ))
 }
-fn install(path: &str, data: &str) -> Result<(), String> {
+// Keep the original links until the final readback, so rollback only
+// removes files created by this publication and never a replacement.
+struct Publication<'a> {
+    dir: &'a str,
+    links: Vec<(Stage, String, String)>,
+    complete: bool,
+}
+impl Drop for Publication<'_> {
+    fn drop(&mut self) {
+        if self.complete {
+            return;
+        }
+        for (_stage, tmp, path) in self.links.drain(..).rev() {
+            if os::same_file(&tmp, &path) {
+                let _ = fs::remove_file(path);
+            }
+        }
+        let _ = fs::remove_dir(self.dir);
+    }
+}
+fn install(tx: &mut Publication<'_>, path: &str, data: &str) -> Result<(), String> {
     check_path(path, true)?;
     let stage = Stage::new(path)?;
     let tmp = stage.file("manifest");
     files::own(&tmp, data)
         .and_then(|_| files::put_new(&tmp, path))
         .map_err(|e| format!("{path}: {e}"))?;
+    tx.links.push((stage, tmp, path.to_owned()));
     if fs::read(path).map_err(|e| e.to_string())? != data.as_bytes() {
         return Err(format!("manifest readback mismatch: {path}"));
     }
@@ -131,8 +152,8 @@ fn xml(s: &str) -> String {
         .replace('<', "&lt;")
         .replace('>', "&gt;")
 }
-fn history(dir: &str, rows: &str, now: &str) -> Result<(), String> {
-    directory(dir)?;
+fn history(tx: &mut Publication<'_>, rows: &str, now: &str) -> Result<(), String> {
+    let dir = tx.dir;
     let name = format!("0001_card_{}.mhl", now.replace('T', "_").replace(':', ""));
     let doc = format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -141,8 +162,9 @@ fn history(dir: &str, rows: &str, now: &str) -> Result<(), String> {
         env!("CARGO_PKG_VERSION")
     );
     let id = c4(&Sha512::digest(doc.as_bytes()));
-    install(&os::path_join(dir, &name), &doc)?;
+    install(tx, &os::path_join(dir, &name), &doc)?;
     install(
+        tx,
         &os::path_join(dir, CHAIN),
         &format!(
             r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -222,8 +244,16 @@ pub(super) fn tree(src: &str, out: &str, p: &Map<String, Value>) -> Answer {
         return Err("source inventory changed during copy".into());
     }
     let manifest = json!({"schema":"ingest/manifest@1","tool":concat!("ffmpeg-skill ",env!("CARGO_PKG_VERSION")),"source":src,"created_at":now,"hash":"sha256","files":entries});
-    history(&dir, &rows, &now)?;
-    install(&summary, &manifest.to_string())?;
+    check_path(&dir, true)?;
+    fs::create_dir(&dir).map_err(|e| format!("{dir}: {e}"))?;
+    let mut tx = Publication {
+        dir: &dir,
+        links: vec![],
+        complete: false,
+    };
+    history(&mut tx, &rows, &now)?;
+    install(&mut tx, &summary, &manifest.to_string())?;
+    tx.complete = true;
     Ok(
         json!({"tool":"copy","output":out,"manifest":summary,"chain":os::path_join(&dir,CHAIN),"verified":true,"files":entries.len(),"resumed":reused}),
     )

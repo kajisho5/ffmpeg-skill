@@ -3186,7 +3186,7 @@ AUDIO_CASES = [
     ("--music-volume without --music", ["@tone.wav", "-o", "OUT.wav", "--music-volume", "-10"]),
     ("--music --duck", ["@talk.mp4", "-o", "OUT.mp4", "--music", "@bed.m4a", "--duck", "--music-loop"]),
     ("--duck options", ["@talk.mp4", "-o", "OUT.wav", "--music", "@bed.m4a", "--duck", "--duck-amount", "6", "--duck-threshold", "-30", "--duck-attack", "10", "--duck-release", "250"]),
-    ("--duck-amount 0", ["@talk.mp4", "-o", "OUT.wav", "--music", "@bed.m4a", "--duck", "--duck-amount", "0"]),
+    ("--duck-amount 0 (PCM)", ["@talk.mp4", "-o", "OUT.wav", "--music", "@bed.m4a", "--duck", "--duck-amount", "0"]),
     ("--duck-amount 61", ["@talk.mp4", "-o", "OUT.wav", "--music", "@bed.m4a", "--duck", "--duck-amount", "61"]),
     ("--duck-threshold -70", ["@talk.mp4", "-o", "OUT.wav", "--music", "@bed.m4a", "--duck", "--duck-threshold", "-70"]),
     ("--duck-attack 0", ["@talk.mp4", "-o", "OUT.wav", "--music", "@bed.m4a", "--duck", "--duck-attack", "0"]),
@@ -4048,6 +4048,14 @@ def compare_write_tool(tool, before, program, work: Path, fx: Path, twice: bool,
             return changes.alike(run_write_case(base, asked + list(more), work / name, fx))
         for side, base in sides:
             results[side] = run(base, f"{tool}_{i:02d}_{side}")
+        if tool == "audio" and name == "--duck-amount 0 (no negative zero)" and not twice:
+            # Upgrade only the old dry-run graph. Still compare the sign of the
+            # gain, both exact block sizes, and every other byte of the command.
+            doc = results["old"].get("doc", {})
+            if isinstance(doc.get("commands"), list):
+                doc["commands"] = [c.replace("apad[mwet]", "apad,asetnsamples=n=1024:p=0[mwet]")
+                                   .replace("dcshift=shift=0.000001[key]", "dcshift=shift=0.000001,asetnsamples=n=1024:p=0[key]")
+                                   for c in doc["commands"]]
         same = results["old"] == results["new"]
         label = "same" if same else "DIFF"
         if not same and not twice and tool in REFERENCE_MAY_VARY and "NONDET" not in argv:

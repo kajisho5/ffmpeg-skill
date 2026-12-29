@@ -30,7 +30,13 @@ fn space(s: &str) -> bool {
 fn scalars(s: &str) -> impl Iterator<Item = &str> {
     s.char_indices().map(|(i, c)| &s[i..i + c.len_utf8()])
 }
-pub(super) fn wrap(text: &str, lang: &str, max: f64, legacy: bool) -> Result<Vec<String>, String> {
+pub(super) fn wrap(
+    text: &str,
+    lang: &str,
+    max: f64,
+    legacy: bool,
+    bases: &[&str],
+) -> Result<Vec<String>, String> {
     let rules = match lang {
         "ja" => &DATA.ja,
         "zh" => &DATA.zh,
@@ -118,6 +124,41 @@ pub(super) fn wrap(text: &str, lang: &str, max: f64, legacy: bool) -> Result<Vec
         } else {
             units.push(t.as_str())
         }
+    }
+    // Bind each base in source order before line breaking. Preserve
+    // grapheme boundaries and reject annotations that cannot fit.
+    let mut protected = vec![];
+    let mut offset = 0;
+    for base in bases {
+        let start = offset
+            + joined[offset..]
+                .find(base)
+                .ok_or("ruby base lost during reflow")?;
+        offset = start + base.len();
+        check(measure(base) <= max, "ruby base exceeds line width")?;
+        protected.push((start, offset));
+    }
+    if !protected.is_empty() {
+        let mut grouped = vec![];
+        let mut start = 0;
+        let mut end = 0;
+        let mut spans = protected.into_iter().peekable();
+        for unit in units {
+            end += unit.len();
+            while spans.peek().is_some_and(|s| s.1 <= end) {
+                spans.next();
+            }
+            if spans.peek().is_some_and(|s| s.0 < end) {
+                continue;
+            }
+            check(
+                measure(&joined[start..end]) <= max,
+                "ruby base and adjacent word exceed line width",
+            )?;
+            grouped.push(&joined[start..end]);
+            start = end;
+        }
+        units = grouped;
     }
     let render = |v: &[&str]| v.concat().trim_matches([' ', '　']).to_string();
     let mut line: Vec<&str> = vec![];

@@ -158,32 +158,14 @@ pub(super) fn der(doc: &Value) -> Answer {
     }
     let refs: BTreeSet<_> = co.keys().map(|p| p.0).collect();
     let hyps: BTreeSet<_> = co.keys().map(|p| p.1).collect();
-    let mut correct = 0;
-    if refs.len().max(hyps.len()) <= 7 {
-        // Subset assignment gives the same optimum as the legacy permutations.
-        let mut dp = vec![0; 1 << hyps.len()];
-        for i in refs {
-            for mask in (0..dp.len()).rev() {
-                for (k, &j) in hyps.iter().enumerate() {
-                    if mask & (1 << k) == 0 {
-                        let next = mask | (1 << k);
-                        dp[next] = dp[next].max(dp[mask] + co.get(&(i, j)).copied().unwrap_or(0));
-                    }
-                }
-            }
-        }
-        correct = *dp.iter().max().unwrap();
-    } else {
-        let mut pairs: Vec<_> = co.into_iter().collect();
-        pairs.sort_by_key(|p| std::cmp::Reverse(p.1));
-        let mut used = BTreeSet::new();
-        for ((i, j), score) in pairs {
-            if !used.contains(&i) && !used.contains(&j) {
-                used.extend([i, j]);
-                correct += score;
-            }
+    let n = refs.len().max(hyps.len());
+    let mut weights = vec![vec![0; n]; n];
+    for (i, a) in refs.iter().enumerate() {
+        for (j, b) in hyps.iter().enumerate() {
+            weights[i][j] = co.get(&(*a, *b)).copied().unwrap_or(0);
         }
     }
+    let correct = assignment(&weights);
     let confusion = common - correct;
     let secs = |n: u64| n as f64 * step;
     Ok(
@@ -232,4 +214,64 @@ pub(super) fn decide(doc: &Value) -> Answer {
     Ok(
         json!({"page":reason.is_none().then_some(page),"confidence":round_to(best,3),"margin":round_to(margin,3),"reason":reason,"candidates":candidates}),
     )
+}
+
+// Hungarian assignment on negated overlap ticks, padded with silent speakers.
+// Turn and step bounds keep even the sum of all overlaps within i64.
+fn assignment(weights: &[Vec<u64>]) -> u64 {
+    let n = weights.len();
+    let (mut u, mut v) = (vec![0i64; n + 1], vec![0i64; n + 1]);
+    let (mut matched, mut prev) = (vec![0usize; n + 1], vec![0usize; n + 1]);
+    for row in 1..=n {
+        matched[0] = row;
+        let mut j = 0;
+        let mut dist = vec![i64::MAX; n + 1];
+        let mut done = vec![false; n + 1];
+        while matched[j] != 0 {
+            done[j] = true;
+            let i = matched[j];
+            let (mut delta, mut next) = (i64::MAX, 0);
+            for k in 1..=n {
+                if done[k] {
+                    continue;
+                }
+                let cost = -(weights[i - 1][k - 1] as i64) - u[i] - v[k];
+                if cost < dist[k] {
+                    dist[k] = cost;
+                    prev[k] = j;
+                }
+                if dist[k] < delta {
+                    delta = dist[k];
+                    next = k;
+                }
+            }
+            for k in 0..=n {
+                if done[k] {
+                    u[matched[k]] += delta;
+                    v[k] -= delta;
+                } else {
+                    dist[k] -= delta;
+                }
+            }
+            j = next;
+        }
+        while j != 0 {
+            matched[j] = matched[prev[j]];
+            j = prev[j];
+        }
+    }
+    v[0] as u64
+}
+
+#[test]
+fn assignment_can_trade_the_largest_pair_for_two_better_matches() {
+    let mut w = vec![vec![0; 8]; 8];
+    w[0][0] = 5;
+    w[0][1] = 4;
+    w[1][0] = 4;
+    for (i, row) in w.iter_mut().enumerate().skip(2) {
+        row[i] = 1;
+    }
+    assert_eq!(assignment(&w), 14);
+    assert_eq!(assignment(&[]), 0);
 }

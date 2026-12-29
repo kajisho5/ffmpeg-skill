@@ -156,6 +156,13 @@ An operation has `input: "source"` or a prior producer and a `parameters` object
   `clamp_after_interpolation: true` retains out-of-range LUT samples and
   clips after interpolation for chart evaluation. Use the default for
   legacy node clipping. The chart excludes encoding and display errors.
+  The LUT receives RGB decoded with the source matrix (BT.709 when
+  unspecified). The destination matrix and tags are applied together.
+  This corrects older PQ/HLG output that retained BT.709 sample values
+  under BT.2020 tags. For a separately baked, full-strength transform,
+  use `color INPUT --lut FILE --lut-target bt2020-pq -o OUTPUT`.
+  The LUT must implement the requested gamut and transfer conversion.
+  This route encodes 8-bit 4:2:0. It cannot certify a 10-bit HDR master.
 * Both paths require the first audio stream when selecting audio. Use the
   existing provider for unsupported selections. Selection of a transform
   does not imply that a particular OCIO build or config is installed.
@@ -177,7 +184,9 @@ parentheses. ASS requires canvas `width` and `height` and draws ruby in
 another layer. Check glyph coverage with the intended font. Layout depends
 on the output format. Unsupported style combinations can be refused.
 For exact legacy breaks, `legacy_codepoint_wrap: true` can split combining
-marks. The default keeps combining marks with their base.
+marks. The default keeps combining marks with their base. Ruby bases
+stay together during wrapping. Reduce the base or increase the width
+when it cannot fit. SRT escapes literal markup even in styled cues.
 Use `subtitle/run` to write a file in the current workspace.
 
 `nle-bridge/otio` accepts exactly one of `timeline` (export a normalized
@@ -186,6 +195,10 @@ See [examples](examples.json). Read export warnings and imported
 `timeline.warnings`. Audio gain metadata needs review in the destination NLE.
 Inspect time effects and track properties before using an imported plan.
 Flatten unsupported generators or nested sequences before import.
+At mixed frame rates the importer rounds cumulative edit points.
+It refuses clips that collapse to zero frames and conflicting availability
+ranges for one URL. For sources with a known timecode and no duration,
+the export stores the origin in `metadata.nle_bridge.origin_frames`.
 Relative media URLs stay relative by default. For old exports only,
 `legacy_file_urls: true` prefixes relative paths with `file://`, which
 some readers interpret as a network location.

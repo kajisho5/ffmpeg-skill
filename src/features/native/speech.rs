@@ -56,7 +56,7 @@ pub(super) fn fillers(doc: &Value) -> Answer {
         duration > 0.
             && (0.0..=0.5).contains(&pad)
             && (0.0..=2.).contains(&merge_gap)
-            && words.windows(2).all(|w| w[0].start <= w[1].start)
+            && words.windows(2).all(|w| w[0].end <= w[1].start)
             && words.iter().all(|w| w.start >= 0. && w.end > w.start),
         "expected sorted timed words and nonnegative padding",
     )?;
@@ -155,10 +155,10 @@ fn line(c: &Cue, limit: f64, max: f64) -> Value {
         d["excess"] = json!(ms(m / max - room));
         return d;
     }
-    let speed = if window > 0.001 && m <= window + 0.001 {
+    let speed = if window > 0.001 && m <= (window + 0.001).min(room) {
         1.
     } else {
-        let target = if window > 0.001 && m / max <= window + 0.001 {
+        let target = if window > 0.001 && tempo(m / window) <= max + 1e-9 {
             window
         } else {
             room

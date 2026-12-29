@@ -193,22 +193,7 @@ pub(super) fn run(src: &str, dst: &str, p: &Value) -> Answer {
             "OCIO chart does not establish one-code accuracy: {accuracy}"
         ));
     }
-    let intermediate = dir.file(&format!("graded{}", os::ext_of(dst)));
-    let mut res = apply_cube(
-        src,
-        if tags == "bt709" { dst } else { &intermediate },
-        &dir,
-        &lut,
-    )?;
-    if tags != "bt709" {
-        res = one_step(
-            "color-grading",
-            "retag",
-            &intermediate,
-            dst,
-            json!({"target":tags}),
-        )?
-    }
+    let mut res = apply_cube(src, dst, &dir, &lut, Some(tags))?;
     for (key, value) in ["color_space", "color_primaries", "color_transfer"]
         .into_iter()
         .zip(expected)

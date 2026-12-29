@@ -638,6 +638,9 @@ def native_operations_share_the_same_answers_with_mcp(run):
     assert set(contract["providers"]) == {key.split("/")[0] for key in jobs}
     assert {op["name"] for op in contract["native"]} == jobs.keys()
     assert not any(p["located"] for p in contract["providers"].values())
+    for tool in ("grid", "multicam", "join", "probe", "verify"):
+        schema = next(t for t in contract["tools"] if t["name"] == tool)["input_schema"]["properties"]
+        assert schema["paths" if tool == "verify" else "inputs"]["type"] == "array", tool
     failure = run(["provider/thumbnail", "doctor", "--no-overwrite"], fails=2, env=env)
     assert failure["error"]["kind"] == "dependency" and "thumbnail" in failure["error"]["message"]
     client = Client(run.program, run.at, **env)
@@ -749,6 +752,10 @@ def specialist_media_round_trip_and_refusals(run):
     assert not (run.at / "too-long.wav").exists()
     test = {"input": job["input"], "params": {"seams": [0.1]}}
     assert not query("sound-design/seam-check", test)["result"]["passed"]
+    # The jump cancels completely in a mono downmix.
+    run.make("-f lavfi -i aevalsrc='0.8*gte(t\\,1.5)|-0.8*gte(t\\,1.5)':s=48000:d=3", "opposed.wav")
+    seam = query("sound-design/seam-check", {"input": "opposed.wav", "params": {"seams": [1.5]}})["result"]
+    assert not seam["passed"] and len(seam["seams"][0]["channels"]) == 2, seam
     fillers = {"words": [{"start": 1, "end": 1.5, "text": "Ｕｍ…"}], "lexicon": {"presets": ["en"]}}
     answer = query("audio-production/filler_remove", dict(job, output="short.wav", params=fillers))["result"]
     assert answer["plan"]["selection"]["spans"] == [{"start": 1, "end": 1.5}]
@@ -822,6 +829,24 @@ def ducking_repeats_and_multitrack_projects(run):
         assert doc["commands"][0].count("asetnsamples=n=1024:p=0") == 2
         results.append((run.at / dest).read_bytes())
     assert results[0] == results[1] == results[2]
+
+    run.make("-f lavfi -i anullsrc=r=48000:cl=mono:d=3", "silent-key.wav")
+
+    def pcm(path):
+        return subprocess.check_output(["ffmpeg", "-v", "error", "-i", path, "-ar", "48000", "-ac", "1",
+                                        "-f", "s16le", "-"], cwd=run.at)
+
+    preview = run("audio key.wav --music bed.wav --duck --duck-amount 0 --dry-run -o preview.wav")
+    assert "[mspeech]volume=0[mcut]" in preview["commands"][0], preview
+    for voice, amount in [("key", 0), ("silent-key", 8)]:
+        mix = f"audio {voice}.wav --music bed.wav --music-volume 0"
+        run(mix + " -o plain.wav")
+        ref = pcm("plain.wav")
+        assert len(ref) == 3 * 48000 * 2 and any(ref)
+        for i in range(2):
+            run(mix + f" --duck --duck-amount {amount} -o checked.wav")
+            samples = pcm("checked.wav")
+            assert len(samples) == len(ref) and samples == ref, (voice, len(samples), len(ref))
 
     def query(kind, p, fails=0):
         project = dict(project_id="mix", sources=[dict(source_id=x, path=x + ".wav") for x in ("key", "bed")],
@@ -992,6 +1017,12 @@ def advanced_color_text_and_interchange(run):
     del cue["style"]["vertical"]
     ass = ask("subtitle/generate", dict(sub, format="ass", width=1280, height=720))["result"]["text"]
     assert ass.count("Dialogue:") >= 2 and "とうきょう" in ass
+    wrapped = dict(sub, format="vtt", max_width=3, cues=[dict(cue, text="あい東京東京")])
+    vtt = ask("subtitle/generate", wrapped)["result"]["text"]
+    assert "あい\n" in vtt and vtt.index("<ruby>") < vtt.index("東京"), vtt
+    escaped = dict(sub, format="srt", cues=[dict(cue, text="<i>&東京")])
+    srt = ask("subtitle/generate", escaped)["result"]["text"]
+    assert "&lt;i&gt;&" in srt and "&amp;" not in srt, srt
     cue["ruby"][0]["base"] = "不在"
     ask("subtitle/generate", sub, 2)
     del cue["ruby"]
@@ -1011,6 +1042,84 @@ def advanced_color_text_and_interchange(run):
     failure = ask("color-grading/run", job, 2, {"PATH": str(run.at)})
     assert "ociobakelut" in failure["error"]["message"], failure
     assert not (run.at / "refused.mp4").exists()
+
+
+@case
+def native_review_boundaries(run):
+    from copy import deepcopy
+
+    def ask(name, request, fails=0):
+        doc = run([name, "-", "--no-overwrite"], fails=fails, stdin=json.dumps(request))
+        if not fails:
+            return doc["result"]
+
+    examples = json.loads((Path(__file__).resolve().parents[1] / "extensions" / "examples.json").read_text(encoding="utf-8"))
+    eq = examples["audio-production/match"]
+    ask("audio-production/match", dict(eq, max_gain_db=25), 2)
+    ask("audio-production/match", dict(eq, target={"123": -10}), 2)
+    matched = ask("audio-production/match", dict(eq, max_gain_db=1.006))
+    assert max(abs(v) for v in matched["eq_file"]["gains_db"].values()) == 1
+    timeout = ask("media-analysis/budget", dict(budget=dict(max_total_seconds=1), elapsed=[.9995]))
+    assert 0 < timeout["effective_timeout"] <= .0005, timeout
+    dub = dict(cues=[dict(index=0, start=0, end=1, measured=1.251)], max_tempo=1.25, max_overrun=.1)
+    assert ask("dubbing/timing", dub)["summary"]["all_fit"]
+    overlapping = [dict(start=0, end=2, text="content"), dict(start=.5, end=1, text="um")]
+    ask("audio-production/fillers", dict(words=overlapping, duration=2, lexicon=dict(presets=["en"]), pad=0, merge_gap=0), 2)
+
+    name = "nle-bridge/otio"
+    doc = examples[name]
+    t = doc["timeline"]
+    t["rate"] = "30"
+    asset = t["assets"]["a"]
+    del asset["duration_frames"]
+    asset["start_timecode"] = "01:00:00:00"
+    otio = ask(name, doc)["otio"]
+    back = ask(name, dict(otio=otio))["timeline"]
+    assert back["tracks"][0]["items"][0]["source_in"] == 5, back
+    track = otio["tracks"]["children"][0]
+    clip = track["children"][-1]
+    track["children"] = []
+    for i in range(24):
+        cut = deepcopy(clip)
+        cut["metadata"]["nle_bridge"]["id"] = f"edit-{i}"
+        cut["source_range"]["duration"].update(rate=24, value=1)
+        track["children"].append(cut)
+    items = ask(name, dict(otio=otio))["timeline"]["tracks"][0]["items"]
+    assert len(items) == 24 and items[-1]["record_out"] == 30, items
+    track["children"][-1]["media_references"]["DEFAULT_MEDIA"]["metadata"]["nle_bridge"]["origin_frames"] = 0
+    ask(name, dict(otio=otio), 2)
+
+    def edit(kind, params):
+        op = dict(id="take", type=kind, input="a", params=params)
+        output = dict(id="film", path=f"{kind}.mp4", operation="take")
+        project = dict(id="demo", sources=[dict(id="a", path="a.mp4")], operations=[op], outputs=[output])
+        interval = dict(start=1.25, end=1.5, text="sample")
+        timing = dict(a=dict(words=[interval], subtitles=[interval]))
+        return ask("video-editing/run", dict(schema="video-editing/request@1", project=project, timing=timing))["outputs"][0]
+
+    trimmed = edit("TRIM", dict(start=1, end=10))
+    assert trimmed["probe"]["video"]["nb_frames"] == 75, trimmed
+    frozen = edit("FREEZE", dict(at=1.015, hold=.101))
+    assert frozen["probe"]["video"]["nb_frames"] == 103, frozen
+    for k in ["words", "subtitles"]:
+        assert trimmed["timing"][k][0]["start"] == .25
+        assert frozen["timing"][k][0]["start"] == 1.37, frozen["timing"]
+
+
+@case
+def lut_target_converts_pixels_and_accepts_hdr(run):
+    # Red in studio-range YUV is about 63 in BT.709 and 74 in BT.2020.
+    run.make("-f lavfi -i color=red:s=64x64:d=1 -vf scale=in_color_matrix=bt601:out_color_matrix=bt709 "
+             "-colorspace bt709 -color_trc bt709 -color_primaries bt709", "red.mp4")
+    cube = "LUT_3D_SIZE 2\n" + "".join(f"{i & 1} {(i >> 1) & 1} {i >> 2}\n" for i in range(8))
+    (run.at / "identity.cube").write_text(cube)
+    for src, dst, space, target, y in [("red", "pq", "bt2020-pq", "bt2020nc", 74), ("pq", "back", "bt709", "bt709", 63)]:
+        run(f"color {src}.mp4 --lut identity.cube --lut-target {space} -o {dst}.mp4")
+        probe = run(f"probe {dst}.mp4")
+        assert probe["video"]["color_space"] == target, probe
+        pixels = subprocess.check_output(["ffmpeg", "-v", "error", "-i", f"{dst}.mp4", "-frames:v", "1",
+                                          "-pix_fmt", "yuv420p", "-f", "rawvideo", "-"], cwd=run.at)
+        assert len(pixels) == 64 * 64 * 3 // 2 and abs(pixels[0] - y) <= 3, (dst, pixels[:8])
 
 
 def main() -> int:

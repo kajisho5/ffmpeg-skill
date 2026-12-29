@@ -53,7 +53,9 @@ fn decimal(s: &str) -> Option<(u128, u128)> {
 impl Time {
     fn micros(&self) -> Option<u128> {
         let (n, d) = match self {
-            Self::Number(n) => decimal(&n.to_string())?,
+            Self::Number(n) => {
+                decimal(&n.to_string()).or_else(|| decimal(&n.as_f64()?.to_string()))?
+            }
             Self::Decimal(s) | Self::Seconds { seconds: s } => decimal(s)?,
             Self::Rational { rational } => fraction(rational)?,
             Self::Frames { frames, fps } => {
@@ -112,6 +114,11 @@ mod tests {
     use super::*;
     #[test]
     fn ordered_exact_times() {
+        let a = segments(r#"{"keep":[{"start":0.000001,"end":1}]}"#).unwrap();
+        assert_eq!(
+            a,
+            segments(r#"{"keep":[{"start":"0.000001","end":1}]}"#).unwrap()
+        );
         let p = r#"{"keep":[{"start":{"frames":30,"fps":"30000/1001"},"end":2},{"start":{"rational":"1/2000000"},"end":{"frames":10,"timebase":"1/25"}}],"precision":"frame"}"#;
         assert_eq!(segments(p).unwrap(), "1.001000-2.000000,0.000001-0.400000");
     }

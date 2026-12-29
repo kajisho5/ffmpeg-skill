@@ -97,19 +97,12 @@ pub(super) fn silence(input: &str, out: &str, p: &Value) -> Answer {
             json!({"start":0,"end":duration}),
         )?
     } else {
-        let rounded: Vec<_> = remove
-            .iter()
-            .map(|r| {
-                let ms = |key: &str| (r[key].as_f64().unwrap() * 1000.).round_ties_even() / 1000.;
-                json!({"start":ms("start"),"end":ms("end")})
-            })
-            .collect();
         one_step(
             "audio-production",
             "cut",
             input,
             out,
-            json!({"remove":rounded}),
+            json!({"remove":remove}),
         )?
     };
     result["measurements"] = json!({"effective_ranges":remove,"threshold_db":s.threshold_db});

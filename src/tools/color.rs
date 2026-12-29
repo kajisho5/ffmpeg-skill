@@ -54,6 +54,11 @@ pub fn options() -> Vec<Opt> {
         opt(&["--to-sdr"], "to_sdr", Ty::Flag, "", Val::Bool(false)),
         opt(&["--lut"], "lut", Ty::Str, "", Val::None),
         copt(
+            "--lut-target",
+            "lut_target",
+            &["bt709", "bt2020-pq", "bt2020-hlg", "bt601"],
+        ),
+        copt(
             "--retag",
             "retag",
             &["bt709", "bt2020-pq", "bt2020-hlg", "bt601"],
@@ -542,6 +547,7 @@ pub fn main() {
     apply_common(TOOL, &opts, &mut a);
     let to_sdr = a.flag("to_sdr");
     let lut = a.str("lut");
+    let target = a.str("lut_target");
     let retag_to = a.str("retag");
     let strip_dovi = a.flag("strip_dovi");
     let correct = a.flag("correct");
@@ -553,6 +559,7 @@ pub fn main() {
             ("peak", to_sdr, "with --to-sdr"),
             ("desat", to_sdr, "with --to-sdr"),
             ("lut_strength", lut.is_some(), "with --lut FILE"),
+            ("lut_target", lut.is_some(), "with --lut FILE"),
         ],
     );
     let peak = a.float("peak").unwrap();
@@ -776,7 +783,7 @@ pub fn main() {
         };
     } else {
         let lut = lut.unwrap();
-        if truthy(&v["bt2020_or_hdr"]) && !force {
+        if truthy(&v["bt2020_or_hdr"]) && !force && target.is_none() {
             die(format!(
                 "{input} is HDR ({}); a LUT made for SDR applied to PQ/HLG pixels gives a wrong picture tagged BT.709. Run --to-sdr first (or chain it), or --force if the LUT expects HDR input",
                 py_str(&v["hdr_format"])
@@ -792,7 +799,16 @@ pub fn main() {
             die(format!("--lut-strength {} is outside 0..1", g(strength)));
         }
         let lut3d = format!("lut3d=file={}:interp=tetrahedral", escape_filter_path(&lut));
-        let (to_rgb, to_yuv) = lut_legs(&meta, out_fmt);
+        let (to_rgb, to_yuv) = if let Some(dest) = target.as_deref() {
+            if keep_alpha || strength != 1. || legalize.is_some() {
+                die(
+                    "--lut-target needs a full-strength transform without --keep-alpha or --legalize",
+                );
+            }
+            grading::transform_legs(&meta, out_fmt, dest)
+        } else {
+            lut_legs(&meta, out_fmt)
+        };
         vf = if strength == 0.0 && alpha::rgb_to_bt709_line(&meta, None) {
             let palette = v["pix_fmt"] == "pal8";
             let first = if palette { "format=rgb24," } else { "" };
@@ -807,6 +823,11 @@ pub fn main() {
         } else {
             format!("{to_rgb},{lut3d},{to_yuv}")
         };
+        if let Some(dest) = target.as_deref() {
+            let (_, [matrix, primaries, transfer], _) =
+                *RETAG.iter().find(|r| r.0 == dest).unwrap();
+            vf.push_str(&format!(",setparams=range=limited:colorspace={matrix}:color_primaries={primaries}:color_trc={transfer}"));
+        }
         output = output_arg.unwrap_or_else(|| named("lut"));
         tag = "lut";
     }
@@ -857,11 +878,15 @@ pub fn main() {
         cmd.extend(["-i".into(), input.clone()]);
         cmd.extend(["-vf".into(), with_cfr(&vf, &meta, None)]);
         cmd.extend(["-map", "0:v:0", "-map", &sound].map(String::from));
-        cmd.extend(video_args_for_source(
-            ctx.crf,
-            &ctx.preset,
-            if to_sdr { &Value::Null } else { &meta },
-        ));
+        if target.is_some() {
+            cmd.extend(x264_args_untagged(ctx.crf, &ctx.preset));
+        } else {
+            cmd.extend(video_args_for_source(
+                ctx.crf,
+                &ctx.preset,
+                if to_sdr { &Value::Null } else { &meta },
+            ));
+        }
         cmd.extend(cfr_args(&meta, None));
         if has_audio {
             cmd.extend(aac_args());

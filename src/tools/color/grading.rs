@@ -173,6 +173,31 @@ pub(super) fn correction_chain(
     terms.join(",")
 }
 
+/// The LUT converts RGB between spaces. The two YUV matrices need not match.
+pub(super) fn transform_legs(meta: &Value, fmt: &str, target: &str) -> (String, String) {
+    let input = if is_rgb(meta) {
+        "format=gbrpf32le".into()
+    } else {
+        let matrix = match meta["video"]["color_space"].as_str() {
+            Some("smpte170m" | "bt470bg") => "bt601",
+            Some("bt2020nc") => "bt2020",
+            Some("smpte240m") => "smpte240m",
+            Some("fcc") => "fcc",
+            Some("bt709" | "unknown") | None => "bt709",
+            Some(other) => die(format!("unsupported LUT input matrix {other}")),
+        };
+        format!("scale=in_color_matrix={matrix},format=gbrpf32le")
+    };
+    let output = match target {
+        "bt2020-pq" | "bt2020-hlg" => "bt2020",
+        other => other,
+    };
+    (
+        input,
+        format!("scale=out_color_matrix={output}:out_range=tv,format={fmt}"),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

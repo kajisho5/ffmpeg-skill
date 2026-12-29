@@ -158,7 +158,7 @@ fn point(
         best,
     ))
 }
-fn read(src: &str) -> Result<(Vec<f64>, usize, Value), String> {
+fn read(src: &str, channel: Option<usize>) -> Result<(Vec<f64>, usize, Value), String> {
     let info = tool("probe", &[src.into()])?;
     let stream = &info["audio_streams"][0];
     let rate = stream["sample_rate"].as_u64().unwrap_or(0) as usize;
@@ -180,16 +180,26 @@ fn read(src: &str) -> Result<(Vec<f64>, usize, Value), String> {
     {
         return Err("need a measured duration of at most 32 million samples per channel".into());
     }
-    let samples = ffskill::analysis::decode_pcm_mono_at(
+    let samples = ffskill::analysis::decode_channel(
         src,
         rate as i64,
         Some((MAX + rate) as f64 / rate as f64),
         0.,
-    );
+        channel,
+    )?;
     if samples.is_empty() || samples.len() > MAX || !samples.iter().all(|v| v.is_finite()) {
         return Err("cannot decode PCM within sample budget".into());
     }
     Ok((samples, rate, info))
+}
+fn stereo(left: Value, right: Value) -> Value {
+    let mut result = if left["passed"] == false {
+        left.clone()
+    } else {
+        right.clone()
+    };
+    result["channels"] = json!([left, right]);
+    result
 }
 fn seconds(p: &Map<String, Value>, k: &str, default: f64, lo: f64, hi: f64) -> Result<f64, String> {
     p.get(k)
@@ -203,7 +213,7 @@ pub(super) fn inspect(src: &str, p: Map<String, Value>) -> Answer {
         .as_array()
         .filter(|v| !v.is_empty() && v.len() <= 128)
         .ok_or("provide 1..128 seam times")?;
-    let (x, rate, _) = read(src)?;
+    let (x, rate, info) = read(src, Some(0))?;
     let w = (window * rate as f64) as usize;
     let mut rows = vec![];
     for t in times {
@@ -218,6 +228,16 @@ pub(super) fn inspect(src: &str, p: Map<String, Value>) -> Answer {
             w,
         ))
     }
+    if info["audio_streams"][0]["channels"] == 2 {
+        let (right, r, _) = read(src, Some(1))?;
+        if r != rate || right.len() != x.len() {
+            return Err("channel length changed".into());
+        }
+        for row in &mut rows {
+            let i = row["sample"].as_u64().unwrap() as usize;
+            *row = stereo(row.take(), seam(&right, rate, i, w));
+        }
+    }
     Ok(json!({"tool":"pcm","passed":rows.iter().all(|v|v["passed"]==true),"seams":rows}))
 }
 pub(super) fn render(src: &str, out: &str, p: Map<String, Value>) -> Answer {
@@ -227,7 +247,7 @@ pub(super) fn render(src: &str, out: &str, p: Map<String, Value>) -> Answer {
     let duration = seconds(&p, "duration", 0., 1., 600.)?;
     let search = seconds(&p, "search", 1., 0., 10.)?;
     let crossfade = seconds(&p, "crossfade", 0.25, 0.01, 2f64.min(duration / 4.))?;
-    let (x, r, source) = read(src)?;
+    let (x, r, source) = read(src, None)?;
     let frames = |t: f64| (t * r as f64).round_ties_even() as usize;
     let sec = |n: usize| n as f64 / r as f64;
     let f = frames(crossfade);
@@ -267,7 +287,7 @@ pub(super) fn render(src: &str, out: &str, p: Map<String, Value>) -> Answer {
         ],
     )?;
     cut(&joined, &tmp, 2 * f, n)?;
-    let (y, rate, mut info) = read(&tmp)?;
+    let (y, rate, mut info) = read(&tmp, Some(0))?;
     if r != rate
         || y.len() != n
         || source["audio_streams"][0]["channels"] != info["audio_streams"][0]["channels"]
@@ -278,8 +298,15 @@ pub(super) fn render(src: &str, out: &str, p: Map<String, Value>) -> Answer {
         ));
     }
     let w = r.min(n / 2);
-    let wrap = [&y[n - w..], &y[..w]].concat();
-    let mut report = seam(&wrap, r, w, w);
+    let wrap = |v: &[f64]| seam(&[&v[n - w..], &v[..w]].concat(), r, w, w);
+    let mut report = wrap(&y);
+    if info["audio_streams"][0]["channels"] == 2 {
+        let (right, rate, _) = read(&tmp, Some(1))?;
+        if rate != r || right.len() != n {
+            return Err("channel length changed".into());
+        }
+        report = stereo(report, wrap(&right));
+    }
     report["sample"] = json!(n);
     report["time"] = json!(round(sec(n), 6));
     if report["passed"] != true {

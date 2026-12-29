@@ -181,6 +181,13 @@ fn entry_for(script: &'static str) -> Entry {
 }
 
 /// script_font_status(script): `available`, `missing`, or `unknown`.
+pub fn script_font_file(script: &'static str) -> Option<String> {
+    match entry_for(script) {
+        Entry::Found(path, _) => Some(path),
+        _ => None,
+    }
+}
+
 pub fn script_font_status(script: &'static str) -> &'static str {
     match entry_for(script) {
         Entry::Unknown => "unknown",
