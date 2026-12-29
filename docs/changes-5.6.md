@@ -14,7 +14,7 @@ in Rust. Each row below is an action of `video-editing/takes`.
 | The job | Action | What to review |
 |---|---|---|
 | Inventory a folder, import timed words or transcribe missing takes | `prepare` | Audio track, gaps, candidate ranges and warnings |
-| Hear one take locally | `listen` | Word times and quiet tracks |
+| Transcribe one take locally | `listen` | Word times and quiet tracks |
 | Compare repeated lines without opening the videos | `pack` | Each reading with the source ID and time range |
 | Check a pause or a handoff | `timeline` | Frames, waveform and word positions |
 | Choose a look | `grades` | Luma, saturation and suggested settings |
@@ -28,7 +28,8 @@ ffmpeg-skill video-editing/takes '{"action":"prepare","directory":"shoot","liste
 
 For local transcription, run `ffmpeg-skill setup speech` once. You can instead supply transcripts with
 word times. Imported Scribe JSON can include speakers and sound events. The built-in listener does not
-infer these labels. The editor chooses the best reading and approves the sequence. See the
+infer these labels. Play the source recording to check a reading. The editor chooses the best reading
+and approves the sequence. See the
 [full example and review steps](takes.md) for how to prepare the EDL, preview and revise.
 
 The takes master is SDR with one video stream and one stereo audio stream. Keep the source files for
