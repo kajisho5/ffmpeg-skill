@@ -1296,7 +1296,8 @@ def spoken_takes_folder_word_sync_mix_inspection_and_history(run):
     words = [{"type": "audio_event", "text": "breath", "start": .1, "end": .2},
              {"text": "Here", "start": .6, "end": .9}]
     (edit / "transcripts" / "B.json").write_text(json.dumps({"words": words}), encoding="utf-8")
-    if os.name == "posix":
+    # APFS rejects these byte sequences when the fixture is created.
+    if sys.platform == "linux":
         for name in (b".hidden-\xff.mp4", b"notes-\xff.txt"):
             with open(os.path.join(os.fsencode(shoot), name), "wb") as f:
                 f.write(b"ignore")
