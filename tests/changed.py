@@ -1104,7 +1104,7 @@ def native_review_boundaries(run):
 
     def edit(kind, params, path="a.mp4", start=1.25):
         op = dict(id="take", type=kind, input="a", params=params)
-        output = dict(id="film", path=f"{kind}.mp4", operation="take")
+        output = dict(id="film", path=f"{kind}-{len(params.get('keep', []))}.mp4", operation="take")
         project = dict(id="demo", sources=[dict(id="a", path=path)], operations=[op], outputs=[output])
         interval = dict(start=start, end=start + .25, text="sample")
         items = [interval]
@@ -1122,6 +1122,11 @@ def native_review_boundaries(run):
     for k in ["words", "subtitles"]:
         assert [(v["start"], v["end"]) for v in held["timing"][k]] == [
             (.1, .35), (.9, 1.05), (1.1, 1.2), (1.6, 1.85)], held["timing"]
+    repeated = edit("CUT", dict(keep=[dict(start=.01, end=.5)] * 10), "long-audio.mp4", .1)
+    assert repeated["probe"]["video"]["nb_frames"] == 140, repeated
+    for k in ["words", "subtitles"]:
+        assert [v["start"] for v in repeated["timing"][k]] == [
+            round((2 + i * 14) / 30, 6) for i in range(10)], repeated["timing"]
     trimmed = edit("TRIM", dict(start=1, end=10))
     assert trimmed["probe"]["video"]["nb_frames"] == 75, trimmed
     frozen = edit("FREEZE", dict(at=1.015, hold=.101))

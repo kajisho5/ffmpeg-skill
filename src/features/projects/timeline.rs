@@ -163,16 +163,36 @@ impl Clip {
                         seconds(&report["requested_end"])?,
                     )]
                 };
-                let fps = probe["video"]["fps"]
-                    .as_f64()
-                    .filter(|v| *v > 0.)
-                    .ok_or("missing cut frame rate")?;
-                let frame = 1. / fps;
+                use ffskill::decision::{frame_rate, grid_at_or_after, on_frame, stream_starts};
+                let input = media::tool("probe", &[source.into()])?;
+                let origin = stream_starts(&input).0;
+                let rate = frame_rate(&input);
+                if rate <= 0. {
+                    return Err("missing cut frame rate".into());
+                }
+                let frame = 1. / rate;
                 let count = ranges.len();
+                let joined = count > 1 && report["reencoded"] == true;
+                let grid = if input["video"]["variable_frame_rate_suspected"] == true {
+                    0.
+                } else {
+                    rate
+                };
+                let video_end = c.duration;
                 for (i, (start, end)) in ranges.iter_mut().enumerate() {
-                    // Only interior audio tails longer than a frame are held.
-                    if i + 1 == count || *end <= c.duration + frame + 1e-6 {
-                        *end = end.min(c.duration);
+                    // Mirror cut's near-grid tolerance and join_chunk's trim.
+                    // Only an interior audio tail longer than a frame is held.
+                    if report["reencoded"] == true {
+                        *start = on_frame(*start, origin, grid);
+                        *end = on_frame(*end, origin, grid);
+                    }
+                    let hold = joined && i + 1 < count && *end > video_end + frame + 1e-6;
+                    if joined {
+                        *start = grid_at_or_after(*start, origin, rate);
+                        *end = grid_at_or_after(*end, origin, rate);
+                    }
+                    if !hold {
+                        *end = end.min(video_end);
                     }
                     if *start >= *end {
                         return Err("cut outside source".into());
