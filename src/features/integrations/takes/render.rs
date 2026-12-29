@@ -6,6 +6,8 @@ pub(super) struct Options {
     pub quality: String,
     pub normalize: bool,
     pub note: String,
+    pub inspect: bool,
+    pub previous: Option<String>,
 }
 struct Shot<'a> {
     take: &'a Take,
@@ -64,6 +66,18 @@ fn edges(r: &Range, t: &Take, pad: f64, hz: f64) -> Result<(f64, u64), String> {
     Ok((start, frames))
 }
 fn plan<'a>(edl: &'a Edl, takes: &'a BTreeMap<String, Take>) -> Result<Plan<'a>, String> {
+    if edl.version.is_some_and(|v| v != 1) {
+        return Err("expected EDL version 1".into());
+    }
+    if edl.total_duration_s.is_some_and(|v| v <= 0.) {
+        return Err("expected positive total_duration_s".into());
+    }
+    if edl
+        .canvas
+        .is_some_and(|dims| dims.iter().any(|v| !(16..=4096).contains(v) || v % 2 != 0))
+    {
+        return Err("canvas needs even dimensions from 16 to 4096".into());
+    }
     let first = edl.ranges.first().ok_or("empty ranges")?;
     let default = &takes
         .get(&first.source)
@@ -90,10 +104,15 @@ fn plan<'a>(edl: &'a Edl, takes: &'a BTreeMap<String, Take>) -> Result<Plan<'a>,
         let t = takes
             .get(&r.source)
             .ok_or_else(|| format!("unknown take {}", r.source))?;
-        if edl.subtitles.as_deref() == Some("auto") && t.meta.audio && t.words.is_empty() {
+        let (start, count) = edges(r, t, pad, hz)?;
+        if edl.subtitles.as_deref() == Some("auto")
+            && t.meta.audio
+            && t.words.is_empty()
+            && review::rms(".", &t.path, t.track, start, start + count as f64 / hz)?
+                != f64::NEG_INFINITY
+        {
             return Err(format!("missing word transcript for {}", r.source));
         }
-        let (start, count) = edges(r, t, pad, hz)?;
         let offset = frames as f64 / hz;
         let duration = count as f64 / hz;
         let grade = r
@@ -113,7 +132,7 @@ fn plan<'a>(edl: &'a Edl, takes: &'a BTreeMap<String, Take>) -> Result<Plan<'a>,
             words.push(w)
         }
         cues.extend(edl.captions.cues(&words[before..]));
-        ranges.push(json!({"source":r.source,"start":start,"end":start+duration,"output_start":offset,"frames":count,"grade":grade,"note":r.note,"beat":r.beat,"word_timing_available":!t.words.is_empty()}));
+        ranges.push(json!({"source":r.source,"start":start,"end":start+duration,"output_start":offset,"frames":count,"grade":grade,"note":r.note,"beat":r.beat,"quote":r.quote,"reason":r.reason,"word_timing_available":!t.words.is_empty()}));
         frames += count;
         shots.push(Shot {
             take: t,
@@ -124,15 +143,18 @@ fn plan<'a>(edl: &'a Edl, takes: &'a BTreeMap<String, Take>) -> Result<Plan<'a>,
         });
     }
     let duration = frames as f64 / hz;
+    let mut overlays = vec![];
     for ov in &edl.overlays {
-        if ov.start_in_output < 0.
-            || ov.duration <= 0.
-            || ov.start_in_output + ov.duration > duration + 0.001
-        {
+        let start = ov.start(&words)?;
+        if start < 0. || ov.duration <= 0. || start + ov.duration > duration + 0.001 {
             return Err("overlay outside output".into());
         }
+        overlays.push(json!({"file":ov.file,"graphic":ov.graphic,"still":ov.still,"start_in_output":start,"duration":ov.duration}));
     }
-    let report = json!({"ranges":ranges,"duration":duration,"frames":frames,"fps":rate_text,"words":words,"cue_count":cues.len()});
+    let matches = edl
+        .total_duration_s
+        .map(|d| (d - duration).abs() <= 1. / hz + 1e-7);
+    let report = json!({"overlays":overlays,"canvas":edl.canvas,"total_duration_s":edl.total_duration_s,"duration_matches":matches,"ranges":ranges,"duration":duration,"frames":frames,"fps":rate_text,"words":words,"cue_count":cues.len()});
     Ok(Plan {
         shots,
         words,
@@ -226,23 +248,36 @@ fn composite(
     dir: &str,
     edl: &Edl,
     base: &str,
-    captions: bool,
-    preset: &str,
-    crf: &str,
+    input: &str,
+    plan: &Plan,
+    (preset, crf, size): (&str, &str, (u32, u32)),
     output: &str,
 ) -> Result<(), String> {
-    let inputs: Vec<_> = edl.overlays.iter().map(|o| source(base, &o.file)).collect();
-    let mut args = vec!["-i", "base.mov"];
+    let inputs: Vec<_> = edl
+        .overlays
+        .iter()
+        .enumerate()
+        .map(|(i, o)| o.plate(dir, base, i, size, &plan.rate))
+        .collect::<Result<_, _>>()?;
+    let mut args = vec!["-i", input];
     let mut chain = String::new();
     let mut last = "0:v:0".to_string();
     for (i, (ov, path)) in edl.overlays.iter().zip(&inputs).enumerate() {
         args.extend(["-i", path]);
-        let a = ov.start_in_output;
+        let a = ov.start(&plan.words)?;
         let b = a + ov.duration;
-        chain.push_str(&format!("[{}:v]setpts=PTS-STARTPTS+{a:.9}/TB[o{i}];[{last}][o{i}]overlay=eof_action=pass:repeatlast=0:enable='gte(t,{a:.9})*lt(t,{b:.9})'[v{i}];",i+1));
+        let hold = if ov.still {
+            format!(
+                "trim=end_frame=1,tpad=stop_mode=clone:stop_duration={:.9},",
+                ov.duration + 1.
+            )
+        } else {
+            String::new()
+        };
+        chain.push_str(&format!("[{}:v]{hold}settb=AVTB,setpts=PTS-STARTPTS+{a:.9}/TB[o{i}];[{last}][o{i}]overlay=eof_action=pass:repeatlast=0:enable='gte(t,{a:.9})*lt(t,{b:.9})'[v{i}];",i+1));
         last = format!("v{i}");
     }
-    if captions {
+    if !matches!(edl.subtitles.as_deref(), None | Some("none")) {
         chain.push_str(&format!("[{last}]{}[sub];", edl.captions.filter()?));
         last = "sub".into()
     }
@@ -277,7 +312,8 @@ fn composite(
     Ok(())
 }
 pub(super) fn process(file: &str, opts: Option<Options>) -> Answer {
-    let edl: Edl = decode(&read(file)?)?;
+    let original = read(file)?;
+    let edl: Edl = decode(&original)?;
     let base = os::dirname(&os::abspath(file));
     let mut takes = BTreeMap::new();
     if edl
@@ -301,11 +337,12 @@ pub(super) fn process(file: &str, opts: Option<Options>) -> Answer {
             )?,
         );
     }
-    let p = plan(&edl, &takes)?;
+    let mut p = plan(&edl, &takes)?;
+    let layout = edl.mix.layout(&base, &p.words, p.frames as f64 / p.hz)?;
+    p.report["mix"] = layout.report();
     let first = &p.shots[0].take.meta;
     for ov in &edl.overlays {
-        let path = source(&base, &ov.file);
-        regular(&path)?;
+        ov.validate(&base)?;
     }
     let srt = match edl.subtitles.as_deref() {
         None | Some("none") => None,
@@ -329,15 +366,36 @@ pub(super) fn process(file: &str, opts: Option<Options>) -> Answer {
         "final" => (1920, "fast", "20"),
         _ => return Err("expected draft, preview or final".into()),
     };
-    let size = first.fit(long, long);
+    if p.report["duration_matches"] == false {
+        return Err("total_duration_s differs from plan by more than one frame".into());
+    }
+    let previous = if let Some(path) = &opts.previous {
+        regular(path)?;
+        if !os::ext_of(path).eq_ignore_ascii_case(".md") {
+            return Err("previous needs a Markdown file".into());
+        }
+        fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?
+    } else {
+        String::new()
+    };
+    let size = edl
+        .canvas
+        .map_or_else(|| first.fit(long, long), |[w, h]| (w, h));
     work(&base, "render-", |dir| {
         let mut list = String::new();
         if let Some(text) = &srt {
             write(dir, "master.srt", text)?
         }
+        // Only one lossy picture encode. When a later pass draws layers,
+        // preserve the conformed pixels losslessly up to that pass.
+        let (shot_preset, shot_crf) = if srt.is_some() || !edl.overlays.is_empty() {
+            ("ultrafast", "0")
+        } else {
+            (preset, crf)
+        };
         for (i, shot) in p.shots.iter().enumerate() {
             let name = format!("segment{i}.mov");
-            shot.extract(dir, &name, &p.rate, size, preset, crf)?;
+            shot.extract(dir, &name, &p.rate, size, shot_preset, shot_crf)?;
             list.push_str(&format!("file '{name}'\nduration {:.9}\n", shot.duration));
         }
         write(dir, "list.txt", &list)?;
@@ -353,9 +411,9 @@ pub(super) fn process(file: &str, opts: Option<Options>) -> Answer {
             dir,
             &edl,
             &base,
-            srt.is_some(),
-            preset,
-            crf,
+            layout.render(dir)?,
+            &p,
+            (preset, crf, size),
             if opts.normalize { "mix.mov" } else { &filename },
         )?;
         if opts.normalize {
@@ -375,7 +433,9 @@ pub(super) fn process(file: &str, opts: Option<Options>) -> Answer {
             )?;
         }
         let m = probe(&output, true)?;
-        if m.frames != Some(p.frames)
+        if (m.width, m.height) != size
+            || m.tracks != 1
+            || m.frames != Some(p.frames)
             || m.audio_duration
                 .is_none_or(|d| (d - m.duration).abs() > 0.024)
             || (m.duration - p.frames as f64 / p.hz).abs() > 0.5 / p.hz
@@ -403,6 +463,7 @@ pub(super) fn process(file: &str, opts: Option<Options>) -> Answer {
                 &p.words,
                 Some(at),
                 &format!("cut-{i}"),
+                8,
             )?;
             let samples = ff(
                 dir,
@@ -454,29 +515,52 @@ pub(super) fn process(file: &str, opts: Option<Options>) -> Answer {
             "timeline.json",
             &serde_json::to_string_pretty(&p.report).unwrap(),
         )?;
+        write(
+            dir,
+            "edl.snapshot.json",
+            &serde_json::to_string_pretty(&original).unwrap(),
+        )?;
+        let mut evidence = json!({"status":"needs_review","cuts":reviews,"width":m.width,"height":m.height,"frames":m.frames,"audio_tracks":m.tracks,"duration":m.duration,"audio_duration":m.audio_duration,"inspection":null});
+        let ranges = p.report["ranges"].as_array().unwrap();
+        if opts.inspect {
+            evidence["inspection"] = review::inspect(dir, &output, &m, &p.words, ranges)?;
+        }
+        write(
+            dir,
+            "review.json",
+            &serde_json::to_string_pretty(&evidence).unwrap(),
+        )?;
+        let date = ffskill::stagecache::utc_text(std::time::SystemTime::now());
+        let revision = os::basename(dir);
         let mut log = format!(
-            "# {}\n\n{}\n\n{} frames at {} fps. {} joins to inspect.\n",
+            "{previous}\n# {} / {date} / {revision} / needs_review\n\n{}\n\n{} frames at {} fps. {} joins to inspect.\n",
             opts.quality,
             opts.note,
             p.frames,
             p.rate,
             reviews.len()
         );
-        for r in p.report["ranges"].as_array().unwrap() {
+        for r in ranges {
             log.push_str(&format!(
                 "\n- {} {}–{} s at {} s",
                 r["source"], r["start"], r["end"], r["output_start"]
-            ))
+            ));
+            for field in ["beat", "quote", "reason", "note"] {
+                if let Some(text) = r[field].as_str() {
+                    log.push_str(&format!("\n  - {field} — {text}"))
+                }
+            }
         }
+        log.push('\n');
         write(dir, "project.md", &log)?;
-        for name in ["base.mov", "list.txt", "mix.mov"] {
+        for name in ["base.mov", "list.txt", "mix.mov", "mixed.mov", "bed.wav"] {
             let _ = fs::remove_file(join(dir, name));
         }
         for i in 0..p.shots.len() {
             let _ = fs::remove_file(join(dir, &format!("segment{i}.mov")));
         }
         Ok(
-            json!({"output":output,"duration":m.duration,"audio_duration":m.audio_duration,"frames":m.frames,"cuts":reviews,"review":"needs_review","project":join(dir,"project.md"),"timeline":join(dir,"timeline.json")}),
+            json!({"output":output,"snapshot":join(dir,"edl.snapshot.json"),"evidence":join(dir,"review.json"),"duration":m.duration,"audio_duration":m.audio_duration,"frames":m.frames,"cuts":reviews,"review":"needs_review","project":join(dir,"project.md"),"timeline":join(dir,"timeline.json")}),
         )
     })
 }

@@ -1277,6 +1277,103 @@ def spoken_takes_suggestions_keep_the_source_words_and_timed_overlays(run):
     assert max(raw[19*size+1:20*size:3]) > 130 and max(raw[14*size+1:15*size:3]) < 60
 
 
+@case
+def spoken_takes_folder_word_sync_mix_inspection_and_history(run):
+    import wave
+    from array import array
+
+    def ask(action, code=0, **options):
+        reply = run(["video-editing/takes", "-", "--no-overwrite"], fails=code,
+                    stdin=json.dumps(dict(action=action, **options)))
+        return reply["error" if code else "result"]
+
+    shoot = run.at / "shoot"
+    edit = shoot / "edit"
+    (edit / "transcripts").mkdir(parents=True)
+    shutil.copyfile(run.at / "quiet.mp4", shoot / "A.MP4")
+    shutil.copyfile(run.at / "b.mp4", shoot / "B.mp4")
+    shutil.copyfile(run.at / "a.mp4", edit / "old.mp4")
+    words = [{"type": "audio_event", "text": "breath", "start": .1, "end": .2},
+             {"text": "Here", "start": .6, "end": .9}]
+    (edit / "transcripts" / "B.json").write_text(json.dumps({"words": words}), encoding="utf-8")
+    scanned = ask("prepare", directory="shoot")
+    assert scanned["sources"]["B"]["entries"] == 0
+    prepared = ask("prepare", directory="shoot", reuse_transcripts=True, listen=True)
+    assert sorted(prepared["sources"]) == ["A", "B"], prepared
+    assert prepared["sources"]["A"]["peak_dbfs"] < -60 and len(prepared["warnings"]) == 1, prepared
+    assert prepared["sources"]["B"]["entries"] == 2, prepared
+    strip = ask("timeline", input="shoot/B.mp4", transcript="shoot/edit/transcripts/B.json", start=0, end=2, n_frames=11)
+    assert strip["n_frames"] == 11 and strip["gaps"][-1] == [.9, 2] and Path(strip["image"]).exists()
+    run.make("-f lavfi -i color=red:s=320x180:r=25:d=1 -c:v libx264", "shoot/edit/title.mp4")
+    run.make("-f lavfi -i anoisesrc=d=1:a=0.01:s=1:r=48000", "shoot/edit/bed.wav")
+    with wave.open(str(edit / "click.wav"), "wb") as w:
+        w.setparams((2, 2, 48000, 0, "NONE", "NONE"))
+        w.writeframes(bytes(4800 * 4) + b"\0\0\xff\x60" + bytes(4800 * 4))
+    # Asset paths resolve from the EDL directory.
+    doc = dict(version=1, sources={"A": "../A.MP4", "B": "../B.mp4"}, canvas=[320, 180],
+               ranges=[dict(source="A", start=0, end=1, beat="intro"),
+                       dict(source="B", start=0, end=2, quote="Here", reason="Clearer reading")],
+               total_duration_s=3, overlays=[dict(file="title.mp4", land_on_word=0, reveal=.2, duration=.6)],
+               mix=dict(music={"file": "bed.wav", "duck_db": 12, "loop": True, "fade_out": .2},
+                        effects=[dict(file="click.wav", at=.04), dict(file="click.wav", land_on_word=0)]))
+    path = edit / "edl.json"
+    def save():
+        path.write_text(json.dumps(doc), encoding="utf-8")
+    save()
+    plan = ask("plan", edl=str(path))
+    assert plan["duration_matches"] and abs(plan["overlays"][0]["start_in_output"] - 1.4) < 1e-6
+    first, second = plan["mix"]["effects"]
+    assert first["attack_samples"] == 4800 and first["trim_samples"] == 2880 and first["delay_samples"] == 0
+    assert second["at"] == 1.6 and second["delay_samples"] == 72000, second
+    options = dict(edl=str(path), approved=True, quality="draft", normalize=False, previous="shoot/edit/project.md")
+    journal = edit / "project.md"
+    journal.write_text("First edit\n", encoding="utf-8")
+    job = ask("render", inspect=True, note="Review intro", **options)
+    review = json.loads(Path(job["evidence"]).read_text(encoding="utf-8"))
+    inspection = review["inspection"]
+    assert review["status"] == "needs_review" and inspection["true_peak_dbtp"] is not None
+    assert inspection["checks"][0]["status"] == "fail", inspection
+    assert len(inspection["samples"]) == 5 and all(Path(s["image"]).exists() for s in inspection["samples"])
+    intro, speech = inspection["sections"]
+    assert intro["rms_dbfs"] < speech["rms_dbfs"] and speech["start"] == 1, inspection
+    assert json.loads(Path(job["snapshot"]).read_text(encoding="utf-8")) == doc
+    assert journal.read_text(encoding="utf-8") == "First edit\n"
+    history = Path(job["project"]).read_text(encoding="utf-8")
+    assert history.startswith("First edit\n") and "Clearer reading" in history and "Review intro" in history
+    pcm = array("h", subprocess.check_output(["ffmpeg", "-v", "error", "-i", job["output"], "-vn",
+                                             "-ar", "48000", "-ac", "2", "-f", "s16le", "-"]))[1::2]
+    for sample in (1920, 76800):
+        loudest = max(range(sample-1500, sample+1500), key=lambda i: abs(pcm[i]))
+        assert abs(loudest - sample) < 8 and abs(pcm[loudest]) > 5000, (sample, loudest, pcm[loudest])
+    pixels = subprocess.check_output(["ffmpeg", "-v", "error", "-i", job["output"], "-vf", "scale=1:1",
+                                      "-pix_fmt", "rgb24", "-f", "rawvideo", "-"])
+    assert [i for i, r in enumerate(pixels[::3]) if r > 200] == list(range(35, 50))
+    doc["total_duration_s"] = 5
+    save()
+    assert not ask("plan", edl=str(path))["duration_matches"]
+    assert "total_duration_s" in ask("render", 2, **options)["message"]
+    assert journal.read_text(encoding="utf-8") == "First edit\n"
+    doc["overlays"][0]["land_on_word"] = 1
+    save()
+    assert "no spoken" in ask("plan", 2, edl=str(path))["message"]
+    doc.update(total_duration_s=3, mix={}, subtitles="auto", overlays=[
+        dict(graphic=dict(template="lower-third", name="Alex", title="Presenter"),
+             land_on_word=0, reveal=.4, duration=1.2),
+        dict(file="title.mp4", still=True, start_in_output=.24, duration=.4)])
+    save()
+    options["previous"] = job["project"]
+    another = ask("render", note="Second pass", **options)
+    assert another["directory"] != job["directory"] and Path(job["output"]).exists()
+    plate = Path(another["directory"]) / "graphic-0.mov"
+    alpha = subprocess.check_output(["ffmpeg", "-v", "error", "-ss", "0.6", "-i", str(plate),
+                                     "-vf", "alphaextract", "-frames:v", "1", "-pix_fmt", "gray", "-f", "rawvideo", "-"])
+    assert min(alpha) < 10 and max(alpha) > 190
+    assert "00:00:01,600" in (plate.parent / "master.srt").read_text(encoding="utf-8")
+    assert Path(job["project"]).read_text(encoding="utf-8") == history
+    updated = Path(another["project"]).read_text(encoding="utf-8")
+    assert updated.startswith(history) and "Second pass" in updated
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--program", type=Path, required=True)
