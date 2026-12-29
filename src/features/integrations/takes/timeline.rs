@@ -75,9 +75,12 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\
         prev = prev.max(w.end);
     }
     let (w, h) = m.fit(column as u32, 104);
+    // Use the same microsecond clock as the seek. Rounding 8/3 up to
+    // 2.666666667 selects the preceding frame at the 1.5 s cut.
+    let micros = (span * 1_000_000.).round() as u64;
     let mut graph = format!(
-        "[0:V:0]fps={:.9}:round=up,scale={w}:{h},setsar=1,pad={column}:104:(ow-iw)/2:(oh-ih)/2,setsar=1,tile={count}x1,scale=1440:104,pad=1440:360:0:0:color=0x141A22,format=rgb24,setpts=PTS-STARTPTS[strip];",
-        count as f64 / span
+        "[0:V:0]fps={}/{micros}:round=up:start_time=0,scale={w}:{h},setsar=1,pad={column}:104:(ow-iw)/2:(oh-ih)/2,setsar=1,tile={count}x1,scale=1440:104,pad=1440:360:0:0:color=0x141A22,format=rgb24,setpts=PTS-STARTPTS[strip];",
+        count * 1_000_000
     );
     if m.audio {
         // showwavespic takes an integer number of samples per pixel. A

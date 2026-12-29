@@ -88,37 +88,72 @@ fn text(words: &[Word]) -> String {
     }
     out
 }
-pub(super) fn pack(words: &[Word], gap: f64) -> String {
-    let mut start = 0;
-    let mut out = String::new();
-    for (i, w) in words.iter().enumerate() {
-        if words
-            .get(i + 1)
-            .is_some_and(|n| n.start - w.end < gap && n.speaker_id == w.speaker_id)
-        {
-            continue;
-        }
-        let who = w
-            .speaker_id
-            .as_deref()
-            .map(|s| format!(" S{}", s.trim_start_matches("speaker_")))
-            .unwrap_or_default();
-        out.push_str(&format!(
-            "  [{:06.2}-{:06.2}]{who} {}\n",
-            words[start].start,
-            w.end,
-            text(&words[start..=i])
-        ));
-        start = i + 1;
+#[cfg(test)]
+fn pack(words: &[Word], gap: f64) -> String {
+    Choices::default().add("", words, gap)
+}
+
+#[derive(Default)]
+pub(super) struct Choices(BTreeMap<String, Vec<Value>>);
+impl Choices {
+    pub(super) fn repeats(self) -> Vec<Value> {
+        self.0
+            .into_iter()
+            .filter(|(_, ranges)| ranges.len() > 1)
+            .map(|(phrase, ranges)| json!({"phrase":phrase,"ranges":ranges}))
+            .collect()
     }
-    out.push('\n');
-    out
+    pub(super) fn add(&mut self, id: &str, words: &[Word], gap: f64) -> String {
+        if words.is_empty() {
+            return "  _No timed entries._\n\n".into();
+        }
+        let mut start = 0;
+        let mut end = 0.0_f64;
+        let mut out = String::new();
+        for (i, w) in words.iter().enumerate() {
+            end = end.max(w.end);
+            if words
+                .get(i + 1)
+                .is_some_and(|n| n.start - end + 1e-9 < gap && n.speaker_id == w.speaker_id)
+            {
+                continue;
+            }
+            let group = &words[start..=i];
+            let phrase = text(group);
+            let key = phrase
+                .trim_end_matches([',', '.', '?', '!', ':', ';', '、', '。', '！', '？'])
+                .to_lowercase();
+            if !key.is_empty() && group.iter().all(|x| x.kind == "word") {
+                self.0
+                    .entry(key)
+                    .or_default()
+                    .push(json!({"source":id,"start":words[start].start,"end":end,"quote":phrase}));
+            }
+            let who = w
+                .speaker_id
+                .as_deref()
+                .map(|s| format!(" S{}", s.trim_start_matches("speaker_")))
+                .unwrap_or_default();
+            out.push_str(&format!(
+                "  [{:06.2}-{:06.2}]{who} {}\n",
+                words[start].start, end, phrase
+            ));
+            start = i + 1;
+            end = 0.;
+        }
+        out.push('\n');
+        out
+    }
 }
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Style {
     pub words: Option<usize>,
     pub uppercase: Option<bool>,
+    pub case: Option<String>,
+    pub bold: Option<bool>,
+    pub outline: Option<u32>,
+    pub color: Option<String>,
     pub font: Option<String>,
     pub size: Option<u32>,
     pub margin: Option<u32>,
@@ -128,6 +163,19 @@ impl Style {
         let font = self.font.as_deref().unwrap_or("Arial");
         let size = self.size.unwrap_or(18);
         let margin = self.margin.unwrap_or(35);
+        let bold = u8::from(self.bold.unwrap_or(true));
+        let outline = self.outline.unwrap_or(2);
+        let rgb = self.color.as_deref().unwrap_or("FFFFFF");
+        if rgb.len() != 6
+            || !rgb.bytes().all(|b| b.is_ascii_hexdigit())
+            || outline > 12
+            || self.case.as_deref().is_some_and(|v| {
+                !matches!(v, "natural" | "upper" | "title") || self.uppercase.is_some()
+            })
+        {
+            return Err("invalid caption style or conflicting case".into());
+        }
+        let bgr = format!("{}{}{}", &rgb[4..], &rgb[2..4], &rgb[..2]);
         if font.is_empty()
             || !font
                 .chars()
@@ -139,7 +187,7 @@ impl Style {
             return Err("invalid caption style".into());
         }
         Ok(format!(
-            "subtitles=master.srt:force_style='Fontname={font},Fontsize={size},Bold=1,MarginV={margin},Outline=2,Shadow=0'"
+            "subtitles=master.srt:force_style='Fontname={font},Fontsize={size},Bold={bold},PrimaryColour=&H00{bgr},MarginV={margin},Outline={outline},Shadow=0'"
         ))
     }
     pub fn cues(&self, entries: &[Word]) -> Vec<captions::Cue> {
@@ -166,8 +214,22 @@ impl Style {
                 continue;
             }
             let mut line = text(&words[start..=i]);
-            if self.uppercase.unwrap_or(true) {
-                line = line.to_uppercase()
+            match self.case.as_deref() {
+                Some("title") => {
+                    line = line
+                        .split_whitespace()
+                        .map(|w| {
+                            let mut chars = w.chars();
+                            let mut out = chars.next().unwrap().to_uppercase().to_string();
+                            out.push_str(&chars.as_str().to_lowercase());
+                            out
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                }
+                Some("natural") => (),
+                _ if self.uppercase.unwrap_or(true) => line = line.to_uppercase(),
+                _ => (),
             }
             // FFmpeg treats unknown tags as markup and burns HTML entities
             // literally. A word joiner after the opening bracket preserves it.
@@ -236,6 +298,19 @@ mod tests {
             kind: word(),
         }
     }
+    #[test]
+    fn overlapping_words_share_the_latest_end_in_candidates_and_notes() {
+        let mut words = [token("hello", 0.4), token("world", 0.64)];
+        words[0].end = 0.96;
+        let mut choices = Choices::default();
+        for take in ["A", "B"] {
+            let view = choices.add(take, &words, 0.5);
+            assert!(view.contains("000.40-000.96"), "{view}");
+        }
+        let repeated = choices.repeats();
+        assert_eq!(repeated[0]["ranges"][1]["end"], 0.96);
+    }
+
     #[test]
     fn pack_preserves_events_and_splits_on_speaker_and_gap() {
         let mut a = token("laughs", 0.3);

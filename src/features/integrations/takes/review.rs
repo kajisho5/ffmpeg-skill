@@ -81,3 +81,43 @@ pub(super) fn inspect(dir: &str, path: &str, m: &Meta, words: &[Word], ranges: &
         json!({"checks":checks,"samples":samples,"sections":sections,"integrated_lufs":lufs,"true_peak_dbtp":peak,"check_loudness":!lufs.is_finite()||!peak.is_finite()||(lufs+14.).abs()>1.||peak > -1.}),
     )
 }
+
+pub(super) fn placements(
+    dir: &str,
+    path: &str,
+    m: &Meta,
+    words: &[Word],
+    overlays: &[Overlay],
+) -> Answer {
+    let mut rows = vec![];
+    for (i, ov) in overlays.iter().enumerate() {
+        let start = ov.start(words)?;
+        let end = start + ov.duration;
+        let mut windows = vec![];
+        let points = if ov.duration <= 2. {
+            vec![(start, end)]
+        } else {
+            vec![(start, start + 1.), (end - 1., end)]
+        };
+        for (j, (a, b)) in points.into_iter().enumerate() {
+            let left = (a - 0.25).max(0.);
+            let right = (b + 0.25).min(m.duration);
+            let image = timeline::picture(
+                dir,
+                path,
+                m,
+                left,
+                right,
+                words,
+                None,
+                &format!("overlay-{i}-{j}"),
+                8,
+            )?;
+            windows.push(json!({"start":left,"end":right,"image":image}));
+        }
+        rows.push(
+            json!({"index":i,"start":start,"end":end,"samples":windows,"status":"needs_review"}),
+        );
+    }
+    Ok(json!(rows))
+}

@@ -2,8 +2,36 @@
 //! concatenating independently primed AAC segments would shift each next cut.
 use super::*;
 mod grade;
+mod timing;
+pub(super) use timing::export;
+
+pub(super) fn grades(input: Option<String>, start: Option<f64>, end: Option<f64>) -> Answer {
+    let mut presets = json!({});
+    for name in ["none", "subtle", "neutral_punch", "warm_cinematic"] {
+        presets[name] = json!(grade::preset(name)?);
+    }
+    let mut report = json!({"presets":presets});
+    if let Some(path) = input {
+        let path = os::abspath(&path);
+        let m = probe(&path, false)?;
+        let a = start.unwrap_or(0.);
+        let b = end.unwrap_or(m.duration);
+        if a < 0. || b <= a || b > m.duration + 0.001 {
+            return Err("grade range outside input".into());
+        }
+        let (filter, stats) = grade::auto(".", &path, a, b - a, grade::tone(m.hdr))?;
+        report["analysis"] =
+            json!({"start":a,"end":b,"hdr_to_sdr":m.hdr,"filter":filter,"stats":stats});
+    } else if start.is_some() || end.is_some() {
+        return Err("grade inspection needs input".into());
+    }
+    Ok(report)
+}
+
 pub(super) struct Options {
     pub quality: String,
+    pub workers: usize,
+    pub subtitles: Option<String>,
     pub normalize: bool,
     pub note: String,
     pub inspect: bool,
@@ -68,6 +96,9 @@ fn edges(r: &Range, t: &Take, pad: f64, hz: f64) -> Result<(f64, u64), String> {
 fn plan<'a>(edl: &'a Edl, takes: &'a BTreeMap<String, Take>) -> Result<Plan<'a>, String> {
     if edl.version.is_some_and(|v| v != 1) {
         return Err("expected EDL version 1".into());
+    }
+    if edl.max_duration_s.is_some_and(|v| v <= 0.) {
+        return Err("expected positive max_duration_s".into());
     }
     if edl.total_duration_s.is_some_and(|v| v <= 0.) {
         return Err("expected positive total_duration_s".into());
@@ -149,12 +180,23 @@ fn plan<'a>(edl: &'a Edl, takes: &'a BTreeMap<String, Take>) -> Result<Plan<'a>,
         if start < 0. || ov.duration <= 0. || start + ov.duration > duration + 0.001 {
             return Err("overlay outside output".into());
         }
-        overlays.push(json!({"file":ov.file,"graphic":ov.graphic,"still":ov.still,"start_in_output":start,"duration":ov.duration}));
+        let first = frame_at(start, hz);
+        let end = frame_at(start + ov.duration, hz).min(frames);
+        if end <= first {
+            return Err("overlay has no visible frame".into());
+        }
+        if let Some(i) = ov.land_on_word
+            && frame_at(moment(&words, None, Some(i))?, hz) >= end
+        {
+            return Err("overlay ends before the word's first frame".into());
+        }
+        overlays.push(json!({"first_frame":first,"end_frame":end,"file":ov.file,"graphic":ov.graphic,"still":ov.still,"hold_last":ov.hold_last,"require_alpha":ov.require_alpha,"start_in_output":start,"duration":ov.duration}));
     }
     let matches = edl
         .total_duration_s
         .map(|d| (d - duration).abs() <= 1. / hz + 1e-7);
-    let report = json!({"overlays":overlays,"canvas":edl.canvas,"total_duration_s":edl.total_duration_s,"duration_matches":matches,"ranges":ranges,"duration":duration,"frames":frames,"fps":rate_text,"words":words,"cue_count":cues.len()});
+    let over = edl.max_duration_s.map(|s| (duration - s).max(0.));
+    let report = json!({"max_duration_s":edl.max_duration_s,"over_budget_s":over,"overlays":overlays,"canvas":edl.canvas,"total_duration_s":edl.total_duration_s,"duration_matches":matches,"ranges":ranges,"duration":duration,"frames":frames,"fps":rate_text,"words":words,"cue_count":cues.len()});
     Ok(Plan {
         shots,
         words,
@@ -166,6 +208,13 @@ fn plan<'a>(edl: &'a Edl, takes: &'a BTreeMap<String, Take>) -> Result<Plan<'a>,
     })
 }
 impl Shot<'_> {
+    fn audio_filter(&self) -> String {
+        format!(
+            "aresample=48000:async=1:first_pts=0,apad,atrim=end_sample={},afade=t=in:d=0.03,afade=t=out:st={:.9}:d=0.03",
+            (self.duration * 48000.).round() as u64,
+            self.duration - 0.03
+        )
+    }
     fn extract(
         &self,
         dir: &str,
@@ -176,13 +225,9 @@ impl Shot<'_> {
         crf: &str,
     ) -> Result<(), String> {
         let t = self.take;
-        let tone = if t.meta.hdr {
-            "zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p,"
-        } else {
-            ""
-        };
+        let tone = grade::tone(t.meta.hdr);
         let color = if self.grade == "auto" {
-            grade::auto(dir, &t.path, self.start, self.duration, tone)?
+            grade::auto(dir, &t.path, self.start, self.duration, tone)?.0
         } else {
             grade::preset(self.grade)?.into()
         };
@@ -194,11 +239,7 @@ impl Shot<'_> {
             "{tone}scale={w}:{h},setsar=1,pad={canvas}:(ow-iw)/2:(oh-ih)/2,{color},tpad=stop_mode=clone:stop_duration=1,fps={rate}:start_time=0,trim=end_frame={},format=yuv420p",
             self.frames
         );
-        let af = format!(
-            "aresample=48000:async=1:first_pts=0,apad,atrim=end_sample={},afade=t=in:d=0.03,afade=t=out:st={:.9}:d=0.03",
-            (self.duration * 48000.).round() as u64,
-            self.duration - 0.03
-        );
+        let af = self.audio_filter();
         let start = self.start.to_string();
         let dur = self.duration.to_string();
         let mut args = vec!["-ss", &start, "-t", &dur, "-i", &t.path];
@@ -247,26 +288,28 @@ impl Shot<'_> {
 fn composite(
     dir: &str,
     edl: &Edl,
-    base: &str,
     sound: &sound::Output,
     plan: &Plan,
-    (preset, crf, size): (&str, &str, (u32, u32)),
+    (preset, crf): (&str, &str),
+    inputs: &[String],
     output: &str,
 ) -> Result<(), String> {
-    let inputs: Vec<_> = edl
-        .overlays
-        .iter()
-        .enumerate()
-        .map(|(i, o)| o.plate(dir, base, i, size, &plan.rate))
-        .collect::<Result<_, _>>()?;
     let mut args = vec!["-i", sound.input];
     let mut chain = String::new();
     let mut last = "0:v:0".to_string();
-    for (i, (ov, path)) in edl.overlays.iter().zip(&inputs).enumerate() {
+    for (i, (ov, path)) in edl.overlays.iter().zip(inputs).enumerate() {
+        if ffskill::alpha::in_vp9(path) {
+            args.extend(["-c:v", "libvpx-vp9"])
+        }
         args.extend(["-i", path]);
         let a = ov.start(&plan.words)?;
         let b = a + ov.duration;
-        let hold = if ov.still {
+        let hold = if ov.hold_last {
+            format!(
+                "tpad=stop_mode=clone:stop_duration={:.9},",
+                ov.duration + 1.
+            )
+        } else if ov.still {
             format!(
                 "trim=end_frame=1,tpad=stop_mode=clone:stop_duration={:.9},",
                 ov.duration + 1.
@@ -274,7 +317,14 @@ fn composite(
         } else {
             String::new()
         };
-        chain.push_str(&format!("[{}:v]{hold}settb=AVTB,setpts=PTS-STARTPTS+{a:.9}/TB[o{i}];[{last}][o{i}]overlay=eof_action=pass:repeatlast=0:enable='gte(t,{a:.9})*lt(t,{b:.9})'[v{i}];",i+1));
+        let first = frame_at(a, plan.hz);
+        let end = frame_at(b, plan.hz);
+        let clock = if ov.graphic.is_some() {
+            format!("settb=1/({}),setpts=N+{first}", plan.rate)
+        } else {
+            format!("settb=AVTB,setpts=PTS-STARTPTS+{a:.9}/TB")
+        };
+        chain.push_str(&format!("[{}:v:0]{hold}{clock}[o{i}];[{last}][o{i}]overlay=eof_action=pass:repeatlast=0:enable='gte(n,{first})*lt(n,{end})'[v{i}];",i+1));
         last = format!("v{i}");
     }
     if !matches!(edl.subtitles.as_deref(), None | Some("none")) {
@@ -315,31 +365,17 @@ fn composite(
     Ok(())
 }
 pub(super) fn process(file: &str, opts: Option<Options>) -> Answer {
-    let original = read(file)?;
-    let edl: Edl = decode(&original)?;
+    let mut original = read(file)?;
+    let mut edl: Edl = decode(&original)?;
     let base = os::dirname(&os::abspath(file));
-    let mut takes = BTreeMap::new();
-    if edl
-        .transcripts
-        .keys()
-        .chain(edl.fingerprints.keys())
-        .any(|id| !edl.sources.contains_key(id))
-    {
-        return Err("unknown transcript or fingerprint key".into());
+    if let Some(value) = opts.as_ref().and_then(|o| o.subtitles.as_deref()) {
+        if !matches!(value, "none" | "auto") {
+            return Err("render subtitles override expects auto or none".into());
+        }
+        edl.subtitles = Some(value.into());
+        original["subtitles"] = json!(value);
     }
-    for (id, path) in &edl.sources {
-        takes.insert(
-            id.clone(),
-            load(
-                &base,
-                id,
-                path,
-                &edl.transcripts,
-                &edl.fingerprints,
-                edl.audio_track,
-            )?,
-        );
-    }
+    let takes = load_all(&base, &edl)?;
     let mut p = plan(&edl, &takes)?;
     let layout = edl.mix.layout(&base, &p.words, p.frames as f64 / p.hz)?;
     p.report["mix"] = layout.report();
@@ -369,6 +405,9 @@ pub(super) fn process(file: &str, opts: Option<Options>) -> Answer {
         "final" => (1920, "fast", "20"),
         _ => return Err("expected draft, preview or final".into()),
     };
+    if p.report["over_budget_s"].as_f64().is_some_and(|v| v > 1e-9) {
+        return Err("plan exceeds max_duration_s".into());
+    }
     if p.report["duration_matches"] == false {
         return Err("total_duration_s differs from plan by more than one frame".into());
     }
@@ -385,6 +424,14 @@ pub(super) fn process(file: &str, opts: Option<Options>) -> Answer {
         .canvas
         .map_or_else(|| first.fit(long, long), |[w, h]| (w, h));
     work(&base, "render-", |dir| {
+        let inputs = library::ordered(edl.overlays.len(), opts.workers, |i| {
+            let o = &edl.overlays[i];
+            let path = o.plate(dir, &base, i, size, &p.rate, o.start(&p.words)?)?;
+            if o.require_alpha {
+                graphics::verify_alpha(dir, &path, o.duration, o.still)?
+            }
+            Ok(path)
+        })?;
         let mut list = String::new();
         if let Some(text) = &srt {
             write(dir, "master.srt", text)?
@@ -414,10 +461,10 @@ pub(super) fn process(file: &str, opts: Option<Options>) -> Answer {
         composite(
             dir,
             &edl,
-            &base,
             &sound,
             &p,
-            (preset, crf, size),
+            (preset, crf),
+            &inputs,
             if opts.normalize { "mix.mov" } else { &filename },
         )?;
         if opts.normalize {
@@ -528,6 +575,8 @@ pub(super) fn process(file: &str, opts: Option<Options>) -> Answer {
         let ranges = p.report["ranges"].as_array().unwrap();
         if opts.inspect {
             evidence["inspection"] = review::inspect(dir, &output, &m, &p.words, ranges)?;
+            evidence["inspection"]["overlays"] =
+                review::placements(dir, &output, &m, &p.words, &edl.overlays)?;
         }
         write(
             dir,
@@ -567,4 +616,30 @@ pub(super) fn process(file: &str, opts: Option<Options>) -> Answer {
             json!({"output":output,"snapshot":join(dir,"edl.snapshot.json"),"evidence":join(dir,"review.json"),"duration":m.duration,"audio_duration":m.audio_duration,"frames":m.frames,"cuts":reviews,"review":"needs_review","project":join(dir,"project.md"),"timeline":join(dir,"timeline.json")}),
         )
     })
+}
+
+fn load_all(base: &str, edl: &Edl) -> Result<BTreeMap<String, Take>, String> {
+    let mut takes = BTreeMap::new();
+    if edl
+        .transcripts
+        .keys()
+        .chain(edl.fingerprints.keys())
+        .any(|id| !edl.sources.contains_key(id))
+    {
+        return Err("unknown transcript or fingerprint key".into());
+    }
+    for (id, path) in &edl.sources {
+        takes.insert(
+            id.clone(),
+            load(
+                base,
+                id,
+                path,
+                &edl.transcripts,
+                &edl.fingerprints,
+                edl.audio_track,
+            )?,
+        );
+    }
+    Ok(takes)
 }
