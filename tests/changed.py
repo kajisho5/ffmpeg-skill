@@ -655,6 +655,26 @@ def native_operations_share_the_same_answers_with_mcp(run):
             assert not mcp["isError"] and json.loads(mcp["content"][0]["text"]) == cli, (name, mcp)
             answers.setdefault(name.split("/")[0], cli["result"])
             answers[name] = cli["result"]
+        # A phrase can start in one speaker's turn and finish in another.
+        segments = [
+            {"id": "a", "text": "音響", "speaker_id": "A", "start": 1, "end": 2,
+             "words": [{"text": "音響", "start": 1.2, "end": 1.9}]},
+            {"id": "b", "text": "設計の話", "speaker_id": "B", "start": 2, "end": 3,
+             "words": [{"text": "設計の", "start": 2, "end": 2.4}, {"text": "話", "start": 2.4, "end": 3}]},
+            {"id": "c", "text": "次の質問", "start": 3, "end": 4},
+        ]
+        query = {"phrase": "音響設計", "transcript": {"segments": segments}}
+        request = json.dumps(query)
+        name = "transcription/find"
+        cli = run([name, "-", "--no-overwrite"], env=env, stdin=request)
+        mcp = client.ask("tools/call", {"name": "tool", "arguments": {"name": name, "args": [request, "--json"]}})["result"]
+        assert not mcp["isError"] and json.loads(mcp["content"][0]["text"]) == cli
+        hit, = cli["result"]["hits"]
+        assert hit["word_indices"] == [0, 1] and hit["segment_ids"] == ["a", "b"]
+        assert hit["speaker_ids"] == ["A", "B"] and hit["speaker_id"] is None
+        assert hit["context"]["after"] == "次の質問" and (hit["start"], hit["end"]) == (1.2, 2.4)
+        for invalid in (dict(query, transcript="input.json"), dict(query, fuzzy=0.1), dict(query, phrase="。")):
+            run([name, "-", "--no-overwrite"], env=env, stdin=json.dumps(invalid), fails=2)
         blocked = client.ask("tools/call", {"name": "tool", "arguments": {"name": "provider/thumbnail", "args": ["contract"]}})
         assert "there is no tool" in str(blocked), blocked
     finally:

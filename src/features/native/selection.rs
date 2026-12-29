@@ -1,5 +1,6 @@
 //! Turn transcript selections into the windows consumed by editing::ripple.
 //! Word ranges include both ends, unlike frame intervals.
+pub(super) mod search;
 use super::*;
 use ffskill::round_to;
 use std::collections::BTreeSet;
