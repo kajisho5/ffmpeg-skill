@@ -53,6 +53,16 @@ folders it may read and write; leave it out to allow all.
 
 </details>
 
+## New in 5.6
+
+Choose the opening from one take and the answer from another. Compare repeated lines in the transcript,
+time a title to a word and check every join in the finished video. The [local takes workflow](docs/takes.md)
+brings the editing steps of video-use into the Rust program.
+
+[See the operations from 19 specialist skills](docs/changes-5.6.md), including camera matching, audio
+reference matching, subtitle layout, OTIO exchange and delivery checks. Run `ffmpeg-skill contract --json`
+to see what is available. External models and renderers are optional.
+
 ## You say it, it is done
 
 Left of the green line is what you have. Right of it is what you get.

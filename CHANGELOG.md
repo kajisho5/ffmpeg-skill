@@ -1,5 +1,35 @@
 # Changelog
 
+## 5.6.0
+
+### Edit a conversation across takes
+
+Pick the opening from one recording, the answer from another and the last line from a third. The new local
+`video-editing/takes` workflow brings the editing steps of [video-use](https://github.com/browser-use/video-use/tree/43cfc566833548093455c9d4a46bd69913b7e552)
+into the Rust program (#980, #981, #982).
+
+- Read a shoot folder, transcribe locally or import word times. Compare repeated lines across takes and see
+  words, pauses and pictures together. Check the proposed cuts before rendering.
+- Keep whole words at cuts, grade each shot and fade the sound at joins. Time titles, typing and sound effects
+  to a spoken word. Export the edited word times, captions and optional per-frame dialogue peaks.
+- Check the actual render at cuts and overlays. Each revision keeps its own edit decisions, notes and measurements.
+  [Walk through an edit](https://github.com/kajisho5/ffmpeg-skill/blob/v5.6.0/docs/takes.md).
+
+### Production work from 19 specialist skills
+
+- `edit` remains the usual way to cut. `cut --cut-params` accepts ordered frame cuts. `cut --ripple` maps words
+  and SRT or WebVTT cues onto the shortened video. Multi-source projects can use a shot more than once (#979).
+- Match a camera or a reference recording, set Japanese ruby, exchange EDL and OTIO timelines, verify a card
+  copy, and check for missing streams. `contract --json` lists supported operations and inputs.
+- [See what came from each skill](https://github.com/kajisho5/ffmpeg-skill/blob/v5.6.0/docs/changes-5.6.md).
+  The built-in editing paths use Rust with FFmpeg and ffprobe. Optional engines, renderers and older skill
+  commands have their own dependencies. The takes workflow and external engines are local CLI operations.
+
+### Fixed
+
+- Music ducking now feeds the music and speech detector in matching blocks. Repeating a mix with PCM inputs
+  could give different samples on FFmpeg 7.1. The final block keeps its original length.
+
 ## 5.5.2
 
 ### Fixed
