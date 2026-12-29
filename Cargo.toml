@@ -2,7 +2,7 @@
 name = "ffmpeg-skill-rs"
 version = "5.6.0"
 edition = "2024"
-description = "A Rust port of ffmpeg-skill's tools, checked tool by tool against the Python version"
+description = "Local video editing, transcript-led cuts and production workflows in Rust with FFmpeg"
 license = "MIT"
 publish = false
 

@@ -324,7 +324,10 @@ fn composite(
         } else {
             format!("settb=AVTB,setpts=PTS-STARTPTS+{a:.9}/TB")
         };
-        chain.push_str(&format!("[{}:v:0]{hold}{clock}[o{i}];[{last}][o{i}]overlay=eof_action=pass:repeatlast=0:enable='gte(n,{first})*lt(n,{end})'[v{i}];",i+1));
+        // FFmpeg 6.1 can count secondary frames in overlay's n. Use
+        // presentation time on the delivery grid for both boundaries.
+        let frame = format!("round(t*({}))", plan.rate);
+        chain.push_str(&format!("[{}:v:0]{hold}{clock}[o{i}];[{last}][o{i}]overlay=eof_action=pass:repeatlast=0:enable='gte({frame},{first})*lt({frame},{end})'[v{i}];",i+1));
         last = format!("v{i}");
     }
     if !matches!(edl.subtitles.as_deref(), None | Some("none")) {

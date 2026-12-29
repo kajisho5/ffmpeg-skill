@@ -1177,8 +1177,13 @@ def japanese_caption_tracks_and_visible_frames(run):
         size = 320 * 180
         assert len(pixels) == 60 * size, (tool, len(pixels))
         frames = [pixels[i:i+size] for i in range(0, len(pixels), size)]
-        visible = [i for i, frame in enumerate(frames) if max(frame) > 128]
+        # edit deliberately fades each caption in at 55% opacity. Its
+        # first frame can peak below 128 after scaling and compression.
+        # Require a visible area on every frame and full brightness after
+        # the entry frame. Check the exact same frame numbers on every CPU.
+        visible = [i for i, frame in enumerate(frames) if sum(p > 64 for p in frame) >= 20]
         assert visible == [*range(10, 25), *range(35, 50)], (tool, visible)
+        assert all(max(frames[i]) > 128 for i in visible if tool != "edit" or i not in (10, 35))
         assert sum((a > 128) != (b > 128) for a, b in zip(frames[15], frames[40])) > 30, tool
 
 
