@@ -174,7 +174,7 @@ const OPS: &[(&str, &str, Run)] = &[
     ),
     (
         "transcription/find",
-        "words [{start,end,text},...], query (whole words)",
+        "words [{start,end,text},...], query (whole words) or transcript(s), phrase, optional fuzzy and context",
         text::find,
     ),
     (

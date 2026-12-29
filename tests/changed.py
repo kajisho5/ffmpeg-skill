@@ -655,6 +655,26 @@ def native_operations_share_the_same_answers_with_mcp(run):
             assert not mcp["isError"] and json.loads(mcp["content"][0]["text"]) == cli, (name, mcp)
             answers.setdefault(name.split("/")[0], cli["result"])
             answers[name] = cli["result"]
+        # A phrase can start in one speaker's turn and finish in another.
+        segments = [
+            {"id": "a", "text": "音響", "speaker_id": "A", "start": 1, "end": 2,
+             "words": [{"text": "音響", "start": 1.2, "end": 1.9}]},
+            {"id": "b", "text": "設計の話", "speaker_id": "B", "start": 2, "end": 3,
+             "words": [{"text": "設計の", "start": 2, "end": 2.4}, {"text": "話", "start": 2.4, "end": 3}]},
+            {"id": "c", "text": "次の質問", "start": 3, "end": 4},
+        ]
+        query = {"phrase": "音響設計", "transcript": {"segments": segments}}
+        request = json.dumps(query)
+        name = "transcription/find"
+        cli = run([name, "-", "--no-overwrite"], env=env, stdin=request)
+        mcp = client.ask("tools/call", {"name": "tool", "arguments": {"name": name, "args": [request, "--json"]}})["result"]
+        assert not mcp["isError"] and json.loads(mcp["content"][0]["text"]) == cli
+        hit, = cli["result"]["hits"]
+        assert hit["word_indices"] == [0, 1] and hit["segment_ids"] == ["a", "b"]
+        assert hit["speaker_ids"] == ["A", "B"] and hit["speaker_id"] is None
+        assert hit["context"]["after"] == "次の質問" and (hit["start"], hit["end"]) == (1.2, 2.4)
+        for invalid in (dict(query, transcript="input.json"), dict(query, fuzzy=0.1), dict(query, phrase="。")):
+            run([name, "-", "--no-overwrite"], env=env, stdin=json.dumps(invalid), fails=2)
         blocked = client.ask("tools/call", {"name": "tool", "arguments": {"name": "provider/thumbnail", "args": ["contract"]}})
         assert "there is no tool" in str(blocked), blocked
     finally:
@@ -725,6 +745,32 @@ def native_operations_share_the_same_answers_with_mcp(run):
     for before, expected in [(zero, "PASS"), ({}, "UNKNOWN"), (dict(zero, data_streams=1), "UNKNOWN")]:
         job = json.dumps({"input": before, "output": zero})
         assert run(["qc/streams", "-", "--no-overwrite"], stdin=job)["result"]["verdict"] == expected
+
+
+@case
+def ingest_proxy_repeats_the_same_x264_picture_and_audio(run):
+    # The mismatch was one chroma level in a B-frame on FFmpeg 7.1.
+    run.make("-f lavfi -i testsrc2=s=320x180:r=25:d=3 -f lavfi -i sine=523:r=48000:d=3 "
+             "-c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac", "signal.mp4")
+
+    def frames(path):
+        return subprocess.check_output(["ffmpeg", "-v", "error", "-xerror", "-i", str(run.at / path),
+                                        "-map", "0:v:0", "-map", "0:a:0", "-f", "framemd5", "-"])
+
+    direct = run("proxy signal.mp4 --width 160 -o direct.mp4 --x264-single-thread")
+    assert direct["encoder"] == "libx264" and "-threads:v 1" in direct["commands"][0]
+    reference = frames("direct.mp4")
+    assert sum(row.startswith(b"0,") for row in reference.splitlines()) == 75
+    assert any(row.startswith(b"1,") for row in reference.splitlines())
+    for i in range(2):
+        path = f"ingested-{i}.mp4"
+        job = {"input": "signal.mp4", "output": path, "params": {"width": 160}}
+        result = run(["ingest/proxy", "-", "--no-overwrite"], stdin=json.dumps(job))["result"]
+        assert "-threads:v 1" in result["result"]["commands"][0]
+        assert frames(path) == reference
+    for options in ("", "--codec hevc --x264-single-thread"):
+        plan = run(f"proxy signal.mp4 -o planned.mp4 --dry-run {options}")
+        assert "-threads:v 1" not in plan["commands"][0]
 
 
 @case

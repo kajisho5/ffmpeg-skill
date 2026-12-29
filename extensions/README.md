@@ -62,6 +62,12 @@ ffmpeg-skill ingest/copy '{"input":"a.mp4","output":"verified.mp4","params":{"re
 ffmpeg-skill sound-design/loop-bed '{"input":"a.wav","output":"bed.wav","params":{"duration":2,"crossfade":0.25,"search":0}}' --json
 ```
 
+For `ingest/proxy`, libx264 uses one encoding thread to prevent intermittent
+one-level chroma differences between repeated encodes on the same machine.
+This may slow down large proxies. For the same setting on the standalone
+command use `proxy INPUT --x264-single-thread -o OUTPUT.mp4`. Other encoders
+and the usual standalone defaults are unchanged.
+
 For `transcription/select`, word indices are inclusive. Pass `result.spans`,
 the original transcript and any subtitles into the existing ripple job. Word
 overlap defaults to refusal. Explicit inclusion also reports the affected
@@ -84,6 +90,56 @@ The destination must be separate. Resume only reuses complete matching files.
 An existing history or manifest blocks the copy. A successful transfer writes a
 first ASC MHL generation with a C4 chain and a SHA-256 manifest. Check
 `result.verified` before using the copy. Retain the original card.
+
+### Search speech across words and speaker turns
+
+`transcription/find` keeps the existing `words` and `query` form for whole words.
+Use `phrase` with one inline `transcript` or an ordered list of `transcripts` to
+search inside words and across segments. For example, this search finds 音響設計
+across two adjacent words.
+
+```json
+{
+  "phrase": "音響設計",
+  "transcript": {
+    "language": "ja",
+    "segments": [
+      {"id": "s1", "text": "音響設計の話", "start": 0, "end": 2,
+       "words": [
+         {"start": 0, "end": 0.5, "text": "音響"},
+         {"start": 0.5, "end": 1.1, "text": "設計の"},
+         {"start": 1.1, "end": 2, "text": "話"}
+       ]}
+    ]
+  }
+}
+```
+
+The hit spans 0 to 1.1 seconds and includes word indices 0 and 1. The matched
+text stops at 計, but the time range extends to the end of the word 設計の.
+If a segment has no words, the hit reports segment timing and null word
+indices. Review the context and speaker IDs before choosing a cut.
+
+For both search and selection, either number every word from zero in
+transcript order or omit all indices. A missing word speaker inherits the
+segment speaker. An explicit `"speaker_id": null` means unknown.
+Phrase timing includes the earliest start and latest end of the matched
+units, including when their timestamps overlap slightly.
+
+The phrase search follows the [upstream matching rules](https://github.com/kajisho5/transcription-skill/blob/5485c60100ec525d804f79e2533bdb1748d68ecc/src/transcription_skill/search.py).
+It folds width, case, kana dashes and punctuation. Set `context` to 0–10
+segments per side (default 1). Optional `fuzzy` accepts 0.5–1.0. Exact and
+normalized hits take precedence over approximate matches. Each hit is checked
+for literal spelling at its own position, ignoring whitespace. A query such
+as `design!` requires the adjacent `!` for an exact match even though the
+displayed span ends at the last letter. Up to 100 documents
+and 500 phrase characters are supported. Fuzzy search is restricted to 64
+normalized characters and a work limit per document.
+
+Supply the documents inline. Search checks segment and word timing, order
+and indices. It does not validate upstream provenance or read file paths.
+Split large searches if they exceed 4 million normalized characters per
+transcript, 10,000 hits or 16 MiB of hit data.
 
 ## Older project requests
 

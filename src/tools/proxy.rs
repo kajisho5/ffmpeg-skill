@@ -47,6 +47,13 @@ pub fn options() -> Vec<Opt> {
             "force a constant output frame rate",
             Val::None,
         ),
+        opt(
+            &["--x264-single-thread"],
+            "x264_single_thread",
+            Ty::Flag,
+            "use one encoding thread for repeatable libx264 proxies (other encoders unchanged)",
+            Val::Bool(false),
+        ),
         opt(&["--no-audio"], "no_audio", Ty::Flag, "", Val::Bool(false)),
     ];
     o.extend(common(30));
@@ -174,7 +181,11 @@ pub fn main() {
         "-vf".into(),
         with_cfr(&chain, &meta, fps.as_ref()),
     ]);
-    cmd.extend(video_args(&meta, crf, "veryfast"));
+    let mut encoder = video_args(&meta, crf, "veryfast");
+    if a.flag("x264_single_thread") {
+        crate::state::st().gpu.single_thread_x264(&mut encoder);
+    }
+    cmd.extend(encoder);
     cmd.extend(cfr_args(&meta, fps.as_ref()));
     cmd.extend(["-map".into(), "0:v:0".into()]);
     if has_audio {

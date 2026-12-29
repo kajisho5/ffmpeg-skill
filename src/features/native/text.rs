@@ -62,6 +62,9 @@ fn interval(item: &Value) -> Result<(f64, f64), String> {
 }
 
 pub(super) fn find(doc: &Value) -> Answer {
+    if doc.get("phrase").is_some() {
+        return super::selection::search::find(doc);
+    }
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Request {

@@ -24,6 +24,8 @@ serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10.9"
 unicode-normalization = "0.1"
 unicode-segmentation = "1.14"
+caseless = "0.2.2"
+unicode-general-category = "1.1.0"
 
 # musl's own memory asks the system for every large block anew, a fifth of the time listening takes
 [target.'cfg(target_env = "musl")'.dependencies]
