@@ -24,13 +24,20 @@ pub(super) fn preset(s: &str) -> Result<&str, String> {
         _ => Err(format!("unsupported grade: {s}")),
     }
 }
+pub(super) fn tone(hdr: bool) -> &'static str {
+    if hdr {
+        "zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p,"
+    } else {
+        ""
+    }
+}
 pub(super) fn auto(
     dir: &str,
     path: &str,
     start: f64,
     duration: f64,
     tone: &str,
-) -> Result<String, String> {
+) -> Result<(String, Value), String> {
     let graph = format!(
         "fps={:.6}:round=up,{tone}format=yuv420p,signalstats,metadata=print:file=-",
         (10. / duration).clamp(0.5, 10.)
@@ -62,6 +69,7 @@ pub(super) fn auto(
                 l.strip_prefix(&format!("lavfi.signalstats.{key}="))?
                     .parse::<f64>()
                     .ok()
+                    .filter(|v| v.is_finite())
             })
             .collect();
         if values.is_empty() {
@@ -87,7 +95,9 @@ pub(super) fn auto(
     } else {
         0.98
     };
-    Ok(format!(
-        "eq=contrast={contrast:.3}:gamma={gamma:.3}:saturation={saturation:.3}"
+    let filter = format!("eq=contrast={contrast:.3}:gamma={gamma:.3}:saturation={saturation:.3}");
+    Ok((
+        filter,
+        json!({"brightness":brightness,"luma_range":range,"saturation":sat}),
     ))
 }

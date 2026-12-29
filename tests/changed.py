@@ -1406,6 +1406,81 @@ def spoken_takes_preserve_music_headroom_until_mastering(run):
     assert fundamental > 0 and third < .01 * fundamental, (fundamental, third)
 
 
+@case
+def spoken_takes_pack_grade_export_and_overlay_checks(run):
+    def ask(action, code=0, **options):
+        reply = run(["video-editing/takes", "-", "--no-overwrite"], fails=code,
+                    stdin=json.dumps(dict(action=action, **options)))
+        return reply["error" if code else "result"]
+
+    directory = run.at / "session"
+    transcripts = directory / "edit" / "transcripts"
+    transcripts.mkdir(parents=True)
+    words = [{"text": "hello", "start": .4, "end": .64, "speaker_id": "speaker_1"},
+             {"text": "WORLD!", "start": .64, "end": .96, "speaker_id": "speaker_1"}]
+    for name in ["B", "A"]:
+        (transcripts / f"{name}.json").write_text(json.dumps({"words": words}), encoding="utf-8")
+    packed = ask("pack", directory=str(transcripts))
+    assert [r["source"] for r in packed["alternatives"][0]["ranges"]] == ["A", "B"]
+    assert Path(packed["packed"]).read_text(encoding="utf-8").count("S1 hello WORLD!") == 2
+    # The fifth frame of 8 in a 3 s strip starts exactly on the cut.
+    run.make("-f lavfi -i color=black:s=320x180:r=25:d=4 -vf drawbox=c=red:t=fill:enable=gte(t\\\\,1.84) -c:v libx264", "switch.mp4")
+    strip = ask("timeline", input="switch.mp4", start=.34, end=3.34)
+    row = subprocess.check_output(["ffmpeg", "-v", "error", "-i", strip["image"], "-vf", "crop=1440:2:0:40",
+                                   "-pix_fmt", "rgb24", "-f", "rawvideo", "-"])
+    assert row[3*630] < 40 and row[3*810] > 180
+    # No source clips were present or needed by pack.
+    run.make("-f lavfi -i color=black:s=320x180:r=25:d=2 -f lavfi -i sine=f=660:r=48000:d=2 -c:v libx264 -c:a aac", "session/A.mp4")
+    shutil.copyfile(directory / "A.mp4", directory / "B.mp4")
+    prepared = ask("prepare", directory="session", reuse_transcripts=True, workers=2)
+    assert prepared["alternatives"] == packed["alternatives"]
+    assert "workers" in ask("prepare", 2, directory="session", workers=5)["message"]
+    strip = ask("timeline", input="session/A.mp4", start=0, end=2, reuse_transcript=True)
+    assert Path(strip["transcript"]) == transcripts / "A.json" and strip["gaps"][0] == [0, .4]
+    grade = ask("grades", input="session/A.mp4", start=.2, end=1.5)
+    assert grade["analysis"]["stats"]["brightness"] < .1 and "gamma=1.100" in grade["analysis"]["filter"]
+    assert "curves" in grade["presets"]["warm_cinematic"]
+    path = Path(prepared["edl"])
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    doc.update(canvas=[320, 180], subtitles="auto", captions=dict(case="title", color="FFEEFF"),
+               ranges=[dict(source="B", start=0, end=1), dict(source="A", start=0, end=1)],
+               max_duration_s=1.5, padding=.04, overlays=[
+                   dict(graphic=dict(template="typewriter", text="EDIT"), land_on_word=0, reveal=.37,
+                        duration=1, require_alpha=True),
+                   dict(graphic=dict(template="sticker", text="NEXT"), start_in_output=1, duration=1, require_alpha=True)])
+    def save():
+        path.write_text(json.dumps(doc), encoding="utf-8")
+    save()
+    job = dict(edl=str(path), quality="draft", normalize=False, approved=True, workers=2)
+    assert ask("plan", edl=str(path))["over_budget_s"] == .5
+    assert "max_duration_s" in ask("render", 2, **job)["message"]
+    doc["max_duration_s"] = 2
+    save()
+    export = ask("export", edl=str(path), envelope=True)
+    data = json.loads(Path(export["timing"]).read_text(encoding="utf-8"))
+    assert [w["first_frame"] for w in data["words"]] == [10, 16, 35, 41], data
+    assert data["words"][-1]["end_frame"] == 49
+    assert len(data["voice"]["peak"]) == 50 and min(data["voice"]["peak"]) > 0
+    assert Path(export["srt"]).read_text(encoding="utf-8").count("Hello World!") == 2
+    output = ask("render", inspect=True, subtitles="none", **job)
+    assert not (Path(output["directory"]) / "master.srt").exists()
+    assert json.loads(path.read_text(encoding="utf-8"))["subtitles"] == "auto"
+    assert json.loads(Path(output["snapshot"]).read_text(encoding="utf-8"))["subtitles"] == "none"
+    reviews = json.loads(Path(output["evidence"]).read_text(encoding="utf-8"))["inspection"]["overlays"]
+    assert len(reviews) == 2 and all(Path(r["samples"][0]["image"]).is_file() for r in reviews)
+    raw = subprocess.check_output(["ffmpeg", "-v", "error", "-i", output["output"], "-pix_fmt", "gray", "-f", "rawvideo", "-"])
+    stride = 320*180
+    def pixels(frame):
+        return [i % 320 for i, value in enumerate(raw[stride*frame:stride*(frame+1)]) if value > 120]
+    before, after = pixels(2), pixels(10)
+    assert len(pixels(9)) < .95*len(after) and len(pixels(11)) > .95*len(after)
+    assert before and len(after) > 2*len(before) and abs(min(before)-min(after)) <= 2
+    doc["overlays"] = [dict(file=str(directory / "A.mp4"), start_in_output=0, duration=1, require_alpha=True)]
+    save()
+    assert "alpha" in ask("render", 2, **job)["message"]
+    assert len(list(path.parent.glob("render-*"))) == 1
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--program", type=Path, required=True)

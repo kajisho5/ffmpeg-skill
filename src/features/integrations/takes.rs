@@ -19,7 +19,30 @@ type Paths = BTreeMap<String, String>;
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum Job {
+    Pack {
+        directory: Option<String>,
+        transcripts: Option<Paths>,
+        silence: Option<f64>,
+        edit_dir: Option<String>,
+    },
+    Listen {
+        input: String,
+        language: Option<String>,
+        #[serde(default)]
+        audio_track: u32,
+    },
+    Grades {
+        input: Option<String>,
+        start: Option<f64>,
+        end: Option<f64>,
+    },
+    Export {
+        edl: String,
+        #[serde(default)]
+        envelope: bool,
+    },
     Prepare {
+        workers: Option<usize>,
         directory: Option<String>,
         #[serde(default)]
         reuse_transcripts: bool,
@@ -40,6 +63,8 @@ enum Job {
         start: f64,
         end: f64,
         transcript: Option<String>,
+        #[serde(default)]
+        reuse_transcript: bool,
         n_frames: Option<usize>,
         #[serde(default)]
         audio_track: u32,
@@ -57,6 +82,8 @@ enum Job {
         #[serde(default)]
         inspect: bool,
         previous: Option<String>,
+        workers: Option<usize>,
+        subtitles: Option<String>,
     },
 }
 #[derive(Deserialize)]
@@ -64,6 +91,7 @@ enum Job {
 struct Edl {
     version: Option<u32>,
     total_duration_s: Option<f64>,
+    max_duration_s: Option<f64>,
     canvas: Option<[u32; 2]>,
     #[serde(default)]
     mix: sound::Mix,
@@ -103,6 +131,10 @@ struct Overlay {
     graphic: Option<graphics::Graphic>,
     #[serde(default)]
     still: bool,
+    #[serde(default)]
+    hold_last: bool,
+    #[serde(default)]
+    require_alpha: bool,
     start_in_output: Option<f64>,
     land_on_word: Option<usize>,
     reveal: Option<f64>,
@@ -317,7 +349,21 @@ fn ff(dir: &str, args: &[&str]) -> Result<Vec<u8>, String> {
 }
 pub(super) fn run(v: &Value) -> Answer {
     match decode(v)? {
+        Job::Grades { input, start, end } => render::grades(input, start, end),
+        Job::Export { edl, envelope } => render::export(&edl, envelope),
+        Job::Listen {
+            input,
+            language,
+            audio_track,
+        } => library::listen(&input, language.as_deref(), audio_track),
+        Job::Pack {
+            directory,
+            transcripts,
+            silence,
+            edit_dir,
+        } => library::pack(directory, transcripts, silence, edit_dir),
         Job::Prepare {
+            workers,
             directory,
             reuse_transcripts,
             sources,
@@ -352,63 +398,36 @@ pub(super) fn run(v: &Value) -> Answer {
                 let mut inventory = json!({});
                 let mut warnings = vec![];
                 let mut edl = json!({"version":1,"audio_track":audio_track.unwrap_or(0),"sources":{},"ranges":[],"transcripts":{},"fingerprints":{}});
-                for (i, (id, path)) in sources.iter().enumerate() {
-                    if reuse_transcripts
-                        && !transcripts.contains_key(id)
-                        && let Some(path) = library::sidecar(root, id, audio_track.unwrap_or(0))
-                    {
-                        transcripts.insert(id.clone(), path);
+                let track = audio_track.unwrap_or(0);
+                if reuse_transcripts {
+                    for id in sources.keys() {
+                        if !transcripts.contains_key(id)
+                            && let Some(path) = library::sidecar(root, id, track)
+                        {
+                            transcripts.insert(id.clone(), path);
+                        }
                     }
-                    let original = source(".", path);
-                    regular(&original)?;
-                    let fingerprint = sha256::of_file(&original).map_err(|e| e.to_string())?;
-                    let mut take = load(
-                        ".",
+                }
+                let ids: Vec<_> = sources.keys().collect();
+                let batch = library::ordered(ids.len(), workers.unwrap_or(1), |i| {
+                    let id = ids[i];
+                    library::prepare(
                         id,
-                        path,
+                        &sources[id],
                         &transcripts,
-                        &Paths::new(),
-                        audio_track.unwrap_or(0),
-                    )?;
+                        track,
+                        listen,
+                        language.as_deref(),
+                    )
+                    .map_err(|e| format!("{id}: {e}"))
+                })?;
+                let mut choices = transcript::Choices::default();
+                for (i, (take, fingerprint, peak)) in batch.into_iter().enumerate() {
+                    let id = ids[i];
                     let m = &take.meta;
                     let selected = take.track;
-                    let check_audio = listen && !transcripts.contains_key(id) && m.audio;
-                    let peak = if check_audio {
-                        Some(
-                            ffskill::analysis::measured_peak_dbfs(&take.path, i64::from(selected))
-                                .ok_or_else(|| {
-                                    format!("{id}: cannot measure audio track {selected}")
-                                })?,
-                        )
-                    } else {
-                        None
-                    };
-                    if check_audio && peak.is_some_and(|p| p < -60.) {
+                    if peak.is_some_and(|p| p < -60.) {
                         warnings.push(format!("{id}: track {selected} below -60 dBFS, skipped transcription. Available audio tracks: {}",m.tracks));
-                    } else if check_audio {
-                        let ask = heard::Ask {
-                            fillers: true,
-                            otherwise: "supply transcripts with word times",
-                            language: language.as_deref(),
-                            stream: audio_track.unwrap_or(0).into(),
-                            ..Default::default()
-                        };
-                        let heard = heard::words(&take.path, &ask);
-                        take.words = heard
-                            .words
-                            .into_iter()
-                            .map(|w| Word {
-                                text: w.text,
-                                start: w.start,
-                                end: w.end,
-                                speaker_id: None,
-                                kind: "word".into(),
-                            })
-                            .collect();
-                        transcript::validate(&mut take.words, &take.path, m.duration)?;
-                    }
-                    if sha256::of_file(&take.path).map_err(|e| e.to_string())? != fingerprint {
-                        return Err(format!("source changed during preparation: {id}"));
                     }
                     inventory[id] = json!({"duration":m.duration,"width":m.width,"height":m.height,"display_aspect":m.aspect,"fps":m.fps,"audio":m.audio,"tracks":m.tracks,"audio_track":selected,"peak_dbfs":peak,"hdr":m.hdr,"entries":take.words.len()});
                     edl["sources"][id] = json!(take.path);
@@ -423,7 +442,7 @@ pub(super) fn run(v: &Value) -> Answer {
                         edl["ranges"].as_array_mut().unwrap().extend(ranges);
                     }
                     packed.push_str(&format!("## {id} ({:.3}s)\n", m.duration));
-                    packed.push_str(&transcript::pack(&take.words, gap));
+                    packed.push_str(&choices.add(id, &take.words, gap));
                 }
                 write(dir, "takes_packed.md", &packed)?;
                 write(
@@ -432,7 +451,7 @@ pub(super) fn run(v: &Value) -> Answer {
                     &serde_json::to_string_pretty(&edl).unwrap(),
                 )?;
                 Ok(
-                    json!({"sources":inventory,"warnings":warnings,"edl":join(dir,"edl.json"),"packed":join(dir,"takes_packed.md")}),
+                    json!({"sources":inventory,"alternatives":choices.repeats(),"warnings":warnings,"edl":join(dir,"edl.json"),"packed":join(dir,"takes_packed.md")}),
                 )
             })
         }
@@ -441,6 +460,7 @@ pub(super) fn run(v: &Value) -> Answer {
             start,
             end,
             transcript,
+            reuse_transcript,
             n_frames,
             audio_track,
             edit_dir,
@@ -455,6 +475,19 @@ pub(super) fn run(v: &Value) -> Answer {
             if !(2..=16).contains(&frames) {
                 return Err("n_frames must be 2–16".into());
             }
+            let transcript = if reuse_transcript {
+                if transcript.is_some() {
+                    return Err("choose transcript or reuse_transcript".into());
+                }
+                let root = join(&os::dirname(&input), "edit");
+                Some(library::transcript_file(
+                    &root,
+                    &os::path_stem(&input),
+                    audio_track,
+                ))
+            } else {
+                transcript
+            };
             let words = transcript
                 .as_deref()
                 .map(|p| transcript::read_words(p, m.duration))
@@ -478,6 +511,8 @@ pub(super) fn run(v: &Value) -> Answer {
             note,
             inspect,
             previous,
+            workers,
+            subtitles,
         } => render::process(
             &edl,
             Some(render::Options {
@@ -486,10 +521,17 @@ pub(super) fn run(v: &Value) -> Answer {
                 note: note.unwrap_or_default(),
                 inspect,
                 previous,
+                workers: workers.unwrap_or(1),
+                subtitles,
             }),
         ),
         Job::Render { .. } => Err("confirm the editing strategy before rendering".into()),
     }
+}
+
+/// First output frame whose presentation time is at or after a boundary.
+fn frame_at(seconds: f64, hz: f64) -> u64 {
+    (seconds * hz - 1e-8).ceil() as u64
 }
 
 fn moment(words: &[Word], seconds: Option<f64>, index: Option<usize>) -> Result<f64, String> {

@@ -20,7 +20,7 @@ const WORKERS: [&str; 6] = [
 ];
 pub(super) fn catalog() -> Value {
     let mut v = json!({
-      "video-editing/takes":"Local CLI. action: prepare (directory or sources, optional listen or transcripts), timeline (input, start, end, optional n_frames), plan or render (edl path, render requires approved, optional inspect and previous). See docs/takes.md.",
+      "video-editing/takes":"Local CLI. actions: prepare (directory or sources), listen (input), pack (transcripts or directory), grades (optional input), timeline (input, start, end), plan/export/render (edl path, render requires approved). Optional workers on prepare/render. See docs/takes.md.",
       "remotion-ffmpeg/render":"project, composition, timeline, output, width, height, fps, frames, alpha, audio; optional workers, options, overlay, font, frame, codec, crf, fast, frame_range (inclusive)",
       "hyperframes/render":"project, output, width, height, fps, frames, alpha, audio; optional workers",
       "detection/ocr":"input, lang, optional at (seconds array), psm, level, min_score, vertical, analysis_width; Tesseract"

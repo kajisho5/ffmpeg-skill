@@ -94,6 +94,86 @@ for reactions and breaths there. Check adjacent frames before shortening
 a pause or a speaker handoff. Mark false starts, compare alternative readings
 and preserve the reason for the selected take in `ranges[].reason`.
 
+## Compare readings without rendering
+
+    ffmpeg-skill video-editing/takes '{"action":"pack","directory":"shoot/edit/transcripts"}' --json
+    ffmpeg-skill video-editing/takes '{"action":"listen","input":"shoot/A.MP4","language":"en","audio_track":0}' --json
+    ffmpeg-skill video-editing/takes '{"action":"grades","input":"shoot/A.MP4","start":1,"end":4}' --json
+
+* `pack` reads top-level JSON transcripts without opening the videos. Give
+  `directory` or an explicit `transcripts` map. `silence` and `edit_dir` work
+  as for preparation. Each file stem (including any track suffix) is an ID.
+  Use a dedicated transcript folder. A malformed input fails the batch.
+* Both `pack` and `prepare` return `alternatives`. These group repeated spoken
+  phrases by lowercased text with trailing punctuation removed. Each candidate
+  includes its source, start, end and original wording. Listen before choosing
+  a take. Repetition may be intentional. Sound events remain in the reading view.
+* `listen` returns local word timings for one recording, including fillers when
+  detected. A quiet track returns its peak and `skipped`. To inspect a source
+  timeline with its matching transcript add `"reuse_transcript":true`. This reads
+  the track-specific JSON in `edit/transcripts` beside that source and fails if
+  missing. Use `transcript` for a different file.
+* `grades` lists the fixed presets. Supply an input for measured brightness,
+  luma range, saturation and a proposed numeric EQ grade. Optional start and
+  end are source seconds. HDR measurements use the same SDR conversion as
+  rendering. Inspect a representative frame before choosing a look. No video
+  is written. Use the existing color tool for standalone corrections.
+* `workers` on prepare or render accepts 1–4 (default 1). Sources and independent
+  graphic plates can run concurrently. IDs and layer order remain deterministic.
+  Multiple local listeners require additional memory. The existing speech
+  cache is shared. No external agent or installer is launched.
+
+## Hand off a cut to an animator
+
+    ffmpeg-skill video-editing/takes '{"action":"export","edl":"edit/edl.json","envelope":true}' --json
+
+Set `max_duration_s` for a hard runtime budget. The plan reports `over_budget_s`
+after rounding and word protection. Shorten or reorder the selection until the
+overage is zero. Rendering refuses an overrun. The plan and export remain
+available to help revise it.
+
+Export creates a new folder with `timing.json` and, for timed words, `words.srt`.
+It can run before graphic assets exist. It exports word-based cues even for
+a clean master and ignores any external SRT. Check `word_timing_available` on
+each range for gaps in coverage. It does not check the final mix or approve a
+render. Use the same EDL for the handoff and the composite.
+
+* Times are output seconds. `first_frame` is zero-based and `end_frame` is
+  exclusive. Both use the first presentation time at or after the boundary.
+  `words` excludes sound events, so indices match `land_on_word`. A word shorter
+  than a frame can have an empty frame interval. Preserve its original time.
+* With `envelope`, `voice.peak` has one unsigned peak per video frame, full scale
+  32768. It uses the selected stereo track conformed to 48 kHz with the same
+  fades as extraction, before music, effects and normalization. Shots without
+  an audio stream contribute silence. Allow temporary PCM space for one shot.
+* Match canvas, frame rate and duration with the renderer. Confirm palette and
+  font availability, especially on machines with different installed fonts.
+  Render each animation to a separate file. Supply the files in stacking order.
+  For an explainer allow time for a viewer to read the finished diagram.
+
+For simple text a native plate suffices. In `overlays` try this entry when
+word 8 has enough lead and tail time.
+
+```json
+{"graphic":{"template":"typewriter","text":"FINAL","color":"85A7FE"},
+ "land_on_word":8,"reveal":0.45,"duration":1.48,"require_alpha":true}
+```
+
+The typewriter centers the entire line, revealing up to 100 graphemes in
+place. Choose an optional font family and six-digit RGB color. With `reveal`
+the final character lands on the selected word's first frame. Otherwise the
+reveal takes 60% of the slot. Several characters can share a frame. The
+internal ASS clock counts frames and is private to the generated plate.
+Additional native graphics are `progress`, `countdown` (integer `from`, 0–600),
+`hook` (title) and `meme` (top or bottom or both).
+
+For a file overlay `"hold_last":true` freezes the final frame for the remaining
+slot. `still` holds the first frame. Choose only one. For VP9 with tagged
+transparency the composite uses libvpx-vp9. `"require_alpha":true` decodes the
+plate and requires at least one used frame with visible and transparent
+content. With `inspect`, check the windows around each overlay in the decoded
+master. The pictures still need a viewer to judge legibility and design.
+
 ## Time graphics and sound to the edit
 
 The EDL accepts version 1, `beat`, `quote` and `reason` on each selection.
@@ -174,6 +254,11 @@ ffmpeg-skill video-editing/takes '{"action":"render","edl":"edit/edl.json","appr
   angle brackets, braces and backslashes from subtitle markup. Auto creates uppercase pairs, splitting at pauses, speaker
   changes and punctuation, allowing a third word for very fast speech. Set
   `captions.words` and `captions.uppercase` to override grouping and case.
+  For more control use `case` (upper, title or natural) in place of `uppercase`.
+  Title capitalizes whitespace-separated words. Style options include `bold`,
+  `outline` (0–12) and `color` (RRGGBB). A render request may override the
+  EDL with `"subtitles":"none"` or `"subtitles":"auto"` for that revision.
+  The effective setting is saved in the snapshot. The input EDL is unchanged.
 * For animation, agree on content, size, timing and alpha at each placement.
   Use the existing optional Remotion or HyperFrames integrations, or supply
   a compatible pre-rendered asset from Manim or PIL. Independent assets may
