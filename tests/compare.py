@@ -4053,6 +4053,11 @@ def compare_write_tool(tool, before, program, work: Path, fx: Path, twice: bool,
             # gain, both exact block sizes, and every other byte of the command.
             doc = results["old"].get("doc", {})
             if isinstance(doc.get("commands"), list):
+                # FFmpeg 6 needs the same dry-branch reblocking as the gate.
+                if re.match(rb"ffprobe version n?6[.]\d", subprocess.check_output(["ffprobe", "-version"])):
+                    doc["commands"] = [c.replace("[main]asplit=2[mainA][sc]",
+                                                 "[main]asplit=2[voice][sc];[voice]asetnsamples=n=1024:p=0[mainA]")
+                                       for c in doc["commands"]]
                 doc["commands"] = [c.replace("apad[mwet]", "apad,asetnsamples=n=1024:p=0[mwet]")
                                    .replace("dcshift=shift=0.000001[key]", "dcshift=shift=0.000001,asetnsamples=n=1024:p=0[key]")
                                    for c in doc["commands"]]

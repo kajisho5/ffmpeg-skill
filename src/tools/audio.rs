@@ -577,6 +577,17 @@ fn voice_chain(level: &str, floor: Option<f64>) -> String {
     chain.replacen("highpass=f=80,", &format!("highpass=f=80,{stage},"), 1)
 }
 
+/// FFmpeg 6.1 can lose the final partial block in amix when the voice
+/// and gate have different packet sizes. Reblock the dry branch after
+/// splitting. Keep its exact length even for a short replacement track.
+pub fn speech_duck_split() -> &'static str {
+    if crate::runner::ffmpeg_version().0 == 6 {
+        "[main]asplit=2[voice][sc];[voice]asetnsamples=n=1024:p=0[mainA]"
+    } else {
+        "[main]asplit=2[mainA][sc]"
+    }
+}
+
 /// Duck a `[music]` bed with the `[sc]` speech key using the audio tool's
 /// default threshold and response. The result is `[ducked]`, still floating point.
 pub fn speech_duck_graph(amount_db: f64) -> Vec<String> {
@@ -2622,7 +2633,7 @@ pub fn main() {
         }
         graph.push(format!("[{m}]{}[music]", mfx.join(",")));
         if a.b("duck") {
-            graph.push("[main]asplit=2[mainA][sc]".into());
+            graph.push(speech_duck_split().into());
             graph.extend(duck_graph(
                 a.f0("duck_threshold"),
                 a.f0("duck_amount"),

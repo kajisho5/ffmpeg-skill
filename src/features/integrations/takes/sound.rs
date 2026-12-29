@@ -192,7 +192,8 @@ impl Layout {
             args.extend(["-i", &b.path]);
             graph.push_str(&format!("[1:a:0]{}[music];", b.filters));
             if let Some(db) = b.duck {
-                graph.push_str("[main]asplit=2[mainA][sc];");
+                graph.push_str(ffskill::tools::audio::speech_duck_split());
+                graph.push(';');
                 graph.push_str(&ffskill::tools::audio::speech_duck_graph(db).join(";"));
                 graph.push(';');
                 inputs = "[mainA][ducked]".into();
