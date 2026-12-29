@@ -271,6 +271,7 @@ fn cuts(job: &mut Job, clock: &Clock) -> Result<(Vec<Cut>, Vec<Value>), String> 
     }
     spans.sort_by_key(|s| (s.0, s.1));
     let mut result: Vec<Cut> = vec![];
+    let mut pieces = vec![];
     let mut dropped = vec![];
     let mut previous = (0, 0);
     for (a, b, i, left, right, sp) in spans {
@@ -296,7 +297,26 @@ fn cuts(job: &mut Job, clock: &Clock) -> Result<(Vec<Cut>, Vec<Value>), String> 
             );
             continue;
         }
-        if result.last().is_none_or(|c| start > c.end) {
+        pieces.push((
+            start,
+            end,
+            id,
+            edge,
+            sp.text,
+            sp.speaker_ids,
+            sp.segment_ids,
+        ));
+    }
+    // Windows can reverse the order of disjoint cuts. Compute the union in
+    // placed order, then attach the metadata in the original span order.
+    let mut intervals: Vec<_> = pieces.iter().map(|p| (p.0, p.1)).collect();
+    intervals.sort_unstable();
+    for (start, end) in intervals {
+        if let Some(last) = result.last_mut()
+            && start <= last.end
+        {
+            last.end = last.end.max(end);
+        } else {
             result.push(Cut {
                 start,
                 end,
@@ -307,37 +327,21 @@ fn cuts(job: &mut Job, clock: &Clock) -> Result<(Vec<Cut>, Vec<Value>), String> 
                 segments: vec![],
             });
         }
-        let cut = result.last_mut().unwrap();
-        cut.start = cut.start.min(start);
-        cut.end = cut.end.max(end);
+    }
+    for (start, _, id, edge, text, speakers, segments) in pieces {
+        let index = result.partition_point(|cut| cut.end <= start);
+        let cut = &mut result[index];
         cut.ids.push(id);
         cut.edges.push(edge);
-        if !sp.text.is_empty() {
-            cut.texts.push(sp.text.chars().take(2000).collect());
+        if !text.is_empty() {
+            cut.texts.push(text.chars().take(2000).collect());
         }
-        for s in sp.speaker_ids.into_iter().take(20) {
+        for s in speakers.into_iter().take(20) {
             if !cut.speakers.contains(&s) {
                 cut.speakers.push(s)
             }
         }
-        cut.segments.extend(sp.segment_ids.into_iter().take(200));
-        // The millisecond tolerance can move a placed edge back across
-        // another cut. Preserve the input order of all merged metadata.
-        while result.len() >= 2 && result[result.len() - 2].end >= result.last().unwrap().start {
-            let last = result.pop().unwrap();
-            let prev = result.last_mut().unwrap();
-            prev.start = prev.start.min(last.start);
-            prev.end = prev.end.max(last.end);
-            prev.ids.extend(last.ids);
-            prev.edges.extend(last.edges);
-            prev.texts.extend(last.texts);
-            prev.segments.extend(last.segments);
-            for speaker in last.speakers {
-                if !prev.speakers.contains(&speaker) {
-                    prev.speakers.push(speaker);
-                }
-            }
-        }
+        cut.segments.extend(segments.into_iter().take(200));
     }
     if result.is_empty() {
         return Err("no whole frame to cut".into());
@@ -506,6 +510,19 @@ mod tests {
         assert_eq!(result["cuts"][0]["source_in"]["frame"], 43);
         assert_eq!(result["cuts"][0]["source_out"]["frame"], 54);
         assert_eq!(result["cuts"][0]["edges"][0]["in"]["silence"], true);
+    }
+
+    #[test]
+    fn reversed_disjoint_windows_keep_the_intervening_frame() {
+        let input = json!({"spans":[
+          {"start":0.0995,"end":0.1,"in":{"lo":0.1,"hi":0.1},"out":{"lo":0.099,"hi":0.101}},
+          {"start":0.1,"end":0.1005,"in":{"lo":0.098,"hi":0.098},"out":{"lo":0.0995,"hi":0.0995}}
+        ]});
+        let out = plan(&input.to_string(), "1000/1", 1000).unwrap();
+        assert_eq!(out["cuts"].as_array().unwrap().len(), 2);
+        assert_eq!(out["cuts"][0]["span_ids"], json!(["r2"]));
+        assert_eq!(out["events"][1]["source_in"]["frame"], 99);
+        assert_eq!(out["events"][1]["source_out"]["frame"], 100);
     }
 
     #[test]

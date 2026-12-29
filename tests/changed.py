@@ -1107,15 +1107,21 @@ def native_review_boundaries(run):
         output = dict(id="film", path=f"{kind}.mp4", operation="take")
         project = dict(id="demo", sources=[dict(id="a", path=path)], operations=[op], outputs=[output])
         interval = dict(start=start, end=start + .25, text="sample")
-        timing = dict(a=dict(words=[interval], subtitles=[interval]))
+        items = [interval]
+        if path == "long-audio.mp4":
+            items += [dict(start=.9, end=1.05, text="across"), dict(start=1.1, end=1.2, text="inside")]
+        timing = dict(a=dict(words=items, subtitles=items))
         return ask("video-editing/run", dict(schema="video-editing/request@1", project=project, timing=timing))["outputs"][0]
 
     run.make("-f lavfi -i testsrc2=s=160x90:r=30:d=1 -f lavfi -i sine=d=1.6 -c:v libx264 -c:a aac", "long-audio.mp4")
-    held = edit("CUT", dict(keep=[dict(start=0, end=1.5), dict(start=0, end=.5)]), "long-audio.mp4", .1)
+    held = edit("CUT", dict(keep=[dict(start={"frames": 0, "fps": "30/1"}, end={"seconds": "1.5"}),
+                                  dict(start={"rational": "0/1"}, end={"frames": 15, "fps": "30/1"})]),
+                "long-audio.mp4", .1)
     assert held["probe"]["video"]["nb_frames"] == 60, held
     assert held["timeline"]["tracks"][0]["segments"][1]["speed"] == "0/1"
     for k in ["words", "subtitles"]:
-        assert [v["start"] for v in held["timing"][k]] == [.1, 1.6], held["timing"]
+        assert [(v["start"], v["end"]) for v in held["timing"][k]] == [
+            (.1, .35), (.9, 1.05), (1.1, 1.2), (1.6, 1.85)], held["timing"]
     trimmed = edit("TRIM", dict(start=1, end=10))
     assert trimmed["probe"]["video"]["nb_frames"] == 75, trimmed
     frozen = edit("FREEZE", dict(at=1.015, hold=.101))

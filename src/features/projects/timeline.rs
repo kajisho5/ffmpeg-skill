@@ -13,19 +13,27 @@ struct Segment {
     offset: f64,
     rate: f64,
     image: bool,
+    // On an audio tail, the source clock advances but the picture holds.
+    held_frame: Option<f64>,
 }
 impl Segment {
     fn at(&self, t: f64) -> f64 {
         self.offset + (t - self.start) * self.rate
     }
     fn json(&self) -> Value {
-        let end = self.at(self.end);
+        let offset = self.held_frame.unwrap_or(self.offset);
+        let end = self.held_frame.unwrap_or_else(|| self.at(self.end));
+        let rate = if self.held_frame.is_some() {
+            0.
+        } else {
+            self.rate
+        };
         let range = json!({"start":time(self.start),"end":time(self.end)});
         if self.image {
             return json!({"source":self.source,"kind":"image","timeline_range":range});
         }
-        let mut d = json!({"source":self.source,"speed":ratio(self.rate.abs()),"source_range":{"start":time(self.offset.min(end)),"end":time(self.offset.max(end))},"timeline_range":range});
-        if self.rate < 0. {
+        let mut d = json!({"source":self.source,"speed":ratio(rate.abs()),"source_range":{"start":time(offset.min(end)),"end":time(offset.max(end))},"timeline_range":range});
+        if rate < 0. {
             d["reversed"] = json!(true)
         }
         d
@@ -67,6 +75,7 @@ impl Clip {
                 offset: 0.,
                 rate: 1.,
                 image: false,
+                held_frame: None,
             }],
         })
     }
@@ -89,6 +98,7 @@ impl Clip {
                 end: at + (b - from) / speed,
                 rate: s.rate * speed,
                 image: s.image,
+                held_frame: s.held_frame,
             });
         }
         self.duration = at + (to - from) / speed;
@@ -140,38 +150,33 @@ impl Clip {
                 new.duration = pos as f64 / rate;
             }
             "TRIM" | "CUT" => {
-                let list = if kind == "TRIM" {
-                    std::slice::from_ref(p)
+                // Use the cutter's normalized source times, including frame,
+                // rational and seconds objects, and its media-duration cap.
+                let report = &result["result"];
+                let mut ranges = if let Some(list) = report["requested_segments"].as_array() {
+                    list.iter()
+                        .map(|r| Ok((seconds(&r[0])?, seconds(&r[1])?)))
+                        .collect::<Result<Vec<_>, String>>()?
                 } else {
-                    p["keep"]
-                        .as_array()
-                        .ok_or("missing keep ranges")?
-                        .as_slice()
+                    vec![(
+                        seconds(&report["requested_start"])?,
+                        seconds(&report["requested_end"])?,
+                    )]
                 };
-                let mut ranges = Vec::with_capacity(list.len());
                 let fps = probe["video"]["fps"]
                     .as_f64()
                     .filter(|v| *v > 0.)
                     .ok_or("missing cut frame rate")?;
                 let frame = 1. / fps;
-                for (i, r) in list.iter().enumerate() {
-                    let start = seconds(&r["start"])?;
-                    // Only an interior segment with more than a frame of
-                    // trailing audio gets a held frame in the joined picture.
-                    let end = if i + 1 < list.len() {
-                        let capped = seconds(&result["result"]["requested_segments"][i][1])?;
-                        if capped > c.duration + frame + 1e-6 {
-                            capped
-                        } else {
-                            capped.min(c.duration)
-                        }
-                    } else {
-                        seconds(&r["end"])?.min(c.duration)
-                    };
-                    if start >= end {
+                let count = ranges.len();
+                for (i, (start, end)) in ranges.iter_mut().enumerate() {
+                    // Only interior audio tails longer than a frame are held.
+                    if i + 1 == count || *end <= c.duration + frame + 1e-6 {
+                        *end = end.min(c.duration);
+                    }
+                    if *start >= *end {
                         return Err("cut outside source".into());
                     }
-                    ranges.push((start, end));
                 }
                 for r in placed(ranges) {
                     new.append(c, r.start, r.end, r.record, 1.)?;
@@ -185,8 +190,10 @@ impl Clip {
                         new.segments.push(Segment {
                             start: r.record + c.duration - r.start,
                             end: new.duration,
-                            offset: last.at(source_time),
-                            rate: 0.,
+                            offset: last.at(c.duration),
+                            held_frame: Some(
+                                last.held_frame.unwrap_or_else(|| last.at(source_time)),
+                            ),
                             ..last.clone()
                         });
                     }
@@ -217,6 +224,7 @@ impl Clip {
                     offset: 0.,
                     rate: 0.,
                     image: true,
+                    held_frame: None,
                 });
             }
             "REVERSE" => {
@@ -266,8 +274,9 @@ impl Clip {
                 new.segments.push(Segment {
                     start: at,
                     end: at + hold,
-                    offset: s.at(frame),
+                    offset: s.held_frame.unwrap_or_else(|| s.at(frame)),
                     rate: 0.,
+                    held_frame: None,
                     ..s.clone()
                 });
                 new.append(c, at, c.duration, at + hold, 1.)?;
@@ -305,13 +314,27 @@ impl Clip {
         if (actual - self.duration).abs() > 0.5 / fps + 1e-6 {
             return Err("render differs from timeline by more than half a frame".into());
         }
+        // A word crossing a picture hold still occupies one continuous
+        // source interval. Coalesce only when both clocks are contiguous.
+        let mut timed: Vec<Segment> = vec![];
+        for s in self.segments.iter().filter(|s| !s.image && s.rate != 0.) {
+            if let Some(prev) = timed.last_mut()
+                && (prev.held_frame.is_some() || s.held_frame.is_some())
+                && prev.source == s.source
+                && prev.rate == s.rate
+                && (prev.end - s.start).abs() < 1e-9
+                && (prev.at(prev.end) - s.offset).abs() < 1e-9
+            {
+                prev.end = s.end;
+                prev.held_frame = s.held_frame;
+            } else {
+                timed.push(s.clone());
+            }
+        }
         let mut result = json!({});
         for key in ["words", "subtitles"] {
             let mut items = vec![];
-            for s in &self.segments {
-                if s.rate == 0. || s.image {
-                    continue;
-                }
+            for s in &timed {
                 if let Some(list) = data[&s.source][key].as_array() {
                     for v in list {
                         let (a, b) = (seconds(&v["start"])?, seconds(&v["end"])?);
