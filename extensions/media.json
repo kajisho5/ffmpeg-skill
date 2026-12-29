@@ -31,7 +31,7 @@
   "hyperframes/composite": {"tool":"overlay","mode":"write","required":["video"],"options":{"video":"video","start":"start","end":"end","position":"position","opacity":"opacity"}},
   "hyperframes/probe": {"tool":"probe","mode":"read","required":[],"options":{}},
   "ingest/copy": {"tool":"copy","mode":"write","required":[],"options":{"resume":"resume","recursive":"recursive"}},
-  "ingest/proxy": {"tool":"proxy","mode":"write","required":[],"options":{"fps":"fps","width":"width","height":"height","no_audio":"no-audio"}},
+  "ingest/proxy": {"tool":"proxy","mode":"write","required":[],"options":{"fps":"fps","width":"width","height":"height","no_audio":"no-audio"},"fixed":{"x264-single-thread":true}},
   "media-analysis/crop": {"tool":"cropdetect","mode":"read","required":[],"options":{"duration":"duration","samples":"samples","limit":"limit","round":"round"}},
   "media-analysis/loudness": {"tool":"loudness","mode":"read","required":[],"options":{"bands":"bands","stereo_width":"stereo-width","per_channel":"per-channel","start":"start","end":"end"},"fixed":{"measure-only":true}},
   "media-analysis/probe": {"tool":"probe","mode":"read","required":[],"options":{}},

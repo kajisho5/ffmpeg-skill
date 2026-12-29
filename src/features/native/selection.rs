@@ -21,12 +21,75 @@ struct Segment {
 }
 #[derive(Deserialize)]
 struct Word {
+    #[serde(default, deserialize_with = "present")]
     index: Option<usize>,
     start: f64,
     end: f64,
     text: String,
-    speaker_id: Option<String>,
+    // A missing label inherits the segment speaker. Null explicitly means unknown.
+    #[serde(default, deserialize_with = "present")]
+    speaker_id: Option<Option<String>>,
 }
+
+fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}
+
+impl Word {
+    fn speaker<'a>(&'a self, segment: &'a Segment) -> Option<&'a str> {
+        self.speaker_id
+            .as_ref()
+            .unwrap_or(&segment.speaker_id)
+            .as_deref()
+    }
+}
+
+const WORD_TOLERANCE: f64 = 0.01;
+
+impl Transcript {
+    // Both search and selection use the same global word numbers. Validate
+    // the whole document before inferring any missing numbers or speakers.
+    fn validate_words(&self) -> Result<(), String> {
+        let mut indexed = None;
+        let mut next = 0;
+        for segment in &self.segments {
+            check(
+                segment.start >= 0. && segment.end > segment.start,
+                "invalid segment times",
+            )?;
+            check(
+                segment
+                    .speaker_id
+                    .as_deref()
+                    .is_none_or(|id| !id.trim().is_empty()),
+                "empty segment speaker id",
+            )?;
+            for word in segment.words.iter().flatten() {
+                check(
+                    word.speaker(segment).is_none_or(|id| !id.trim().is_empty()),
+                    "empty word speaker id",
+                )?;
+                check(
+                    *indexed.get_or_insert(word.index.is_some()) == word.index.is_some()
+                        && word.index.is_none_or(|i| i == next),
+                    "expected contiguous indices or unindexed words",
+                )?;
+                check(
+                    word.start >= 0.
+                        && word.end > word.start
+                        && word.start >= segment.start - WORD_TOLERANCE
+                        && word.end <= segment.end + WORD_TOLERANCE,
+                    "invalid word times or word outside segment",
+                )?;
+                next += 1;
+            }
+        }
+        Ok(())
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Request {
@@ -62,7 +125,7 @@ fn span(
     let mut speech = 0.;
     for u in run {
         speech += u.word.end - u.word.start;
-        if let Some(s) = &u.word.speaker_id
+        if let Some(s) = u.word.speaker(&doc.segments[u.segment])
             && !speakers.contains(&s)
         {
             speakers.push(s);
@@ -121,6 +184,7 @@ pub(super) fn select(doc: &Value) -> Answer {
         mut words,
         segments,
     } = parse(doc)?;
+    transcript.validate_words()?;
     let include = overlap.as_deref() == Some("include");
     check(
         matches!(mode.as_str(), "remove" | "keep")
@@ -144,8 +208,8 @@ pub(super) fn select(doc: &Value) -> Answer {
     let mut end = 0f64;
     for (segment, s) in transcript.segments.iter_mut().enumerate() {
         check(
-            !s.id.is_empty() && ids.insert(s.id.clone()),
-            "duplicate segment id",
+            !s.id.trim().is_empty() && ids.insert(s.id.clone()),
+            "invalid or duplicate segment id",
         )?;
         let whole = selected.remove(&s.id);
         let mut list = s.words.take().unwrap_or_default();
@@ -156,7 +220,7 @@ pub(super) fn select(doc: &Value) -> Answer {
                 start: s.start,
                 end: s.end,
                 text: s.text.clone(),
-                speaker_id: s.speaker_id.clone(),
+                speaker_id: None,
             })
         }
         for mut word in list {
@@ -167,12 +231,7 @@ pub(super) fn select(doc: &Value) -> Answer {
             end = end.max(word.end);
             let mut hit = whole;
             if timed {
-                check(
-                    word.index.is_none_or(|i| i == index),
-                    "expected contiguous global word indices",
-                )?;
                 word.index = Some(index);
-                word.speaker_id = word.speaker_id.or_else(|| s.speaker_id.clone());
                 let i = words.partition_point(|r| r[1] < index);
                 hit |= words.get(i).is_some_and(|r| r[0] <= index);
                 index += 1;
@@ -278,4 +337,78 @@ pub(super) fn select(doc: &Value) -> Answer {
         "expected 1..5000 removal spans",
     )?;
     Ok(json!({"spans":spans,"included_positions":included,"applied":false}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn transcript() -> Value {
+        json!({"segments":[{"id":"s","start":1,"end":3,"text":"前後","speaker_id":"A",
+                "words":[{"start":1,"end":1.4,"text":"前"},{"start":2,"end":2.4,"text":"後"}]}]})
+    }
+
+    fn remove_first(t: &Value) -> Answer {
+        select(&json!({"transcript":t,"mode":"remove","words":[[0,0]]}))
+    }
+
+    fn find(t: &Value, phrase: &str) -> Answer {
+        search::find(&json!({"transcript":t,"phrase":phrase}))
+    }
+
+    #[test]
+    fn word_speaker_absent_unknown_and_override_agree_in_search_and_selection() {
+        for (value, expected) in [
+            (None, json!(["A"])),
+            (Some(Value::Null), json!([])),
+            (Some(json!("B")), json!(["B"])),
+        ] {
+            let mut doc = transcript();
+            if let Some(value) = value {
+                doc["segments"][0]["words"][0]["speaker_id"] = value;
+            }
+            let h = find(&doc, "前").unwrap();
+            let result = remove_first(&doc).unwrap();
+            assert_eq!(h["hits"][0]["speaker_ids"], expected);
+            assert_eq!(result["spans"][0]["speaker_ids"], expected);
+        }
+    }
+
+    #[test]
+    fn phrase_covers_short_overlapping_tokens_even_in_reverse_timestamp_order() {
+        let mut doc = transcript();
+        doc["segments"][0]["words"] = json!([
+            {"start":1.008,"end":1.009,"text":"前"},
+            {"start":1.0,"end":1.001,"text":"後"}
+        ]);
+        let h = find(&doc, "前後").unwrap();
+        assert_eq!(h["hits"][0]["start"], 1.0);
+        assert_eq!(h["hits"][0]["end"], 1.009);
+        assert_eq!(h["hits"][0]["word_indices"], json!([0, 1]));
+    }
+
+    #[test]
+    fn malformed_indices_speakers_and_word_times_fail_before_edits() {
+        for (key, value) in [
+            ("index", Value::Null),
+            ("index", json!(1)),
+            ("speaker_id", json!("")),
+            ("speaker_id", json!("  ")),
+            ("end", json!(3.1)),
+        ] {
+            let mut doc = transcript();
+            doc["segments"][0]["words"][1][key] = value;
+            assert!(find(&doc, "前").is_err());
+            assert!(remove_first(&doc).is_err());
+        }
+        // Each token falls within 10 ms of the previous token, but the
+        // tolerance must not accumulate beyond the original segment.
+        let mut doc = transcript();
+        doc["segments"][0]["words"] = json!([
+            {"start":0.991,"end":0.992,"text":"前"},
+            {"start":0.984,"end":0.989,"text":"後"}
+        ]);
+        assert!(find(&doc, "前後").is_err());
+        assert!(remove_first(&doc).is_err());
+    }
 }

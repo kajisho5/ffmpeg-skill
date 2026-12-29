@@ -154,7 +154,8 @@ struct Stream<'a> {
     words: usize,
 }
 impl<'a> Stream<'a> {
-    fn build(doc: &'a Transcript, raw: &Value) -> Result<Self, String> {
+    fn build(doc: &'a Transcript) -> Result<Self, String> {
+        doc.validate_words()?;
         check(
             doc.duration.is_none_or(|d| d >= 0.),
             "invalid transcript duration",
@@ -166,16 +167,13 @@ impl<'a> Stream<'a> {
         let mut ids = BTreeSet::new();
         let mut last_end = 0.;
         let mut last_start = 0.;
-        let mut indexed = None;
         for (segment, s) in doc.segments.iter().enumerate() {
             check(
                 !s.id.trim().is_empty() && ids.insert(&s.id),
                 "invalid or duplicate segment id",
             )?;
             check(
-                s.start >= 0.
-                    && s.end > s.start
-                    && s.start >= last_start
+                s.start >= last_start
                     && s.start >= last_end - 0.01
                     && doc.duration.is_none_or(|d| s.end <= d + 0.5),
                 "invalid segment times",
@@ -189,25 +187,9 @@ impl<'a> Stream<'a> {
                 let mut space = !pieces.is_empty() && i == 0;
                 let mut speaker = s.speaker_id.as_deref();
                 let (text, start, end, index) = if let Some(w) = tokens.get(i) {
-                    check(
-                        w.start >= 0.
-                            && w.start >= prev - 0.01
-                            && w.end > w.start
-                            && w.end <= s.end + 0.01,
-                        "invalid word times",
-                    )?;
+                    check(w.start >= prev - WORD_TOLERANCE, "unordered word times")?;
                     prev = w.end;
-                    check(
-                        *indexed.get_or_insert(w.index.is_some()) == w.index.is_some()
-                            && w.index.is_none_or(|k| k == words),
-                        "expected contiguous indices or unindexed words",
-                    )?;
-                    if raw["segments"][segment]["words"][i]
-                        .get("speaker_id")
-                        .is_some()
-                    {
-                        speaker = w.speaker_id.as_deref();
-                    }
+                    speaker = w.speaker(s);
                     if let Some(offset) = s.text[cursor..].find(&w.text) {
                         if i > 0 {
                             space = offset > 0 && s.text[cursor..cursor + offset].trim().is_empty()
@@ -317,12 +299,10 @@ impl<'a> Stream<'a> {
             .iter()
             .map(|&k| &doc.segments[k].id)
             .collect::<Vec<_>>();
-        Ok(
-            json!({"match":kind,"ratio":round_to(h.score,4),"start":left.start,"end":right.end,
+        Ok(json!({"match":kind,"ratio":round_to(h.score,4),
             "timing":if timed{"word"}else{"segment"},"segment_ids":ids,"word_indices":timed.then_some(words),
             "speaker_id":left.speaker.filter(|_|same),"speaker_ids":speakers,"text":text,"segment_text":segment_text,
-            "context":{"before":before,"after":after}}),
-        )
+            "context":{"before":before,"after":after}}))
     }
 }
 
@@ -379,8 +359,8 @@ pub(in crate::features::native) fn find(request: &Value) -> Answer {
             "inline transcript documents required, no file paths",
         )?;
         let doc: Transcript = parse(raw)?;
-        let stream = Stream::build(&doc, raw)?;
-        let mut found = locate(&stream.chars, &needle, fuzzy)?;
+        let stream = Stream::build(&doc)?;
+        let found = locate(&stream.chars, &needle, fuzzy)?;
         let count = found.len();
         check(
             hits.len() + count <= 10000,
@@ -388,21 +368,30 @@ pub(in crate::features::native) fn find(request: &Value) -> Answer {
         )?;
         let source = raw["source"]["filename"].as_str();
         let id = raw["id"].as_str();
-        found.sort_by(|a, b| {
-            let times = |hit: &Hit| {
-                (
-                    stream.pieces[stream.positions[hit.start].piece].start,
-                    stream.pieces[stream.positions[hit.end - 1].piece].end,
-                )
-            };
-            let (a0, a1) = times(a);
-            let (b0, b1) = times(b);
-            a0.total_cmp(&b0)
-                .then(a1.total_cmp(&b1))
-                .then(a.start.cmp(&b.start))
+        let mut timed_hits: Vec<_> = found
+            .into_iter()
+            .map(|h| {
+                // ASR timestamps may overlap by up to 10 ms. The first token
+                // need not start earliest and the last need not finish latest.
+                let mut start = f64::INFINITY;
+                let mut end = 0f64;
+                for pos in &stream.positions[h.start..h.end] {
+                    let piece = &stream.pieces[pos.piece];
+                    start = start.min(piece.start);
+                    end = end.max(piece.end);
+                }
+                (start, end, h)
+            })
+            .collect();
+        timed_hits.sort_by(|a, b| {
+            a.0.total_cmp(&b.0)
+                .then(a.1.total_cmp(&b.1))
+                .then(a.2.start.cmp(&b.2.start))
         });
-        for h in found {
+        for (start, end, h) in timed_hits {
             let mut row = stream.hit(h, &doc, &literal, context)?;
+            row["start"] = json!(start);
+            row["end"] = json!(end);
             row["source"] = json!(source);
             row["transcript_id"] = json!(id);
             // Context and identifiers repeat in each hit. Bound all returned text.

@@ -748,6 +748,32 @@ def native_operations_share_the_same_answers_with_mcp(run):
 
 
 @case
+def ingest_proxy_repeats_the_same_x264_picture_and_audio(run):
+    # The mismatch was one chroma level in a B-frame on FFmpeg 7.1.
+    run.make("-f lavfi -i testsrc2=s=320x180:r=25:d=3 -f lavfi -i sine=523:r=48000:d=3 "
+             "-c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac", "signal.mp4")
+
+    def frames(path):
+        return subprocess.check_output(["ffmpeg", "-v", "error", "-xerror", "-i", str(run.at / path),
+                                        "-map", "0:v:0", "-map", "0:a:0", "-f", "framemd5", "-"])
+
+    direct = run("proxy signal.mp4 --width 160 -o direct.mp4 --x264-single-thread")
+    assert direct["encoder"] == "libx264" and "-threads:v 1" in direct["commands"][0]
+    reference = frames("direct.mp4")
+    assert sum(row.startswith(b"0,") for row in reference.splitlines()) == 75
+    assert any(row.startswith(b"1,") for row in reference.splitlines())
+    for i in range(2):
+        path = f"ingested-{i}.mp4"
+        job = {"input": "signal.mp4", "output": path, "params": {"width": 160}}
+        result = run(["ingest/proxy", "-", "--no-overwrite"], stdin=json.dumps(job))["result"]
+        assert "-threads:v 1" in result["result"]["commands"][0]
+        assert frames(path) == reference
+    for options in ("", "--codec hevc --x264-single-thread"):
+        plan = run(f"proxy signal.mp4 -o planned.mp4 --dry-run {options}")
+        assert "-threads:v 1" not in plan["commands"][0]
+
+
+@case
 def specialist_media_round_trip_and_refusals(run):
     def query(name, doc, fails=0):
         return run([name, "-", "--no-overwrite"], stdin=json.dumps(doc), fails=fails)

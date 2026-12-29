@@ -47,6 +47,13 @@ pub fn options() -> Vec<Opt> {
             "force a constant output frame rate",
             Val::None,
         ),
+        opt(
+            &["--x264-single-thread"],
+            "x264_single_thread",
+            Ty::Flag,
+            "use one encoding thread for repeatable libx264 proxies (other encoders unchanged)",
+            Val::Bool(false),
+        ),
         opt(&["--no-audio"], "no_audio", Ty::Flag, "", Val::Bool(false)),
     ];
     o.extend(common(30));
@@ -174,7 +181,15 @@ pub fn main() {
         "-vf".into(),
         with_cfr(&chain, &meta, fps.as_ref()),
     ]);
-    cmd.extend(video_args(&meta, crf, "veryfast"));
+    let encoder = video_args(&meta, crf, "veryfast");
+    // Even with identical scaled frames, concurrent x264 frame encoding can
+    // change a chroma sample. Limit only the output encoder for ingest.
+    let single =
+        a.flag("x264_single_thread") && encoder.windows(2).any(|pair| pair == ["-c:v", "libx264"]);
+    cmd.extend(encoder);
+    if single {
+        cmd.extend(["-threads:v".into(), "1".into()]);
+    }
     cmd.extend(cfr_args(&meta, fps.as_ref()));
     cmd.extend(["-map".into(), "0:v:0".into()]);
     if has_audio {

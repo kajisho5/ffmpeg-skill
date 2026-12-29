@@ -62,6 +62,12 @@ ffmpeg-skill ingest/copy '{"input":"a.mp4","output":"verified.mp4","params":{"re
 ffmpeg-skill sound-design/loop-bed '{"input":"a.wav","output":"bed.wav","params":{"duration":2,"crossfade":0.25,"search":0}}' --json
 ```
 
+For `ingest/proxy`, libx264 uses one encoding thread to prevent intermittent
+one-level chroma differences between repeated encodes on the same machine.
+This may slow down large proxies. For the same setting on the standalone
+command use `proxy INPUT --x264-single-thread -o OUTPUT.mp4`. Other encoders
+and the usual standalone defaults are unchanged.
+
 For `transcription/select`, word indices are inclusive. Pass `result.spans`,
 the original transcript and any subtitles into the existing ripple job. Word
 overlap defaults to refusal. Explicit inclusion also reports the affected
@@ -113,6 +119,12 @@ The hit spans 0 to 1.1 seconds and includes word indices 0 and 1. The matched
 text stops at 計, but the time range extends to the end of the word 設計の.
 If a segment has no words, the hit reports segment timing and null word
 indices. Review the context and speaker IDs before choosing a cut.
+
+For both search and selection, either number every word from zero in
+transcript order or omit all indices. A missing word speaker inherits the
+segment speaker. An explicit `"speaker_id": null` means unknown.
+Phrase timing includes the earliest start and latest end of the matched
+units, including when their timestamps overlap slightly.
 
 The phrase search follows the [upstream matching rules](https://github.com/kajisho5/transcription-skill/blob/5485c60100ec525d804f79e2533bdb1748d68ecc/src/transcription_skill/search.py).
 It folds width, case, kana dashes and punctuation. Set `context` to 0–10
