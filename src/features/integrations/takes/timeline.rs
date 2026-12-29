@@ -18,6 +18,7 @@ pub(super) fn picture(
     words: &[Word],
     cut: Option<f64>,
     name: &str,
+    count: usize,
 ) -> Result<String, String> {
     let span = end - start;
     if start < 0. || span < 0.04 || end > m.duration + 0.001 || span > 120. {
@@ -34,12 +35,13 @@ Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackC
 Style: Label,Arial,19,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,1,0,7,0,0,0,1
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n");
-    for i in 0..8 {
+    let column = (1440 / count) & !1;
+    for i in 0..count {
         label(
             &mut track,
-            i * 180 + 6,
+            (i * 1440 / count) as i32 + 6,
             106,
-            &format!("{:.3}s", start + span * f64::from(i) / 8.),
+            &format!("{:.3}s", start + span * i as f64 / count as f64),
         )
     }
     let mut prev = start;
@@ -72,10 +74,10 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\
         lane[row] = left + text.chars().count() as i32 * 15 + 10;
         prev = prev.max(w.end);
     }
-    let (w, h) = m.fit(180, 104);
+    let (w, h) = m.fit(column as u32, 104);
     let mut graph = format!(
-        "[0:V:0]fps={:.9}:round=up,scale={w}:{h},setsar=1,pad=180:104:(ow-iw)/2:(oh-ih)/2,setsar=1,tile=8x1,pad=1440:360:0:0:color=0x141A22,format=rgb24,setpts=PTS-STARTPTS[strip];",
-        8. / span
+        "[0:V:0]fps={:.9}:round=up,scale={w}:{h},setsar=1,pad={column}:104:(ow-iw)/2:(oh-ih)/2,setsar=1,tile={count}x1,scale=1440:104,pad=1440:360:0:0:color=0x141A22,format=rgb24,setpts=PTS-STARTPTS[strip];",
+        count as f64 / span
     );
     if m.audio {
         // showwavespic takes an integer number of samples per pixel. A
@@ -94,6 +96,15 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\
             x(t)
         ));
         label(&mut track, x(t) + 5, 226, &format!("CUT {t:.3}s"));
+    }
+    for gap in gaps(words, start, end) {
+        let left = x(gap[0]);
+        let width = x(gap[1]) - left;
+        if width > 1 {
+            graph.push_str(&format!(
+                ",drawbox=x={left}:y=156:w={width}:h=66:color=0xFFCC66@0.16:t=fill"
+            ))
+        }
     }
     let labels = format!("{name}.ass");
     write(dir, &labels, &track)?;
@@ -123,4 +134,25 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\
     let result = join(dir, &output);
     regular(&result)?;
     Ok(result)
+}
+
+/// Gaps in the transcript are review candidates. A gap can still contain sound.
+pub(super) fn gaps(words: &[Word], start: f64, end: f64) -> Vec<[f64; 2]> {
+    if words.is_empty() {
+        return vec![];
+    }
+    // Decimal timestamps such as 0.6 - 0.2 can fall just below 400 ms.
+    const GAP: f64 = 0.4 - 1e-9;
+    let mut gaps = vec![];
+    let mut last = start;
+    for w in words.iter().filter(|w| w.start < end && w.end > start) {
+        if w.start - last >= GAP {
+            gaps.push([last, w.start])
+        }
+        last = last.max(w.end);
+    }
+    if end - last >= GAP {
+        gaps.push([last, end])
+    }
+    gaps
 }

@@ -6,7 +6,11 @@ use os::path_join as join;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, fs};
+mod graphics;
+mod library;
 mod render;
+mod review;
+mod sound;
 mod timeline;
 mod transcript;
 use transcript::Word;
@@ -16,7 +20,10 @@ type Paths = BTreeMap<String, String>;
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum Job {
     Prepare {
-        sources: Paths,
+        directory: Option<String>,
+        #[serde(default)]
+        reuse_transcripts: bool,
+        sources: Option<Paths>,
         #[serde(default)]
         transcripts: Paths,
         #[serde(default)]
@@ -33,6 +40,7 @@ enum Job {
         start: f64,
         end: f64,
         transcript: Option<String>,
+        n_frames: Option<usize>,
         #[serde(default)]
         audio_track: u32,
         edit_dir: Option<String>,
@@ -46,11 +54,19 @@ enum Job {
         quality: Option<String>,
         normalize: Option<bool>,
         note: Option<String>,
+        #[serde(default)]
+        inspect: bool,
+        previous: Option<String>,
     },
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Edl {
+    version: Option<u32>,
+    total_duration_s: Option<f64>,
+    canvas: Option<[u32; 2]>,
+    #[serde(default)]
+    mix: sound::Mix,
     sources: Paths,
     #[serde(default)]
     transcripts: Paths,
@@ -77,12 +93,19 @@ struct Range {
     grade: Option<String>,
     note: Option<String>,
     beat: Option<String>,
+    reason: Option<String>,
+    quote: Option<String>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Overlay {
-    file: String,
-    start_in_output: f64,
+    file: Option<String>,
+    graphic: Option<graphics::Graphic>,
+    #[serde(default)]
+    still: bool,
+    start_in_output: Option<f64>,
+    land_on_word: Option<usize>,
+    reveal: Option<f64>,
     duration: f64,
 }
 struct Take {
@@ -244,12 +267,7 @@ fn load(
             "source changed: {id}. Prepare again before editing"
         ));
     }
-    let suffix = if track == 0 {
-        String::new()
-    } else {
-        format!(".track{track}")
-    };
-    let implicit = join(&join(dir, "transcripts"), &format!("{id}{suffix}.json"));
+    let implicit = library::transcript_file(dir, id, track);
     let words = if let Some(file) = transcripts.get(id) {
         transcript::read_words(&source(dir, file), meta.duration)?
     } else if dir != "." && fs::symlink_metadata(&implicit).is_ok() {
@@ -300,8 +318,10 @@ fn ff(dir: &str, args: &[&str]) -> Result<Vec<u8>, String> {
 pub(super) fn run(v: &Value) -> Answer {
     match decode(v)? {
         Job::Prepare {
+            directory,
+            reuse_transcripts,
             sources,
-            transcripts,
+            mut transcripts,
             listen,
             suggest,
             language,
@@ -309,6 +329,16 @@ pub(super) fn run(v: &Value) -> Answer {
             silence,
             edit_dir,
         } => {
+            let default_root = join(directory.as_deref().unwrap_or("."), "edit");
+            let root = edit_dir.as_deref().unwrap_or(&default_root);
+            let sources = match (&directory, sources) {
+                (Some(folder), None) => library::discover(folder)?,
+                (None, Some(s)) => s,
+                _ => return Err("choose directory or sources".into()),
+            };
+            if reuse_transcripts && directory.is_none() {
+                return Err("reuse_transcripts requires directory".into());
+            }
             let gap = silence.unwrap_or(0.5);
             if sources.is_empty()
                 || !(0.05..=60.).contains(&gap)
@@ -316,12 +346,19 @@ pub(super) fn run(v: &Value) -> Answer {
             {
                 return Err("expected sources, matching transcripts and 0.05–60 s silence".into());
             }
-            let root = edit_dir.as_deref().unwrap_or("edit");
+
             work(root, "takes-", |dir| {
                 let mut packed = String::from("# Takes\n\n");
                 let mut inventory = json!({});
-                let mut edl = json!({"audio_track":audio_track.unwrap_or(0),"sources":{},"ranges":[],"transcripts":{},"fingerprints":{}});
+                let mut warnings = vec![];
+                let mut edl = json!({"version":1,"audio_track":audio_track.unwrap_or(0),"sources":{},"ranges":[],"transcripts":{},"fingerprints":{}});
                 for (i, (id, path)) in sources.iter().enumerate() {
+                    if reuse_transcripts
+                        && !transcripts.contains_key(id)
+                        && let Some(path) = library::sidecar(root, id, audio_track.unwrap_or(0))
+                    {
+                        transcripts.insert(id.clone(), path);
+                    }
                     let original = source(".", path);
                     regular(&original)?;
                     let fingerprint = sha256::of_file(&original).map_err(|e| e.to_string())?;
@@ -334,9 +371,24 @@ pub(super) fn run(v: &Value) -> Answer {
                         audio_track.unwrap_or(0),
                     )?;
                     let m = &take.meta;
-                    if listen && !transcripts.contains_key(id) && m.audio {
+                    let selected = take.track;
+                    let check_audio = listen && !transcripts.contains_key(id) && m.audio;
+                    let peak = if check_audio {
+                        Some(
+                            ffskill::analysis::measured_peak_dbfs(&take.path, i64::from(selected))
+                                .ok_or_else(|| {
+                                    format!("{id}: cannot measure audio track {selected}")
+                                })?,
+                        )
+                    } else {
+                        None
+                    };
+                    if check_audio && peak.is_some_and(|p| p < -60.) {
+                        warnings.push(format!("{id}: track {selected} below -60 dBFS, skipped transcription. Available audio tracks: {}",m.tracks));
+                    } else if check_audio {
                         let ask = heard::Ask {
                             fillers: true,
+                            otherwise: "supply transcripts with word times",
                             language: language.as_deref(),
                             stream: audio_track.unwrap_or(0).into(),
                             ..Default::default()
@@ -358,7 +410,7 @@ pub(super) fn run(v: &Value) -> Answer {
                     if sha256::of_file(&take.path).map_err(|e| e.to_string())? != fingerprint {
                         return Err(format!("source changed during preparation: {id}"));
                     }
-                    inventory[id] = json!({"duration":m.duration,"width":m.width,"height":m.height,"display_aspect":m.aspect,"fps":m.fps,"audio":m.audio,"hdr":m.hdr,"entries":take.words.len()});
+                    inventory[id] = json!({"duration":m.duration,"width":m.width,"height":m.height,"display_aspect":m.aspect,"fps":m.fps,"audio":m.audio,"tracks":m.tracks,"audio_track":selected,"peak_dbfs":peak,"hdr":m.hdr,"entries":take.words.len()});
                     edl["sources"][id] = json!(take.path);
                     edl["fingerprints"][id] = json!(fingerprint);
                     if !take.words.is_empty() {
@@ -380,7 +432,7 @@ pub(super) fn run(v: &Value) -> Answer {
                     &serde_json::to_string_pretty(&edl).unwrap(),
                 )?;
                 Ok(
-                    json!({"sources":inventory,"edl":join(dir,"edl.json"),"packed":join(dir,"takes_packed.md")}),
+                    json!({"sources":inventory,"warnings":warnings,"edl":join(dir,"edl.json"),"packed":join(dir,"takes_packed.md")}),
                 )
             })
         }
@@ -389,6 +441,7 @@ pub(super) fn run(v: &Value) -> Answer {
             start,
             end,
             transcript,
+            n_frames,
             audio_track,
             edit_dir,
         } => {
@@ -398,14 +451,22 @@ pub(super) fn run(v: &Value) -> Answer {
                 return Err("missing audio track".into());
             }
             m.wave_track = audio_track;
+            let frames = n_frames.unwrap_or(8);
+            if !(2..=16).contains(&frames) {
+                return Err("n_frames must be 2–16".into());
+            }
             let words = transcript
-                .map(|p| transcript::read_words(&p, m.duration))
+                .as_deref()
+                .map(|p| transcript::read_words(p, m.duration))
                 .transpose()?
                 .unwrap_or_default();
             work(edit_dir.as_deref().unwrap_or("edit"), "timeline-", |dir| {
-                let file =
-                    timeline::picture(dir, &input, &m, start, end, &words, None, "timeline")?;
-                Ok(json!({"image":file}))
+                let file = timeline::picture(
+                    dir, &input, &m, start, end, &words, None, "timeline", frames,
+                )?;
+                Ok(
+                    json!({"image":file,"transcript":transcript,"n_frames":frames,"gaps":timeline::gaps(&words,start,end)}),
+                )
             })
         }
         Job::Plan { edl } => render::process(&edl, None),
@@ -415,14 +476,42 @@ pub(super) fn run(v: &Value) -> Answer {
             quality,
             normalize,
             note,
+            inspect,
+            previous,
         } => render::process(
             &edl,
             Some(render::Options {
                 quality: quality.unwrap_or_else(|| "preview".into()),
                 normalize: normalize.unwrap_or(true),
                 note: note.unwrap_or_default(),
+                inspect,
+                previous,
             }),
         ),
         Job::Render { .. } => Err("confirm the editing strategy before rendering".into()),
+    }
+}
+
+fn moment(words: &[Word], seconds: Option<f64>, index: Option<usize>) -> Result<f64, String> {
+    match (seconds, index) {
+        (Some(at), None) => Ok(at),
+        (None, Some(i)) => words
+            .iter()
+            .filter(|w| w.kind == "word")
+            .nth(i)
+            .map(|w| w.start)
+            .ok_or_else(|| format!("no spoken output word {i}")),
+        _ => Err("specify either output seconds or land_on_word".into()),
+    }
+}
+impl Overlay {
+    fn start(&self, words: &[Word]) -> Result<f64, String> {
+        let reveal = self.reveal.unwrap_or(0.);
+        if !(0. ..self.duration).contains(&reveal)
+            || self.reveal.is_some() && self.land_on_word.is_none()
+        {
+            return Err("reveal must precede the overlay end and requires land_on_word".into());
+        }
+        Ok(moment(words, self.start_in_output, self.land_on_word)? - reveal)
     }
 }

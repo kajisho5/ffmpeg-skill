@@ -577,6 +577,12 @@ fn voice_chain(level: &str, floor: Option<f64>) -> String {
     chain.replacen("highpass=f=80,", &format!("highpass=f=80,{stage},"), 1)
 }
 
+/// Duck a `[music]` bed with the `[sc]` speech key using the audio tool's
+/// default threshold and response. The result is `[ducked]`, still floating point.
+pub fn speech_duck_graph(amount_db: f64) -> Vec<String> {
+    duck_graph(DUCK_THRESHOLD_DB, amount_db, 20., 400.)
+}
+
 /// duck_graph(threshold_db, amount_db, attack, release)
 fn duck_graph(threshold: f64, amount: f64, attack: f64, release: f64) -> Vec<String> {
     // sidechaingate can read mismatched frame lengths from the padded bed
