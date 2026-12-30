@@ -21,7 +21,7 @@ function fail(what, hint) {
 /** The unpacked program: beside this package, or in the user's cache where that cannot be written to. */
 function program() {
   const cache = process.env.XDG_CACHE_HOME || (windows ? process.env.LOCALAPPDATA : '') || path.join(os.homedir(), '.cache');
-  const places = [path.join(__dirname, '..', 'programs', version), path.join(cache, 'ffmpeg-skill', 'npm', version)].map((d) => path.join(d, name));
+  const places = [path.join(__dirname, '..', 'programs', version), path.join(cache, 'ffmpeg-skill', 'npm', version)].map((d) => path.join(d, kind, name));
   const there = () => places.find((p) => fs.existsSync(p));
   if (there()) return there();
   const packed = path.join(__dirname, '..', 'programs', `${kind}.br`);

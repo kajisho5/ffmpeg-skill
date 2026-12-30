@@ -22,6 +22,8 @@ npx ffmpeg-skill setup
 
 [카메라 한 대로 촬영한 인터뷰](docs/interview.md)에서는 두 사람의 위치와 발화 구간 또는 저장한 화자 분리 결과를 이용해 전환을 미리 볼 수 있습니다. 여러 원본을 이어 붙인 시간 기준의 자막에는 `--caption-clock source`를 사용하세요. [기존 명령어 대응표](docs/legacy-commands.md)도 확인하세요.
 
+`make short --page --json`으로 만든 HTML을 공유하기 전에 `page_media.embedded`를 확인하세요. 미리보기에는 삭제한 장면을 포함한 원본 전체가 들어갑니다. 원본이 300초를 넘거나 미리보기 생성에 실패하면 재생에 원본 파일이 필요합니다. 완성된 동영상은 별도 파일입니다.
+
 사용 중인 에이전트(Claude Code, Cursor, Codex, Gemini CLI, GitHub Copilot, OpenCode, Muse Code)가 찾는 위치에 스킬을 넣고, FFmpeg가 없으면 함께 설치합니다. 그다음에는 에이전트에게 이렇게 말하면 됩니다.
 
 > talk.mp4로 쇼츠를 만들어 줘. 제목은 "무엇을 바꿀지 말하세요"로.

@@ -2420,11 +2420,14 @@ pub use crate::lock::{Held, Lock, release_locks};
 /// playlist with its pieces. It is written under a hidden name and takes its own when it is whole, so that a
 /// run that is killed leaves no half of one behind.
 fn one_file(output: &str) -> bool {
+    !output.contains('%') && can_stage(output)
+}
+
+fn can_stage(output: &str) -> bool {
     let path = Path::new(output);
     let ext = ext_of(&basename(output)).to_lowercase();
     !output.starts_with('-')
         && !output.starts_with("pipe:")
-        && !output.contains('%')
         && !["", ".m3u8", ".mpd"].contains(&ext.as_str())
         && (path.is_file() || std::fs::symlink_metadata(path).is_err())
         && Path::new(&dirname(&abspath(output))).is_dir()
@@ -2583,17 +2586,17 @@ fn note_interlaced_sources(cmd: &[String]) {
 /// --dry-run, written beside an existing output, retried at an even size. `check`: a failure ends
 /// the run; otherwise it is returned.
 pub fn run_ffmpeg(cmd: Vec<String>, check: bool) -> Output {
-    run_told(cmd, check, true)
+    run_told(cmd, check, true, None)
 }
 
 /// The same without a word on stderr.
 pub fn run_ffmpeg_unechoed(cmd: Vec<String>) -> Output {
-    run_told(cmd, true, false)
+    run_told(cmd, true, false, None)
 }
 
 /// The same for a command that only measures: recorded, not echoed, and its failure returned.
 pub fn run_ffmpeg_quiet(cmd: Vec<String>) -> Output {
-    run_told(cmd, false, false)
+    run_told(cmd, false, false, None)
 }
 
 /// The command that ran in place of the one recorded last, recorded under the output's own name.
@@ -2632,7 +2635,23 @@ fn run_at_an_even_size(cmd: Vec<String>, output: &str) -> (Output, Vec<String>) 
     (proc, cmd)
 }
 
-fn run_told(cmd: Vec<String>, check: bool, echo: bool) -> Output {
+/// Inspect the completed file while the old destination is still in place.
+/// A failed inspection is an output error, never a reason to retry the encode.
+type Inspect<'a> = dyn FnMut(&str) -> Option<(String, DieOpts)> + 'a;
+pub(crate) fn run_ffmpeg_inspected(
+    cmd: Vec<String>,
+    check: bool,
+    inspect: &mut Inspect<'_>,
+) -> Output {
+    run_told(cmd, check, true, Some(inspect))
+}
+
+fn run_told(
+    cmd: Vec<String>,
+    check: bool,
+    echo: bool,
+    inspect: Option<&mut Inspect<'_>>,
+) -> Output {
     refuse_url_media(&cmd);
     let cmd = guard_input_names(cmd);
     let cmd = crate::stage::stage_command(pin_aac_coder(fold_matrix(cmd)));
@@ -2671,7 +2690,16 @@ fn run_told(cmd: Vec<String>, check: bool, echo: bool) -> Output {
     let output = cmd.last().unwrap().clone();
     let _lock = Lock::take(&output);
     refuse_changed_output(&output, None);
-    let (exec_cmd, tmp) = if one_file(&output) {
+    // An inspected container is a single file, even with a literal percent
+    // in its path. Never overwrite the destination before inspecting it.
+    if inspect.is_some() && !can_stage(&output) {
+        die_with(
+            "output",
+            "metadata verification needs a regular output file with an extension",
+            DieOpts::default(),
+        );
+    }
+    let (exec_cmd, tmp) = if inspect.is_some() || one_file(&output) {
         let tmp = reserve_sibling(&output);
         let mut c = cmd.clone();
         *c.last_mut().unwrap() = tmp.clone();
@@ -2714,6 +2742,19 @@ fn run_told(cmd: Vec<String>, check: bool, echo: bool) -> Output {
     }
     st().earlier_pass = None;
     if let Some(tmp) = tmp {
+        let inspecting = proc.code == 0 && inspect.is_some();
+        if proc.code == 0
+            && let Some(inspect) = inspect
+        {
+            // A probe can exit the process on timeout. Clean up on that path
+            // too, and never describe this private file as a kept delivery.
+            let key = realpath(&tmp);
+            st().written.remove(&key);
+            st().temp_files.push(tmp.clone());
+            if let Some((message, options)) = inspect(&tmp) {
+                die_with("output", message, options);
+            }
+        }
         let nothing = std::fs::metadata(&tmp).is_ok_and(|m| m.len() == 0);
         if proc.code == 0 && nothing && !Path::new(&output).exists() {
             // ffmpeg ended well and wrote no byte: there is no file, and no empty one is left
@@ -2731,6 +2772,9 @@ fn run_told(cmd: Vec<String>, check: bool, echo: bool) -> Output {
             remember(&output);
         } else {
             cleanup_partial_output(&exec_cmd);
+        }
+        if inspecting {
+            st().temp_files.retain(|path| path != &tmp);
         }
     }
     if proc.code == 0 {

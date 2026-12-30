@@ -282,7 +282,7 @@ A client's settings change from `"command": "python3", "args": [".../mcp/server.
 | a note in prose, up to a page of JSON | one line: `ffmpeg-skill make short talk.mp4 --edit '{"cut":[[4.03,4.22]]}'` |
 | needs an agent to do anything | "Make it" runs the job from the page: no agent, no tokens |
 | captions drawn by the browser, near what they will be | the very pictures the clip will have, when the program serves the page |
-| the page needs its video beside it | `--page` writes one file with the planner, the letters and a small copy of the video in it: it works from a phone, and can be sent to somebody who has nothing installed |
+| the page needs its video beside it | `--page` can embed a full-source preview up to 300 seconds. Longer sources and failed previews need the original. See the [sharing instructions](../PRIVACY.md) |
 
 Closing the tab ends the program, and what was changed is printed as the call that makes it.
 

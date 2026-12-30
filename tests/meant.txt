@@ -6,3 +6,6 @@
 5.6.0 | audio | --duck-amount 0 (PCM) | Keep one sidechain graph at zero attenuation, without adding samples.
 5.6.0 | audio | --duck on a silent voice | Keep the silent key in step with the bed, without extending it.
 5.6.5 | setup | --uninstall | Leave a custom model directory and its contents in place, including on dry runs.
+5.6.6 | metadata | a title discarded by MPEG-TS | Reject the write before replacing the output if the requested container title was lost.
+5.6.6 | cut | fractional SMPTE seconds | Reject fractional SMPTE fields instead of silently treating them as zero.
+5.6.6 | metadata | --title '' | Say "title removed" after verifying deletion so the log distinguishes clearing a tag from writing one.

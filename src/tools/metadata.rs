@@ -19,7 +19,7 @@ use crate::args::{
 use crate::decision::{default_output_ext, fmt_chapter_time, time_arg, truthy};
 use crate::emit::emit;
 use crate::os::path_join;
-use crate::probe::{Role, probe};
+use crate::probe::{Role, probe, probe_read};
 use crate::py::{g, path_suffix, py_str, repr, round_int};
 use crate::round_to;
 use crate::runner::{
@@ -680,6 +680,102 @@ fn write_proposal(
     files
 }
 
+/// Read the muxer's own format keys. A normalized probe omits AVI's product
+/// field, so it cannot establish whether the requested album was stored.
+fn verify_tags(
+    path: &str,
+    requested: &[(&str, String)],
+    aliases: &mut serde_json::Map<String, Value>,
+    comments: &mut serde_json::Map<String, Value>,
+) -> Option<(String, DieOpts)> {
+    let (code, text, _) = probe_read(path);
+    let raw = serde_json::from_str::<Value>(&text).ok();
+    let unmeasured = || {
+        (
+            "could not verify the written format tags".into(),
+            DieOpts {
+                reason: Some("metadata_unmeasured".into()),
+                ..Default::default()
+            },
+        )
+    };
+    let Some(doc) = raw.filter(|v| code == 0 && v["format"].is_object()) else {
+        return Some(unmeasured());
+    };
+    let format = &doc["format"];
+    // Ogg stores comments on each logical stream. A title on one track
+    // cannot prove a write (or deletion) on the others.
+    let ogg = format["format_name"] == "ogg";
+    let scopes: Vec<&Value> = if ogg {
+        doc["streams"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|v| {
+                matches!(v["codec_type"].as_str(), Some("audio" | "video"))
+                    && v["disposition"]["attached_pic"] != 1
+            })
+            .collect()
+    } else {
+        vec![format]
+    };
+    if scopes.is_empty() {
+        return Some(unmeasured());
+    }
+    let avi = format["format_name"] == "avi";
+    let mut failed = vec![];
+    let mut names = vec![];
+    for scope in scopes {
+        let tags = scope["tags"].as_object();
+        for &(key, ref wanted) in requested {
+            let read = |name: &str| {
+                tags?
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case(name))
+                    .map(|(_, v)| v)
+            };
+            let mut actual = read(key);
+            let mut stored = key;
+            if avi
+                && key == "album"
+                && actual.is_none()
+                && let Some(value) = read("product")
+            {
+                actual = Some(value);
+                stored = "product";
+                aliases.insert(key.into(), json!(stored));
+            }
+            if actual.and_then(Value::as_str).unwrap_or_default() != wanted {
+                if !names.contains(&key) {
+                    names.push(key);
+                }
+                let mut mismatch =
+                    json!({"tag": key, "stored_as":stored, "requested":wanted, "actual":actual});
+                if ogg {
+                    mismatch["stream"] = scope["index"].clone();
+                }
+                failed.push(mismatch);
+            } else if ogg && !wanted.is_empty() {
+                comments.insert(key.into(), actual.cloned().unwrap_or_default());
+            }
+        }
+    }
+    (!failed.is_empty()).then(|| {
+        (
+            format!(
+                "output did not retain the requested metadata: {}",
+                names.join(", ")
+            ),
+            DieOpts {
+                reason: Some("metadata_mismatch".into()),
+                details: Some(json!({"mismatches":failed, "aliases":aliases})),
+                hint: Some("choose a container that supports these tags".into()),
+                ..Default::default()
+            },
+        )
+    })
+}
+
 pub fn main() {
     let opts = options();
     let mut a = parse_opts(TOOL, &opts, true, &[]);
@@ -895,12 +991,31 @@ pub fn main() {
     let mut tail: Vec<String> = vec![];
     for (k, v) in &tags {
         tail.extend(["-metadata".into(), format!("{k}={v}")]);
+        // Existing per-stream comments otherwise override the new global
+        // value, including an explicit deletion.
+        if matches!(
+            out_ext.as_str(),
+            ".ogg" | ".opus" | ".oga" | ".ogv" | ".spx" | ".ogx"
+        ) {
+            tail.extend(["-metadata:s".into(), format!("{k}={v}")]);
+        }
     }
     tail.extend(["-c".into(), "copy".into()]);
     if [".mp4", ".mov", ".m4v", ".m4a"].contains(&out_ext.as_str()) {
         tail.extend(["-movflags".into(), "+faststart".into()]);
     }
     tail.push(output.clone());
+    let mut aliases = serde_json::Map::new();
+    let mut comments = serde_json::Map::new();
+    let mut write = |cmd, check| {
+        if tags.is_empty() {
+            run_ffmpeg(cmd, check)
+        } else {
+            crate::runner::run_ffmpeg_inspected(cmd, check, &mut |file| {
+                verify_tags(file, &tags, &mut aliases, &mut comments)
+            })
+        }
+    };
     let timecode: Vec<&Stream> = streams
         .iter()
         .filter(|s| s.kind == "data" && s.tag == "tmcd")
@@ -908,7 +1023,7 @@ pub fn main() {
     if !timecode.is_empty() && [".mp4", ".m4v"].contains(&out_ext.as_str()) {
         let mut first = cmd.clone();
         first.extend(tail.clone());
-        let attempt = run_ffmpeg(first.clone(), false);
+        let attempt = write(first.clone(), false);
         if attempt.code != 0 {
             fail_if_classified(&attempt, &first);
             let lines: Vec<&str> = attempt
@@ -947,11 +1062,11 @@ pub fn main() {
                 again.extend(["-write_tmcd".into(), "1".into()]);
             }
             again.push(output.clone());
-            run_ffmpeg(again, true);
+            write(again, true);
         }
     } else {
         cmd.extend(tail);
-        run_ffmpeg(cmd, true);
+        write(cmd, true);
     }
     if let Some(d) = tmpdir {
         remove_temp_dir(&d);
@@ -981,7 +1096,18 @@ pub fn main() {
             DieOpts::default(),
         );
     }
-    let mut names: Vec<&str> = tags.iter().map(|(k, _)| *k).collect();
+    let mut names: Vec<_> = tags
+        .iter()
+        .map(|&(k, ref v)| {
+            if v.is_empty() {
+                format!("{k} removed")
+            } else if let Some(other) = aliases.get(k).and_then(Value::as_str) {
+                format!("{k} as {other}")
+            } else {
+                k.to_owned()
+            }
+        })
+        .collect();
     names.sort();
     info(&format!(
         "wrote {output} ({} chapters, tags: {}, streams copied)",
@@ -993,6 +1119,9 @@ pub fn main() {
         }
     ));
     let mut extra_keys: Vec<(String, Value)> = vec![];
+    if !aliases.is_empty() {
+        extra_keys.push(("tag_aliases".into(), Value::Object(aliases)));
+    }
     if let Some(mut doc) = proposal {
         let files = write_proposal(
             chapters_out.as_deref(),
@@ -1005,7 +1134,9 @@ pub fn main() {
     if !notes.is_empty() {
         extra_keys.push(("notes".into(), json!(notes)));
     }
-    let tags_out = if truthy(&result["tags"]) {
+    let tags_out = if !comments.is_empty() {
+        Value::Object(comments)
+    } else if truthy(&result["tags"]) {
         result["tags"].clone()
     } else {
         json!({})

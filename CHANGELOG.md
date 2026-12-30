@@ -1,5 +1,18 @@
 # Changelog
 
+## 5.6.6
+
+- Verify requested container tags before replacing a delivery. Report lost values and
+  AVI's album mapping to `product`. Write, replace and clear Ogg and Opus comments on each
+  track. Clean up the staged file if inspection times out (#1004).
+- Reject fractional, out-of-range or overflowing SMPTE fields. Decimal seconds remain
+  valid in ordinary timestamps (#1005).
+- Keep npm's unpacked executables separate by version, OS and CPU, including when the
+  package directory is read-only (#1006).
+- `make short --page --json` reports whether the full source preview was embedded and
+  which files the reviewer needs. The editor explains when the source exceeds 300 seconds
+  or a preview failed. [Check the contents before sharing](PRIVACY.md) (#1007).
+
 ## 5.6.5
 
 - Restore the missing Velisa logo on both website languages and check local links and JSON examples across the documentation.

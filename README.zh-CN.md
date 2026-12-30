@@ -22,6 +22,8 @@ npx ffmpeg-skill setup
 
 [单机位双人访谈](docs/interview.md)支持根据人物位置和发言时间表或已保存的说话人分离结果预览镜头切换。字幕按多段原始素材拼接后的时间编写时，使用 `--caption-clock source`。参见[旧命令对照表](docs/legacy-commands.md)。
 
+分享 `make short --page --json` 生成的 HTML 之前，请检查 `page_media.embedded`。预览包含整个源视频，包括剪掉的片段。源视频超过 300 秒或预览生成失败时，播放需要原文件。成片始终单独保存。
+
 这条命令会把 skill 放到你电脑上的智能体（Claude Code、Cursor、Codex、Gemini CLI、GitHub Copilot、OpenCode、Muse Code）查找的位置；如果没有 FFmpeg，也会一并安装。然后直接告诉你的智能体：
 
 > 把 talk.mp4 做成一条 Short，标题是“说出要改什么”。

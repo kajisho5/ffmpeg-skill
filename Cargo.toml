@@ -1,6 +1,6 @@
 [package]
 name = "ffmpeg-skill-rs"
-version = "5.6.5"
+version = "5.6.6"
 edition = "2024"
 description = "Local video editing, transcript-led cuts and production workflows in Rust with FFmpeg"
 license = "MIT"

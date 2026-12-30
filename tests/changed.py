@@ -69,6 +69,129 @@ def replaced(run, words, now):
 
 
 @case
+def verified_smpte_fields_cannot_silently_reset_the_cut(run):
+    for time in ("0.5:00:01:00", "00:0.5:01:00", "00:00:01.5:00", "00:00:01:0.5",
+                 "00:00:01:25", "00:00:60:00", "00:60:01:00", "9"*60 + ":00:00:00"):
+        doc = run(f"cut a.mp4 --start {time}@25 --end 2.5 --accurate -o invalid.mp4", fails=1)
+        assert doc["error"]["kind"] == "input" and not (run.at / "invalid.mp4").exists(), doc
+    def cut(time, name):
+        run(f"cut a.mp4 --start {time} --end 2.5 --accurate -o {name}")
+        return subprocess.check_output(["ffmpeg", "-v", "error", "-i", name,
+                                       "-map", "0:v", "-f", "framemd5", "-"], cwd=run.at)
+    control = cut("00:00:01.4", "decimal.mp4")
+    assert cut("00:00:01:10@25", "timecode.mp4") == control
+
+
+@case
+def verified_metadata_survives_the_muxer(run):
+    def tags(name):
+        return json.loads(subprocess.check_output(["ffprobe","-v","error","-show_entries",
+            "format_tags","-of","json",name],cwd=run.at))["format"].get("tags",{})
+    run.make("-f lavfi -i testsrc2=s=160x90:r=25:d=1 -c:v mpeg2video -an", "no-tags.mpg")
+    old = run.at / "previous.mpg"
+    old.write_bytes(b"leave the previous delivery alone")
+    cmd = "metadata no-tags.mpg --title T --album A --artist B --genre Talk -o previous.mpg"
+    error = run(cmd, fails=1)["error"]
+    assert error["reason"] == "metadata_mismatch", error
+    assert {m["tag"] for m in error["details"]["mismatches"]} == {"title","album","artist","genre"}, error
+    assert old.read_bytes() == b"leave the previous delivery alone"
+    assert run(cmd + " --dry-run")["dry_run"] and old.read_bytes() == b"leave the previous delivery alone"
+    percent = run.at / "100%.mpg"
+    percent.write_bytes(b"unchanged")
+    run(cmd.replace("previous.mpg", "100%.mpg"), fails=1)
+    assert percent.read_bytes() == b"unchanged"
+    run.make("-f lavfi -i testsrc2=s=160x90:r=25:d=1 -c:v mpeg4 -bf 0", "original.avi")
+    doc = run("metadata original.avi --album Demo --title Title -o alias.avi")
+    actual = tags("alias.avi")
+    if "album" in actual:
+        assert actual["album"] == "Demo" and doc["tags"]["album"] == "Demo", doc
+    else:
+        assert actual["product"] == "Demo" and doc["tag_aliases"] == {"album":"product"}, doc
+    for source, ext in [("a.mp4","mp4"), ("one.wav","wav")]:
+        doc = run(f"metadata {source} --title Example -o written.{ext}")
+        assert tags(f"written.{ext}")["title"] == doc["tags"]["title"] == "Example"
+        run(["metadata",f"written.{ext}","--title","","-o",f"deleted.{ext}"])
+        assert not tags(f"deleted.{ext}").get("title")
+
+
+@case
+def verified_ogg_comments_follow_every_track(run):
+    def titles(name):
+        data = json.loads(subprocess.check_output(["ffprobe","-v","error","-show_entries",
+            "stream_tags","-of","json",name],cwd=run.at))
+        return [next((v for k,v in stream.get("tags",{}).items() if k.lower()=="title"), None)
+                for stream in data["streams"]]
+    for ext, codec in [("opus","libopus"), ("ogg","libvorbis")]:
+        run.make(f"-i one.wav -t 1 -map 0:a -map 0:a -c:a {codec}", f"pair.{ext}")
+        assert titles(f"pair.{ext}") == [None,None]
+        source = f"pair.{ext}"
+        for i, value in enumerate(("First","Second","")):
+            output = f"tagged-{i}.{ext}"
+            doc = run(["metadata",source,"--title",value,"-o",output])
+            assert titles(output) == [value or None]*2, doc
+            assert doc["tags"].get("title") == (value or None), doc
+            source = output
+
+
+@case
+def verified_probe_timeout_cleans_staged_delivery(run):
+    if os.name == "nt":
+        return
+    fake = run.at / "stall-probe"
+    fake.mkdir()
+    shim = fake / "ffprobe"
+    shim.write_text('#!/bin/sh\nfor arg do case "$arg" in *".stall.ffskill-"*.mp4) exec sleep 20;; esac; done\n'
+                    + 'exec ' + shlex.quote(shutil.which("ffprobe")) + ' "$@"\n')
+    shim.chmod(0o755)
+    old = run.at / "stall.mp4"
+    old.write_bytes(b"old delivery")
+    doc = run("metadata a.mp4 --title Title -o stall.mp4 --timeout 3", fails=124,
+              env={"PATH":str(fake)+os.pathsep+os.environ["PATH"]})
+    assert doc["error"]["kind"] == "timeout" and ".stall.ffskill-" not in doc["error"]["message"], doc
+    assert old.read_bytes() == b"old delivery" and not list(run.at.glob(".stall.ffskill-*.mp4")), doc
+
+
+@case
+def verified_review_page_distinguishes_full_source_from_short_export(run):
+    import base64
+    import re
+
+    def review(length, options="", env=None):
+        name = f"source-{length}.mp4"
+        if not (run.at / name).exists():
+            run.make(f"-f lavfi -i color=s=160x90:r=1:d={length} -c:v libx264 -threads 2", name)
+        cmd = f"make short {name} --only 0-1 --captions off --keep-pauses --keep-ums --no-picture --page -o handoff.mp4"
+        doc = run(cmd + options, env=env)
+        page = (run.at / doc["page"]).read_text(encoding="utf-8")
+        film = re.search(r'id="film">([^<]*)</script>',page)[1]
+        media = doc["page_media"]
+        assert media["embedded"] == bool(film) and media["source_seconds"] == length, media
+        assert media["finished_clip"] == "handoff.mp4"
+        if film:
+            assert media["reason"] is None and media["required_source"] is None
+            (run.at / "preview.mp4").write_bytes(base64.b64decode(film,validate=True))
+            duration = subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration",
+                "-of","csv=p=0","preview.mp4"],cwd=run.at)
+            assert abs(float(duration)-length) < .05, duration
+        else:
+            assert media["required_source"] == name and "needs the original file" in run.said, media
+            assert '"source":"' + name + '"' in page
+        return media
+    assert review(299)["embedded"]
+    assert review(300," --details")["embedded"]
+    assert review(301)["reason"] == "source_too_long"
+    if os.name != "nt":
+        # Fail only the page preview. The requested short must still succeed.
+        fake = run.at / "fail-preview"
+        fake.mkdir()
+        shim = fake / "ffmpeg"
+        shim.write_text('#!/bin/sh\nfor arg do case "$arg" in */film.mp4) exit 1;; esac; done\n'
+                        + 'exec ' + shlex.quote(shutil.which("ffmpeg")) + ' "$@"\n')
+        shim.chmod(0o755)
+        assert review(299, env={"PATH":str(fake)+os.pathsep+os.environ["PATH"]})["reason"] == "preview_encode_failed"
+
+
+@case
 def uninstall_preserves_custom_model_directories(run):
     home = run.at / "temporary home"
     home.mkdir()

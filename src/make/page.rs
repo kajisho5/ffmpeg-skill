@@ -136,11 +136,10 @@ fn seen_from(folder: &Path, path: &str) -> String {
     near.map_or(path.into(), |p| p.to_string_lossy().into())
 }
 
-/// A small copy of the source to look at inside the page, as base64. Empty: the source is too long
-/// for that, and the page links to it instead.
-fn film(src: &Source) -> String {
+/// A small copy of the full source for the editor, including material outside the cut.
+fn film(src: &Source) -> Result<String, &'static str> {
     if src.seconds > FILM_SECONDS {
-        return String::new();
+        return Err("source_too_long");
     }
     let work = ffskill::runner::make_temp_dir("page-");
     let out = format!("{work}/film.mp4");
@@ -184,25 +183,37 @@ fn film(src: &Source) -> String {
     ];
     let ran = ffskill::runner::ffmpeg_command(&args).output();
     let text = match ran {
-        Ok(o) if o.status.success() => std::fs::read(&out).map(|b| base64(&b)).unwrap_or_default(),
-        _ => String::new(),
+        Ok(o) if o.status.success() => std::fs::read(&out)
+            .ok()
+            .filter(|b| !b.is_empty())
+            .map(|b| base64(&b))
+            .ok_or("preview_unreadable"),
+        _ => Err("preview_encode_failed"),
     };
     ffskill::runner::remove_temp_dir(&work);
     text
 }
 
-/// Write the page as one file: everything it needs is in it, so it can be sent to somebody else, who
-/// edits in it and sends back a line of text.
-pub fn write(f: &Facts, output: &str, conditions: &[Condition], name: &str) {
+/// The source preview may be embedded. The finished export is always a separate file.
+pub fn write(f: &Facts, output: &str, conditions: &[Condition], name: &str) -> Value {
     let folder = Path::new(name)
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .map_or(PathBuf::from("."), Path::to_path_buf);
-    let film = film(f.src);
+    let preview = film(f.src);
+    let reason = preview.as_ref().err().copied();
+    let film = preview.unwrap_or_default();
+    let required = reason.map(|_| link(&f.src.path, &folder));
+    let media = json!({
+        "embedded":reason.is_none(), "reason":reason, "required_source":required,
+        "finished_clip":link(output, &folder), "source_seconds":f.src.seconds,
+        "max_source_seconds":FILM_SECONDS, "planner_embedded":!PLANNER.is_empty()
+    });
     let mut data = json!({
         "live": false,
-        "source": if film.is_empty() { link(&f.src.path, &folder) } else { String::new() },
-        "made": link(output, &folder),
+        "source": required.as_deref().unwrap_or_default(),
+        "made": media["finished_clip"],
+        "page_media":media,
         "about": about(f.src, Some(f.h), f.seen, &heard_levels(f.src)),
         "edit": f.e.to_json(),
         "plan": editing::page::drawn(f.plan, f.e),
@@ -216,6 +227,18 @@ pub fn write(f: &Facts, output: &str, conditions: &[Condition], name: &str) {
     if let Err(e) = ffskill::files::whole_bytes(name, html(&data, &film).as_bytes()) {
         die(format!("could not write {name}: {e}"));
     }
+    if let Some(reason) = reason {
+        let why = match reason {
+            "source_too_long" => "the original is longer than 300 seconds",
+            "preview_unreadable" => "the preview could not be read",
+            _ => "the preview could not be encoded",
+        };
+        ffskill::state::note(format!(
+            "review page needs the original file ({}): {why}. The HTML alone will not play the source.",
+            required.as_deref().unwrap_or_default()
+        ));
+    }
+    media
 }
 
 // ---------------------------------------------------------------------------------------------

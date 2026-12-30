@@ -74,6 +74,8 @@ select{appearance:none;background:var(--raise) url("data:image/svg+xml,%3Csvg xm
 @keyframes hear{0%,100%{transform:scaleY(.3)}50%{transform:scaleY(1)}}
 
 #stage{grid-area:stage;display:grid;grid-template-rows:minmax(0,1fr) 48px;min-width:0;background:#0b0b0d}
+#stage:has(#external:not([hidden])){grid-template-rows:auto minmax(0,1fr) 48px}
+#external{margin:8px 12px 0;padding:6px 10px;color:var(--lit);background:var(--ink);overflow-wrap:anywhere}
 #room{position:relative;min-height:0;margin:16px 16px 4px;display:grid;place-items:center}
 #pic,#done{display:block;border-radius:12px;background:#000;box-shadow:0 12px 50px #0009;touch-action:none}
 #done{position:absolute}
@@ -179,6 +181,7 @@ select{appearance:none;background:var(--raise) url("data:image/svg+xml,%3Csvg xm
 </header>
 <section id="said"></section>
 <section id="stage">
+  <div id="external" role="status" hidden></div>
   <div id="room"><canvas id="pic"></canvas><video id="done" controls playsinline hidden></video></div>
   <div class="bar"><span class="t"><button class="icon" id="cutter"><svg width="18" height="18" viewBox="0 0 18 18"><circle cx="4.5" cy="4.5" r="2.2"/><circle cx="4.5" cy="13.5" r="2.2"/><path d="M6.3 6 15 13M6.3 12 15 5"/></svg></button><span id="clock"></span></span><button class="play" id="play"></button><div class="seg" id="views" role="radiogroup"></div></div>
 </section>
@@ -1078,6 +1081,16 @@ async function begin() {
     let s; try { s = DATA.live ? await ask('state') : DATA; } catch (e) { return lost(e); }
     const first = !about; about = s.about;
     if (first && !DATA.live) {
+      if (s.page_media && s.page_media.embedded) {
+        $('external').textContent = say('This page includes the full source preview, even parts cut from the edit. The finished clip is a separate file.', 'このページにはカットした部分を含む元映像全体のプレビューが入っています。完成動画は別ファイルです。');
+        $('external').hidden = false;
+      } else if (s.page_media) {
+        const why = s.page_media.reason === 'source_too_long'
+          ? say('The source exceeds 300 seconds.', '元の映像が300秒を超えています。')
+          : say('Could not embed the preview.', 'プレビューを埋め込めませんでした。');
+        $('external').textContent = why + ' ' + say('Keep this HTML with the original file', 'このHTMLの再生には元ファイルが必要です') + ' (' + s.source + ')';
+        $('external').hidden = false;
+      }
       engine = await carried();
       if (engine.blind) toast(say('What you change here is not shown, but it is handed over.', 'この画面では変更が映像に反映されませんが、内容はそのまま渡せます。'), false, 9000);
       if (DATA.conditions.length) made = {conditions: DATA.conditions, kept: DATA.plan.kept, of: JSON.stringify(s.edit)};

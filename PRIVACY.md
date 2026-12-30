@@ -13,9 +13,13 @@ requested the work can receive those results and may send them to its own servic
 - Optional listeners, workers, compatibility providers and renderer projects run separate
   code with their own data policies. Review them before use. For confidential jobs, use
   trusted local tools, preinstall assets and enforce network isolation outside the program.
-- `review` serves the local browser on loopback. An HTML file created with `--page`
-  embeds a video copy. Anyone receiving that file can watch it. Inspect subtitles,
-  transcripts, JSON reports and logs before sharing them.
+- `review` serves the local browser on loopback. An HTML file from `make short --page`
+  may contain a preview of the **full source**, including discarded audio and video.
+  Check `page_media.embedded` with `--json`. For sources over 300 seconds or a failed
+  preview, playback requires the original at the reported location. The finished
+  export is always a separate file. Even a page without video can disclose the
+  transcript, local file paths and edit decisions. Send only the rendered clip
+  if a recipient should see just the approved cut.
 - [Isolate untrusted media before inspection](https://github.com/kajisho5/ffmpeg-skill/blob/main/SECURITY.md#untrusted-uploads).
 
 ## What is kept on your machine
