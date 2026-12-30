@@ -228,21 +228,25 @@ pub fn of(w: &Wish, work: &Work, wanted: &str) -> Said {
                 }
                 through = through.max(y);
             }
-            if through + 1e-6 < b {
+            if a < 0. || b > work.source_seconds + 1e-6 {
+                reason = Some("outside_source");
+            } else if through + 1e-6 < b {
                 reason = Some("source_removed");
             }
-            Timing::across(parts, a, b)
+            Timing::across(parts, a.max(0.), b.min(work.source_seconds))
         } else {
             vec![(a, b)]
         };
         let before = mapped.len();
         for (start, until) in windows {
             if start >= end || until > end + 1e-6 {
-                reason = Some("outside_output");
+                reason.get_or_insert("outside_output");
             }
             if until.min(end) - start <= 0.02 {
                 reason.get_or_insert("too_short");
-            } else if cue.2.trim().is_empty() {
+            } else if cue.2.trim().is_empty()
+                || (w.burned() && ffskill::captions::strip_markup(&cue.2).trim().is_empty())
+            {
                 reason = Some("empty_text");
             } else {
                 mapped.push(((start, until), cue));

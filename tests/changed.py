@@ -701,6 +701,13 @@ def interview_clocks_preserve_source_and_output_cues(run):
     def make(inputs, options=""):
         doc = run(f"edit {inputs} --speed 2 --captions joined.srt --captions-to timed.srt {options} -o timed.mp4")
         return doc["caption_reports"][0], (run.at / "timed.srt").read_text()
+    outside, _ = make("base5.mp4")
+    assert outside["losses"] == [dict(cue=2,id="22",start=6,end=6.8,action="dropped",reason="outside_source")], outside
+    (run.at / "empty-style.srt").write_text(
+        "9\n00:00:01,000 --> 00:00:02,000\n<i> </i>\n\n10\n00:00:02,000 --> 00:00:03,000\nvisible\n")
+    burn = run("edit base5.mp4 --captions empty-style.srt -o no-empty.mp4")["caption_reports"][0]
+    assert burn["output_cues"] == 1 and burn["losses"] == [
+        dict(cue=1,id="9",start=1,end=2,action="dropped",reason="empty_text")], burn
     both = "base5.mp4 base5.mp4"
     one, reference = make("base10.mp4")
     assert one["clock"] == "source" and "00:00:00,500" in reference and "00:00:03,000" in reference
@@ -795,6 +802,19 @@ def interview_switches_are_explicit_and_repeatable(run):
         client.p.stdin.close()
         client.p.wait(timeout=20)
     check_interview("remote.mp4")
+    # A long overlay must not extend the picture or shorten copied audio.
+    run.make("-f lavfi -i color=s=80x40:r=25:d=7 -c:v libx264", "long-logo.mp4")
+    logo = run(cmd + " --logo long-logo.mp4")
+    assert logo["passed"], logo
+    check_interview("switch.mp4")
+    save(minimum=1, turns=[dict(start=0,end=1,speaker_id="A"),dict(start=1.52,end=5,speaker_id="B")])
+    delayed = run(cmd + " --dry-run")["speaker_plan"]
+    assert [(s["from"],s["focus"]) for s in delayed] == [
+        (0,"left"), (1,"wide"), (1.52,"wide"), (2,"right")], delayed
+    save(minimum=.5, turns=[dict(start=0,end=.2,speaker_id="A"),dict(start=.2,end=5,speaker_id="A")])
+    adjacent = run(cmd + " --dry-run")["speaker_plan"]
+    assert [s["focus"] for s in adjacent] == ["left","left"], adjacent
+    save()
     fast = run(cmd + " --speed 2 --from 1 --dry-run")
     assert [s["from"] for s in fast["speaker_plan"]] == [0, 0.52, 1.52], fast
     save(turns=turns + [dict(start=1, end=3, speaker_id=None)])
@@ -809,10 +829,10 @@ def interview_switches_are_explicit_and_repeatable(run):
     held = run(cmd + " --focus whole@0.5-1 --dry-run")["speaker_plan"]
     assert held[-1]["focus"] == "whole" and held[-1]["reason"] == "silence", held
     save(turns=[dict(start=0,end=2,speaker_id="A"), dict(start=2,end=2.2,speaker_id="B"),
-                dict(start=2.2,end=5,speaker_id="A",focus="right")], minimum=.5)
+                dict(start=2.2,end=5,speaker_id="A",focus="30%")], minimum=.5)
     quick = run(cmd + " --dry-run")["speaker_plan"]
     assert [(s["reason"], s["focus"]) for s in quick] == [
-        ("mapped","left"), ("minimum","left"), ("anchor","right")], quick
+        ("mapped","left"), ("minimum","left"), ("anchor","30%")], quick
     save(turns=[dict(start=0,end=1,speaker_id="A")], fallback="review")
     run(cmd, fails=1)
 

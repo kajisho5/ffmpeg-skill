@@ -121,8 +121,15 @@ pub fn read(path: &str, w: &Wish, work: &Work) -> Switches {
         }
     }
     let mut active = BTreeSet::<usize>::new();
-    let mut last = ("wide".to_string(), See::All);
-    let mut last_change = 0;
+    struct Span<'a> {
+        start: u64,
+        end: u64,
+        until: u64,
+        label: Option<&'a str>,
+        choice: Option<(String, See)>,
+        reason: &'static str,
+    }
+    let mut spans = vec![];
     let mut events = events.into_iter().peekable();
     while let Some((a, changes)) = events.next() {
         let Some(&(b, _)) = events.peek() else {
@@ -135,7 +142,7 @@ pub fn read(path: &str, w: &Wish, work: &Work) -> Switches {
                 active.remove(&i);
             }
         }
-        let (from, to) = (work.frame.seconds(a), work.frame.seconds(b));
+
         let manual = w
             .views
             .iter()
@@ -167,45 +174,79 @@ pub fn read(path: &str, w: &Wish, work: &Work) -> Switches {
             }
             _ => "overlap",
         };
-        let (said, see) = if let Some(v) = manual {
+        let choice = if let Some(v) = manual {
             reason = "manual";
-            (v.said.clone(), v.see)
+            Some((v.said.clone(), v.see))
         } else if let Some(pos) = requested {
-            if target(pos) != last.1
-                && ((to - from) + 1e-9 < plan.minimum
-                    || a > 0 && work.frame.seconds(a - last_change) + 1e-9 < plan.minimum)
-            {
-                reason = "minimum";
-                last.clone()
-            } else {
-                (pos.to_owned(), target(pos))
-            }
+            Some((pos.to_owned(), target(pos)))
         } else {
             match plan.fallback {
-                Fallback::Hold => last.clone(),
+                Fallback::Hold => None,
                 Fallback::Review if !ffskill::state::st().dry_run => die(format!(
-                    "--speaker-plan: {reason} at {from:.3}s needs --focus or an explicit fallback"
+                    "--speaker-plan: {reason} at {:.3}s needs --focus or an explicit fallback",
+                    work.frame.seconds(a)
                 )),
-                _ => ("wide".into(), See::All),
+                _ => Some(("wide".into(), See::All)),
             }
         };
-        out.report.push(
-            json!({"from":from,"to":to,"speaker_id":label,"focus":said,"reason":reason,
-            "review":!matches!(reason,"mapped"|"anchor"|"manual")}),
-        );
-        if see != last.1 {
-            last_change = a;
+        spans.push(Span {
+            start: a,
+            end: b,
+            until: b,
+            label,
+            choice,
+            reason,
+        });
+    }
+    // Look ahead once. Adjacent turns on the same view form one requested
+    // shot even when evidence or speaker labels change at the boundary.
+    for i in (1..spans.len()).rev() {
+        if let (Some((_, a)), Some((_, b))) = (&spans[i - 1].choice, &spans[i].choice)
+            && a == b
+        {
+            spans[i - 1].until = spans[i].until;
         }
-        last = (said.clone(), see);
-        match out.views.last_mut() {
-            Some(prev) if prev.see == see => prev.to = Some(to),
-            _ => out.views.push(View {
-                said,
-                see,
-                from,
-                to: Some(to),
-            }),
+    }
+    let mut last = ("wide".to_owned(), See::All);
+    let minimum =
+        (plan.minimum * work.frame.rate.0 as f64 / work.frame.rate.1 as f64 - 1e-9).ceil() as u64;
+    let mut unlocked = 0;
+    for span in spans {
+        let mut emit = |a: u64, b: u64, choice: &(String, See), reason: &str| {
+            if a >= b {
+                return;
+            }
+            let (from, to) = (work.frame.seconds(a), work.frame.seconds(b));
+            let (said, see) = choice;
+            out.report.push(
+                json!({"from":from,"to":to,"speaker_id":span.label,"focus":said,"reason":reason,
+                "review":!matches!(reason,"mapped"|"anchor"|"manual")}),
+            );
+            match out.views.last_mut() {
+                Some(prev) if prev.see == *see => prev.to = Some(to),
+                _ => out.views.push(View {
+                    said: said.clone(),
+                    see: *see,
+                    from,
+                    to: Some(to),
+                }),
+            }
+        };
+        let choice = span.choice.unwrap_or_else(|| last.clone());
+        let mut start = span.start;
+        if choice.1 != last.1 {
+            if matches!(span.reason, "mapped" | "anchor") {
+                start = start.max(unlocked);
+                if start >= span.end || span.until.saturating_sub(start) < minimum {
+                    emit(span.start, span.end, &last, "minimum");
+                    continue;
+                }
+                emit(span.start, start, &last, "minimum");
+            }
+            unlocked = start.saturating_add(minimum);
         }
+        emit(start, span.end, &choice, span.reason);
+        last = choice;
     }
     out
 }

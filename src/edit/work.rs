@@ -70,6 +70,7 @@ impl Part {
 }
 
 pub struct Work {
+    pub source_seconds: f64,
     pub kind: Kind,
     pub output: String,
     pub parts: Vec<Part>,
@@ -609,6 +610,7 @@ pub fn plan(w: &Wish) -> Work {
         frames: all - overlap * (parts.len() as u64 - 1),
     };
     let mut work = Work {
+        source_seconds: offset,
         kind,
         output,
         parts,
