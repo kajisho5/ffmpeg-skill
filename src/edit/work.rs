@@ -1035,8 +1035,9 @@ fn say(w: &Wish, work: &mut Work) {
             }
             Shown::Window(Some(win)) if win.path.with_face > 0 => {
                 format!(
-                    ", the face in it in {} of {} looks{}",
+                    ", planned face coverage {} of {} samples ({} on the selected track, output faces unchecked){}",
                     win.path.in_frame,
+                    win.path.looked,
                     win.path.with_face,
                     win.path.left_out().map_or(String::new(), |side| format!(
                         "; somebody on the {side} is not in it: --focus {side}, or --bars for both"

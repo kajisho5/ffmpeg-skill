@@ -11,6 +11,8 @@ pub struct Shot {
     pub from: u64,
     pub to: u64,
     pub seen: Vec<(u64, Vec<Face>)>,
+    /// A same-shot observation outside a very short trim can guide placement only.
+    pub borrowed: bool,
     /// Where somebody put the frame's middle by hand: nothing is followed.
     pub held: Option<f64>,
     /// About where the person to follow stands, when it is not the one who fills most of the picture.
@@ -36,6 +38,8 @@ pub struct Path {
     pub in_frame: usize,
     /// In how many somebody else, about as near to the camera, is left of the frame and right of it.
     pub beside: (usize, usize),
+    /// Half-open intervals on the shot grid, describing evidence for the plan.
+    pub coverage: Vec<(u64, u64, &'static str)>,
 }
 
 impl Path {
@@ -51,70 +55,109 @@ impl Path {
     }
 }
 
-/// The face the video is about in each look: the one that takes up most of the picture for most of
-/// the time, followed from look to look.
-fn followed(shots: &[Shot]) -> Vec<Vec<(u64, Option<Face>)>> {
-    shots
-        .iter()
-        .map(|shot| {
-            // tracks: a face goes on in the next look when it has not moved further than its size
-            let mut tracks: Vec<Vec<(usize, Face)>> = vec![];
-            for (i, (_, faces)) in shot.seen.iter().enumerate() {
-                let mut taken = vec![];
-                for f in faces {
-                    let near = tracks
-                        .iter_mut()
-                        .enumerate()
-                        .filter(|(k, t)| !taken.contains(k) && i - t[t.len() - 1].0 <= 6)
-                        .map(|(k, t)| {
-                            let l = &t[t.len() - 1].1;
-                            let apart = ((l.cx() - f.cx()) / f.w.max(l.w))
-                                .hypot((l.cy() - f.cy()) / f.h.max(l.h));
-                            (apart, k)
-                        })
-                        .filter(|(apart, _)| *apart < 1.2)
-                        .min_by(|a, b| a.0.total_cmp(&b.0));
-                    match near {
-                        Some((_, k)) => {
-                            tracks[k].push((i, f.clone()));
-                            taken.push(k);
-                        }
-                        None => {
-                            tracks.push(vec![(i, f.clone())]);
-                            taken.push(tracks.len() - 1);
-                        }
-                    }
+type Track = Vec<(usize, Face)>;
+
+// Predict from up to three previous steps. Time is on the source frame grid,
+// so extra observations at a cut do not shorten the allowed gap.
+fn distance(shot: &Shot, track: &Track, i: usize, f: &Face, rate: f64) -> Option<f32> {
+    let (j, last) = track.last()?;
+    let dt = shot.seen[i].0 - shot.seen[*j].0;
+    if dt as f64 > 1.6 * rate || (i > j + 1 && !(0.6..=1.7).contains(&(f.w / last.w))) {
+        return None;
+    }
+    let (k, old) = &track[track.len().saturating_sub(4)];
+    let span = shot.seen[*j].0 - shot.seen[*k].0;
+    let scale = if span > 0 {
+        (dt as f32 / span as f32).min(3.)
+    } else {
+        0.
+    };
+    let dx = (last.cx() - old.cx()) * scale;
+    let dy = (last.cy() - old.cy()) * scale;
+    let d = ((last.cx() + dx - f.cx()) / last.w.max(f.w))
+        .hypot((last.cy() + dy - f.cy()) / last.h.max(f.h));
+    (d < 1.2).then_some(d)
+}
+
+struct Followed {
+    faces: Vec<(u64, Option<Face>)>,
+    ambiguous: Vec<bool>,
+}
+
+fn followed(shot: &Shot, rate: f64) -> Followed {
+    let mut tracks: Vec<Track> = vec![];
+    let mut ambiguous = vec![false; shot.seen.len()];
+    for (i, (_, faces)) in shot.seen.iter().enumerate() {
+        // Match both ways before extending any track. Two plausible returns
+        // or a near tie in a crossing cannot be settled by detection order.
+        let mut pairs = vec![];
+        for (k, track) in tracks.iter().enumerate() {
+            for (j, face) in faces.iter().enumerate() {
+                if let Some(d) = distance(shot, track, i, face, rate) {
+                    pairs.push((k, j, d));
                 }
             }
-            // a lamp or a wet road is taken for a face now and then, but not twice at the same place
-            let looks = shot.seen.len();
-            if shot.who.is_none() && looks >= 5 {
-                tracks.retain(|t| t.len() >= (looks / 10).max(2));
-            }
-            let weight = |t: &Vec<(usize, Face)>| -> f32 {
-                t.iter().map(|(_, f)| f.w * f.h * f.score).sum()
+        }
+        let mut new = vec![];
+        for (j, face) in faces.iter().enumerate() {
+            let best = pairs
+                .iter()
+                .filter(|p| p.1 == j)
+                .min_by(|a, b| a.2.total_cmp(&b.2));
+            let Some(&(k, _, d)) = best else {
+                new.push(vec![(i, face.clone())]);
+                continue;
             };
-            let main = match shot.who {
-                Some(x) => tracks.into_iter().min_by(|a, b| {
-                    let apart = |t: &Vec<(usize, Face)>| {
-                        t.iter()
-                            .map(|(_, f)| (f.cx() as f64 - x).abs())
-                            .fold(f64::INFINITY, f64::min)
-                    };
-                    apart(a).total_cmp(&apart(b))
-                }),
-                None => tracks
-                    .into_iter()
-                    .max_by(|a, b| weight(a).total_cmp(&weight(b))),
-            };
-            let mut out: Vec<(u64, Option<Face>)> =
-                shot.seen.iter().map(|(n, _)| (*n, None)).collect();
-            for (i, f) in main.into_iter().flatten() {
-                out[i].1 = Some(f);
+            let gap = tracks[k].last().is_some_and(|(last, _)| i > last + 1);
+            // The best track belongs to a much closer current face. The
+            // newcomer gets a separate track regardless of detection order.
+            if !gap
+                && pairs
+                    .iter()
+                    .any(|&(a, b, e)| a == k && b != j && e + 0.2 < d)
+            {
+                new.push(vec![(i, face.clone())]);
+                continue;
             }
-            out
-        })
-        .collect()
+            if pairs
+                .iter()
+                .any(|&(a, b, e)| ((a == k) != (b == j)) && (gap || e <= d + 0.2))
+            {
+                ambiguous[i] = true;
+                continue;
+            }
+            tracks[k].push((i, face.clone()));
+        }
+        tracks.extend(new);
+    }
+    // a lamp or a wet road is taken for a face now and then, but not twice at the same place
+    let looks = shot.seen.len();
+    if shot.who.is_none() && looks >= 5 {
+        tracks.retain(|t| t.len() >= (looks / 10).max(2));
+    }
+    let weight =
+        |t: &Vec<(usize, Face)>| -> f32 { t.iter().map(|(_, f)| f.w * f.h * f.score).sum() };
+    let main = match shot.who {
+        Some(x) => tracks.into_iter().min_by(|a, b| {
+            let apart = |t: &Vec<(usize, Face)>| {
+                t.iter()
+                    .map(|(_, f)| (f.cx() as f64 - x).abs())
+                    .fold(f64::INFINITY, f64::min)
+            };
+            apart(a).total_cmp(&apart(b))
+        }),
+        None => tracks
+            .into_iter()
+            .max_by(|a, b| weight(a).total_cmp(&weight(b))),
+    };
+    let mut out: Vec<(u64, Option<Face>)> = shot.seen.iter().map(|(n, _)| (*n, None)).collect();
+    for (i, f) in main.into_iter().flatten() {
+        out[i].1 = Some(f);
+    }
+    Followed {
+        faces: out,
+        ambiguous,
+    }
 }
 
 /// The way through `room` (for each moment the lowest and highest place allowed) that changes as
@@ -173,13 +216,61 @@ pub fn plan(shots: &[Shot], wide: f64, rate: f64) -> Path {
     let mut path = Path::default();
     let mut place = middle;
     let mut known = false;
-    for (shot, seen) in shots.iter().zip(followed(shots)) {
+    for shot in shots {
+        let Followed {
+            faces: seen,
+            ambiguous,
+        } = followed(shot, rate);
+        let mut lost = false;
+        let mut tracked = false;
+        let mut record = |a, b, status| {
+            if a >= b {
+                return;
+            }
+            match path.coverage.last_mut() {
+                Some((_, end, same)) if *end == a && *same == status => *end = b,
+                _ => path.coverage.push((a, b, status)),
+            }
+        };
+        record(
+            shot.from,
+            seen.first().map_or(shot.to, |s| s.0),
+            if shot.held.is_some() {
+                "manual"
+            } else if shot.borrowed {
+                "fallback"
+            } else {
+                "unmeasured"
+            },
+        );
+        for (i, (at, face)) in seen.iter().enumerate() {
+            let state = if shot.held.is_some() {
+                "manual"
+            } else if shot.borrowed {
+                "fallback"
+            } else if face.is_some() {
+                let state = if lost && tracked {
+                    "reacquired"
+                } else {
+                    "visible"
+                };
+                tracked = true;
+                lost = false;
+                state
+            } else {
+                lost = true;
+                if ambiguous[i] { "ambiguous" } else { "lost" }
+            };
+            record(*at, seen.get(i + 1).map_or(shot.to, |s| s.0), state);
+        }
         let faces: Vec<(u64, &Face)> = seen
             .iter()
             .filter_map(|(n, f)| Some((*n, f.as_ref()?)))
             .collect();
-        path.looked += seen.len();
-        path.with_face += faces.len();
+        if !shot.borrowed {
+            path.looked += seen.len();
+            path.with_face += faces.len();
+        }
         let still = |x: f64| Move {
             from: shot.from,
             to: shot.to,
@@ -199,6 +290,9 @@ pub fn plan(shots: &[Shot], wide: f64, rate: f64) -> Path {
         } else {
             known = true;
             follow(&mut path, &mut place, shot, &faces, wide, rate);
+        }
+        if shot.borrowed {
+            continue;
         }
         for (n, f) in &faces {
             let x = at(&path.moves, *n);
@@ -282,12 +376,18 @@ fn glide(moves: &mut Vec<Move>, shot: &Shot, frames: &[u64], way: &[f64], rate: 
     };
     let raw: Vec<f64> = (0..n).map(|i| value(shot.from + i as u64)).collect();
     let r = (0.3 * rate) as usize;
-    let smooth: Vec<f64> = (0..n)
+    let mut smooth: Vec<f64> = (0..n)
         .map(|i| {
             let (a, b) = (i.saturating_sub(r), (i + r + 1).min(n));
             raw[a..b].iter().sum::<f64>() / (b - a) as f64
         })
         .collect();
+    // A pan may cover at most one picture width per second. A cut starts
+    // a fresh path, so a jump at its boundary is still instantaneous.
+    let step = 1.0 / rate;
+    for k in 1..n {
+        smooth[k] = smooth[k].clamp(smooth[k - 1] - step, smooth[k - 1] + step);
+    }
     let mut i = 0;
     while i < n {
         let mut to = (i + 1).min(n - 1);
@@ -360,6 +460,62 @@ mod tests {
     }
 
     const WIDE: f64 = 0.31640625;
+
+    #[test]
+    fn a_unique_return_can_bridge_a_gap_but_not_a_pair_or_a_long_absence() {
+        let mut s = shot(0, 150, |n| {
+            (!(60..=90).contains(&n)).then_some(0.2 + n as f32 / 240.)
+        });
+        let p = plan(&[s.clone()], WIDE, 30.);
+        assert_eq!(p.with_face, 19);
+        assert!(p.coverage.contains(&(96, 102, "reacquired")));
+        s.seen[16].1.push(face(0.61, 0.1));
+        let a = plan(&[s.clone()], WIDE, 30.);
+        assert!(a.coverage.contains(&(96, 102, "ambiguous")));
+        s.seen[16].1.pop();
+        assert!(plan(&[s], WIDE, 15.).with_face < 19);
+    }
+
+    #[test]
+    fn manual_position_with_no_samples_is_not_mistaken_for_a_lost_track() {
+        let mut s = Shot {
+            to: 50,
+            ..Shot::default()
+        };
+        assert_eq!(
+            plan(&[s.clone()], WIDE, 25.).coverage,
+            [(0, 50, "unmeasured")]
+        );
+        s.held = Some(0.3);
+        assert_eq!(plan(&[s], WIDE, 25.).coverage, [(0, 50, "manual")]);
+    }
+
+    #[test]
+    fn a_borrowed_face_only_guides_placement() {
+        let mut short = shot(0, 2, |_| Some(0.8));
+        short.borrowed = true;
+        short.seen[0].0 = 1;
+        let p = plan(&[short], WIDE, 25.);
+        assert!(p.moves[0].x0 > 0.5);
+        assert_eq!(p.coverage, [(0, 2, "fallback")]);
+        assert_eq!((p.looked, p.with_face, p.in_frame), (0, 0, 0));
+    }
+
+    #[test]
+    fn a_larger_newcomer_next_to_a_live_track_can_be_selected() {
+        for reverse in [true, false] {
+            let mut s = shot(0, 60, |_| Some(0.3));
+            for (_, faces) in s.seen.iter_mut().skip(1) {
+                faces.push(face(0.49, 0.2));
+                if reverse {
+                    faces.reverse();
+                }
+            }
+            let p = plan(&[s], WIDE, 30.);
+            assert_eq!(p.with_face, 9);
+            assert!((p.moves[0].x0 + WIDE / 2. - 0.49).abs() < 0.01);
+        }
+    }
 
     #[test]
     fn a_talker_who_sways_gets_a_still_camera() {

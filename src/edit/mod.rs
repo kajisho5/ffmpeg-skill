@@ -713,6 +713,41 @@ fn told(w: &Wish, work: &Work, checks: &[Condition]) {
             doc.insert("bytes".into(), json!(size as u64));
             doc.insert("passed".into(), json!(odd.is_empty()));
         }
+        let mut framing = vec![];
+        for (i, part) in work.parts.iter().enumerate() {
+            for view in &part.views {
+                let work::Shown::Window(Some(win)) = &view.shown else {
+                    continue;
+                };
+                if win.part >= 0.9999 {
+                    continue;
+                }
+                let path = &win.path;
+                let n = path.moves.last().map_or(0, |m| m.to);
+                let frame = |t: u64| {
+                    work.begins(i)
+                        + view.from
+                        + (t as f64 * (view.to - view.from) as f64 / n.max(1) as f64).round() as u64
+                };
+                let intervals: Vec<_> = path
+                    .coverage
+                    .iter()
+                    .filter_map(|&(a, b, state)| {
+                        let (from, to) = (frame(a), frame(b));
+                        (to > from).then(|| json!({"from":from, "to":to, "state":state}))
+                    })
+                    .collect();
+                framing.push(
+                    json!({"part":i+1, "samples":path.looked, "selected":path.with_face,
+                    "planned_in_frame":path.in_frame, "output_face_check":null,
+                    "fallback": "hold_or_center_when_untracked",
+                    "output_frames":intervals}),
+                );
+            }
+        }
+        if !framing.is_empty() {
+            doc.insert("framing_plan".into(), json!(framing));
+        }
         doc.insert("did".into(), json!(work.did));
         if !odd.is_empty() {
             doc.insert(

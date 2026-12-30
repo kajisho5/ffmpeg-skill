@@ -213,7 +213,7 @@ dependencies = [
 
 [[package]]
 name = "ffmpeg-skill-rs"
-version = "5.6.2"
+version = "5.6.3"
 dependencies = [
  "caseless",
  "editing",
