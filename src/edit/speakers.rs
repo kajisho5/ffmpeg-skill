@@ -121,7 +121,7 @@ pub fn read(path: &str, w: &Wish, work: &Work) -> Switches {
         }
     }
     let mut active = BTreeSet::<usize>::new();
-    let mut last = "wide".to_string();
+    let mut last = ("wide".to_string(), See::All);
     let mut last_change = 0;
     let mut events = events.into_iter().peekable();
     while let Some((a, changes)) = events.next() {
@@ -171,18 +171,18 @@ pub fn read(path: &str, w: &Wish, work: &Work) -> Switches {
             reason = "manual";
             (v.said.clone(), v.see)
         } else if let Some(pos) = requested {
-            if pos != last
+            if target(pos) != last.1
                 && ((to - from) + 1e-9 < plan.minimum
                     || a > 0 && work.frame.seconds(a - last_change) + 1e-9 < plan.minimum)
             {
                 reason = "minimum";
-                (last.clone(), target(&last))
+                last.clone()
             } else {
                 (pos.to_owned(), target(pos))
             }
         } else {
             match plan.fallback {
-                Fallback::Hold => (last.clone(), target(&last)),
+                Fallback::Hold => last.clone(),
                 Fallback::Review if !ffskill::state::st().dry_run => die(format!(
                     "--speaker-plan: {reason} at {from:.3}s needs --focus or an explicit fallback"
                 )),
@@ -193,14 +193,10 @@ pub fn read(path: &str, w: &Wish, work: &Work) -> Switches {
             json!({"from":from,"to":to,"speaker_id":label,"focus":said,"reason":reason,
             "review":!matches!(reason,"mapped"|"anchor"|"manual")}),
         );
-        if said != last {
+        if see != last.1 {
             last_change = a;
-            last = if see == See::Face {
-                "wide".into()
-            } else {
-                said.clone()
-            };
         }
+        last = (said.clone(), see);
         match out.views.last_mut() {
             Some(prev) if prev.see == see => prev.to = Some(to),
             _ => out.views.push(View {

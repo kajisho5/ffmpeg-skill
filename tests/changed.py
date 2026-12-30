@@ -703,19 +703,22 @@ def interview_clocks_preserve_source_and_output_cues(run):
         {"cue": 2, "id": "22", "start": 6, "end": 6.8, "action": "dropped", "reason": "outside_output"}]
     assert make("base10.mp4", "--caption-clock output")[1] == legacy
     joined, shifted = make(both, "--caption-clock source")
-    assert joined["losses"] == [] and shifted == reference, (joined, shifted)
+    # 2.5 s fills 63 frames at 25 fps. The second clip actually starts at
+    # 2.52 s, so its cue follows that join (within one frame of the unsplit cut).
+    expected = reference.replace("03,000", "03,020").replace("03,400","03,420")
+    assert joined["losses"] == [] and shifted == expected, (joined, shifted)
     trimmed, _ = make("base5.mp4@1.4-4 base5.mp4@2-4", "--caption-clock source")
     assert [(i["id"], i["action"], i["reason"]) for i in trimmed["losses"]] == [
         ("11", "truncated", "source_removed"), ("22", "dropped", "source_removed")]
     _, faded = make(both, "--caption-clock source --crossfade 0.4")
-    assert "00:00:02,600" in faded, faded
+    assert "00:00:02,620" in faded, faded
     for target in ("--captions-to track", ""):
         doc = run(f"edit {both} --speed 2 --captions joined.srt --caption-clock source {target} -o timed.mp4")
         assert doc["passed"] and doc["caption_reports"][0]["output_cues"] == 2, doc
         if target:
             sub = subprocess.check_output(["ffmpeg", "-v", "error", "-i", "timed.mp4", "-map", "0:s:0",
                                            "-f", "srt", "-"], cwd=run.at)
-            assert b"One" in sub and b"Two" in sub and b"00:00:03,000" in sub, sub
+            assert b"One" in sub and b"Two" in sub and b"00:00:03,020" in sub, sub
         else:
             for t, visible in [(0.7, True), (1.4, False), (3.2, True)]:
                 pixels = subprocess.check_output(["ffmpeg", "-v", "error", "-ss", str(t), "-i", "timed.mp4",
@@ -767,8 +770,16 @@ def interview_switches_are_explicit_and_repeatable(run):
          dict(start=1,end=2,speaker_id="A",confidence=.5)])
     unknown = run(cmd + " --dry-run")["speaker_plan"]
     assert [s["reason"] for s in unknown] == ["unknown", "low_confidence", "silence"]
+    save(turns=[dict(start=0,end=1,speaker_id="A")], fallback="hold")
+    held = run(cmd + " --focus whole@0.5-1 --dry-run")["speaker_plan"]
+    assert held[-1]["focus"] == "whole" and held[-1]["reason"] == "silence", held
+    save(turns=[dict(start=0,end=2,speaker_id="A"), dict(start=2,end=2.2,speaker_id="B"),
+                dict(start=2.2,end=5,speaker_id="A",focus="right")], minimum=.5)
+    quick = run(cmd + " --dry-run")["speaker_plan"]
+    assert [(s["reason"], s["focus"]) for s in quick] == [
+        ("mapped","left"), ("minimum","left"), ("anchor","right")], quick
     save(turns=[dict(start=0,end=1,speaker_id="A")], fallback="review")
-    run(cmd, fails=2)
+    run(cmd, fails=1)
 
 
 @case
