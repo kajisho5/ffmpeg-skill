@@ -525,9 +525,15 @@ impl Piped {
                 Stdio::null()
             }
         };
-        // what is fed comes from this run itself, not from a file
         let cmd = if feed {
-            cmd.to_vec()
+            // what is fed comes from this run itself: nothing but the pipe is read
+            let mut cmd = cmd.to_vec();
+            let at = cmd.iter().position(|x| x == "-i").unwrap_or(cmd.len());
+            cmd.splice(
+                at..at,
+                ["-protocol_whitelist".to_string(), "pipe".to_string()],
+            );
+            cmd
         } else {
             guard_input_names(cmd.to_vec())
         };
