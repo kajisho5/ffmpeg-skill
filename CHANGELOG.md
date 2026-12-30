@@ -1,5 +1,23 @@
 # Changelog
 
+## 5.6.1
+
+### Find a line in a transcript
+
+- Search one or more transcripts with `transcription/find` in the CLI or through MCP. A phrase can
+  span words and segments. Results include the matched text, timing, speaker information and nearby
+  lines. Japanese width variants, punctuation and case are handled locally in Rust (#987).
+- Overlapping word times now give the full interval of the match. An explicit unknown speaker stays
+  unknown when you select words. Search and selection reject invalid word numbering and out-of-range
+  timestamps.
+
+### Repeatable H.264 proxies
+
+- `ingest/proxy` uses one libx264 encoding thread to prevent intermittent differences between frames
+  from repeated encodes. This also applies when a GPU encode falls back to libx264. High-resolution
+  proxies may take longer to encode.
+- Standalone `proxy` keeps its defaults. Use `--x264-single-thread` for the same behavior (#987).
+
 ## 5.6.0
 
 ### Edit a conversation across takes
