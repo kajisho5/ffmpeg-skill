@@ -51,4 +51,6 @@ with one input or output time with several. Set `--caption-clock` explicitly to 
 carries the original time range, one-based cue number and file identifier when present.
 `outside_output` often means the captions were timed before editing. `source_removed`
 means source time was excluded from the edit. `outside_source` marks a cue extending beyond the uncut inputs. Empty text and fragments of 20 ms or less
-are also reported. Automatic captions are timed from the audio.
+are also reported. For burned captions, `burned_cues` counts pages that fit. A `row_capacity` loss
+applies to the picture. A requested sidecar or subtitle track still receives those
+cues. Automatic captions are timed from the audio.

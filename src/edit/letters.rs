@@ -10,7 +10,7 @@ use crate::make::facts::{self, Ask};
 use crate::make::source::Source;
 use editing::captions::{self, Frame, Look, Title, band, top};
 use editing::pace;
-use editing::pages::{Page, Shape, Unit, pages, rows};
+use editing::pages::{Page, Shape, Unit, pages, rows_by};
 use editing::places::Safe;
 use editing::plan::free;
 use editing::style::{Ink, Measure, Style};
@@ -37,6 +37,7 @@ pub struct Over {
 pub struct Said {
     pub pages: Vec<Page>,
     pub report: Option<serde_json::Value>,
+    original: Vec<(usize, Option<String>, f64, f64)>,
     pub language: String,
     /// What was done, in a few words.
     pub did: String,
@@ -192,6 +193,7 @@ pub fn of(w: &Wish, work: &Work, wanted: &str) -> Said {
         }
         return Said {
             report: None,
+            original: vec![],
             did: format!("captions from {from}{}", captions::doubtful(&odd)),
             pages: out,
             language,
@@ -249,7 +251,7 @@ pub fn of(w: &Wish, work: &Work, wanted: &str) -> Said {
             {
                 reason = Some("empty_text");
             } else {
-                mapped.push(((start, until), cue));
+                mapped.push(((start, until), index));
             }
         }
         if let Some(reason) = reason {
@@ -274,9 +276,10 @@ pub fn of(w: &Wish, work: &Work, wanted: &str) -> Said {
     let all: String = cues.iter().map(|c| c.2.as_str()).collect();
     let language = language_of(&all);
     letters = Letters::new(language, &[]);
-    let mut out: Vec<Page> = mapped
+    let mut entries: Vec<_> = mapped
         .into_iter()
-        .map(|((start, until), c)| {
+        .map(|((start, until), index)| {
+            let c = &cues[index];
             let end = until.min(end);
             let lines = if w.burned() {
                 let text = ffskill::captions::strip_markup(&c.2);
@@ -290,16 +293,21 @@ pub fn of(w: &Wish, work: &Work, wanted: &str) -> Said {
                 .filter(|l| !l.is_empty())
                 .map(|text| vec![Unit { text, start, end }])
                 .collect();
-            Page { start, end, lines }
+            (
+                Page { start, end, lines },
+                (index + 1, ids[index].clone(), c.0, c.1),
+            )
         })
-        .filter(|p: &Page| p.end - p.start > 0.02 && !p.lines.is_empty())
+        .filter(|(p, _)| p.end - p.start > 0.02 && !p.lines.is_empty())
         .collect();
-    out.sort_by(|a, b| a.start.total_cmp(&b.start));
+    entries.sort_by(|a, b| a.0.start.total_cmp(&b.0.start));
+    let (out, original): (Vec<_>, Vec<_>) = entries.into_iter().unzip();
     look.lines = out.iter().map(|p| p.lines.len()).max().unwrap_or(1).max(2);
     if out.is_empty() {
         note("no cue falls into what is kept: there are no captions");
     }
     Said {
+        original,
         report: Some(
             serde_json::json!({"file":wanted,"clock":clock,"input_cues":cues.len(),"output_cues":out.len(),"losses":losses}),
         ),
@@ -365,22 +373,34 @@ pub fn over(w: &Wish, work: &Work, dir: &str, said: Option<&mut Said>, g: &mut G
     if let Some(s) = said
         && w.burned()
     {
-        g.did.push(s.did.clone());
+        let mut omitted = 0;
         if !s.pages.is_empty() {
             let (_, bh) = band(f, &s.look);
             let tall = s.look.lines as f64 * s.look.step() as f64 / f.height as f64;
             // two speak at once: the one who came later stands above
-            for (row, own) in rows(s.pages.clone()).iter().enumerate() {
+            let grouped = rows_by(s.pages.iter().cloned().enumerate().collect(), |(_, p)| p);
+            for (row, group) in grouped.into_iter().enumerate() {
                 let middle = 1.0 - edges.bottom - tall * (row as f64 * 1.1 + 0.5);
                 if middle - tall / 2.0 < 0.0 {
-                    let more = own.len();
-                    note(format!(
-                        "{more} captions are left out: so many at the same time do not fit on the picture"
-                    ));
-                    break;
+                    omitted += group.len();
+                    if let Some(report) = &mut s.report {
+                        for (i, page) in group {
+                            let (cue, id, start, end) = &s.original[i];
+                            report["losses"]
+                                .as_array_mut()
+                                .unwrap()
+                                .push(serde_json::json!({
+                                    "cue":cue,"id":id,"start":start,"end":end,"action":"dropped",
+                                    "target":"picture","reason":"row_capacity",
+                                    "output_start":page.start,"output_end":page.end
+                                }));
+                        }
+                    }
+                    continue;
                 }
+                let own: Vec<_> = group.into_iter().map(|(_, page)| page).collect();
                 let file = format!("{dir}/captions{row}.mov");
-                let film = drawn::film(own, f, &s.look, room, &mut s.letters, &file);
+                let film = drawn::film(&own, f, &s.look, room, &mut s.letters, &file);
                 missing(&film.missing);
                 filled.push(Filled {
                     high: (middle - tall / 2.0, middle + tall / 2.0),
@@ -399,6 +419,21 @@ pub fn over(w: &Wish, work: &Work, dir: &str, said: Option<&mut Said>, g: &mut G
                     stays: false,
                 });
             }
+        }
+        let burned = s.pages.len() - omitted;
+        if let Some(report) = &mut s.report {
+            report["burned_cues"] = serde_json::json!(burned);
+            if !w.tracked() && super::beside(w).next().is_none() {
+                report["output_cues"] = serde_json::json!(burned);
+            }
+        }
+        if omitted > 0 {
+            note(format!(
+                "{omitted} captions are left out: so many at the same time do not fit on the picture"
+            ));
+            g.did.push(format!("{burned} captions on the picture"));
+        } else {
+            g.did.push(s.did.clone());
         }
     }
     if let Some(t) = w.title.as_deref().filter(|t| !t.trim().is_empty())

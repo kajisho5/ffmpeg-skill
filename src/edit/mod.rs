@@ -147,8 +147,8 @@ fn run(w: &Wish, work: &mut Work, dir: &str) {
     }
     if let Some(s) = &said {
         work.cues = Some(s.pages.len());
-        work.caption_reports.extend(s.report.clone());
         if work.kind == Kind::Words {
+            work.caption_reports.extend(s.report.clone());
             write_sidecar(&work.output, &letters::file(s, &out::ext(&work.output)));
             work.did.push(s.did.clone());
             return;
@@ -176,6 +176,9 @@ fn run(w: &Wish, work: &mut Work, dir: &str) {
     }
     make(w, work, dir, path, made, said.as_mut());
     if let Some(s) = &said {
+        if let Some(report) = &s.report {
+            work.caption_reports.insert(0, report.clone());
+        }
         for f in beside(w) {
             write_sidecar(f, &letters::file(s, &out::ext(f)));
             work.did.push(format!("{} in {f}", s.did));

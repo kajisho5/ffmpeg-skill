@@ -169,7 +169,11 @@ impl Timing {
     /// A file of captions for a single input can cross several overlapping parts.
     pub fn across(parts: &[Self], a: f64, b: f64) -> Vec<(f64, f64)> {
         let mut out: Vec<(f64, f64)> = vec![];
-        for one in parts.iter().flat_map(|p| p.went(a, b)) {
+        // A later input may begin before a cue near the end of the prior
+        // input. Merge on the output clock, including reversed touching spans.
+        let mut ranges: Vec<_> = parts.iter().flat_map(|p| p.went(a, b)).collect();
+        ranges.sort_by(|x, y| x.0.total_cmp(&y.0));
+        for one in ranges {
             match out.last_mut() {
                 Some(l) if one.0 - l.1 < 0.02 && one.1 > l.0 => l.1 = l.1.max(one.1),
                 _ => out.push(one),
@@ -1178,5 +1182,9 @@ mod tests {
         let parts = [part(0.0, 0.0), part(3.0, 1.5)];
         assert_eq!(Timing::across(&parts, 1.25, 4.0), [(1.25, 2.5)]);
         assert!(Timing::across(&parts, 2.0, 3.0).is_empty());
+        let parts = [part(0., 0.), part(2., 1.)];
+        for end in [2.5, 2.8] {
+            assert_eq!(Timing::across(&parts, 1.5, end), [(1., 2.)]);
+        }
     }
 }

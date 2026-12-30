@@ -708,7 +708,23 @@ def interview_clocks_preserve_source_and_output_cues(run):
     burn = run("edit base5.mp4 --captions empty-style.srt -o no-empty.mp4")["caption_reports"][0]
     assert burn["output_cues"] == 1 and burn["losses"] == [
         dict(cue=1,id="9",start=1,end=2,action="dropped",reason="empty_text")], burn
+    (run.at / "many.srt").write_text("".join(
+        f"{100+i}\n00:00:01,000 --> 00:00:02,000\nLine {i}\n\n" for i in range(20)))
+    for target in ["", "--captions-to picture,all-lines.srt"]:
+        many = run(f"edit base5.mp4 --captions many.srt {target} -o many.mp4")["caption_reports"][0]
+        n = many["burned_cues"]
+        assert 0 < n < 20 and many["output_cues"] == (20 if target else n), many
+        assert [r["id"] for r in many["losses"]] == [str(100+i) for i in range(n,20)], many
+        assert all(r["target"] == "picture" and r["reason"] == "row_capacity" and
+                   r["start"] == 1 and r["end"] == 2 for r in many["losses"]), many
+        if target:
+            assert (run.at / "all-lines.srt").read_text().count("-->") == 20, many
     both = "base5.mp4 base5.mp4"
+    (run.at / "overlap.srt").write_text("5\n00:00:04,500 --> 00:00:05,800\nBoth\n")
+    overlap = run(f"edit {both} --crossfade 1 --captions overlap.srt --caption-clock source --captions-to overlap-out.srt -o overlap.mp4")
+    assert not overlap["caption_reports"][0]["losses"], overlap
+    overlap_text = (run.at / "overlap-out.srt").read_text()
+    assert "00:00:04,000 --> 00:00:05,000" in overlap_text, overlap_text
     one, reference = make("base10.mp4")
     assert one["clock"] == "source" and "00:00:00,500" in reference and "00:00:03,000" in reference
     old, legacy = make(both)
