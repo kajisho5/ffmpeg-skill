@@ -644,10 +644,12 @@ mod tests {
             frames: 30,
         };
         let work = work::Work {
+            source_seconds: 4.0,
             kind: crate::edit::out::Kind::Video,
             output: format!("{dir}/out.mp4"),
             parts: vec![work::Part {
                 src,
+                source_offset: 0.0,
                 pieces: vec![(0, 15), (25, 40)],
                 frames: 30,
                 views: vec![],
@@ -658,6 +660,8 @@ mod tests {
             keep_sound: false,
             mono: true,
             did: vec![],
+            switches: Default::default(),
+            caption_reports: vec![],
             faces: vec![],
             about: None,
             cues: None,
@@ -687,6 +691,7 @@ mod tests {
             centre: false,
             focus: None,
             views: vec![],
+            speaker_plan: None,
             turn: 0,
             mirror: (false, false),
             fps: None,
@@ -695,6 +700,7 @@ mod tests {
             contrast: 1.0,
             saturation: 1.0,
             captions: None,
+            caption_source: false,
             more_captions: vec![],
             captions_to: vec![],
             old_captions: editing::edit::Old::Auto,
@@ -766,6 +772,7 @@ mod tests {
             w_melt.speed = speed;
             for overlap in [1, 2, 5] {
                 let mut two = work::Work {
+                    source_seconds: 4.0,
                     kind: crate::edit::out::Kind::Video,
                     output: work.output.clone(),
                     parts: vec![],
@@ -775,6 +782,8 @@ mod tests {
                     keep_sound: false,
                     mono: true,
                     did: vec![],
+                    switches: Default::default(),
+                    caption_reports: vec![],
                     faces: vec![],
                     about: None,
                     cues: None,
@@ -784,6 +793,7 @@ mod tests {
                 for pieces in [(0, 20), (20, 40)] {
                     two.parts.push(work::Part {
                         src: Source::any(&clip),
+                        source_offset: 0.0,
                         pieces: vec![pieces],
                         frames,
                         views: vec![],
@@ -814,10 +824,23 @@ mod tests {
         ffskill::runner::remove_temp_dir(&dir);
     }
 
+    #[cfg(target_os = "linux")]
+    fn rss_kib() -> Option<u64> {
+        let status = std::fs::read_to_string("/proc/self/status").ok()?;
+        for line in status.lines() {
+            if let Some(rest) = line.strip_prefix("VmRSS:") {
+                return rest.split_whitespace().next()?.parse().ok();
+            }
+        }
+        None
+    }
+
     #[test]
     fn streaming_hour_of_audio_uses_constant_memory() {
         // One hour at 48 kHz = 172,800,000 stereo frames (~1.38 GB if buffered whole).
         // Use a 1 kHz stereo sine at -23 dBFS (exact 48-sample period at 48 kHz).
+        #[cfg(target_os = "linux")]
+        let rss_before = rss_kib();
         let total_frames: usize = 48_000 * 3600;
         let amp = 10f64.powf(-23.0 / 20.0);
         let mut chunk = [[0.0f32; 2]; BLOCK];
@@ -848,5 +871,13 @@ mod tests {
         );
         let tp = peak.finish();
         assert!((tp + 23.0).abs() < 0.5, "expected ~-23.0 dBTP, got {tp}");
+        #[cfg(target_os = "linux")]
+        if let (Some(before), Some(after)) = (rss_before, rss_kib()) {
+            let delta = after.saturating_sub(before);
+            assert!(
+                delta < 64 * 1024,
+                "expected O(1) memory (<64 MiB RSS growth) for 1 h audio, grew by {delta} KiB"
+            );
+        }
     }
 }

@@ -453,6 +453,7 @@ pub fn encode_aac_stream(
         ]
         .map(String::from),
     );
+    let cmd = ffskill::runner::pin_aac_coder(cmd);
     let mut child = Piped::start(&cmd, true, false);
     let write_res = {
         let mut w = BufWriter::new(child.stdin.take().unwrap());
