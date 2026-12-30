@@ -1,6 +1,16 @@
 //! Tesseract 5 TSV in source pixel coordinates. Do not let Tesseract interpret
 //! a text file as an input list: pass it a decoded PNG only.
 use super::*;
+
+fn media(name: &str, args: &[String]) -> Outcome {
+    super::super::media::tool_with_kind(name, args).map_err(|(kind, msg)| match kind.as_str() {
+        "input" | "usage" => msg.into(),
+        "dependency" => Problem::dependency(msg),
+        "verification" => Problem::verification(msg),
+        _ => Problem::execution(msg),
+    })
+}
+
 use std::collections::BTreeMap;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -147,7 +157,7 @@ pub(super) fn run(v: &Value) -> Outcome {
     let lang = langs.join("+");
     required("ffprobe")?;
     required("ffmpeg")?;
-    let meta = tool("probe", std::slice::from_ref(&path))?;
+    let meta = media("probe", std::slice::from_ref(&path))?;
     let width = meta["video"]["display_width"]
         .as_u64()
         .ok_or("missing video width")?;
@@ -170,7 +180,7 @@ pub(super) fn run(v: &Value) -> Outcome {
         {
             return Err(format!("timestamp outside input: {t}").into());
         }
-        let data = tool(
+        let data = media(
             "look",
             &[
                 path.clone(),
@@ -184,7 +194,7 @@ pub(super) fn run(v: &Value) -> Outcome {
         let frame = data["outputs"][0]
             .as_str()
             .or_else(|| data["output"].as_str())
-            .ok_or("missing frame")?;
+            .ok_or_else(|| Problem::verification("missing frame"))?;
         let cmd = [
             &bin[..],
             frame,

@@ -703,6 +703,33 @@ def optional_engines_distinguish_input_and_dependency_failures(run):
     fail("hyperframes/render", dict(render, width=0), "input")
     assert "node" in fail("hyperframes/render", render, "dependency")
     assert not (run.at / "clip.mp4").exists()
+    if os.name == "posix":
+        def stub(file, script):
+            file.write_text("#!/bin/sh\n" + script + "\n")
+            file.chmod(0o700)
+
+        worker = run.at / "transcription"
+        env["FFMPEG_SKILL_WORKERS"] = str(run.at)
+        job = {"engine_id": "example", "request": {}}
+        stub(worker, """echo '{"ok":true,"result":[]}' > "$2" """)
+        fail("transcription/infer", job, "verification")
+        stub(worker, """echo '{"ok":false,"error":"engine failed"}' > "$2"; exit 1""")
+        fail("transcription/infer", job, "execution")
+
+        # The browser path is relative to the project, even when invoked elsewhere.
+        project = run.at / "project"
+        project.mkdir()
+        (project / "index.html").write_text("<html></html>")
+        (project / "renderer.mjs").write_text("process.exit(1)")
+        for tool in ("node", "ffmpeg", "ffprobe"):
+            stub(run.at / tool, "exit 1")
+        env.update(FFMPEG_SKILL_HYPERFRAMES_CLI=str(project / "renderer.mjs"),
+                   HYPERFRAMES_BROWSER_PATH="local-browser")
+        render["project"] = "project"
+        assert "HYPERFRAMES_BROWSER_PATH" in fail("hyperframes/render", render, "dependency")
+        stub(project / "local-browser", "exit 1")
+        fail("hyperframes/render", render, "execution")
+
 
 
 @case

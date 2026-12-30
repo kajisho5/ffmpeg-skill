@@ -161,7 +161,7 @@ pub(super) fn run(name: &str, v: &Value) -> Outcome {
     if name == "hyperframes/render"
         && let Ok(path) = env::var("HYPERFRAMES_BROWSER_PATH")
         && !path.is_empty()
-        && !fs::metadata(&path).is_ok_and(|m| m.is_file())
+        && !fs::metadata(os::path_join(&project, &path)).is_ok_and(|m| m.is_file())
     {
         return Err(Problem::dependency(format!(
             "missing browser at HYPERFRAMES_BROWSER_PATH={path}"
