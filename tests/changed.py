@@ -661,7 +661,7 @@ def optional_engines_distinguish_input_and_dependency_failures(run):
         project = run.at / "project"
         project.mkdir()
         (project / "index.html").write_text("<html></html>")
-        (project / "renderer.mjs").touch()
+        (project / "renderer.mjs").write_text("process.exit(1)")
         for tool in ("node", "ffmpeg", "ffprobe"):
             stub(run.at / tool, "exit 1")
         env.update(FFMPEG_SKILL_HYPERFRAMES_CLI=str(project / "renderer.mjs"),
