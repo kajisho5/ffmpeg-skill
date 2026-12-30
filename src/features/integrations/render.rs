@@ -182,14 +182,13 @@ pub(super) fn run(name: &str, v: &Value) -> Outcome {
                 .join(" ")
         )));
     }
-    let measured = inspect(&job, codec, &tmp).map_err(Problem::verification)?;
+    let info = probe_result(&tmp)?;
+    let measured = inspect(&job, codec, &tmp, &info).map_err(Problem::verification)?;
     files::put_new(&tmp, &dst).map_err(|e| Problem::execution(e.to_string()))?;
     Ok(json!({"output":dst,"verified":true,"measured":measured}))
 }
 
-fn inspect(job: &Job, codec: &str, tmp: &str) -> Answer {
-    regular(tmp)?;
-    let info = tool("probe", &[tmp.to_owned()])?;
+fn inspect(job: &Job, codec: &str, tmp: &str, info: &Value) -> Answer {
     let video = &info["video"];
     let pix = video["pix_fmt"].as_str().ok_or("unmeasured pixel format")?;
 
