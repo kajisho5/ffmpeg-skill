@@ -11,6 +11,8 @@ pub struct Shot {
     pub from: u64,
     pub to: u64,
     pub seen: Vec<(u64, Vec<Face>)>,
+    /// A same-shot observation outside a very short trim can guide placement only.
+    pub borrowed: bool,
     /// Where somebody put the frame's middle by hand: nothing is followed.
     pub held: Option<f64>,
     /// About where the person to follow stands, when it is not the one who fills most of the picture.
@@ -107,6 +109,16 @@ fn followed(shot: &Shot, rate: f64) -> Followed {
                 continue;
             };
             let gap = tracks[k].last().is_some_and(|(last, _)| i > last + 1);
+            // The best track belongs to a much closer current face. The
+            // newcomer gets a separate track regardless of detection order.
+            if !gap
+                && pairs
+                    .iter()
+                    .any(|&(a, b, e)| a == k && b != j && e + 0.2 < d)
+            {
+                new.push(vec![(i, face.clone())]);
+                continue;
+            }
             if pairs
                 .iter()
                 .any(|&(a, b, e)| ((a == k) != (b == j)) && (gap || e <= d + 0.2))
@@ -225,6 +237,8 @@ pub fn plan(shots: &[Shot], wide: f64, rate: f64) -> Path {
             seen.first().map_or(shot.to, |s| s.0),
             if shot.held.is_some() {
                 "manual"
+            } else if shot.borrowed {
+                "fallback"
             } else {
                 "unmeasured"
             },
@@ -232,6 +246,8 @@ pub fn plan(shots: &[Shot], wide: f64, rate: f64) -> Path {
         for (i, (at, face)) in seen.iter().enumerate() {
             let state = if shot.held.is_some() {
                 "manual"
+            } else if shot.borrowed {
+                "fallback"
             } else if face.is_some() {
                 let state = if lost && tracked {
                     "reacquired"
@@ -251,8 +267,10 @@ pub fn plan(shots: &[Shot], wide: f64, rate: f64) -> Path {
             .iter()
             .filter_map(|(n, f)| Some((*n, f.as_ref()?)))
             .collect();
-        path.looked += seen.len();
-        path.with_face += faces.len();
+        if !shot.borrowed {
+            path.looked += seen.len();
+            path.with_face += faces.len();
+        }
         let still = |x: f64| Move {
             from: shot.from,
             to: shot.to,
@@ -272,6 +290,9 @@ pub fn plan(shots: &[Shot], wide: f64, rate: f64) -> Path {
         } else {
             known = true;
             follow(&mut path, &mut place, shot, &faces, wide, rate);
+        }
+        if shot.borrowed {
+            continue;
         }
         for (n, f) in &faces {
             let x = at(&path.moves, *n);
@@ -467,6 +488,33 @@ mod tests {
         );
         s.held = Some(0.3);
         assert_eq!(plan(&[s], WIDE, 25.).coverage, [(0, 50, "manual")]);
+    }
+
+    #[test]
+    fn a_borrowed_face_only_guides_placement() {
+        let mut short = shot(0, 2, |_| Some(0.8));
+        short.borrowed = true;
+        short.seen[0].0 = 1;
+        let p = plan(&[short], WIDE, 25.);
+        assert!(p.moves[0].x0 > 0.5);
+        assert_eq!(p.coverage, [(0, 2, "fallback")]);
+        assert_eq!((p.looked, p.with_face, p.in_frame), (0, 0, 0));
+    }
+
+    #[test]
+    fn a_larger_newcomer_next_to_a_live_track_can_be_selected() {
+        for reverse in [true, false] {
+            let mut s = shot(0, 60, |_| Some(0.3));
+            for (_, faces) in s.seen.iter_mut().skip(1) {
+                faces.push(face(0.49, 0.2));
+                if reverse {
+                    faces.reverse();
+                }
+            }
+            let p = plan(&[s], WIDE, 30.);
+            assert_eq!(p.with_face, 9);
+            assert!((p.moves[0].x0 + WIDE / 2. - 0.49).abs() < 0.01);
+        }
     }
 
     #[test]

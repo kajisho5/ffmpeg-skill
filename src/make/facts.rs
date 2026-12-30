@@ -309,7 +309,7 @@ fn in_runs(src: &Source, runs: Vec<(f64, f64)>, cache: &Cache) -> Seen {
     let mut blind: Option<String> = None;
     for (from, to) in runs {
         let on =
-            json!({"from": few(from), "to": few(to), "rate": LOOKS, "sampling":"scene-pts-v1"});
+            json!({"from": few(from), "to": few(to), "rate": LOOKS, "sampling":"scene-pts-v2"});
         let kept = cache.once(
             "seen",
             &on,

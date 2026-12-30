@@ -1,5 +1,5 @@
 //! What is in the picture over time: the faces and the subtitles it already has, a few times a second,
-//! and where one shot ends and the next begins, from one pass over the file. ffmpeg hands the pictures over; the program's own
+//! and where one shot ends and the next begins, normally in one pass over the file. ffmpeg hands the pictures over; the program's own
 //! face finder (the `senses` crate) looks at them.
 
 use crate::analysis::{PROBED_VIDEO, seek_args};
@@ -124,6 +124,18 @@ pub fn look(
     to: f64,
     rate: f64,
 ) -> Result<Seen, String> {
+    sample(finder, path, shown, from, to, rate, None)
+}
+
+fn sample(
+    finder: &Finder,
+    path: &str,
+    shown: (i64, i64),
+    from: f64,
+    to: f64,
+    rate: f64,
+    cut_flags: Option<&[bool]>,
+) -> Result<Seen, String> {
     let ((sw, sh), (pw, ph)) = sizes(shown.0, shown.1);
     let from = from.max(0.0);
     let (pre, head) = seek_args(path, from, Some((to - from).max(1.0 / rate)));
@@ -176,6 +188,7 @@ pub fn look(
     let (hand, stretches) = mpsc::sync_channel::<Stretch>(eyes);
     let stretches = Mutex::new(stretches);
     let mut found: Vec<(usize, Vec<Face>)> = vec![];
+    let mut boundaries = vec![];
     let ran = std::thread::scope(|s| {
         let looking = || {
             let eye = finder.eye();
@@ -211,8 +224,11 @@ pub fn look(
                 .map(|(a, b)| a.abs_diff(*b) as u64)
                 .sum();
             std::mem::swap(&mut grey, &mut before);
+            let boundary = apart > JUMP as u64 * (sw * sh) as u64
+                || cut_flags.is_some_and(|flags| flags.get(n - 1) == Some(&true));
+            boundaries.push(boundary);
             if n > 1 {
-                jumps.push(apart > JUMP as u64 * (sw * sh) as u64);
+                jumps.push(boundary);
             }
             if (n - 1) % STRIDE != 0 {
                 held.push(picture);
@@ -287,6 +303,23 @@ pub fn look(
     }
     if samples.len() != found.len() {
         return Err("could not match face observations to source timestamps".into());
+    }
+    // Scene scores arrive on stderr after the streaming workers have finished.
+    // A subtle cut can pass the small grey image's jump test. Replay only in
+    // that case and force the true boundaries through every interpolation span.
+    let cuts: Vec<bool> = samples
+        .iter()
+        .map(|&(t, score)| t > from && score >= ANOTHER_SHOT)
+        .collect();
+    if cuts
+        .iter()
+        .zip(&boundaries)
+        .any(|(&cut, &split)| cut && !split)
+    {
+        if cut_flags.is_some() {
+            return Err("scene boundaries changed during analysis".into());
+        }
+        return sample(finder, path, shown, from, to, rate, Some(&cuts));
     }
     found.sort_by_key(|f| f.0);
     for ((_, mut faces), (t, score)) in found.into_iter().zip(samples) {

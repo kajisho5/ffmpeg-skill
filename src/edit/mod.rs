@@ -753,7 +753,7 @@ fn told(w: &Wish, work: &Work, checks: &[Condition]) {
                     })
                     .collect();
                 framing.push(
-                    json!({"input":i+1, "samples":path.looked, "selected":path.with_face,
+                    json!({"part":i+1, "samples":path.looked, "selected":path.with_face,
                     "planned_in_frame":path.in_frame, "output_face_check":null,
                     "fallback": "hold_or_center_when_untracked",
                     "output_frames":intervals}),
