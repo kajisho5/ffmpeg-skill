@@ -628,6 +628,56 @@ def short_middle_clip_needs_room_for_two_transitions(run):
 
 
 @case
+def optional_engines_distinguish_input_and_dependency_failures(run):
+    env = {"PATH": str(run.at), "FFMPEG_SKILL_WORKERS": str(run.at / "missing")}
+    def fail(name, job, kind):
+        err = run([name, "-", "--no-overwrite"], stdin=json.dumps(job), fails=2, env=env)["error"]
+        assert err["kind"] == kind and err["operation"] == name, err
+        return err["message"]
+
+    (run.at / "index.html").write_text("<html></html>")
+    fail("detection/ocr", {"input": "missing.png", "lang": "eng"}, "input")
+    fail("detection/ocr", {"input": "index.html", "lang": "bad-lang"}, "input")
+    assert "tesseract" in fail("detection/ocr", {"input": "index.html", "lang": "eng"}, "dependency")
+    assert "worker" in fail("transcription/infer", {"engine_id": "whisper", "request": {}}, "dependency")
+    render = dict(project=".", output="clip.mp4", width=320, height=180, fps=25, frames=10, alpha=False, audio=False)
+    fail("hyperframes/render", dict(render, width=0), "input")
+    assert "node" in fail("hyperframes/render", render, "dependency")
+    assert not (run.at / "clip.mp4").exists()
+    if os.name == "posix":
+        def stub(file, script):
+            file.write_text("#!/bin/sh\n" + script + "\n")
+            file.chmod(0o700)
+
+        worker = run.at / "transcription"
+        env["FFMPEG_SKILL_WORKERS"] = str(run.at)
+        job = {"engine_id": "example", "request": {}}
+        stub(worker, """echo '{"ok":true,"result":[]}' > "$2" """)
+        fail("transcription/infer", job, "verification")
+        stub(worker, """echo '{"ok":false,"error":"engine failed"}' > "$2"; exit 1""")
+        fail("transcription/infer", job, "execution")
+
+        for code, kind in ((0, "verification"), (1, "execution")):
+            stub(worker, """echo '{' > "$2"; exit """ + str(code))
+            fail("transcription/infer", job, kind)
+
+        # The browser path is relative to the project, even when invoked elsewhere.
+        project = run.at / "project"
+        project.mkdir()
+        (project / "index.html").write_text("<html></html>")
+        (project / "renderer.mjs").write_text("process.exit(1)")
+        for tool in ("node", "ffmpeg", "ffprobe"):
+            stub(run.at / tool, "exit 1")
+        env.update(FFMPEG_SKILL_HYPERFRAMES_CLI=str(project / "renderer.mjs"),
+                   HYPERFRAMES_BROWSER_PATH="local-browser")
+        render["project"] = "project"
+        assert "HYPERFRAMES_BROWSER_PATH" in fail("hyperframes/render", render, "dependency")
+        stub(project / "local-browser", "exit 1")
+        fail("hyperframes/render", render, "execution")
+
+
+
+@case
 def native_operations_share_the_same_answers_with_mcp(run):
     from mcp import Client
 
@@ -655,6 +705,25 @@ def native_operations_share_the_same_answers_with_mcp(run):
             assert not mcp["isError"] and json.loads(mcp["content"][0]["text"]) == cli, (name, mcp)
             answers.setdefault(name.split("/")[0], cli["result"])
             answers[name] = cli["result"]
+        def score(name, job):
+            request = json.dumps(job)
+            cli = run([name, "-", "--no-overwrite"], env=env, stdin=request)
+            remote = client.ask("tools/call", {"name": "tool", "arguments": {"name": name, "args": [request, "--json"]}})["result"]
+            assert not remote["isError"] and json.loads(remote["content"][0]["text"]) == cli
+            return cli["result"]
+
+        for offset, threshold, matched in [(80, 0, 0), (20, 0, 0), (19, 0, 1), (0, 1, 1)]:
+            result = score("detection/score", dict(truth=[[0, 0, 20, 20]], found=[[offset, 0, 20, 20]], threshold=threshold))
+            assert result["matched"] == matched and result["precision"] == result["recall"] == matched
+        assert score("detection/score", dict(truth=[[0, 0, 20, 20]], found=[[0, 0, 10, 20]], threshold=0.5))["matched"] == 1
+        for step in [1, 0.1, 0.01]:
+            for hypothesis in [[], [[0, 1, "A"]]]:
+                result = score("diarization/score", dict(reference=[], hypothesis=hypothesis, step=step))
+                assert result["der"] is None and result["reason"] == "empty_reference"
+                assert result["false_alarm"] == len(hypothesis)
+        result = score("diarization/score", dict(reference=[[0, 0.004, "A"]], hypothesis=[], step=0.01))
+        assert result["der"] is None and result["reason"] == "reference_below_resolution"
+        assert answers["diarization/score"]["der"] == 0.5 / 3
         # A phrase can start in one speaker's turn and finish in another.
         segments = [
             {"id": "a", "text": "音響", "speaker_id": "A", "start": 1, "end": 2,

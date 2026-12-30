@@ -1,6 +1,7 @@
 //! Tesseract 5 TSV in source pixel coordinates. Do not let Tesseract interpret
 //! a text file as an input list: pass it a decoded PNG only.
 use super::*;
+
 use std::collections::BTreeMap;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -94,7 +95,7 @@ fn parse(tsv: &str, lang: &str, level: &str, min: f64) -> Answer {
     }
     Ok(json!({"width":width,"height":height,"detections":detections}))
 }
-pub(super) fn run(v: &Value) -> Answer {
+pub(super) fn run(v: &Value) -> Outcome {
     let j: Job = decode(v)?;
     let level = j.level.as_deref().unwrap_or("line");
     let min = j.min_score.unwrap_or(0.);
@@ -109,9 +110,20 @@ pub(super) fn run(v: &Value) -> Answer {
     {
         return Err("expected 1..512 timestamps, word or line, score 0..1 and psm 3..13".into());
     }
-    let bin = os::which("tesseract").ok_or("missing tesseract")?;
+    let path = os::abspath(&j.input);
+    regular(&path)?;
+    if j.lang
+        .split('+')
+        .any(|l| l.is_empty() || !l.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_'))
+    {
+        return Err("invalid tesseract language".into());
+    }
+    let bin = required("tesseract")?;
     let avail = runner::capture_plain(&[bin.clone(), "--list-langs".into()], Some(10.), false)
-        .ok_or("tesseract timeout")?;
+        .ok_or_else(|| Problem::execution("tesseract timeout"))?;
+    if avail.code != 0 {
+        return Err(Problem::execution(avail.stderr));
+    }
     let mut langs = vec![];
     if vertical && !j.lang.split('+').any(|l| matches!(l, "jpn" | "jpn_vert")) {
         langs.push("jpn_vert")
@@ -127,17 +139,16 @@ pub(super) fn run(v: &Value) -> Answer {
         }
     }
     for l in &langs {
-        if l.is_empty()
-            || !l.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
-            || !avail.stdout.lines().any(|s| s.trim() == *l)
-        {
-            return Err(format!("missing or invalid tesseract traineddata: {l}"));
+        if !avail.stdout.lines().any(|s| s.trim() == *l) {
+            return Err(Problem::dependency(format!(
+                "missing tesseract traineddata: {l}"
+            )));
         }
     }
     let lang = langs.join("+");
-    let path = os::abspath(&j.input);
-    regular(&path)?;
-    let meta = tool("probe", std::slice::from_ref(&path))?;
+    required("ffprobe")?;
+    required("ffmpeg")?;
+    let meta = input_media("probe", std::slice::from_ref(&path))?;
     let width = meta["video"]["display_width"]
         .as_u64()
         .ok_or("missing video width")?;
@@ -158,9 +169,9 @@ pub(super) fn run(v: &Value) -> Answer {
         if !(0.0..86400.).contains(&t)
             || t > 0. && !meta["duration"].as_f64().is_some_and(|d| t < d)
         {
-            return Err(format!("timestamp outside input: {t}"));
+            return Err(format!("timestamp outside input: {t}").into());
         }
-        let data = tool(
+        let data = input_media(
             "look",
             &[
                 path.clone(),
@@ -174,7 +185,7 @@ pub(super) fn run(v: &Value) -> Answer {
         let frame = data["outputs"][0]
             .as_str()
             .or_else(|| data["output"].as_str())
-            .ok_or("missing frame")?;
+            .ok_or_else(|| Problem::verification("missing frame"))?;
         let cmd = [
             &bin[..],
             frame,
@@ -192,11 +203,11 @@ pub(super) fn run(v: &Value) -> Answer {
         ]
         .map(String::from);
         let out = runner::capture_env(&cmd, Some(120.), false, &[("OMP_THREAD_LIMIT", "1".into())])
-            .ok_or("tesseract timeout")?;
+            .ok_or_else(|| Problem::execution("tesseract timeout"))?;
         if out.code != 0 {
-            return Err(out.stderr);
+            return Err(Problem::execution(out.stderr));
         }
-        let mut fr = parse(&out.stdout, &lang, level, min)?;
+        let mut fr = parse(&out.stdout, &lang, level, min).map_err(Problem::verification)?;
         if j.analysis_width.is_some() {
             let (sw, sh) = (
                 fr["width"].as_f64().unwrap(),

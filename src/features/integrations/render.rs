@@ -23,7 +23,7 @@ struct Job {
     font: Option<Value>,
     frame: Option<Value>,
 }
-pub(super) fn run(name: &str, v: &Value) -> Answer {
+pub(super) fn run(name: &str, v: &Value) -> Outcome {
     let job: Job = decode(v)?;
     let workers = job.workers.unwrap_or(1);
     if !(1..=32).contains(&workers)
@@ -36,7 +36,7 @@ pub(super) fn run(name: &str, v: &Value) -> Answer {
     }
     let project = os::abspath(&job.project);
     if job.project.is_empty() || !fs::metadata(&project).is_ok_and(|m| m.is_dir()) {
-        return Err(format!("missing project {project}"));
+        return Err(format!("missing project {project}").into());
     }
     let codec = job
         .codec
@@ -52,7 +52,7 @@ pub(super) fn run(name: &str, v: &Value) -> Answer {
     let dst = destination(&job.output, ext)?;
     let stage = Stage::new(&dst)?;
     let tmp = stage.file(&format!("render{ext}"));
-    let mut cmd = vec![os::which("node").ok_or("missing Node.js")?];
+    let mut cmd = Vec::new();
     if name == "remotion-ffmpeg/render" {
         let id = job
             .composition
@@ -75,8 +75,9 @@ pub(super) fn run(name: &str, v: &Value) -> Answer {
         let props = stage.file("props.json");
         files::own(&props,json!({"timeline":job.timeline,"options":job.options.as_ref().cloned().unwrap_or(json!({})),"overlay":job.overlay.unwrap_or(false),"frame":job.frame,"font":job.font}).to_string()).map_err(|e|e.to_string())?;
         let cli = os::path_join(&project, "node_modules/@remotion/cli/remotion-cli.js");
-        regular(&cli)?;
         regular(&os::path_join(&project, "src/index.ts"))?;
+        cmd.push(required("node")?);
+        regular(&cli).map_err(|e| Problem::dependency(format!("{name} CLI: {e}")))?;
         cmd.extend([
             cli,
             "render".into(),
@@ -137,8 +138,9 @@ pub(super) fn run(name: &str, v: &Value) -> Answer {
         if !os::isabs(&cli) {
             return Err("expected absolute HyperFrames CLI path".into());
         }
-        regular(&cli)?;
         regular(&os::path_join(&project, "index.html"))?;
+        cmd.push(required("node")?);
+        regular(&cli).map_err(|e| Problem::dependency(format!("{name} CLI: {e}")))?;
         cmd.extend([
             cli,
             "render".into(),
@@ -154,9 +156,21 @@ pub(super) fn run(name: &str, v: &Value) -> Answer {
         ]);
         cmd.extend(["--no-browser-gpu", "--no-best-effort", "--sdr", "--quiet"].map(String::from));
     }
-    let output = runner::capture_in(&cmd, &project, 1800.).ok_or("render timed out")?;
+    required("ffprobe")?;
+    required("ffmpeg")?;
+    if name == "hyperframes/render"
+        && let Ok(path) = env::var("HYPERFRAMES_BROWSER_PATH")
+        && !path.is_empty()
+        && !fs::metadata(os::path_join(&project, &path)).is_ok_and(|m| m.is_file())
+    {
+        return Err(Problem::dependency(format!(
+            "missing browser at HYPERFRAMES_BROWSER_PATH={path}"
+        )));
+    }
+    let output = runner::capture_in(&cmd, &project, 1800.)
+        .ok_or_else(|| Problem::execution("render timed out"))?;
     if output.code != 0 {
-        return Err(format!(
+        return Err(Problem::execution(format!(
             "{name} failed ({}): {}",
             output.code,
             output
@@ -166,10 +180,15 @@ pub(super) fn run(name: &str, v: &Value) -> Answer {
                 .take(5)
                 .collect::<Vec<_>>()
                 .join(" ")
-        ));
+        )));
     }
-    regular(&tmp)?;
-    let info = tool("probe", std::slice::from_ref(&tmp))?;
+    let info = probe_result(&tmp)?;
+    let measured = inspect(&job, codec, &tmp, &info).map_err(Problem::verification)?;
+    files::put_new(&tmp, &dst).map_err(|e| Problem::execution(e.to_string()))?;
+    Ok(json!({"output":dst,"verified":true,"measured":measured}))
+}
+
+fn inspect(job: &Job, codec: &str, tmp: &str, info: &Value) -> Answer {
     let video = &info["video"];
     let pix = video["pix_fmt"].as_str().ok_or("unmeasured pixel format")?;
 
@@ -198,7 +217,7 @@ pub(super) fn run(name: &str, v: &Value) -> Answer {
         "stream=codec_type,nb_read_frames",
         "-of",
         "json",
-        &tmp,
+        tmp,
     ]
     .map(String::from);
     let stream = runner::capture_plain(&args, Some(1800.), false).ok_or("frame count timed out")?;
@@ -231,7 +250,7 @@ pub(super) fn run(name: &str, v: &Value) -> Answer {
             "error",
             "-xerror",
             "-i",
-            &tmp,
+            tmp,
             "-an",
             "-vf",
             vf,
@@ -248,8 +267,7 @@ pub(super) fn run(name: &str, v: &Value) -> Answer {
         measured["midpoint_alpha_range"] = stats["midpoint"].clone();
         measured["alpha_measurements"] = stats;
     }
-    files::put_new(&tmp, &dst).map_err(|e| e.to_string())?;
-    Ok(json!({"output":dst,"verified":true,"measured":measured}))
+    Ok(measured)
 }
 
 fn alpha_stats(data: &str, total: u64) -> Answer {

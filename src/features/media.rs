@@ -42,25 +42,36 @@ struct Request {
 
 type Answer = Result<Value, String>;
 pub(super) fn tool(name: &str, argv: &[String]) -> Answer {
+    tool_with_kind(name, argv).map_err(|(_, msg)| msg)
+}
+
+pub(super) fn tool_with_kind(name: &str, argv: &[String]) -> Result<Value, (String, String)> {
     let mut argv = argv.to_vec();
     argv.push("--json".into());
     let (status, out, err) = runner::run_tool(name, &argv);
     let doc: Value = ffskill::pyjson::parse_json(&out).map_err(|_| {
-        format!(
-            "{name} returned {status} without JSON: {}",
-            err.chars().take(500).collect::<String>()
+        (
+            "execution".to_string(),
+            format!(
+                "{name} returned {status} without JSON: {}",
+                err.chars().take(500).collect::<String>()
+            ),
         )
     })?;
     if status != 0 || doc["status"] == "failed" {
-        return Err(format!(
-            "{name}: {}",
-            doc["error"]["message"]
-                .as_str()
-                .or_else(|| doc["error"].as_str())
-                .unwrap_or(&err)
-                .chars()
-                .take(800)
-                .collect::<String>()
+        let kind = doc["error"]["kind"].as_str().unwrap_or("execution");
+        return Err((
+            kind.to_owned(),
+            format!(
+                "{name}: {}",
+                doc["error"]["message"]
+                    .as_str()
+                    .or_else(|| doc["error"].as_str())
+                    .unwrap_or(&err)
+                    .chars()
+                    .take(800)
+                    .collect::<String>()
+            ),
         ));
     }
     Ok(doc)
