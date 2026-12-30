@@ -2,6 +2,8 @@
 
 ## 5.6.5
 
+- Restore the missing Velisa logo on both website languages and check local links and JSON examples across the documentation.
+
 - `setup --uninstall` preserves custom model directories. If you set
   `FFMPEG_SKILL_MODELS`, upgrade before uninstalling. Use `--dry-run --json`
   to inspect the removal list.

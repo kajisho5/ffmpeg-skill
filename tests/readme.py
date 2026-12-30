@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
 READMES = sorted(ROOT.glob("README*.md"))
@@ -110,13 +111,26 @@ def main() -> int:
             known[command] = set(re.findall(r"(?<![\w-])--?[a-z][a-z-]*", r.stdout)) if r.returncode == 0 else None
         return known[command]
 
+    # Check documentation outside the READMEs too. Local paths are relative
+    # to the referring file, including links that end in a heading fragment.
+    docs = list(ROOT.glob("*.md"))
+    for directory in ("docs", ".github", "brand", "crates", "extensions", "skills"):
+        docs.extend((ROOT / directory).rglob("*.md"))
+    for p in docs:
+        text = p.read_text(encoding="utf-8")
+        for attr, link in re.findall(r'(?:src|href)="([^"]+)"|\]\(([^)\s]+)\)', text):
+            url = urlsplit(attr or link)
+            if url.path and not (url.scheme or url.netloc) and not (p.parent / unquote(url.path)).exists():
+                wrong.append(f"{p.relative_to(ROOT)}: {url.path} is not there")
+        for block in re.findall(r"^```json\n(.*?)^```", text, re.M | re.S):
+            try:
+                json.loads(block)
+            except ValueError as error:
+                wrong.append(f"{p.relative_to(ROOT)}: invalid JSON example: {error}")
+
     for p in READMES:
         t = p.read_text(encoding="utf-8")
         wrong += [f"{p.name}: does not name the tool {n}" for n in names if len(READMES) and f"`{n}`" not in t and "<!-- short -->" not in t]
-        for link in re.findall(r'(?:src|href)="([^"#]+)"|\]\(([^)#]+)\)', t):
-            link = link[0] or link[1]
-            if not re.match(r"[a-z]+:", link) and not (ROOT / link).exists():
-                wrong.append(f"{p.name}: {link} is not there")
         wrong += [f"{p.name}: no link to {q.name}" for q in READMES if q != p and f'href="{q.name}"' not in t]
         # every call in a block or in a line of code
         for block in re.findall(r"```[a-z]*\n(.*?)```", t, re.S) + re.findall(r"`([^`\n]+)`", t):
@@ -148,7 +162,7 @@ def main() -> int:
         for f in ("index.html", "ja/index.html"):
             t = (Path(d) / f).read_text(encoding="utf-8")
             wrong += [f"site: {f} shows {x}, which is not there" for x in re.findall(r'(?:src|href|poster)="((?!https?:|#|data:)[^"]+)"', t)
-                      if not ((Path(d) / f).parent / x).exists() and "velisa" not in x]
+                      if not ((Path(d) / f).parent / x).exists()]
     print("\n".join(wrong) or f"{len(READMES)} READMEs and the website agree with the program")
     return bool(wrong)
 
