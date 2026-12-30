@@ -686,48 +686,78 @@ fn verify_tags(
     path: &str,
     requested: &[(&str, String)],
     aliases: &mut serde_json::Map<String, Value>,
+    comments: &mut serde_json::Map<String, Value>,
 ) -> Option<(String, DieOpts)> {
     let (code, text, _) = probe_read(path);
     let raw = serde_json::from_str::<Value>(&text).ok();
-    let Some(format) = raw
-        .as_ref()
-        .map(|v| &v["format"])
-        .filter(|v| code == 0 && v.is_object())
-    else {
-        return Some((
+    let unmeasured = || {
+        (
             "could not verify the written format tags".into(),
             DieOpts {
                 reason: Some("metadata_unmeasured".into()),
                 ..Default::default()
             },
-        ));
+        )
     };
-    let tags = format["tags"].as_object();
+    let Some(doc) = raw.filter(|v| code == 0 && v["format"].is_object()) else {
+        return Some(unmeasured());
+    };
+    let format = &doc["format"];
+    // Ogg stores comments on each logical stream. A title on one track
+    // cannot prove a write (or deletion) on the others.
+    let ogg = format["format_name"] == "ogg";
+    let scopes: Vec<&Value> = if ogg {
+        doc["streams"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|v| {
+                matches!(v["codec_type"].as_str(), Some("audio" | "video"))
+                    && v["disposition"]["attached_pic"] != 1
+            })
+            .collect()
+    } else {
+        vec![format]
+    };
+    if scopes.is_empty() {
+        return Some(unmeasured());
+    }
     let avi = format["format_name"] == "avi";
     let mut failed = vec![];
     let mut names = vec![];
-    for &(key, ref wanted) in requested {
-        let read = |name: &str| {
-            tags?
-                .iter()
-                .find(|(k, _)| k.eq_ignore_ascii_case(name))
-                .map(|(_, v)| v)
-        };
-        let mut actual = read(key);
-        let mut stored = key;
-        if avi
-            && key == "album"
-            && actual.is_none()
-            && let Some(value) = read("product")
-        {
-            actual = Some(value);
-            stored = "product";
-            aliases.insert(key.into(), json!(stored));
-        }
-        if actual.and_then(Value::as_str).unwrap_or_default() != wanted {
-            names.push(key);
-            failed
-                .push(json!({"tag": key, "stored_as":stored, "requested":wanted, "actual":actual}));
+    for scope in scopes {
+        let tags = scope["tags"].as_object();
+        for &(key, ref wanted) in requested {
+            let read = |name: &str| {
+                tags?
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case(name))
+                    .map(|(_, v)| v)
+            };
+            let mut actual = read(key);
+            let mut stored = key;
+            if avi
+                && key == "album"
+                && actual.is_none()
+                && let Some(value) = read("product")
+            {
+                actual = Some(value);
+                stored = "product";
+                aliases.insert(key.into(), json!(stored));
+            }
+            if actual.and_then(Value::as_str).unwrap_or_default() != wanted {
+                if !names.contains(&key) {
+                    names.push(key);
+                }
+                let mut mismatch =
+                    json!({"tag": key, "stored_as":stored, "requested":wanted, "actual":actual});
+                if ogg {
+                    mismatch["stream"] = scope["index"].clone();
+                }
+                failed.push(mismatch);
+            } else if ogg && !wanted.is_empty() {
+                comments.insert(key.into(), actual.cloned().unwrap_or_default());
+            }
         }
     }
     (!failed.is_empty()).then(|| {
@@ -961,6 +991,14 @@ pub fn main() {
     let mut tail: Vec<String> = vec![];
     for (k, v) in &tags {
         tail.extend(["-metadata".into(), format!("{k}={v}")]);
+        // Existing per-stream comments otherwise override the new global
+        // value, including an explicit deletion.
+        if matches!(
+            out_ext.as_str(),
+            ".ogg" | ".opus" | ".oga" | ".ogv" | ".spx" | ".ogx"
+        ) {
+            tail.extend(["-metadata:s".into(), format!("{k}={v}")]);
+        }
     }
     tail.extend(["-c".into(), "copy".into()]);
     if [".mp4", ".mov", ".m4v", ".m4a"].contains(&out_ext.as_str()) {
@@ -968,12 +1006,13 @@ pub fn main() {
     }
     tail.push(output.clone());
     let mut aliases = serde_json::Map::new();
+    let mut comments = serde_json::Map::new();
     let mut write = |cmd, check| {
         if tags.is_empty() {
             run_ffmpeg(cmd, check)
         } else {
             crate::runner::run_ffmpeg_inspected(cmd, check, &mut |file| {
-                verify_tags(file, &tags, &mut aliases)
+                verify_tags(file, &tags, &mut aliases, &mut comments)
             })
         }
     };
@@ -1095,7 +1134,9 @@ pub fn main() {
     if !notes.is_empty() {
         extra_keys.push(("notes".into(), json!(notes)));
     }
-    let tags_out = if truthy(&result["tags"]) {
+    let tags_out = if !comments.is_empty() {
+        Value::Object(comments)
+    } else if truthy(&result["tags"]) {
         result["tags"].clone()
     } else {
         json!({})

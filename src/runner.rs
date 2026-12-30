@@ -2741,16 +2741,20 @@ fn run_told(
         fail(&tried, proc.code, &proc.stderr, None);
     }
     st().earlier_pass = None;
-    if proc.code == 0
-        && let Some(inspect) = inspect
-        && let Some((message, options)) = inspect(tmp.as_deref().unwrap_or(&output))
-    {
-        if tmp.is_some() {
-            cleanup_partial_output(&exec_cmd);
-        }
-        die_with("output", message, options);
-    }
     if let Some(tmp) = tmp {
+        let inspecting = proc.code == 0 && inspect.is_some();
+        if proc.code == 0
+            && let Some(inspect) = inspect
+        {
+            // A probe can exit the process on timeout. Clean up on that path
+            // too, and never describe this private file as a kept delivery.
+            let key = realpath(&tmp);
+            st().written.remove(&key);
+            st().temp_files.push(tmp.clone());
+            if let Some((message, options)) = inspect(&tmp) {
+                die_with("output", message, options);
+            }
+        }
         let nothing = std::fs::metadata(&tmp).is_ok_and(|m| m.len() == 0);
         if proc.code == 0 && nothing && !Path::new(&output).exists() {
             // ffmpeg ended well and wrote no byte: there is no file, and no empty one is left
@@ -2768,6 +2772,9 @@ fn run_told(
             remember(&output);
         } else {
             cleanup_partial_output(&exec_cmd);
+        }
+        if inspecting {
+            st().temp_files.retain(|path| path != &tmp);
         }
     }
     if proc.code == 0 {

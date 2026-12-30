@@ -115,6 +115,43 @@ def verified_metadata_survives_the_muxer(run):
 
 
 @case
+def verified_ogg_comments_follow_every_track(run):
+    def titles(name):
+        data = json.loads(subprocess.check_output(["ffprobe","-v","error","-show_entries",
+            "stream_tags","-of","json",name],cwd=run.at))
+        return [next((v for k,v in stream.get("tags",{}).items() if k.lower()=="title"), None)
+                for stream in data["streams"]]
+    for ext, codec in [("opus","libopus"), ("ogg","libvorbis")]:
+        run.make(f"-i one.wav -t 1 -map 0:a -map 0:a -c:a {codec}", f"pair.{ext}")
+        assert titles(f"pair.{ext}") == [None,None]
+        source = f"pair.{ext}"
+        for i, value in enumerate(("First","Second","")):
+            output = f"tagged-{i}.{ext}"
+            doc = run(["metadata",source,"--title",value,"-o",output])
+            assert titles(output) == [value or None]*2, doc
+            assert doc["tags"].get("title") == (value or None), doc
+            source = output
+
+
+@case
+def verified_probe_timeout_cleans_staged_delivery(run):
+    if os.name == "nt":
+        return
+    fake = run.at / "stall-probe"
+    fake.mkdir()
+    shim = fake / "ffprobe"
+    shim.write_text('#!/bin/sh\nfor arg do case "$arg" in *".stall.ffskill-"*.mp4) exec sleep 20;; esac; done\n'
+                    + 'exec ' + shlex.quote(shutil.which("ffprobe")) + ' "$@"\n')
+    shim.chmod(0o755)
+    old = run.at / "stall.mp4"
+    old.write_bytes(b"old delivery")
+    doc = run("metadata a.mp4 --title Title -o stall.mp4 --timeout 3", fails=124,
+              env={"PATH":str(fake)+os.pathsep+os.environ["PATH"]})
+    assert doc["error"]["kind"] == "timeout" and ".stall.ffskill-" not in doc["error"]["message"], doc
+    assert old.read_bytes() == b"old delivery" and not list(run.at.glob(".stall.ffskill-*.mp4")), doc
+
+
+@case
 def verified_review_page_distinguishes_full_source_from_short_export(run):
     import base64
     import re

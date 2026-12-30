@@ -1081,7 +1081,10 @@ async function begin() {
     let s; try { s = DATA.live ? await ask('state') : DATA; } catch (e) { return lost(e); }
     const first = !about; about = s.about;
     if (first && !DATA.live) {
-      if (s.page_media && !s.page_media.embedded) {
+      if (s.page_media && s.page_media.embedded) {
+        $('external').textContent = say('This page includes the full source preview, even parts cut from the edit. The finished clip is a separate file.', 'このページにはカットした部分を含む元映像全体のプレビューが入っています。完成動画は別ファイルです。');
+        $('external').hidden = false;
+      } else if (s.page_media) {
         const why = s.page_media.reason === 'source_too_long'
           ? say('The source exceeds 300 seconds.', '元の映像が300秒を超えています。')
           : say('Could not embed the preview.', 'プレビューを埋め込めませんでした。');
