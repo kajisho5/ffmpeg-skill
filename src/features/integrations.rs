@@ -68,24 +68,6 @@ fn probe_result(path: &str) -> Outcome {
         .map_err(|(kind, msg)| media_problem(&kind, msg, true))
 }
 
-#[cfg(test)]
-mod error_tests {
-    use super::*;
-    #[test]
-    fn unsupported_ffmpeg_is_a_dependency_on_both_sides_of_a_render() {
-        for output in [false, true] {
-            assert_eq!(
-                media_problem("missing_tool", "unsupported version".into(), output).kind,
-                "dependency"
-            );
-            assert_eq!(
-                media_problem("input", "bad media".into(), output).kind,
-                if output { "verification" } else { "input" }
-            );
-        }
-    }
-}
-
 fn required(name: &str) -> Result<String, Problem> {
     os::which(name).ok_or_else(|| Problem::dependency(format!("missing {name} on PATH")))
 }
@@ -155,4 +137,22 @@ fn destination(path: &str, ext: &str) -> Result<String, String> {
         return Err(format!("expected a new {ext} file at {dst}"));
     }
     Ok(dst)
+}
+
+#[cfg(test)]
+mod error_tests {
+    use super::*;
+    #[test]
+    fn unsupported_ffmpeg_is_a_dependency_on_both_sides_of_a_render() {
+        for output in [false, true] {
+            assert_eq!(
+                media_problem("missing_tool", "unsupported version".into(), output).kind,
+                "dependency"
+            );
+            assert_eq!(
+                media_problem("input", "bad media".into(), output).kind,
+                if output { "verification" } else { "input" }
+            );
+        }
+    }
 }
