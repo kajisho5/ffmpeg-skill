@@ -1,5 +1,17 @@
 # Changelog
 
+## 5.6.5
+
+- Restore the missing Velisa logo on both website languages and check local links and JSON examples across the documentation.
+
+- `setup --uninstall` preserves custom model directories. If you set
+  `FFMPEG_SKILL_MODELS`, upgrade before uninstalling. Use `--dry-run --json`
+  to inspect the removal list.
+
+- Put [isolation guidance](SECURITY.md#untrusted-uploads) before the first command in
+  the installed skill, including probes and previews of untrusted uploads (#1000).
+  MCP also announces the precautions. Neither entry point creates a sandbox or changes FFmpeg.
+
 ## 5.6.4
 
 - Keep the last copied audio packet when reframing an entire clip. On Windows the test
@@ -967,7 +979,7 @@ _Automated release: version and notes generated from pull requests merged since 
   endpoint named in `BENCH_API_URL` / `BENCH_API_KEY` (never committed), with one `bash` tool and a
   limit of 20 calls, grades every output by measuring the file, and writes one results file under
   `benchmarks/results/`. `--dry-run` lists the tasks and the requests with no endpoint. The page,
-  [docs/benchmark.md](docs/benchmark.md) and the Pages site, is generated from those files and shows
+  [docs/benchmark.md](https://github.com/kajisho5/ffmpeg-skill/blob/bd7d720e2ff84d33c46bb2af58151c457adafa9e/docs/benchmark.md) and the Pages site, is generated from those files and shows
   the latest result per model and arm with date, release, correct count, calls per request and cost.
   It carries the figures published on 2026-11-21 (#633, #670, #675, #677, #684), each with its
   source; a figure the source did not state reads "not measured". The `benchmark` workflow runs it

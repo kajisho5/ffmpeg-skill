@@ -5,3 +5,4 @@
 5.6.0 | audio | --duck options | The same deterministic sidechain blocking also applies to explicit parameters.
 5.6.0 | audio | --duck-amount 0 (PCM) | Keep one sidechain graph at zero attenuation, without adding samples.
 5.6.0 | audio | --duck on a silent voice | Keep the silent key in step with the bed, without extending it.
+5.6.5 | setup | --uninstall | Leave a custom model directory and its contents in place, including on dry runs.

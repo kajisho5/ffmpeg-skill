@@ -6,7 +6,7 @@
 
 <p align="center">
   どう変えたいかを言うだけ。1つのコマンドが1回の書き出しで仕上げ、できたファイルを自分で確かめます。<br>
-  <sub>手元のパソコンで動く · 必要なのは FFmpeg だけ · 登録も API キーも不要、アップロードもなし</sub>
+  <sub>基本の編集は手元の FFmpeg で実行 · アカウントも API キーも不要</sub>
 </p>
 
 <p align="center">
@@ -24,6 +24,10 @@
 
 <p align="center"><a href="README.md">English</a> · <b>日本語</b> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ko.md">한국어</a> · <a href="README.pt-BR.md">Português</a></p>
 
+`npx` には Node.js 18 以上が必要です。単体版での基本編集には Node.js は不要です。
+**出所不明の素材は、情報を調べる前に[実行環境を隔離](SECURITY.md#untrusted-uploads)してください。**
+スキル自体に隔離機能はありません。外部エンジンやレンダラー、クラウド型エージェントを使うときは[データの取り扱い](PRIVACY.md)を確認してください。
+
 ```bash
 npx ffmpeg-skill setup
 ```
@@ -32,7 +36,7 @@ npx ffmpeg-skill setup
 
 話した言葉から字幕を作ったり、「えー」を消したりするには、聞き取り役が必要です。最初に1回だけ、どちらかを選んでください。
 
-- **Whisper small**：5.0が自分で動かします。Pythonは要りません。`npx ffmpeg-skill setup speech`（250 MB）
+- **Whisper small**：本体で動かします。Pythonは要りません。`npx ffmpeg-skill setup speech`（250 MB）
 - **好きな聞き取りソフト**：whisper.cpp、faster-whisper、Parakeet など。[設定1つ](docs/listeners.md)で使えます。
 
 聞き取り以外は、これがなくても全部使えます。
@@ -51,6 +55,9 @@ npx ffmpeg-skill setup
 </details>
 
 ## 5.6で加わったこと
+
+[1台のカメラで撮った対談](docs/interview.md)では、人物の位置と発話区間か話者分離の結果を渡すと、切り替え案を確認してから書き出せます。
+複数の元動画をつないだ時刻に合わせた字幕には `--caption-clock source` を指定します。[旧コマンド対応表](docs/legacy-commands.md)には、従来のツールが必要な操作も記載しています。
 
 話の冒頭はテイク2、答えはテイク1から。文字起こしで言い直しを比べ、強調したい言葉に合わせて文字や効果音を入れ、完成映像でつなぎ目を確認できます。video-useの制作手順を[複数テイクの編集](docs/takes.md)としてRust本体に取り込みました。
 
@@ -190,7 +197,7 @@ ffmpeg-skill review talk.mp4
 
 ## 中身
 
-プログラムは1つです。目（顔を見つける）、耳（話している場所が分かり、モデルがあれば言葉も分かる）、文字（フォントがある文字なら何語でも）を自分で持っています。必要なのは FFmpeg 6.1 以上だけです。Python も、グラフィックカードも要らず、`setup` のあとはネットワークも使いません。
+プログラムは1つです。目（顔を見つける）、耳（話している場所が分かり、モデルがあれば言葉も分かる）、文字（フォントがある文字なら何語でも）を自分で持っています。基本の編集には FFmpeg と ffprobe 6.1 以上が必要です。Python や GPU がなくてもオフラインで使えます。追加モデルや外部レンダラーには個別の動作条件があります。
 
 <details>
 <summary><b>ほかに41個の道具</b>（1つのことを、細かく正確に決めたいとき）</summary>

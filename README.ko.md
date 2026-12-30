@@ -7,14 +7,20 @@
 
 <p align="center">
   무엇을 바꿀지 말하면 명령 하나로 한 번에 인코딩하고, 만든 파일을 검사합니다.<br>
-  <sub>내 컴퓨터에서 실행 · FFmpeg만 있으면 됨 · 계정도 API 키도 필요 없고, 아무것도 업로드하지 않음</sub>
+  <sub>기본 편집은 로컬 FFmpeg로 실행 · 계정과 API 키 불필요</sub>
 </p>
 
 <p align="center"><a href="README.md">English</a> · <a href="README.ja.md">日本語</a> · <a href="README.zh-CN.md">简体中文</a> · <b>한국어</b> · <a href="README.pt-BR.md">Português</a></p>
 
+`npx`를 쓰려면 Node.js 18 이상이 필요합니다. 독립 실행 파일로 기본 편집을 할 때는 Node.js가 필요 없습니다.
+**출처가 불분명한 미디어는 정보를 읽기 전에도 [실행 환경을 격리하세요](SECURITY.md#untrusted-uploads).**
+이 도구는 샌드박스를 자동으로 만들지 않습니다. 외부 엔진, 렌더링 프로젝트 또는 클라우드 에이전트를 사용하기 전에 [개인정보 처리 안내](PRIVACY.md)를 읽어 보세요.
+
 ```bash
 npx ffmpeg-skill setup
 ```
+
+[카메라 한 대로 촬영한 인터뷰](docs/interview.md)에서는 두 사람의 위치와 발화 구간 또는 저장한 화자 분리 결과를 이용해 전환을 미리 볼 수 있습니다. 여러 원본을 이어 붙인 시간 기준의 자막에는 `--caption-clock source`를 사용하세요. [기존 명령어 대응표](docs/legacy-commands.md)도 확인하세요.
 
 사용 중인 에이전트(Claude Code, Cursor, Codex, Gemini CLI, GitHub Copilot, OpenCode, Muse Code)가 찾는 위치에 스킬을 넣고, FFmpeg가 없으면 함께 설치합니다. 그다음에는 에이전트에게 이렇게 말하면 됩니다.
 

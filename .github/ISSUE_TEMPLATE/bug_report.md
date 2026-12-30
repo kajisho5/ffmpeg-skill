@@ -5,8 +5,14 @@ title: ""
 labels: fix
 ---
 
+**Before posting**
+
+This issue is public. Replace personal paths, names, tokens, private URLs and transcript
+text with placeholders. Share only material you have permission to publish. Report
+security vulnerabilities [privately](https://github.com/kajisho5/ffmpeg-skill/security/advisories/new).
+
 **The call, and what it answered**
-<!-- the whole line, and the answer as it was: --json says the most -->
+<!-- A minimal command and the relevant redacted --json fields are enough. -->
 ```
 
 ```
@@ -15,7 +21,7 @@ labels: fix
 
 
 **The file**
-<!-- what `ffmpeg-skill check IN` says about it, or a clip that shows the problem. Nobody's footage without their consent. -->
+<!-- Prefer a synthetic example. Isolate untrusted inputs before even running ffprobe or check. -->
 
 
 **`ffmpeg-skill doctor`**

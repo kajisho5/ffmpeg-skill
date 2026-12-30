@@ -580,7 +580,11 @@ fn uninstall(a: &Parsed, all: &[Target]) {
             take(&at);
         }
         take(&program);
-        take(&listen::models());
+        // A caller-selected model root can be shared with unrelated programs.
+        // Only the default application directory belongs to setup.
+        if var("FFMPEG_SKILL_MODELS").is_none() {
+            take(&listen::own_folder().join("models"));
+        }
         if !st().dry_run {
             // what is empty now goes too
             let own = listen::own_folder();

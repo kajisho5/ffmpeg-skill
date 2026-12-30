@@ -2,9 +2,14 @@
 
 Issues and pull requests are welcome, in English or Japanese.
 
+Use synthetic or consented fixtures. [Isolate untrusted media](SECURITY.md#untrusted-uploads)
+before probing or editing. Submit security reports privately. Redact logs and examples.
+
 ## Build it
 
-You need Rust (stable) and FFmpeg 6.1 or newer.
+Use stable Rust and FFmpeg with ffprobe 6.1 or newer. Python 3 runs the comparison
+and documentation checks. Node.js 18 or newer with npm runs the packaging checks.
+Basic editing with a built executable requires neither Python nor Node.js.
 
 ```bash
 rustup target add wasm32-unknown-unknown   # the review page carries a small planner of its own
@@ -22,7 +27,9 @@ target/debug/ffmpeg-skill doctor
 | `src/usage.rs` | what each command is for, in one line; `--help`, the README and the MCP server say it from here |
 | `crates/editing` | from words, faces and an edit to every frame: no files, no FFmpeg. The page runs the same code |
 | `crates/senses` | finding faces, hearing speech, drawing letters |
-| `skills/ffmpeg-skill/SKILL.md` | all an agent reads |
+| `skills/ffmpeg-skill/SKILL.md` | instructions embedded by setup and distributed to agents |
+| `src/mcp.rs` | server instructions and the MCP tools |
+| [Feature map](docs/feature-map.md) | Rust modules and tests for the specialist workflows |
 | `brand` | how it looks, and the pictures |
 
 ## Test it
@@ -36,6 +43,19 @@ python3 tests/readme.py --check                             # the READMEs say wh
 python3 .github/scripts/out.py fetch target/out             # the version that is out, to compare with
 python3 tests/compare.py --before target/out --now target/debug --tool cut  # the 41 tools, file by file
 ```
+
+For changes to user instructions, verify what ships in addition to checking the source.
+
+```bash
+python3 npm/manifests.py --check
+python3 tests/issues.py --program target/debug/ffmpeg-skill
+python3 npm/build.py --try target/debug/ffmpeg-skill
+python3 site/build.py target/site
+```
+
+Check examples and relative links across the README translations. Keep the MCP instructions,
+installed skill, site, privacy policy and security guidance consistent with the behavior
+of built-in tools and any optional dependencies.
 
 ## What a change brings with it
 

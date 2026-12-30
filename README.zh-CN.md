@@ -7,14 +7,20 @@
 
 <p align="center">
   你说要改什么，一条命令、一次编码就完成，并检查生成的文件。<br>
-  <sub>在你自己的电脑上运行 · 只需要 FFmpeg · 无需账号和 API 密钥，不上传任何内容</sub>
+  <sub>基础编辑使用本机 FFmpeg · 无需账号和 API 密钥</sub>
 </p>
 
 <p align="center"><a href="README.md">English</a> · <a href="README.ja.md">日本語</a> · <b>简体中文</b> · <a href="README.ko.md">한국어</a> · <a href="README.pt-BR.md">Português</a></p>
 
+`npx` 需要 Node.js 18 或更高版本。独立程序的基础编辑无需 Node.js。
+**打开来源不明的媒体前，请先[隔离运行环境](SECURITY.md#untrusted-uploads)，包括只读取媒体信息时。**
+本工具不会自动创建沙箱。使用外部引擎、渲染项目或云端代理前，请阅读[隐私说明](PRIVACY.md)。
+
 ```bash
 npx ffmpeg-skill setup
 ```
+
+[单机位双人访谈](docs/interview.md)支持根据人物位置和发言时间表或已保存的说话人分离结果预览镜头切换。字幕按多段原始素材拼接后的时间编写时，使用 `--caption-clock source`。参见[旧命令对照表](docs/legacy-commands.md)。
 
 这条命令会把 skill 放到你电脑上的智能体（Claude Code、Cursor、Codex、Gemini CLI、GitHub Copilot、OpenCode、Muse Code）查找的位置；如果没有 FFmpeg，也会一并安装。然后直接告诉你的智能体：
 

@@ -42,7 +42,7 @@ def files(v):
             "longDescription": "Say what should be different and one command does it: cut, join, resize, a vertical frame that follows a face, "
                                "captions from a file or from the speech, titles, music, clean sound, loudness, a size limit. A talk "
                                "becomes a finished short. Every file is checked before it is called done. It needs FFmpeg and nothing else; "
-                               "footage never leaves the machine. The plugin starts the program with npx, which needs Node.js.",
+                               "built-in editing processes media locally. The plugin starts the program with npx, which needs Node.js.",
             "category": "Coding", "developerName": OWNER, "websiteUrl": PAGE, "privacyPolicyUrl": more["privacyPolicyUrl"],
             "termsOfServiceUrl": f"{HOME}/blob/main/LICENSE", "logo": "./assets/icon.png",
             "defaultPrompt": ["Make a vertical clip for Reels out of this talk, with captions.",
@@ -54,7 +54,7 @@ def files(v):
         "gemini-extension.json": {"name": NAME, "version": v, "description": plugin["description"]},
         "server.json": {
             "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json", "name": f"io.github.{OWNER}/{NAME}",
-            "title": NAME, "description": "Edits video and sound on this machine with FFmpeg, and checks the file. Nothing is uploaded.",
+            "title": NAME, "description": "Edit video and audio locally with FFmpeg. Isolate untrusted media before opening it.",
             "repository": {"url": HOME, "source": "github", "id": "1356077516"}, "version": v, "websiteUrl": PAGE,
             "packages": [{"registryType": "npm", "identifier": NAME, "version": v, "transport": {"type": "stdio"},
                           "packageArguments": [{"type": "positional", "value": "mcp"}],
