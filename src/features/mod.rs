@@ -317,7 +317,9 @@ fn internal() {
     let doc: Value = ffskill::pyjson::parse_json(&raw).unwrap_or_else(|e| failure("input", e));
     let result = match op {
         Some((_, run)) => run(&doc),
-        None if integrations::contains(&name) => integrations::run(&name, &doc),
+        None if integrations::contains(&name) => {
+            Ok(integrations::run(&name, &doc).unwrap_or_else(|e| failure(e.kind, e.message)))
+        }
         None if projects::contains(&name) => projects::run(&name, &doc),
         None => media::run(&name, &doc),
     }

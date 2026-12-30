@@ -10,6 +10,48 @@ mod render;
 mod takes;
 mod workers;
 type Answer = Result<Value, String>;
+pub(super) struct Problem {
+    pub kind: &'static str,
+    pub message: String,
+}
+type Outcome = Result<Value, Problem>;
+impl Problem {
+    fn dependency(message: impl Into<String>) -> Self {
+        Self {
+            kind: "dependency",
+            message: message.into(),
+        }
+    }
+    fn execution(message: impl Into<String>) -> Self {
+        Self {
+            kind: "execution",
+            message: message.into(),
+        }
+    }
+    fn verification(message: impl Into<String>) -> Self {
+        Self {
+            kind: "verification",
+            message: message.into(),
+        }
+    }
+}
+impl From<String> for Problem {
+    fn from(message: String) -> Self {
+        Self {
+            kind: "input",
+            message,
+        }
+    }
+}
+impl From<&str> for Problem {
+    fn from(message: &str) -> Self {
+        message.to_owned().into()
+    }
+}
+fn required(name: &str) -> Result<String, Problem> {
+    os::which(name).ok_or_else(|| Problem::dependency(format!("missing {name} on PATH")))
+}
+
 const WORKERS: [&str; 6] = [
     "detection",
     "transcription",
@@ -42,7 +84,7 @@ pub(super) fn contains(name: &str) -> bool {
         .strip_suffix("/infer")
         .is_some_and(|d| WORKERS.contains(&d))
 }
-pub(super) fn run(name: &str, v: &Value) -> Answer {
+pub(super) fn run(name: &str, v: &Value) -> Outcome {
     if [
         bounds::ROOTS_ENV,
         bounds::WRITE_ROOTS_ENV,
@@ -55,7 +97,7 @@ pub(super) fn run(name: &str, v: &Value) -> Answer {
     }
     match name {
         "detection/ocr" => ocr::run(v),
-        "video-editing/takes" => takes::run(v),
+        "video-editing/takes" => takes::run(v).map_err(Into::into),
         "remotion-ffmpeg/render" | "hyperframes/render" => render::run(name, v),
         _ => workers::run(name.trim_end_matches("/infer"), v),
     }

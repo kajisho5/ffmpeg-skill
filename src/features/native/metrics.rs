@@ -35,7 +35,7 @@ pub(super) fn boxes(doc: &Value) -> Answer {
     for (i, &a) in truth.iter().enumerate() {
         for (j, &b) in found.iter().enumerate() {
             let score = iou(a, b);
-            if score >= threshold {
+            if score > 0. && score >= threshold {
                 scores.push((score, i, j))
             }
         }
@@ -112,6 +112,7 @@ pub(super) fn der(doc: &Value) -> Answer {
         step,
     } = parse(doc)?;
     check((0.000001..=10.).contains(&step), "invalid step")?;
+    let empty_reference = reference.is_empty();
     let mut events = vec![];
     let mut labels = BTreeMap::new();
     for (side, turns) in [reference, hypothesis].into_iter().enumerate() {
@@ -168,9 +169,19 @@ pub(super) fn der(doc: &Value) -> Answer {
     let correct = assignment(&weights);
     let confusion = common - correct;
     let secs = |n: u64| n as f64 * step;
-    Ok(
-        json!({"der":(missed+alarm+confusion) as f64/total.max(1) as f64,"missed":secs(missed),"false_alarm":secs(alarm),"confusion":secs(confusion),"reference_speech":secs(total)}),
-    )
+    // One tick is an arbitrary denominator when there was no reference speech.
+    let mut report = json!({"der":null, "missed":secs(missed),"false_alarm":secs(alarm),
+        "confusion":secs(confusion),"reference_speech":secs(total)});
+    if total == 0 {
+        report["reason"] = json!(if empty_reference {
+            "empty_reference"
+        } else {
+            "reference_below_resolution"
+        });
+    } else {
+        report["der"] = json!((missed + alarm + confusion) as f64 / total as f64);
+    }
+    Ok(report)
 }
 
 pub(super) fn decide(doc: &Value) -> Answer {

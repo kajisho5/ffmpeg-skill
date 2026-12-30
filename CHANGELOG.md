@@ -1,5 +1,14 @@
 # Changelog
 
+## 5.6.2
+
+- `diarization/score` returns a null error rate and a reason when reference speech covers zero
+  scoring ticks. Absolute times, including false alarms, remain available (#992).
+- `detection/score` requires some intersection even at threshold zero. Touching and disjoint
+  rectangles no longer count as matches (#993).
+- OCR, worker and renderer calls identify missing dependencies separately from invalid requests.
+  Execution and output verification errors have their own kinds. The exit code stays 2 (#994).
+
 ## 5.6.1
 
 ### Find a line in a transcript

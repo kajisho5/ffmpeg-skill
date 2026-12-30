@@ -414,3 +414,16 @@ The native test deliberately removes runtimes from PATH, checks the examples
 through CLI and MCP, and checks missing measurements and invalid requests.
 The examples cover arithmetic and validation. They cannot attest to a model's
 accuracy, a library's licensing or a complete media delivery.
+
+### Scoring and engine failures in 5.6.2
+
+- Treat a null `diarization/score` result field `der` as unmeasured. Check
+  `reason` for `empty_reference` or `reference_below_resolution`. A smaller
+  `step` may recover very short intervals. Absolute durations remain in seconds.
+- `detection/score` requires positive intersection even at threshold 0.
+  This differs from the older provider's inclusive comparison at zero.
+- For OCR, external workers and renderers, check `error.kind` on exit 2.
+  `dependency` indicates missing software or trained data, `input` an invalid
+  request, `execution` a failed engine and `verification` invalid output.
+  Configure `HYPERFRAMES_BROWSER_PATH` for an explicit local browser.
+  A browser failure inside the renderer can also surface as an execution error.

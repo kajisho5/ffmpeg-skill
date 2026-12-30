@@ -84,7 +84,7 @@ const OPS: &[(&str, &str, Run)] = &[
     ),
     (
         "diarization/score",
-        "reference, hypothesis [[start,end,speaker]], step",
+        "reference, hypothesis [[start,end,speaker]], step. der is null without reference ticks, see reason",
         metrics::der,
     ),
     (
@@ -94,7 +94,7 @@ const OPS: &[(&str, &str, Run)] = &[
     ),
     (
         "detection/score",
-        "truth, found (xywh boxes), threshold",
+        "truth, found (xywh boxes), threshold 0..1 inclusive, positive overlap required",
         metrics::boxes,
     ),
     (

@@ -221,7 +221,7 @@ fn outputs(domain: &str, req: &Value) -> Result<Vec<String>, String> {
     }
     Ok(paths)
 }
-pub(super) fn run(domain: &str, v: &Value) -> Answer {
+pub(super) fn run(domain: &str, v: &Value) -> Outcome {
     let Job {
         engine_id,
         mut request,
@@ -261,8 +261,13 @@ pub(super) fn run(domain: &str, v: &Value) -> Answer {
     if request.get("tesseract").is_some_and(|p| !p.is_null()) {
         return Err("use tesseract on PATH".into());
     }
-    let mut cmd = command(domain)?;
     let targets = outputs(domain, &request)?;
+    let mut cmd =
+        command(domain).map_err(|e| Problem::dependency(format!("{domain} worker: {e}")))?;
+    if !targets.is_empty() {
+        required("ffmpeg")?;
+        required("ffprobe")?;
+    }
     let stage = Stage::new(
         &targets
             .first()
@@ -296,41 +301,46 @@ pub(super) fn run(domain: &str, v: &Value) -> Answer {
             ("HF_DATASETS_OFFLINE", "1".into()),
         ],
     )
-    .ok_or("worker timed out")?;
+    .ok_or_else(|| Problem::execution("worker timed out"))?;
     if !fs::symlink_metadata(&output).is_ok_and(|m| m.is_file() && m.len() <= 64 * 1024 * 1024) {
-        return Err(format!(
+        return Err(Problem::execution(format!(
             "{domain}/{engine_id} missing or oversized worker response: {}",
             out.stderr.chars().take(512).collect::<String>()
-        ));
+        )));
     }
     // Match CLI input conversion for the worker too. Parsing with different
     // floating-point readers moved timestamps and landmarks by one ULP.
-    let mut doc =
-        ffskill::pyjson::parse_json(&fs::read_to_string(output).map_err(|e| e.to_string())?)?;
+    let mut doc = ffskill::pyjson::parse_json(
+        &fs::read_to_string(output).map_err(|e| Problem::verification(e.to_string()))?,
+    )
+    .map_err(Problem::verification)?;
     if out.code != 0 || doc["ok"] != true || !doc["result"].is_object() {
-        return Err(format!("{domain}/{engine_id}: {}", doc["error"]));
+        return Err(Problem::execution(format!(
+            "{domain}/{engine_id}: {}",
+            doc["error"]
+        )));
     }
     let mut result = doc["result"].take();
     if domain == "detection" && matches!(engine_id.as_str(), "pyscenedetect" | "transnetv2") {
-        verify_shots(&request, &result)?;
+        verify_shots(&request, &result).map_err(Problem::verification)?;
     } else {
-        verify(domain, &request, &mut result)?;
+        verify(domain, &request, &mut result).map_err(Problem::verification)?;
     }
     if !paths.is_empty() {
         if result["output_path"] != paths[0]
             || paths.len() > 1 && result["output_paths"] != json!(paths)
         {
-            return Err("worker output paths differ".into());
+            return Err(Problem::verification("worker output paths differ"));
         }
         let mut probes = vec![];
         for path in &paths {
-            regular(path)?;
-            let probe = tool("probe", std::slice::from_ref(path))?;
+            regular(path).map_err(Problem::verification)?;
+            let probe = tool("probe", std::slice::from_ref(path)).map_err(Problem::verification)?;
             if probe["format"] != "wav"
                 || probe["stream_counts"]["audio"] != 1
                 || !probe["duration"].as_f64().is_some_and(|t| t > 0.)
             {
-                return Err("missing or invalid audio".into());
+                return Err(Problem::verification("missing or invalid audio"));
             }
             let ff = os::which("ffmpeg").ok_or("missing ffmpeg")?;
             let args = [
@@ -350,7 +360,7 @@ pub(super) fn run(domain: &str, v: &Value) -> Answer {
             let decoded = runner::capture_plain(&args, Some(600.), false)
                 .ok_or("worker audio decode timeout")?;
             if decoded.code != 0 || !decoded.stderr.is_empty() {
-                return Err("worker returned corrupt audio".into());
+                return Err(Problem::verification("worker returned corrupt audio"));
             }
             probes.push(json!({"duration":probe["duration"],"audio":probe["audio"]}));
         }
@@ -361,7 +371,7 @@ pub(super) fn run(domain: &str, v: &Value) -> Answer {
                         let _ = fs::remove_file(&targets[j]);
                     }
                 }
-                return Err(format!("{dst}: {e}"));
+                return Err(Problem::execution(format!("{dst}: {e}")));
             }
         }
         result["output_path"] = json!(targets[0]);
