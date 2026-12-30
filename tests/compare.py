@@ -1626,6 +1626,7 @@ LOUDNESS_CASES = [
 
 _CH = "WRITE:ch.txt=0:00 Intro\n0:01 - Main part\n# a comment\n\n1.5 | Last=;#\\ one\n"
 METADATA_CASES = [
+    ("a title discarded by MPEG-TS", ["@sdr.mp4", "-o", "OUT.ts", "--title", "Test"]),
     ("--chapters", ["@sdr.mp4", "-o", "OUT.mp4", _CH, "--chapters", "ch.txt"]),
     ("--chapters into Matroska", ["@sdr.mp4", "-o", "OUT.mkv", _CH, "--chapters", "ch.txt"]),
     ("--chapters into MOV", ["@sdr.mp4", "-o", "OUT.mov", _CH, "--chapters", "ch.txt"]),
@@ -2012,6 +2013,7 @@ SILENCE_CASES += [
 
 _CG = ["@gop.mp4", "-o", "OUT.mp4"]
 CUT_CASES = [
+    ("fractional SMPTE seconds", _CG + ["--start", "00:00:01.5:00@25", "--end", "2.5", "--accurate"]),
     ("a span between keyframes", _CG + ["--start", "1.5", "--end", "3.5"]),
     ("a span on keyframes", _CG + ["--start", "1", "--end", "3"]),
     ("a span from 0", _CG + ["--start", "0", "--end", "2"]),

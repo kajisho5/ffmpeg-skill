@@ -22,6 +22,8 @@ npx ffmpeg-skill setup
 
 Em [entrevistas com uma câmera](docs/interview.md), confira os cortes a partir das posições e dos turnos de fala ou de um resultado de diarização salvo. Para legendas no tempo dos originais concatenados, use `--caption-clock source`. Veja a [tabela de comandos antigos](docs/legacy-commands.md).
 
+Antes de compartilhar o HTML de `make short --page --json`, confira `page_media.embedded`. A prévia inclui toda a gravação, até as cenas removidas. Se o original passar de 300 segundos ou a prévia falhar, será preciso ter o original para reproduzir o vídeo. O corte final fica em outro arquivo.
+
 O comando coloca a skill onde os agentes da sua máquina a procuram (Claude Code, Cursor, Codex, Gemini CLI, GitHub Copilot,
 OpenCode, Muse Code) e instala o FFmpeg se ele faltar. Depois, é só
 pedir ao seu agente:

@@ -96,7 +96,7 @@ pub fn parse_time(value: &str, fps: Option<f64>, bounded: bool) -> Result<f64, T
             "'{value}': not a time (each field is a plain number)"
         ));
     }
-    if bounded
+    if (bounded || parts.len() == 4)
         && parts.len() > 1
         && parts.len() < 5
         && parts.iter().enumerate().any(|(i, p)| {
@@ -108,17 +108,18 @@ pub fn parse_time(value: &str, fps: Option<f64>, bounded: bool) -> Result<f64, T
         )));
     }
     if parts.len() == 4 {
-        let Some(fps) = fps.filter(|f| *f > 0.0) else {
+        let Some(fps) = fps.filter(|f| f.is_finite() && *f > 0.0) else {
             return Err(TimeErr::MissingFps(format!(
                 "'{value}' looks like an hh:mm:ss:ff SMPTE timecode, but no fps was given to convert its frame count to seconds (append @fps, e.g. {value}@29.97, or use seconds / mm:ss / hh:mm:ss.ms)"
             )));
         };
-        let f = parts[3];
-        if f.contains('.') {
-            return bad(format!("bad SMPTE timecode: {value}"));
+        let invalid = || TimeErr::Bad(format!("bad SMPTE timecode: {value}"));
+        let field = |n: usize| parse_py_int(parts[n]).ok_or_else(invalid);
+        let (hours, minutes, seconds, frame) = (field(0)?, field(1)?, field(2)?, field(3)?);
+        if fps >= i64::MAX as f64 || round_int(fps) == 0 {
+            return Err(invalid());
         }
-        let int = |s: &str| parse_py_int(s).unwrap_or(0);
-        let (frame, whole) = (int(f), round_int(fps) as i128);
+        let whole = i128::from(round_int(fps));
         if !(0 <= frame && frame < whole) {
             return bad(format!(
                 "bad SMPTE timecode '{value}': frame {frame} is out of range for {} fps (0-{})",
@@ -126,7 +127,13 @@ pub fn parse_time(value: &str, fps: Option<f64>, bounded: bool) -> Result<f64, T
                 whole - 1
             ));
         }
-        let total = (int(parts[0]) * 3600 + int(parts[1]) * 60 + int(parts[2])) * whole + frame;
+        let total = hours
+            .checked_mul(3600)
+            .and_then(|v| v.checked_add(minutes * 60 + seconds))
+            .and_then(|v| v.checked_mul(whole))
+            .and_then(|v| v.checked_add(frame))
+            .filter(|&v| v <= i128::from(i64::MAX))
+            .ok_or_else(invalid)?;
         return Ok(total as f64 / ntsc_rate(fps));
     }
     if parts.len() > 3 {
@@ -155,4 +162,33 @@ pub fn fmt_smpte_time(seconds: f64, fps: f64) -> String {
     let (h, rem) = (secs.div_euclid(3600), secs.rem_euclid(3600));
     let (m, sec) = (rem.div_euclid(60), rem.rem_euclid(60));
     format!("{h:02}:{m:02}:{sec:02}:{frame:02}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn smpte_is_integer_only_and_checked_before_arithmetic() {
+        for time in [
+            "0.0:00:01:00",
+            "00:0.1:02:00",
+            "00:00:01.5:00",
+            "00:00:01:1.5",
+            "00:60:00:00",
+            "00:00:60:00",
+            "00:00:00:25",
+            "170141183460469231731687303715884105727:00:00:00",
+            "170141183460469231731687303715884105728:00:00:00",
+            "00:00:00:00@1e80",
+        ] {
+            assert!(parse_time(time, Some(25.), false).is_err(), "{time}");
+        }
+        assert_eq!(parse_time("00:00:01:10@25", None, true).ok(), Some(1.4));
+        assert_eq!(parse_time("00:00:01.5", None, true).ok(), Some(1.5));
+        assert!(
+            parse_time("00:00:01:00@29.97", None, true)
+                .is_ok_and(|seconds| (seconds - 1.001).abs() < 1e-12)
+        );
+    }
 }

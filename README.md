@@ -167,9 +167,12 @@ ffmpeg-skill review talk.mp4
 <p><img src="brand/review.jpg" alt="The editor in the browser: the words on the left with one struck out, the upright picture with its caption in the middle, captions, title, pauses, framing and loudness on the right, and the timeline below with the kept stretches outlined in yellow."></p>
 
 It opens in your browser. Strike a word and the picture is cut there; type a title, drag the frame, pick a colour, and
-see it at once. **Make it** writes the file with no agent and no tokens. With `make short --page` the whole editor and a
-small copy of the video are one HTML file: send it to somebody who has nothing installed, and they send you back one line
-to paste to your agent.
+see it at once. **Make it** writes the file with no agent and no tokens. For a review copy, add `--page --json` to `make short`.
+Check `page_media.embedded` before sharing. When true, the HTML includes a preview of the **entire
+source**, including removed scenes. A reviewer can send back the edit as a line of text.
+For originals over 300 seconds or a failed preview, the page needs the original at
+`page_media.required_source`. Keep the same relative layout. An absolute file link works only where
+that path exists. The finished export always stays separate. [What the page can reveal](PRIVACY.md).
 
 ## Checked, not assumed
 

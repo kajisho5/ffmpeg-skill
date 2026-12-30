@@ -152,7 +152,7 @@ fn options() -> Vec<Opt> {
         flag(
             "--page",
             "page",
-            "also write the review page, one HTML file beside the clip",
+            "write review HTML beside the clip. It needs the original if over 300 s or if preview encoding fails",
         ),
         flag(
             "--no-picture",
@@ -603,10 +603,11 @@ pub fn main() {
         sheet = picture::draw(&shown, &name).map(|()| name);
     }
     let mut html = None;
+    let mut page_media = None;
     if !st().dry_run && a.flag("page") {
         let name = beside("html");
         ffskill::runner::refuse_existing_outputs(std::slice::from_ref(&name));
-        page::write(
+        page_media = Some(page::write(
             &page::Facts {
                 src: &src,
                 h: &h,
@@ -617,7 +618,7 @@ pub fn main() {
             &output,
             &conditions,
             &name,
-        );
+        ));
         html = Some(name);
     }
     if !st().dry_run {
@@ -638,6 +639,7 @@ pub fn main() {
         conditions,
         sheet,
         page: html,
+        page_media,
     };
     if a.flag("details") {
         told.all(&src, &h, &e);
@@ -780,6 +782,7 @@ struct Told<'a> {
     conditions: Vec<Condition>,
     sheet: Option<String>,
     page: Option<String>,
+    page_media: Option<Value>,
 }
 
 impl Told<'_> {
@@ -834,6 +837,9 @@ impl Told<'_> {
                     doc.insert(k.into(), v);
                 }
             }
+            if let Some(media) = &self.page_media {
+                doc.insert("page_media".into(), media.clone());
+            }
             for (k, v) in [("picture", &self.sheet), ("page", &self.page)] {
                 if let Some(v) = v {
                     doc.insert(k.into(), json!(v));
@@ -863,7 +869,16 @@ impl Told<'_> {
             said.push(format!("before and after: {p}"));
         }
         if let Some(p) = &self.page {
-            said.push(format!("review page: {p}"));
+            let how = if self
+                .page_media
+                .as_ref()
+                .is_some_and(|v| v["embedded"] == true)
+            {
+                "full source preview embedded"
+            } else {
+                "original file required"
+            };
+            said.push(format!("review page: {p} ({how}, finished clip separate)"));
         }
         crate::again::told(self.output, &said.join("\n"), &self.files());
     }
@@ -894,6 +909,9 @@ impl Told<'_> {
             ("source_seconds".into(), few(src.seconds)),
             ("kept".into(), self.plan.kept.iter().map(pair).collect()),
         ];
+        if let Some(media) = &self.page_media {
+            extra.push(("page_media".into(), media.clone()));
+        }
         if h.known {
             extra.push(("language".into(), json!(h.language)));
             extra.push(("sentences".into(), json!(h.sentences.len())));
