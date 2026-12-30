@@ -127,7 +127,11 @@ pub fn setup() {
             "no_ffmpeg",
             "do not install FFmpeg when it is missing",
         ),
-        flag("--uninstall", "uninstall", "take it all away again"),
+        flag(
+            "--uninstall",
+            "uninstall",
+            "remove installed files, keeping custom model directories",
+        ),
         opt(
             &["--model"],
             "model",

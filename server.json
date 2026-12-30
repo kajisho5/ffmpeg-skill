@@ -2,19 +2,19 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.kajisho5/ffmpeg-skill",
   "title": "ffmpeg-skill",
-  "description": "Edits video and sound on this machine with FFmpeg, and checks the file. Nothing is uploaded.",
+  "description": "Edit video and audio locally with FFmpeg. Isolate untrusted media before opening it.",
   "repository": {
     "url": "https://github.com/kajisho5/ffmpeg-skill",
     "source": "github",
     "id": "1356077516"
   },
-  "version": "5.6.4",
+  "version": "5.6.5",
   "websiteUrl": "https://kajisho5.github.io/ffmpeg-skill/",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "ffmpeg-skill",
-      "version": "5.6.4",
+      "version": "5.6.5",
       "transport": {
         "type": "stdio"
       },

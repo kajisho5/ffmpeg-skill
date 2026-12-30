@@ -1,27 +1,48 @@
 # Privacy
 
-ffmpeg-skill runs on your own machine. This page says what it does with data, as of the version it comes with.
+The built-in editor, face tracking and speech recognition process media locally.
+The program sends no usage telemetry to the project. Files, transcripts, metadata,
+paths and thumbnails may appear in command results. The agent or MCP client that
+requested the work can receive those results and may send them to its own service.
 
-- **Nothing is collected.** No telemetry, no analytics, no account. The project runs no server that could receive anything.
-- **Your media stays where it is.** Files are read from and written to the paths you give. Nothing is uploaded, and no API key is
-  read. What somebody says in a video is written down on your machine, by a model that lies on your machine.
-- **Two commands fetch something, and only when you run them.** `ffmpeg-skill setup` gets FFmpeg with your system's package
-  manager when it is missing (`--no-ffmpeg` leaves that out). `ffmpeg-skill setup speech` fetches a speech model from Hugging Face.
-  Everything else works with the network off.
-- **`ffmpeg-skill review`** shows its page to the browser on your machine and to nobody else, and the page loads nothing from
-  anywhere. A page made with `--page` holds a small copy of the video: whoever you send it to can watch it.
-- **Installing** with npm, or as a plugin from GitHub, is a download from that service, under that service's policy.
+## Network access and sharing
+
+- npm and plugin installation contact their respective hosts. `setup` can call the system
+  package manager to install FFmpeg. Use `--no-ffmpeg` to skip that step. `setup speech`
+  downloads the selected speech model from Hugging Face.
+- Optional listeners, workers, compatibility providers and renderer projects run separate
+  code with their own data policies. Review them before use. For confidential jobs, use
+  trusted local tools, preinstall assets and enforce network isolation outside the program.
+- `review` serves the local browser on loopback. An HTML file created with `--page`
+  embeds a video copy. Anyone receiving that file can watch it. Inspect subtitles,
+  transcripts, JSON reports and logs before sharing them.
+- [Isolate untrusted media before inspection](https://github.com/kajisho5/ffmpeg-skill/blob/main/SECURITY.md#untrusted-uploads).
 
 ## What is kept on your machine
 
-- **What was heard and seen**: the words of a clip with their times, where the faces are, where the cuts are. It is kept so that
-  changing a title does not mean listening again, in `~/.cache/ffmpeg-skill` (macOS: `~/Library/Caches/ffmpeg-skill`, Windows:
-  `%LOCALAPPDATA%\ffmpeg-skill`, or the folder `FFMPEG_SKILL_CACHE` names), readable by you alone. An answer nobody asks for again
-  in 30 days is deleted. Delete the folder whenever you like. `FFMPEG_SKILL_CACHE=off` keeps nothing, and
-  `make short --no-cache` does so for one call.
-- **The program, its skill and the speech model**, where `setup` puts them. `ffmpeg-skill setup --uninstall` takes them away again.
+The analysis cache can contain words with timestamps, face locations, cuts and encoded
+video fragments. The default directory depends on the system.
+
+| System | Default cache directory |
+|---|---|
+| Linux | `~/.cache/ffmpeg-skill/senses` or `$XDG_CACHE_HOME/ffmpeg-skill/senses` |
+| macOS | `~/Library/Caches/ffmpeg-skill/senses` |
+| Windows | `%LOCALAPPDATA%\ffmpeg-skill\senses` |
+
+- `FFMPEG_SKILL_CACHE` selects a directory directly. Use a dedicated private directory.
+  Set it to `off` to disable this persistent cache for future calls. `make short --no-cache`
+  applies to one call. Neither setting removes earlier entries, exported files or logs.
+- Cleanup runs during use. Analysis entries older than 30 days are eligible for deletion.
+  Video fragment cleanup trims entries older than seven days or beyond 1 GiB.
+  There is no background expiration service. To remove existing entries, stop any running
+  jobs and remove only the dedicated cache contents. On Windows the parent directory
+  can also contain your program and speech models.
+- Preview removal with `ffmpeg-skill setup --uninstall --dry-run --json`. A full uninstall
+  removes selected skill folders, the managed executable and the default model directory
+  when no custom model path is configured. With `FFMPEG_SKILL_MODELS` set, use 5.6.5 or
+  later to preserve the custom directory. Uninstall does not clear caches or usage logs.
 - **A record of use, only if you turn it on.** `FFMPEG_SKILL_USAGE_LOG=1` adds one line for each run to
-  `~/.local/state/ffmpeg-skill/usage.jsonl` (Windows: `%LOCALAPPDATA%\ffmpeg-skill\usage.jsonl`); an absolute path names another
+  `~/.local/state/ffmpeg-skill/usage.jsonl` (or under `XDG_STATE_HOME`, Windows: `%LOCALAPPDATA%\ffmpeg-skill\usage.jsonl`); an absolute path names another
   file. A line holds the command's name and version, whether it completed, the kind of the failure, the *names* of the options
   given, how long it took and FFmpeg's major version:
   `{"ffmpeg_major":8,"flags":["--end","--start","-o"],"kind":null,"reason":null,"seconds":0.81,"status":"completed","tool":"cut","version":"5.0.0"}`.

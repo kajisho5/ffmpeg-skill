@@ -7,14 +7,20 @@
 
 <p align="center">
   Você diz o que deve mudar. Um comando faz tudo em uma única codificação e confere o arquivo que gerou.<br>
-  <sub>Roda na sua máquina · só precisa do FFmpeg · sem conta, sem chave de API, nada é enviado</sub>
+  <sub>Edição básica local com FFmpeg · sem conta ou chave de API</sub>
 </p>
 
 <p align="center"><a href="README.md">English</a> · <a href="README.ja.md">日本語</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ko.md">한국어</a> · <b>Português</b></p>
 
+O `npx` requer Node.js 18 ou superior. O executável independente edita sem Node.js.
+**[Isole o ambiente](SECURITY.md#untrusted-uploads) antes de abrir mídia de origem desconhecida**, até para consultar os metadados.
+A ferramenta não cria um sandbox. Consulte a [política de privacidade](PRIVACY.md) antes de usar agentes na nuvem, projetos de renderização ou mecanismos externos.
+
 ```bash
 npx ffmpeg-skill setup
 ```
+
+Em [entrevistas com uma câmera](docs/interview.md), confira os cortes a partir das posições e dos turnos de fala ou de um resultado de diarização salvo. Para legendas no tempo dos originais concatenados, use `--caption-clock source`. Veja a [tabela de comandos antigos](docs/legacy-commands.md).
 
 O comando coloca a skill onde os agentes da sua máquina a procuram (Claude Code, Cursor, Codex, Gemini CLI, GitHub Copilot,
 OpenCode, Muse Code) e instala o FFmpeg se ele faltar. Depois, é só

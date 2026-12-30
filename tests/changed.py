@@ -69,6 +69,32 @@ def replaced(run, words, now):
 
 
 @case
+def uninstall_preserves_custom_model_directories(run):
+    home = run.at / "temporary home"
+    home.mkdir()
+    env = {name: str(home) for name in ("USERPROFILE", "HOME", "APPDATA", "LOCALAPPDATA",
+        "XDG_CONFIG_HOME", "XDG_DATA_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME")}
+    custom = home / "shared models"
+    custom.mkdir()
+    other = custom / "keep.txt"
+    other.write_text("belongs to another program")
+    env["FFMPEG_SKILL_MODELS"] = str(custom)
+    for opts in (" --dry-run", ""):
+        doc = run("setup --uninstall" + opts + " --no-overwrite", env=env)
+        assert doc["removed"] == [] and other.read_text() == "belongs to another program", doc
+    # Test an application-owned model root as a positive control. Each common
+    # home resolves inside this fresh fixture, including on Windows and macOS.
+    env["FFMPEG_SKILL_MODELS"] = ""
+    for root in (home, home / "Library" / "Application Support"):
+        (root / "ffmpeg-skill" / "models").mkdir(parents=True)
+    preview = run("setup --uninstall --dry-run --no-overwrite", env=env)
+    path, = [Path(v) for v in preview["removed"]]
+    assert path.is_relative_to(home) and path.name == "models" and path.is_dir(), preview
+    doc = run("setup --uninstall --no-overwrite", env=env)
+    assert doc["removed"] == preview["removed"] and not path.exists() and other.is_file(), doc
+
+
+@case
 def a_rectangle_says_which_number_is_which(run):
     replaced(run, "redact a.mp4 -o o.mp4 --rect 10:20:100:50", "--x 10 --y 20 --width 100 --height 50")
     replaced(run, "redact a.mp4 --rect=10,20,100,50 -o o.mp4", "--x 10 --y 20 --width 100 --height 50")

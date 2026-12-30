@@ -4,6 +4,17 @@ Keep using `edit` for an ordinary edit and `render` for a render project. The sa
 handles a conversation across takes and selected operations from 19 specialist skills. You can use the
 built-in operations without checking out those repositories.
 
+## Maintenance updates
+
+- 5.6.2 distinguishes missing measurements and dependencies from valid scores and bad requests.
+- 5.6.3 improves shot boundaries and recovery after a brief face occlusion. Framing reports
+  describe sampled observations and planned positions. They cannot certify every rendered frame.
+- 5.6.4 adds [speaker switches and subtitle clocks](interview.md). Supply speaker positions
+  and either turns or saved inference output. See the [legacy command lookup](legacy-commands.md)
+  for the 19 upstream contracts and known gaps.
+- 5.6.5 adds [isolation guidance](../SECURITY.md#untrusted-uploads) and protects custom
+  model directories on uninstall.
+
 ## From video-use to a local edit
 
 Suppose you recorded the introduction three times and the answer twice. Compare the readings, put the
