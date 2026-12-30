@@ -290,6 +290,7 @@ pub fn hear(track: Track, name: &str, language: Option<&str>) -> Said {
     let said = pace::speech(track.pcm, track.chances, &words);
     pace::settle(&mut words, &said);
     Said {
+        cue_starts: vec![],
         words,
         language,
         from: name.to_string(),

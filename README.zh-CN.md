@@ -24,6 +24,8 @@ npx ffmpeg-skill setup
 
 分享 `make short --page --json` 生成的 HTML 之前，请检查 `page_media.embedded`。预览包含整个源视频，包括剪掉的片段。源视频超过 300 秒或预览生成失败时，播放需要原文件。成片始终单独保存。
 
+点击字幕下方的 **Source** 时间即可回到原视频。**Copy cut times** 可复制原视频与成片中每个片段的起止时间。用 **Individual pauses** 单独还原停顿。较长的中文句子可以分行显示，句子编号保持不变。使用校对过的字幕时，请运行 `ffmpeg-skill review talk.mp4 --captions corrected.srt --language zh`。
+
 这条命令会把 skill 放到你电脑上的智能体（Claude Code、Cursor、Codex、Gemini CLI、GitHub Copilot、OpenCode、Muse Code）查找的位置；如果没有 FFmpeg，也会一并安装。然后直接告诉你的智能体：
 
 > 把 talk.mp4 做成一条 Short，标题是“说出要改什么”。

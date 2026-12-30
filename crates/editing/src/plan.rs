@@ -17,6 +17,8 @@ pub struct Plan {
     pub pieces: Vec<(u64, u64)>,
     /// The same in seconds.
     pub kept: Vec<(f64, f64)>,
+    /// Gaps eligible for individual restoration, including restored ones.
+    pub pause_gaps: Vec<(f64, f64)>,
     pub window: Window,
     /// The faces as they stand in the finished frame, by its frame number.
     pub faces: Vec<(u64, Face)>,
@@ -82,8 +84,60 @@ impl Plan {
 /// The stretches of the source an edit keeps, before they are put on whole frames. None at all when
 /// everything was taken out.
 pub fn kept(src: &Clip, h: &Heard, e: &Edit) -> Vec<(f64, f64)> {
+    if e.restore_pauses.is_empty() || e.pauses {
+        return timed(src, h, e, e.pauses);
+    }
+    with_pauses(src, h, e).0
+}
+
+type Spans = Vec<(f64, f64)>;
+
+/// Only restore intervals that survive the identical edit with global pause
+/// shortening disabled. This excludes manual cuts, fillers and unselected speech.
+fn with_pauses(src: &Clip, h: &Heard, e: &Edit) -> (Spans, Spans) {
+    let mut kept = timed(src, h, e, e.pauses);
+    if e.pauses || h.speech.is_empty() {
+        return (kept, vec![]);
+    }
+    let mut gaps = vec![];
+    let mut at = 0;
+    for (mut start, end) in timed(src, h, e, true) {
+        while at < kept.len() && kept[at].1 <= start {
+            at += 1;
+        }
+        for &(a, b) in &kept[at..] {
+            if a >= end {
+                break;
+            }
+            if a > start {
+                gaps.push((start, a));
+            }
+            start = start.max(b);
+            if start >= end {
+                break;
+            }
+        }
+        if start < end {
+            gaps.push((start, end));
+        }
+    }
+    gaps.retain(|&(a, b)| src.frame(b) > src.frame(a));
+    if !e.restore_pauses.is_empty() {
+        kept.extend(gaps.iter().copied().filter(|&(a, b)| {
+            let middle = (a + b) * 0.5;
+            e.restore_pauses
+                .iter()
+                .any(|&(x, y)| x <= middle && middle < y)
+        }));
+        kept.sort_by(|x, y| x.0.total_cmp(&y.0));
+        kept = merge_kept(kept);
+    }
+    (kept, gaps)
+}
+
+fn timed(src: &Clip, h: &Heard, e: &Edit, pauses: bool) -> Spans {
     let plain = Pace::default();
-    let pace = if e.pauses {
+    let pace = if pauses {
         Pace {
             longest: f64::INFINITY,
             ..plain
@@ -98,7 +152,7 @@ pub fn kept(src: &Clip, h: &Heard, e: &Edit) -> Vec<(f64, f64)> {
     let ums: &[(f64, f64)] = if e.ums { &[] } else { &h.ums };
     let speech = pace::without(&h.speech, ums);
     let said = if !chosen.contains(&false) {
-        if speech.is_empty() || e.pauses {
+        if speech.is_empty() || pauses {
             pace::without(&[(0.0, src.seconds)], ums)
         } else {
             pace::keep(&speech, ums, &h.words, src.seconds, &pace)
@@ -170,6 +224,10 @@ fn in_time(said: Vec<(f64, f64)>, staying: &[&Word], e: &Edit) -> Vec<(f64, f64)
             .collect();
     }
     // where two stretches of `only` lie over each other a moment is still shown once
+    merge_kept(out)
+}
+
+fn merge_kept(out: Spans) -> Spans {
     let mut once: Vec<(f64, f64)> = vec![];
     for k in out.into_iter().filter(|k| k.1 - k.0 > 0.01) {
         match once.last_mut() {
@@ -447,7 +505,13 @@ pub fn plan(
     e: &Edit,
     letters: &mut impl Measure,
 ) -> Result<Plan, String> {
-    let pieces = whole(src, &kept(src, h, e));
+    let (ranges, gaps) = with_pauses(src, h, e);
+    // Display and save the same frame boundaries as the delivered cuts.
+    let pause_gaps = gaps
+        .into_iter()
+        .map(|(a, b)| (src.time(src.frame(a)), src.time(src.frame(b))))
+        .collect();
+    let pieces = whole(src, &ranges);
     if pieces.is_empty() {
         return Err("nothing is left of the video".into());
     }
@@ -551,6 +615,7 @@ pub fn plan(
         frame,
         pieces,
         kept,
+        pause_gaps,
         window,
         faces,
         pages,
@@ -600,6 +665,31 @@ mod tests {
             && a.iter()
                 .zip(b)
                 .all(|(x, y)| (x.0 - y.0).abs() < 0.3 && (x.1 - y.1).abs() < 0.3)
+    }
+
+    #[test]
+    fn restored_gaps_respect_manual_exclusions_and_fillers() {
+        let (c, mut h) = talk(10.0);
+        h.words.clear();
+        h.speech = vec![(0., 2.), (4., 6.), (8., 10.)];
+        let mut e = Edit::default();
+        let (short, gaps) = with_pauses(&c, &h, &e);
+        assert_eq!(gaps.len(), 2);
+        e.restore_pauses = vec![gaps[0]];
+        assert_eq!(kept(&c, &h, &e), [(0., short[1].1), short[2]]);
+        e.pauses = true;
+        assert_eq!(kept(&c, &h, &e), [(0., 10.)]);
+        e.pauses = false;
+        e.cut = vec![(2.5, 3.)];
+        e.only = vec![(1., 9.)];
+        h.ums = vec![(3.2, 3.6)];
+        let k = kept(&c, &h, &e);
+        for t in [0.5, 2.75, 3.4, 7., 9.5] {
+            assert!(pace::moved(t, &k).is_none(), "{t}: {k:?}");
+        }
+        for t in [1.1, 2.3, 3.1, 3.8, 8.5] {
+            assert!(pace::moved(t, &k).is_some(), "{t}: {k:?}");
+        }
     }
 
     #[test]

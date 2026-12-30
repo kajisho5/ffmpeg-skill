@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 pub struct Said {
     pub words: Vec<Word>,
+    pub cue_starts: Vec<f64>,
     pub language: String,
     /// `captions.srt`, or `whisper small`.
     pub from: String,
@@ -103,6 +104,7 @@ pub fn from_file(path: &str, language: &str) -> Said {
         .file_name()
         .map_or(path.to_string(), |n| n.to_string_lossy().into());
     Said {
+        cue_starts: cues.iter().map(|c| c.0).collect(),
         words,
         language,
         from: name,
@@ -174,6 +176,7 @@ pub fn hear(
     });
     Said {
         words: heard.words,
+        cue_starts: vec![],
         language: heard.language,
         from: name.clone(),
     }

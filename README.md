@@ -174,6 +174,11 @@ For originals over 300 seconds or a failed preview, the page needs the original 
 `page_media.required_source`. Keep the same relative layout. An absolute file link works only where
 that path exists. The finished export always stays separate. [What the page can reveal](PRIVACY.md).
 
+Click **Source** under a transcript row to hear it in the original recording. **Copy cut times** lists each
+source and clip range in elapsed time. Use **Individual pauses** to restore one automatic cut. **Only this**
+keeps the selected interval and clears previous manual cuts. Chinese text can occupy several rows with
+the same sentence number. For a corrected transcript, start with `ffmpeg-skill review talk.mp4 --captions corrected.srt --language zh`.
+
 ## Checked, not assumed
 
 Every file that is written is opened again and measured: its size and shape, its length, its frame rate, whether the

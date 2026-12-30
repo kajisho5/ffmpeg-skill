@@ -907,6 +907,11 @@ impl Told<'_> {
             ("page".into(), json!(self.page)),
             ("edit".into(), e.to_json()),
             ("source_seconds".into(), few(src.seconds)),
+            ("cut_times".into(), editing::page::cut_times(self.plan)),
+            (
+                "pause_gaps".into(),
+                self.plan.pause_gaps.iter().map(pair).collect(),
+            ),
             ("kept".into(), self.plan.kept.iter().map(pair).collect()),
         ];
         if let Some(media) = &self.page_media {

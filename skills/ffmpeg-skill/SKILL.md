@@ -21,6 +21,12 @@ of source material or when preview creation fails, playback requires the origina
 `page_media.required_source`. The HTML can still disclose paths and transcript text.
 The final export is separate. Share just the export for an approved cut.
 
+For interview quotes, `make short --details --json` reports `cut_times` with source and clip
+in/out pairs in elapsed seconds. Keep separate spans separate. To preserve a deliberate pause,
+copy its `pause_gaps` pair into the edit's `restore_pauses` array. Check the resulting cut times.
+A Chinese sentence may span several review rows with the same number. Use a corrected SRT
+when available and verify names and specialized terms against the recording.
+
 Run `ffmpeg-skill` (or `npx -y ffmpeg-skill`). For a specified edit, put the changes in **one** call. The answer gives
 size, length and check results. Save extra calls for explicit verification or unresolved checks.
 

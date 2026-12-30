@@ -24,6 +24,8 @@ npx ffmpeg-skill setup
 
 `make short --page --json`으로 만든 HTML을 공유하기 전에 `page_media.embedded`를 확인하세요. 미리보기에는 삭제한 장면을 포함한 원본 전체가 들어갑니다. 원본이 300초를 넘거나 미리보기 생성에 실패하면 재생에 원본 파일이 필요합니다. 완성된 동영상은 별도 파일입니다.
 
+대사 아래 **Source** 시간을 누르면 원본의 해당 위치로 이동합니다. **Copy cut times**로 원본과 편집본의 구간별 시작 및 종료 시간을 복사합니다. **Individual pauses**에서 원하는 쉼만 복원할 수 있습니다.
+
 사용 중인 에이전트(Claude Code, Cursor, Codex, Gemini CLI, GitHub Copilot, OpenCode, Muse Code)가 찾는 위치에 스킬을 넣고, FFmpeg가 없으면 함께 설치합니다. 그다음에는 에이전트에게 이렇게 말하면 됩니다.
 
 > talk.mp4로 쇼츠를 만들어 줘. 제목은 "무엇을 바꿀지 말하세요"로.
