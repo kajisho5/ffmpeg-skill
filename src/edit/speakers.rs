@@ -12,7 +12,8 @@ use std::collections::{BTreeMap, BTreeSet};
 struct Plan {
     clock: Clock,
     speakers: BTreeMap<String, String>,
-    turns: Vec<Turn>,
+    turns: Option<Vec<Turn>>,
+    diarization: Option<String>,
     #[serde(default)]
     minimum: f64,
     #[serde(default)]
@@ -60,12 +61,45 @@ fn target(value: &str) -> See {
     }
 }
 
+// Read saved CLI output only. No worker is launched, including through MCP.
+fn suggestions(path: &str) -> (Vec<Turn>, &'static str) {
+    let text = ffskill::analysis::read_text_or_die(path, "--speaker-plan diarization");
+    let doc: Value =
+        serde_json::from_str(&text).unwrap_or_else(|e| die(format!("--speaker-plan: {path}: {e}")));
+    if doc["status"] != "completed" || doc["operation"] != "diarization/infer" {
+        die(format!(
+            "--speaker-plan: expected completed diarization/infer output in {path}"
+        ));
+    }
+    let (key, rows) = crate::features::diarization_turns(&doc["result"])
+        .unwrap_or_else(|e| die(format!("--speaker-plan: {path}: {e}")));
+    if rows.len() > 10000 {
+        die("--speaker-plan: expected at most 10000 turns");
+    }
+    let turns = rows
+        .iter()
+        .map(|r| Turn {
+            start: r[0].as_f64().unwrap(),
+            end: r[1].as_f64().unwrap(),
+            speaker_id: Some(r[2].as_str().unwrap().to_owned()),
+            confidence: None,
+            focus: None,
+        })
+        .collect();
+    (turns, key)
+}
+
 pub fn read(path: &str, w: &Wish, work: &Work) -> Switches {
     let text = ffskill::analysis::read_text_or_die(path, "--speaker-plan");
     let plan: Plan =
         serde_json::from_str(&text).unwrap_or_else(|e| die(format!("--speaker-plan {path}: {e}")));
+    let (turns, evidence) = match (plan.turns, plan.diarization) {
+        (Some(turns), None) => (turns, "turns"),
+        (None, Some(file)) => suggestions(&file),
+        _ => die("--speaker-plan: give exactly one of turns or diarization"),
+    };
     let prob = |p: f64| (0.0..=1.).contains(&p);
-    if !prob(plan.min_confidence) || plan.minimum < 0. || plan.turns.len() > 10000 {
+    if !prob(plan.min_confidence) || plan.minimum < 0. || turns.len() > 10000 {
         die(
             "--speaker-plan: expected min_confidence in 0..1, nonnegative minimum and at most 10000 turns",
         );
@@ -85,7 +119,7 @@ pub fn read(path: &str, w: &Wish, work: &Work) -> Switches {
     events.entry(0).or_default();
     events.entry(work.frame.frames).or_default();
     let parts = matches!(plan.clock, Clock::Source).then(|| work.source_clock(w.speed));
-    for (i, t) in plan.turns.iter().enumerate() {
+    for (i, t) in turns.iter().enumerate() {
         if t.start < 0. || t.end <= t.start || t.confidence.is_some_and(|x| !prob(x)) {
             die(format!(
                 "--speaker-plan: invalid interval or confidence at turn {}",
@@ -153,7 +187,7 @@ pub fn read(path: &str, w: &Wish, work: &Work) -> Switches {
         let mut reason = match active.len() {
             0 => "silence",
             1 => {
-                let t = &plan.turns[*active.first().unwrap()];
+                let t = &turns[*active.first().unwrap()];
                 label = t.speaker_id.as_deref();
                 if t.confidence.unwrap_or(0.) < plan.min_confidence {
                     "low_confidence"
@@ -219,7 +253,7 @@ pub fn read(path: &str, w: &Wish, work: &Work) -> Switches {
             let (from, to) = (work.frame.seconds(a), work.frame.seconds(b));
             let (said, see) = choice;
             out.report.push(
-                json!({"from":from,"to":to,"speaker_id":span.label,"focus":said,"reason":reason,
+                json!({"from":from,"to":to,"speaker_id":span.label,"evidence":evidence,"focus":said,"reason":reason,
                 "review":!matches!(reason,"mapped"|"anchor"|"manual")}),
             );
             match out.views.last_mut() {

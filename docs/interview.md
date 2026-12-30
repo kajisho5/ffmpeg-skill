@@ -39,6 +39,29 @@ tries to identify somebody by appearance.
 - Supply `speaker_plan`, `frame`, `caption_clock` and `json: true` in MCP edit wishes
   to request the same plan. Input files must be readable by the local host.
 
+## Suggest switches from a previous diarization run
+
+Save the complete JSON output of `diarization/infer` as `voices.json`. Use this
+plan in place of the first example. Replace A and B with the actual labels and
+check their positions in the picture. Run the same preview command before encoding.
+
+```json
+{
+  "clock": "source",
+  "speakers": {"A": "left", "B": "right"},
+  "diarization": "voices.json",
+  "minimum": 0.5
+}
+```
+
+Paths are relative to the working directory. Use exactly one of `turns` or
+`diarization`. The edit reads the saved result locally. It never invokes an
+inference engine. The `evidence` field shows which timeline was used. When
+available, `regular` preserves overlaps. An `exclusive` timeline alone cannot
+show simultaneous speech. The worker triples carry no confidence score, so a
+positive `min_confidence` sends them to the fallback. Supply reviewed `turns`
+to add explicit confidence or per-turn positions.
+
 ## Clocks
 
 Use `source` for the unedited files placed end to end in input order. A repeated file

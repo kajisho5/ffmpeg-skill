@@ -82,6 +82,32 @@ fn verify_shots(request: &Value, result: &Value) -> Result<(), String> {
     }
     Ok(())
 }
+/// Validate both timelines. Prefer the one that preserves simultaneous voices.
+pub(crate) fn diarization_turns(result: &Value) -> Result<(&'static str, &[Value]), String> {
+    for key in ["exclusive", "regular"] {
+        if key == "regular" && result[key].is_null() {
+            continue;
+        }
+        let mut end = 0.;
+        for turn in list(&result[key])? {
+            interval(&turn[0], &turn[1])?;
+            if turn[2].as_str().is_none_or(|s| s.trim().is_empty())
+                || turn[0].as_f64() == turn[1].as_f64()
+                || key == "exclusive" && turn[0].as_f64().unwrap() < end
+            {
+                return Err("invalid or overlapping speaker turn".into());
+            }
+            end = turn[1].as_f64().unwrap()
+        }
+    }
+    let key = if result["regular"].is_null() {
+        "exclusive"
+    } else {
+        "regular"
+    };
+    Ok((key, list(&result[key])?))
+}
+
 fn verify(domain: &str, req: &Value, result: &mut Value) -> Result<(), String> {
     match domain {
         "transcription" => {
@@ -118,22 +144,7 @@ fn verify(domain: &str, req: &Value, result: &mut Value) -> Result<(), String> {
             }
         }
         "diarization" => {
-            for key in ["exclusive", "regular"] {
-                if key == "regular" && result[key].is_null() {
-                    continue;
-                }
-                let mut end = 0.;
-                for turn in list(&result[key])? {
-                    interval(&turn[0], &turn[1])?;
-                    if turn[2].as_str().is_none_or(|s| s.trim().is_empty())
-                        || turn[0].as_f64() == turn[1].as_f64()
-                        || key == "exclusive" && turn[0].as_f64().unwrap() < end
-                    {
-                        return Err("invalid or overlapping speaker turn".into());
-                    }
-                    end = turn[1].as_f64().unwrap()
-                }
-            }
+            diarization_turns(result)?;
         }
         "detection" => {
             let input = list(&req["frames"])?;

@@ -807,17 +807,45 @@ def interview_switches_are_explicit_and_repeatable(run):
         assert before == after, (file, "first changed sample", next(i//2 for i, (a,b) in enumerate(zip(before,after)) if a != b))
 
     check_interview("switch.mp4")
+    exclusive = [[0,2,"A"],[2,4,"B"],[4,5,"A"]]
+    def infer(result, operation="diarization/infer", status="completed"):
+        (run.at / "voices.json").write_text(json.dumps(dict(operation=operation, status=status, result=result)))
+    def suggest(**opts):
+        config = dict(clock="source", speakers=plan["speakers"], diarization="voices.json")
+        (run.at / "turns.json").write_text(json.dumps(dict(config, **opts)))
+    infer(dict(exclusive=exclusive))
+    suggest()
+    proposed = run(cmd + " --dry-run")["speaker_plan"]
+    assert [s["focus"] for s in proposed] == ["left", "right", "left"], proposed
+    assert all(s["evidence"] == "exclusive" for s in proposed), proposed
+    infer(dict(exclusive=exclusive, regular=[[0,2.2,"A"],[2,4,"B"],[4,5,"A"]]))
+    regular = run(cmd + " --dry-run")["speaker_plan"]
+    assert [s["focus"] for s in regular] == ["left","wide","right","left"], regular
+    assert regular[1]["reason"] == "overlap" and regular[1]["review"], regular
+    assert all(s["evidence"] == "regular" for s in regular), regular
+    suggest(min_confidence=.5)
+    assert run(cmd + " --dry-run")["speaker_plan"][0]["reason"] == "low_confidence"
+    suggest(turns=turns)
+    run(cmd + " --dry-run", fails=1)
+    suggest()
+    for job in [dict(result={}, status="failed"),dict(result=dict(exclusive=exclusive), operation="other"),
+                dict(result=dict(exclusive=[[0,3,"A"], [2,4,"B"]])),dict(result=dict(exclusive=exclusive,regular=[[0,1,""]]))]:
+        infer(**job)
+        run(cmd + " --dry-run", fails=1)
+    # Exercise a saved inference result through MCP with no engine installed.
+    infer(dict(exclusive=exclusive))
     client = Client(run.program, run.at)
     try:
         client.ask("initialize", {"protocolVersion":"2025-11-25", "capabilities":{}, "clientInfo":{"name":"test","version":"1"}})
         client.send("notifications/initialized", note=True)
         args = dict(inputs=["duo.mp4"], output="remote.mp4", wishes=dict(frame="9:16", speaker_plan="turns.json", json=True))
         result = client.ask("tools/call", {"name":"edit", "arguments":args})["result"]
-        assert not result["isError"] and json.loads(result["content"][0]["text"])["speaker_plan"] == preview, result
+        assert not result["isError"] and json.loads(result["content"][0]["text"])["speaker_plan"] == proposed, result
     finally:
         client.p.stdin.close()
         client.p.wait(timeout=20)
     check_interview("remote.mp4")
+    save()
     # A long overlay must not extend the picture or shorten copied audio.
     run.make("-f lavfi -i color=s=80x40:r=25:d=7 -c:v libx264", "long-logo.mp4")
     logo = run(cmd + " --logo long-logo.mp4")

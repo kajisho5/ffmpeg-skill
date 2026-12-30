@@ -7,7 +7,8 @@
 
 - [Switch interview shots](docs/interview.md) from reviewed speaker turns and screen
   positions with `edit --speaker-plan turns.json`. Preview the cuts with `--dry-run --json`
-  and override a switch with timed `--focus`. No model is needed for this workflow (#991).
+  and override a switch with timed `--focus`. Edit can also suggest switches from saved
+  `diarization/infer` output. Both paths work without loading a model in edit (#991).
 - Use `--caption-clock source` to move an SRT or WebVTT file timed to several uncut
   inputs through the edit. The existing output-clock default for multiple inputs stays
   available. JSON reports dropped or shortened cues with original IDs and times (#995).
