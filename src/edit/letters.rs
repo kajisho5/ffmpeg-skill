@@ -282,10 +282,7 @@ pub fn of(w: &Wish, work: &Work, wanted: &str) -> Said {
                 if reason.is_none() && cur.iter().any(|&(ca, cb)| !covered_by(parts, ca, cb)) {
                     reason = Some("source_removed");
                 }
-                cur = cur
-                    .into_iter()
-                    .flat_map(|(ca, cb)| Timing::across(parts, ca, cb))
-                    .collect();
+                cur = Timing::step(parts, &cur);
             }
             cur
         } else {
@@ -719,6 +716,28 @@ mod tests {
         assert_eq!(mapped.len(), 1);
         assert!((mapped[0].0 - 2.5).abs() < 1e-6);
         assert!((mapped[0].1 - 2.9).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_cue_put_back_together_by_a_later_call_is_not_shifted() {
+        let one = |stretches, begins| Timing {
+            stretches,
+            begins,
+            speed: 1.0,
+        };
+        // seconds 0-2, 4-6 and 2-4, then the middle two seconds out: 0-4 in their order again
+        let steps = vec![
+            vec![
+                one(vec![(0.0, 2.0)], 0.0),
+                one(vec![(4.0, 6.0)], 2.0),
+                one(vec![(2.0, 4.0)], 4.0),
+            ],
+            vec![one(vec![(0.0, 2.0), (4.0, 6.0)], 0.0)],
+        ];
+        assert_eq!(Timing::through(&steps, 1.5, 2.5), vec![(1.5, 2.5)]);
+        assert!(shifted_cues(&[(1.5, 2.5, "One".into())], &steps).is_empty());
+        // what stays apart stays two
+        assert_eq!(Timing::through(&steps[..1], 1.5, 2.5).len(), 2);
     }
 
     #[test]

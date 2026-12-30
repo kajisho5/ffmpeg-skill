@@ -740,7 +740,7 @@ def captions_follow_the_cuts_of_the_calls_before(run):
         return (run.at / "out.srt").read_text().split("\n")[1]
 
     # a call that cannot be continued, and one to another container, leave their cuts behind too
-    for name, more in (("cut.mp4", ""), ("cut2.mp4", " --timeout 60"), ("cut.webm", "")):
+    for name, more in (("cut.mp4", ""), ("cut2.mp4", " --timeout 60"), ("cut.webm", ""), ("cut.gif", "")):
         run(f"edit a.mp4 --cut 1-2{more} -o {name}", env=env)
         assert at(f"{name} --captions words.srt --caption-clock source -o c.mp4") == "00:00:02,000 --> 00:00:02,600", name
     # through a call that moves nothing, and together with one that does

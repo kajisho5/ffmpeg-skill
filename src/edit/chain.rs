@@ -455,7 +455,7 @@ pub fn prior_edit(input_path: &str) -> Option<PriorEdit> {
 
 /// Remember where the seconds went, through this call and those before it.
 fn keep_times(w: &Wish, work: &Work) {
-    if w.inputs.len() != 1 || !matches!(work.kind, Kind::Video | Kind::Sound) {
+    if w.inputs.len() != 1 || !matches!(work.kind, Kind::Video | Kind::Gif | Kind::Sound) {
         return;
     }
     let before = prior_edit(&w.inputs[0].path);
