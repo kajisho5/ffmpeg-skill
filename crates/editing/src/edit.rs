@@ -46,6 +46,8 @@ pub struct Edit {
     pub cut: Vec<(f64, f64)>,
     /// What the word said at a moment should have been. Empty: it is said but not written.
     pub fix: Vec<(f64, String)>,
+    /// Automatic gaps to preserve, in source seconds. Manual exclusions still win.
+    pub restore_pauses: Vec<(f64, f64)>,
     pub pauses: bool,
     /// Leave every "um" in.
     pub ums: bool,
@@ -75,6 +77,7 @@ impl Default for Edit {
             only: vec![],
             cut: vec![],
             fix: vec![],
+            restore_pauses: vec![],
             pauses: false,
             ums: false,
             captions: true,
@@ -162,7 +165,11 @@ impl Edit {
                 ));
             }
         }
-        for (what, all) in [("only", &self.only), ("cut", &self.cut)] {
+        for (what, all) in [
+            ("only", &self.only),
+            ("cut", &self.cut),
+            ("restore_pauses", &self.restore_pauses),
+        ] {
             if let Some(r) = all.iter().find(|r| !(0.0 <= r.0 && r.0 < r.1)) {
                 return Err(format!(
                     "{what}: {} to {} is not a stretch of the video, in seconds",
@@ -221,6 +228,11 @@ impl Edit {
         put("only", !self.only.is_empty(), json!(self.only));
         put("cut", !self.cut.is_empty(), json!(self.cut));
         put("fix", !self.fix.is_empty(), json!(self.fix));
+        put(
+            "restore_pauses",
+            !self.restore_pauses.is_empty(),
+            json!(self.restore_pauses),
+        );
         put("pauses", self.pauses, json!(true));
         put("ums", self.ums, json!(true));
         put("captions", !self.captions, json!(false));
@@ -277,6 +289,7 @@ impl Edit {
                         .and_then(|a| a.iter().map(one).collect())
                         .ok_or_else(wrong)?;
                 }
+                "restore_pauses" => e.restore_pauses = stretches(v).ok_or_else(wrong)?,
                 "pauses" => e.pauses = yes()?,
                 "ums" => e.ums = yes()?,
                 "captions" => e.captions = yes()?,
@@ -306,7 +319,7 @@ impl Edit {
                 }
                 "lufs" => e.lufs = number()?,
                 _ => {
-                    const KNOWN: [&str; 19] = [
+                    const KNOWN: [&str; 20] = [
                         "for",
                         "frame",
                         "max_seconds",
@@ -314,6 +327,7 @@ impl Edit {
                         "only",
                         "cut",
                         "fix",
+                        "restore_pauses",
                         "pauses",
                         "ums",
                         "captions",
@@ -413,6 +427,7 @@ mod tests {
             keep: Some(vec![1, 2, 5]),
             only: vec![(60.0, 120.5)],
             cut: vec![(3.25, 4.0)],
+            restore_pauses: vec![(8.5, 9.75)],
             fix: vec![(7.1, "FFmpeg".to_string())],
             title: Some("Three things".into()),
             frame: Some("1:1".into()),

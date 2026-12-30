@@ -1,0 +1,165 @@
+"""Optional browser regressions for the local editor and its portable HTML.
+
+Run python3 tests/review_browser.py target/release/ffmpeg-skill with Playwright,
+Chromium, FFmpeg (flite) and a build containing the WebAssembly planner.
+All media is generated inside a temporary directory.
+"""
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+
+def fixtures(at):
+    def ffmpeg(*args):
+        subprocess.run(["ffmpeg", "-v", "error", *args], cwd=at, check=True)
+
+    speech = ("flite=text='The quick brown fox jumps over the lazy dog':voice=slt,"
+              "aresample=48000,apad=whole_dur=4,atrim=0:4,aloop=loop=2:size=192000")
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=s=320x180:r=25:d=12", "-f", "lavfi",
+           "-i", speech, "-t", "12", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "talk.mp4")
+    (at / "talk.srt").write_text("".join(
+        f"{i+1}\n00:00:{4*i:02},050 --> 00:00:{4*i+2:02},000\n{word} fox.\n\n"
+        for i, word in enumerate(["One", "Two", "Three"])), encoding="utf-8")
+
+
+def render(app, at, name, *more):
+    args = ["make", "short", "talk.mp4", "--captions", "talk.srt", "--language", "en",
+            "--no-picture", "--details", "--json", "--page", "-o", name+".mp4"]
+    return json.loads(subprocess.check_output([app, *args, *more], cwd=at))
+
+
+def portable(browser, at, width):
+    mobile = width < 500
+    page = browser.new_page(viewport={"width": width, "height": 844}, has_touch=mobile, locale="en-US")
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.set_content((at / "trimmed.html").read_text(encoding="utf-8"))
+    page.wait_for_function("typeof plan !== 'undefined' && !!plan && !asking")
+    js = page.evaluate
+    assert not js("engine.blind") and js("document.body.scrollWidth<=innerWidth")
+    assert js("stamp(3601.234)") == "1:00:01.234"
+    for key in ("undo", "redo", "help"):
+        button = page.locator("#"+key)
+        assert button.is_visible() and button.get_attribute("aria-label")
+    assert page.is_disabled("#undo") and page.is_disabled("#redo")
+    page.locator(".times button").nth(2).click()
+    assert js("view==='source' && pos===8.05")
+    if mobile:
+        page.locator(".tabs button").last.tap()
+    original = js("plan.kept")
+    page.click(".gaps summary")
+    index = js("plan.pause_gaps.findIndex(g=>g[0]>1 && g[0]<4)")
+    assert index >= 0, original
+    restore = page.locator(".gaps button").nth(index)
+    if mobile:
+        restore.tap()
+    else:
+        restore.press("Enter")
+    page.wait_for_function("!asking")
+    if not mobile:
+        assert restore.evaluate("e=>document.activeElement===e")
+    restored = js("plan.kept")
+    assert len(restored) == len(original)-1 and original[-1] == restored[-1]
+    edit, times = js("edit"), js("plan.cut_times")
+    for key, expected in [("undo", original), ("redo", restored)]:
+        (page.tap if mobile else page.click)("#"+key)
+        page.wait_for_function("!asking")
+        assert js("plan.kept") == expected
+    restore.click()
+    page.wait_for_function("!asking")
+    assert js("plan.kept") == original
+
+    # Both clipboard routes fail. A selectable copy must remain available.
+    js("""Object.defineProperty(navigator,'clipboard',{value:{writeText:async()=>{throw Error('denied')}}});
+          document.execCommand=()=>false; true""")
+    page.click("#copyCuts")
+    copied = page.locator("#manual textarea").input_value()
+    assert copied.startswith("talk.mp4\nSource in") and len(copied.splitlines()) == len(original)+2
+    page.click("#manual button")
+    js("document.execCommand=()=>true; true")
+    page.click("#copyCuts")
+    assert not page.locator("#manual").count()
+    js("navigator.clipboard.writeText=async x=>window.copied=x;document.execCommand=()=>{throw Error()};true")
+    page.click("#copyCuts")
+    assert js("window.copied") == copied
+
+    # A previous cut outside the selection must have no bearing on the inside.
+    for cuts in [[[1,2]], [[1,2],[4,5]], [[0,1],[2,4]], [[3,4]]]:
+        js("cuts=>set({cut:cuts,pauses:true})", cuts)
+        page.wait_for_function("!asking")
+        js("TIMES.only(0,3)")
+        page.wait_for_function("!asking")
+        assert js("edit.only") == [[0,3]] and not js("edit.cut")
+        js("step(-1)")
+        assert js("edit.cut") == cuts
+    assert not errors, errors
+    page.close()
+    return edit, times
+
+
+def live(browser, app, at):
+    proc = subprocess.Popen([app, "review", "talk.mp4", "--no-open", "--language", "en",
+                             "--captions", "talk.srt"], stdout=subprocess.PIPE, text=True, cwd=at)
+    page = browser.new_page()
+    try:
+        page.goto(proc.stdout.readline().strip())
+        page.wait_for_function("!!plan && about.ready && !asking")
+        js = page.evaluate
+
+        def size():
+            return subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "stream=width,height",
+                "-select_streams", "v:0", "-of", "csv=p=0", js("made.output")], cwd=at, text=True).strip()
+
+        js("change({frame:'16:9',only:[[0,3]],title:'first'})")
+        page.wait_for_function("!asking")
+        page.click("#make")
+        page.wait_for_function("job && job.running")
+        js("change({frame:'1:1',only:[[0,1.5]],title:'other'})")
+        page.wait_for_function("!!made && !job.running", timeout=90000)
+        assert js("made.of!==JSON.stringify(edit) && view!=='done' && JSON.parse(made.of).title==='first'")
+        old = js("made.kept")
+        assert size() == "1920,1080"
+        page.click("#undo")
+        page.wait_for_function("!asking")
+        assert js("made.of===JSON.stringify(edit)")
+        page.click("#redo")
+        page.wait_for_function("!asking")
+        page.click("#make")
+        page.wait_for_function("made && !job.running && made.of===JSON.stringify(edit)", timeout=90000)
+        assert size() == "1080,1080" and old != js("made.kept")
+        js("finish()")
+    finally:
+        page.close()
+        if proc.poll() is None:
+            proc.terminate()
+        proc.wait(timeout=15)
+
+
+def main(app):
+    with tempfile.TemporaryDirectory() as folder, sync_playwright() as playwright:
+        at = Path(folder)
+        fixtures(at)
+        before = render(app, at, "trimmed")
+        browser = playwright.chromium.launch(executable_path=shutil.which("chromium"), headless=True)
+        for width in [1280, 390, 320]:
+            edit, times = portable(browser, at, width)
+        restored = render(app, at, "restored", "--edit", json.dumps(edit))
+        assert restored["cut_times"] == times
+        pause = next(c for c in restored["conditions"] if c["name"] == "longest_pause")
+        assert pause["result"] == "pass" and pause["got"] <= 0.7, pause
+        delta = before["kept"][1][0] - before["kept"][0][1]
+        for i in [1,2]:
+            shift = restored["captions"][i][0] - before["captions"][i][0]
+            assert abs(shift-delta) < .002, (shift, delta)
+        live(browser, app, at)
+        browser.close()
+        print("ok    shared review, mobile history, clipboard, source times, restored pauses and live render")
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1]).absolute())

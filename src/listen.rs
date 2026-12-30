@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 pub struct Said {
     pub words: Vec<Word>,
+    pub cue_starts: Vec<usize>,
     pub language: String,
     /// `captions.srt`, or `whisper small`.
     pub from: String,
@@ -90,19 +91,35 @@ pub fn from_file(path: &str, language: &str) -> Said {
         end,
         sure: 1.0,
     };
+    let mut cue_starts = vec![];
     let words = if timed.is_empty() {
-        shared_out(&cues, &language)
+        let mut words = vec![];
+        for cue in &cues {
+            let line = shared_out(std::slice::from_ref(cue), &language);
+            if !line.is_empty() {
+                cue_starts.push(words.len());
+                words.extend(line);
+            }
+        }
+        words
     } else {
-        timed
+        let words: Vec<_> = timed
             .into_iter()
             .map(|(a, b, t)| word(t.trim().to_string(), a, b))
             .filter(|w| !w.text.is_empty())
-            .collect()
+            .collect();
+        // A separate word timing track does not carry cue IDs.
+        for cue in &cues {
+            cue_starts.push(words.partition_point(|w| w.start + 0.001 < cue.0));
+        }
+        cue_starts.sort_unstable();
+        words
     };
     let name = Path::new(path)
         .file_name()
         .map_or(path.to_string(), |n| n.to_string_lossy().into());
     Said {
+        cue_starts,
         words,
         language,
         from: name,
@@ -174,6 +191,7 @@ pub fn hear(
     });
     Said {
         words: heard.words,
+        cue_starts: vec![],
         language: heard.language,
         from: name.clone(),
     }

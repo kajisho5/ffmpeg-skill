@@ -54,9 +54,15 @@ select{appearance:none;background:var(--raise) url("data:image/svg+xml,%3Csvg xm
 .row{display:grid;grid-template-columns:26px minmax(0,1fr) auto;gap:4px;padding:5px 6px 5px 0;border-radius:8px}
 .row>button{font-variant-numeric:tabular-nums;color:var(--faint);font-size:11px;height:28px;border-radius:6px;font-weight:600}
 .row>button:hover{background:var(--raise);color:var(--text)}
-.row>time{color:var(--faint);font-size:11px;line-height:28px;font-variant-numeric:tabular-nums;padding-left:4px}
+.row .times{grid-column:2/-1;display:flex;gap:10px;flex-wrap:wrap;font-size:12px;font-variant-numeric:tabular-nums;color:var(--soft);align-items:center}
+.row>p{grid-column:2/-1}
+.times button{color:var(--lit);min-height:30px;font:inherit;text-decoration:underline;text-underline-offset:3px}
+.gaps summary{cursor:pointer;color:var(--soft);padding:10px 0 4px}
+.gaps button{font-variant-numeric:tabular-nums;min-height:38px;height:auto;padding:6px}
+#manual{max-width:90vw;width:480px;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:12px}
+#manual textarea{display:block;width:100%;height:160px;margin-top:12px;color:inherit;background:var(--raise)}
 .row p{margin:0;font-size:16px;line-height:28px;overflow-wrap:anywhere;touch-action:manipulation;user-select:none;-webkit-user-select:none}
-.row.off>time{visibility:hidden}
+
 .w{border-radius:5px;padding:2px 1px;cursor:text;transition:background .12s,color .12s}
 .w:hover{background:var(--raise)}
 .w.sel{background:#4a430f;color:#fff}
@@ -154,10 +160,12 @@ select{appearance:none;background:var(--raise) url("data:image/svg+xml,%3Csvg xm
   .tabs button{flex:1;font-weight:600;color:var(--soft);border-bottom:2px solid transparent}
   .tabs [aria-selected=true]{color:var(--text);border-color:var(--lit)}
   #top{flex-wrap:wrap;padding:8px 12px;gap:8px}
-  .brand,#undo,#redo,#help,.meter:not(.over){display:none}
+  .brand,.meter:not(.over){display:none}
   .acts{flex:none;margin-left:auto}
+  .acts .icon{width:40px;height:40px}
   .go{min-width:84px;padding:0 14px;margin:0}
-  .where{gap:8px;flex:1}
+  .where{gap:8px;flex:1;min-width:240px}
+  .where:has(.meter.over){flex-basis:100%;flex-wrap:wrap}
   select{max-width:118px;text-overflow:ellipsis}
   .shapes button{width:28px}
   #room{margin:10px 12px 0}
@@ -398,7 +406,8 @@ const without = (all, a, b) => all.flatMap(r => [mark(r[0], Math.min(r[1], a)), 
 const TIMES = {
   out: (a, b) => change({cut: joined([...(edit.cut || []), mark(a, b)])}),
   back: (a, b) => change({cut: without(edit.cut || [], a, b), only: edit.only && joined([...edit.only, mark(a, b)])}),
-  only: (a, b) => change({keep: null, only: [mark(a, b)], cut: without(edit.cut || [], a, b).length ? edit.cut : null}),
+  // Keep the entire selected source interval, irrespective of earlier manual cuts.
+  only: (a, b) => change({keep: null, only: [mark(a, b)], cut: null}),
 };
 /* what was corrected, by word */
 function fixed() {
@@ -416,6 +425,27 @@ function take(a, b, away) { const s = stays(); s.fill(!away, a, b + 1); keepOnly
 const whole = () => [[0, about ? about.seconds : 0]];
 const pieces = () => view === 'clip' && plan ? plan.kept : whole();
 const fps = () => about.rate[0] / about.rate[1];
+// The cut list uses elapsed source and output time, independent of any embedded timecode.
+function stamp(s) {
+  const ms = Math.round(Math.max(0, s) * 1000);
+  const two = n => String(Math.floor(n) % 60).padStart(2, '0');
+  return (ms >= 3600000 ? Math.floor(ms / 3600000) + ':' : '') +
+    two(ms / 60000) + ':' + two(ms / 1000) + '.' + String(ms % 1000).padStart(3, '0');
+}
+function clipTime(t) {
+  const cuts = plan.cut_times;
+  if (!cuts || !cuts.length) return toClip(t);
+  let a = 0, b = cuts.length;
+  while (a < b) { const m = (a + b) >> 1; if (cuts[m].source[1] <= t) a = m + 1; else b = m; }
+  const p = cuts[a];
+  return p ? p.clip[0] + Math.max(0, t - p.source[0]) : plan.seconds;
+}
+function copyCuts() {
+  const file = about.name.replace(/[\t\n\r]/g, ' ').replace(/^[=+@-]/, "'$&");
+  const lines = plan.cut_times.map(({source, clip}) => [...source, ...clip].map(stamp).join('\t'));
+  return copy([file, 'Source in\tSource out\tClip in\tClip out', ...lines].join('\n'),
+    say('Copied the cut times.', 'カット時刻をコピーしました。'));
+}
 function toClip(s) {
   let before = 0;
   if (plan) for (const [a, b] of plan.kept) { if (s < a) return before; if (s < b) return before + s - a; before += b - a; }
@@ -679,14 +709,14 @@ function transcript() {
     else why.append(about.sound === false ? say('This source has no sound.', '音のない映像です。') : say('Nobody speaks here.', '話し声はありません。'));
     box.append(why); return;
   }
-  about.sentences.forEach(([a, b], i) => {
+  (about.rows || about.sentences).forEach(([a, b, number], i) => {
     const p = el('p');
     for (let j = a; j < b; j++) {
       const w = el('span', {class: 'w', 'data-i': j}, about.words[j][0].trim());
       spans[j] = w; p.append(w, about.unspaced ? '' : ' ');
     }
-    const n = el('button', {title: say('Take this sentence out, or put it back', 'この文を消す / 戻す'), onclick: () => { const on = stays().slice(a, b).some(Boolean); take(a, b - 1, on); }}, String(i + 1));
-    const t = el('time');
+    const n = el('button', {title: say('Take this row out, or put it back', 'この行を消す / 戻す'), onclick: () => { const on = stays().slice(a, b).some(Boolean); take(a, b - 1, on); }}, String(number || i + 1));
+    const t = el('div', {class:'times'});
     const row = el('div', {class: 'row'}, n, p, t);
     rows.push({row, t, a, b}); box.append(row);
   });
@@ -707,7 +737,13 @@ function words() {
   for (const r of rows) {
     let i = r.a; while (i < r.b && !s[i]) i++;
     r.row.classList.toggle('off', i === r.b);
-    r.t.textContent = i < r.b && plan ? round(toClip(about.words[i][1])) : '';
+    const time = about.words[i < r.b ? i : r.a][1];
+    const source = el('button', {title: about.name, onclick: () => {
+      play(false); look('source'); go(time);
+    }}, say('Source ', '元 ') + stamp(time));
+    r.t.replaceChildren(source);
+    if (plan && i < r.b) r.t.append(say('Clip ', '編集後 ') + stamp(clipTime(time)));
+    else if (i === r.b) r.t.append(say('Removed', '削除済み'));
   }
   lit = -1; marks();
 }
@@ -924,6 +960,21 @@ function paint() {
   }));
   words(); panel(); buttons();
 }
+function pauseList() {
+  if (edit.pauses || !plan || !plan.pause_gaps?.length) return '';
+  const list = el('details', {class:'gaps', open:document.querySelector('.gaps')?.open},
+    el('summary', {}, say('Individual pauses', '間を個別に調整') + ' (' + plan.pause_gaps.length + ')'));
+  const restored = edit.restore_pauses || [];
+  for (const [a,b] of plan.pause_gaps) {
+    const on = within(restored, (a+b)/2);
+    list.append(el('button', {id:'pause-'+a+'-'+b, class:'plain', onclick: () => {
+      const next = on ? restored.flatMap(([x,y]) => [[x,Math.min(y,a)],[Math.max(x,b),y]].filter(r=>r[1]>r[0]))
+        : joined([...restored,[a,b]]);
+      change({restore_pauses:next});
+    }}, (on ? say('Shorten ', '詰める ') : say('Restore ', '戻す ')) + stamp(a) + (on ? ' (−' : ' (+') + (b-a).toFixed(2) + 's)'));
+  }
+  return list;
+}
 function panel() {
   const box = $('look'), focus = document.activeElement && document.activeElement.id;
   if (focus === 'title' && box.firstChild) return;
@@ -943,6 +994,7 @@ function panel() {
       about.unspaced === undefined || off ? '' : el('p', {}, say('Drag them on the picture to move them.', '映像の上で動かせます。'))),
     el('section', {}, heading(say('Title', 'タイトル'), null, edit.title_at !== undefined && (() => change({title_at: null}))), title),
     el('section', {}, flip(!edit.pauses, say('Shorten the pauses', '間を詰める'), () => change({pauses: edit.pauses ? null : true})),
+      pauseList(),
       about.ums && about.ums.length ? flip(!edit.ums, say(`Take ${about.ums.length === 1 ? 'the um' : about.ums.length + ' ums'} out`, `「えー」を抜く（${about.ums.length}か所）`), () => change({ums: edit.ums ? null : true})) : '',
       saved > 0.05 ? el('p', {}, say(`${saved.toFixed(1)} s of ${about.seconds.toFixed(1)} taken out`, `${about.seconds.toFixed(1)}秒から${saved.toFixed(1)}秒を抜いた`)) : ''),
     el('section', {}, heading(say('Framing', '構図'), null, hands && (() => change({look_at: null, follow: null}))),
@@ -952,6 +1004,7 @@ function panel() {
     el('section', {}, heading(say('Loudness', '音の大きさ'), 'LUFS'), el('div', {class: 'seg wide', role: 'radiogroup'},
       ...[[-14, say('Apps', 'アプリ')], [-16, 'Podcast'], [-23, 'TV']].map(([v, n]) => radio(loud === v, `${n} ${v} LUFS`, {onclick: () => change({lufs: v === -14 ? null : v})}, `${n} ${String(v).replace('-', '−')}`)))),
     checks(), handover());
+  if (focus && focus.startsWith('pause-')) $(focus)?.focus({preventScroll:true});
 }
 const place916 = () => plan && plan.frame[1] > plan.frame[0] && plan.safe[3] !== plan.safe[2] || plan && plan.safe[1] > 0.1;
 const TOLD = {
@@ -959,7 +1012,7 @@ const TOLD = {
   max_seconds: c => say(`${round(c.got)} long, ${round(c.want)} allowed`, `長さ ${round(c.got)}（${round(c.want)} まで）`),
   loudness: c => say(`Loudness ${c.got.toFixed(1)} LUFS`, `音の大きさ ${c.got.toFixed(1)} LUFS`),
   true_peak: c => say(`Loudest peak ${c.got.toFixed(1)} dBTP`, `音の頂点 ${c.got.toFixed(1)} dBTP`),
-  longest_pause: c => say(`Longest pause ${c.got.toFixed(1)} s`, `いちばん長い間 ${c.got.toFixed(1)}秒`),
+  longest_pause: c => say(`Longest pause excluding restored time ${c.got.toFixed(1)} s`, `復元分を除く最長の間 ${c.got.toFixed(1)}秒`),
   face_in_frame: c => say(`Face in the frame ${Math.round(c.got * 100)}% of the time`, `顔が枠の中にある時間 ${Math.round(c.got * 100)}%`),
   captions: () => say("Captions clear of the app's buttons", '字幕がアプリのボタンに隠れない'),
 };
@@ -973,12 +1026,24 @@ function checks() {
 const quote = s => /^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, "'\\''")}'`;
 const command = () => `ffmpeg-skill make short ${quote(about.path)} --edit ${quote(JSON.stringify(edit))}`;
 async function copy(text, done) {
-  try { await navigator.clipboard.writeText(text); } catch { const t = el('textarea', {style: 'position:fixed;opacity:0'}); t.value = text; document.body.append(t); t.select(); document.execCommand('copy'); t.remove(); }
-  toast(done);
+  try { await navigator.clipboard.writeText(text); return toast(done); } catch {}
+  const t = el('textarea', {style: 'position:fixed;opacity:0'});
+  t.value = text; document.body.append(t); t.select();
+  let copied = false;
+  try { copied = document.execCommand('copy'); } catch {} finally { t.remove(); }
+  if (copied) return toast(done);
+  const label = say('Copy failed. Select and copy the text below.', 'コピーできませんでした。下のテキストを手動でコピーしてください。');
+  const box = el('textarea', {readonly:true, 'aria-label':label});
+  box.value = text;
+  const dialog = el('dialog', {id:'manual'}, label, box,
+    el('button', {class:'plain', onclick:()=>dialog.close()}, say('Close','閉じる')));
+  dialog.onclose = () => dialog.remove();
+  document.body.append(dialog); dialog.showModal(); box.select();
 }
 const forAI = () => copy(say(`Make the clip with this edit:\n${command()}`, `この編集で動画を作ってください:\n${command()}`), say('Copied. Paste it to your AI.', 'コピーしました。AIに貼り付けてください。'));
 function handover() {
   return el('section', {}, DATA.live ? el('button', {class: 'plain', style: 'margin:0', onclick: forAI}, say('Copy for your AI', 'AIに渡す文をコピー')) : '',
+    plan?.cut_times?.length ? el('button', {id:'copyCuts', class:'plain', disabled:plan.of !== edit, onclick:copyCuts}, say('Copy cut times', 'カット時刻をコピー')) : '',
     DATA.live ? el('button', {class: 'plain', onclick: async () => { const r = await ask('save', edit); toast(r.error || say(`Saved ${r.saved}`, `${r.saved} に保存しました`), !!r.error); }}, say('Save this edit as a file', 'この編集をファイルに保存')) : '',
     here || Object.keys(edit).length ? el('button', {class: 'plain', onclick: () => set({})}, say('Start over', '最初からやり直す')) : '',
     DATA.live ? el('button', {class: 'plain', onclick: finish}, say('Done, close the program', '終わる')) : '');
@@ -1009,18 +1074,21 @@ async function make() {
   if (!DATA.live) { if (!$('make').disabled) forAI(); return; }
   if (!plan || job && job.running) return;
   play(false);
-  const r = await ask('make', edit).catch(lost); if (!r) return;
-  if (r.error) return toast(r.error, true);
-  job = {running: true, percent: 0}; buttons();
+  const submitted = JSON.stringify(edit);
+  job = {running:true, percent:0}; buttons();
+  const r = await ask('make', edit).catch(lost);
+  if (!r || r.error) { job = null; buttons(); if (r) toast(r.error,true); return; }
   while (job.running) { await new Promise(x => setTimeout(x, 350)); try { job = await ask('job'); } catch (e) { return lost(e); } buttons(); }
   if (job.error) return toast(job.error, true, 9000);
-  await finished();
+  await finished(submitted);
+  if (submitted !== JSON.stringify(edit)) return toast(say('The previous edit finished. Render again for your latest changes.', '変更前の動画が完成しました。最新の編集を反映するにはもう一度作ってください。'));
   toast(say(`Made ${made.name}`, `${made.name} を作りました`));
 }
-async function finished() {
-  const r = job.result; made = {...r, name: (r.output || '').split(/[\\/]/).pop(), url: `made?${Date.now()}`, kept: plan.kept, of: JSON.stringify(plan.of)};
+async function finished(submitted) {
+  const r = job.result; made = {...r, name: (r.output || '').split(/[\\/]/).pop(), url: `made?${Date.now()}`, kept: r.kept, of: submitted};
   const d = $('done');
   try { d.src = KIND === 'mp4' ? made.url : await copyOf('made'); } catch { d.src = made.url; }
+  if (submitted !== JSON.stringify(edit)) { if (view === 'done') look('clip'); buttons(); panel(); return; }
   look('done'); d.play().catch(() => {});
   $('look').scrollTo({top: 1e6, behavior: 'smooth'});
 }
@@ -1037,7 +1105,7 @@ const KEYS = [['Space', say('Play, pause', '再生 / 止める')], ['← →', s
 $('help').onclick = () => { $('keys').replaceChildren(el('dl', {}, ...KEYS.flatMap(([a, b]) => [el('dt', {}, a), el('dd', {}, b)]))); $('keys').showModal(); };
 $('keys').onclick = () => $('keys').close();
 window.addEventListener('keydown', e => {
-  if (!about || e.target.matches('input:not([type=color]),select,textarea')) return;
+  if (e.target.closest('dialog') || !about || e.target.matches('input:not([type=color]),select,textarea')) return;
   const mod = e.metaKey || e.ctrlKey, key = e.key.toLowerCase();
   const done = () => e.preventDefault();
   if (mod && key === 'z') { done(); step(e.shiftKey ? 1 : -1); }

@@ -100,6 +100,17 @@ pub fn speech(pcm: &[f32], chances: &[f32], words: &[Word]) -> Vec<(f64, f64)> {
 /// were heard in the source, on this sound's clock. One the detector misses, said under the breath, is no rest,
 /// as long as something is to be heard where it stands.
 pub fn longest_rest(pcm: &[f32], chances: &[f32], words: &[Word]) -> Option<f64> {
+    longest_unrequested_rest(pcm, chances, words, &[])
+}
+
+/// Subtract only the overlap with restored intervals on the output clock.
+/// A longer-than-planned rest elsewhere is still a delivery failure.
+pub fn longest_unrequested_rest(
+    pcm: &[f32],
+    chances: &[f32],
+    words: &[Word],
+    restored: &[(f64, f64)],
+) -> Option<f64> {
     let level = loudness(pcm);
     let mut sorted = level.clone();
     sorted.sort_by(f32::total_cmp);
@@ -115,7 +126,14 @@ pub fn longest_rest(pcm: &[f32], chances: &[f32], words: &[Word]) -> Option<f64>
     });
     let there: Vec<Word> = there.collect();
     let said = speech(pcm, chances, &there);
-    let rests = said.windows(2).map(|p| p[1].0 - p[0].1);
+    let rests = said.windows(2).map(|p| {
+        let (start, end) = (p[0].1, p[1].0);
+        let wanted: f64 = restored
+            .iter()
+            .map(|&(a, b)| (end.min(b) - start.max(a)).max(0.))
+            .sum();
+        end - start - wanted
+    });
     (!said.is_empty()).then(|| rests.fold(0.0, f64::max))
 }
 
@@ -787,6 +805,11 @@ mod tests {
         };
         let rest = |w: &[Word]| longest_rest(&pcm, &chances, w).unwrap();
         assert!(rest(&[]) > 1.8);
+        let check =
+            |spans: &[(f64, f64)]| longest_unrequested_rest(&pcm, &chances, &[], spans).unwrap();
+        assert!(check(&[(2.1, 3.9)]) < 0.7);
+        assert!(check(&[(0., 1.9)]) > 1.8);
+        assert!(check(&[(1.9, 2.4)]) > 0.7);
         assert!((0.7..1.0).contains(&rest(&[word(2.8, 3.1)])));
         // written down where nothing sounds: still a rest
         assert!(rest(&[word(3.4, 3.8)]) > 1.8);

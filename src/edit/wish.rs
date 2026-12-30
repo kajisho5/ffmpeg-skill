@@ -716,9 +716,31 @@ pub fn read() -> Wish {
         if words.last().is_some_and(|w| input(w).exists())
             && !(a.flag("overwrite") && words.len() == 2)
         {
-            misread(
+            let mut argv = ["ffmpeg-skill", "edit", "-o", "OUTPUT", "--"]
+                .map(str::to_owned)
+                .to_vec();
+            argv.extend(words.iter().cloned());
+            let example = if ffskill::os::WINDOWS {
+                let inputs = words
+                    .iter()
+                    .map(|w| ffskill::os::powershell_literal(w))
+                    .collect::<Vec<_>>();
+                format!(
+                    "PowerShell: ffmpeg-skill edit -o OUTPUT -- {}",
+                    inputs.join(" ")
+                )
+            } else {
+                ffskill::py::cmdline(&argv)
+            };
+            die_with(
+                "input",
                 "which file is to be written?",
-                format!("ffmpeg-skill edit {} -o OUTPUT", words.join(" ")),
+                DieOpts {
+                    code: Some(2),
+                    hint: Some(example),
+                    details: Some(serde_json::json!({"argv":argv})),
+                    ..Default::default()
+                },
             );
         }
         output = words.pop();

@@ -308,7 +308,8 @@ impl Session {
                 let _done = done;
                 if let Some(f) = &self.ask.file {
                     let said = listen::from_file(f, self.ask.language.as_deref().unwrap_or(""));
-                    let h = Heard::new(said.words, vec![], said.language, said.from, true);
+                    let mut h = Heard::new(said.words, vec![], said.language, said.from, true);
+                    h.cue_starts = said.cue_starts;
                     *held(&self.read) = Some(Arc::new(h));
                 }
                 let h = facts::heard(&self.src, &self.ask, &self.cache, |to, words| {

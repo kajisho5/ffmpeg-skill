@@ -558,9 +558,30 @@ mod win {
     }
 }
 
+/// A PowerShell single-quoted literal. Smart quotes are delimiters too.
+pub fn powershell_literal(text: &str) -> String {
+    let mut quoted = String::from("'");
+    for c in text.chars() {
+        quoted.push(c);
+        if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201a}' | '\u{201b}') {
+            quoted.push(c);
+        }
+    }
+    quoted.push('\'');
+    quoted
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn powershell_quote_marks_stay_in_the_file_name() {
+        assert_eq!(
+            powershell_literal("Bob’s ‘one’ O'Brien.mp4"),
+            "'Bob’’s ‘‘one’’ O''Brien.mp4'"
+        );
+    }
 
     #[cfg(unix)]
     #[test]

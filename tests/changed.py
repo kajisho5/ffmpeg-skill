@@ -69,6 +69,53 @@ def replaced(run, words, now):
 
 
 @case
+def review_cut_times_and_chinese_rows(run):
+    # The display may split a long sentence. Its number and the word clock stay intact.
+    lines = ["今天我們來試試", "先看這段影片", "現在開始我們先把素材整理好再來看看效果",
+             "接著把這段放回時間軸看看字幕有沒有對齊", "最後檢查聲音和畫面確認沒有問題就能輸出"]
+    cues = [(0,2),(4,6),(8,15),(15,22),(22,27)]
+    (run.at / "zh.srt").write_text("".join(
+        f"{i}\n00:00:{a:02},000 --> 00:00:{b:02},000\n{line}\n\n"
+        for i,((a,b),line) in enumerate(zip(cues,lines),1)),encoding="utf-8")
+    run.make("-f lavfi -i color=s=180x320:r=10:d=29 -c:v libx264 -threads 2","talk.mp4")
+    doc = run("make short talk.mp4 --language zh --captions zh.srt --cut 2-4,6-8 --keep-pauses "
+              "--no-picture --details --page -o review.mp4")
+    assert doc["kept"] == [[0,2],[4,6],[8,29]], doc
+    assert doc["cut_times"] == [{"source":[0,2],"clip":[0,2]}, {"source":[4,6],"clip":[2,4]},
+                                {"source":[8,29],"clip":[4,25]}], doc
+    html = (run.at / doc["page"]).read_text(encoding="utf-8")
+    data,_ = json.JSONDecoder().raw_decode(html.split("const DATA = ",1)[1])
+    about = data["about"]
+    assert data["plan"]["cut_times"] == doc["cut_times"]
+    assert [i for a,b,i in about["rows"]] == [1,2,3,3,3], about
+    assert ["".join(w[0] for w in about["words"][a:b]) for a,b,i in about["rows"]] == lines
+    assert len(about["sentences"]) == 3
+    assert doc["sentences"] == 3
+
+
+@case
+def review_recovery_hint_round_trips(run):
+    names = ["-会議 動画.mp4", "O'Brien’s 声.mp4"]
+    for src, name in zip(["a.mp4", "b.mp4"],names):
+        shutil.copyfile(run.at / src,run.at / name)
+    result = subprocess.run([run.program,"edit","--json","--",*names],cwd=run.at,
+                            capture_output=True,text=True,encoding="utf-8")
+    assert result.returncode == 2, result
+    err = json.loads(result.stdout)["error"]
+    args = err["details"]["argv"]
+    assert args == ["ffmpeg-skill","edit","-o","OUTPUT","--",*names], err
+    if os.name != "nt":
+        assert shlex.split(err["hint"]) == args, err
+    else:
+        assert "PowerShell" in err["hint"] and "'O''Brien’’s 声.mp4'" in err["hint"], err
+    args[3]="joined.mp4"
+    subprocess.run([run.program,*args[1:]],cwd=run.at,check=True,capture_output=True)
+    length = subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration",
+        "-of","csv=p=0","joined.mp4"],cwd=run.at)
+    assert abs(float(length)-7)<.1, length
+
+
+@case
 def verified_smpte_fields_cannot_silently_reset_the_cut(run):
     for time in ("0.5:00:01:00", "00:0.5:01:00", "00:00:01.5:00", "00:00:01:0.5",
                  "00:00:01:25", "00:00:60:00", "00:60:01:00", "9"*60 + ":00:00:00"):

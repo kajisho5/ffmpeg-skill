@@ -101,7 +101,7 @@ pub fn render(
         let ear = (!finished.is_empty() && !st().dry_run).then(|| {
             s.spawn(|| {
                 let pcm = sound::thinned(&finished);
-                pace::longest_rest(&pcm, &voice::chances(&pcm), words)
+                pace::longest_unrequested_rest(&pcm, &voice::chances(&pcm), words, &plan.restored)
             })
         });
         let kept = if st().dry_run {

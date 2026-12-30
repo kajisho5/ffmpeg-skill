@@ -154,6 +154,8 @@ pub struct Heard {
     /// Where somebody only hesitates ("um", "えー"). None of them is among the words; `speech` holds them.
     pub ums: Vec<(f64, f64)>,
     pub sentences: Vec<Sentence>,
+    /// First word index of each imported cue for transcript display only.
+    pub cue_starts: Vec<usize>,
 }
 
 /// One that goes on for longer is divided, so there is something to choose from.
@@ -176,6 +178,7 @@ impl Heard {
             known,
             ums: vec![],
             sentences,
+            cue_starts: vec![],
         }
     }
 }
