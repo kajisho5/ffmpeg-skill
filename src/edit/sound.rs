@@ -569,8 +569,10 @@ fn parts_stream(w: &Wish, work: &Work, total: usize, emit: &mut dyn FnMut(&[[f32
                 }
                 j += 1;
             }
-            if buf.len() >= BLOCK && emitted < next_from {
-                let avail = buf.len().min(next_from - emitted);
+            // past `from + j` the buffer holds only the part before: this one has yet to join it there
+            let done = next_from.min(from + j);
+            if buf.len() >= BLOCK && emitted < done {
+                let avail = buf.len().min(done - emitted);
                 if avail >= BLOCK {
                     flush_up_to(emitted + avail, &mut emitted, &mut buf, emit);
                 }
@@ -754,6 +756,59 @@ mod tests {
                 (a[0] - b[0]).abs() < 1e-6 && (a[1] - b[1]).abs() < 1e-6,
                 "neg delay sample {i} differed: {a:?} vs {b:?}"
             );
+        }
+
+        // Two parts whose crossfade is longer than one block, as they are and through a speed filter
+        // (whose blocks come in uneven lengths).
+        let mut w_melt = w_neg;
+        (w_melt.delay, w_melt.cut) = (0.0, vec![]);
+        for (speed, frames) in [(1.0, 20), (1.25, 16)] {
+            w_melt.speed = speed;
+            for overlap in [1, 2, 5] {
+                let mut two = work::Work {
+                    kind: crate::edit::out::Kind::Video,
+                    output: work.output.clone(),
+                    parts: vec![],
+                    frame: work.frame,
+                    overlap,
+                    keep_picture: false,
+                    keep_sound: false,
+                    mono: true,
+                    did: vec![],
+                    faces: vec![],
+                    about: None,
+                    cues: None,
+                    tracks: vec![],
+                    own_tracks: vec![],
+                };
+                for pieces in [(0, 20), (20, 40)] {
+                    two.parts.push(work::Part {
+                        src: Source::any(&clip),
+                        pieces: vec![pieces],
+                        frames,
+                        views: vec![],
+                    });
+                }
+                two.frame.frames = 2 * frames - overlap;
+                let (whole, _) = sound(&w_melt, &two, &dir).expect("whole melted sound");
+                let plan = prepare(&w_melt, &two, &dir).expect("stream melted plan");
+                let mut streamed = Sound::new();
+                plan.stream(&mut |block| streamed.extend_from_slice(block));
+                assert_eq!(
+                    whole.len(),
+                    streamed.len(),
+                    "speed {speed}, overlap {overlap}"
+                );
+                let furthest = whole
+                    .iter()
+                    .zip(&streamed)
+                    .map(|(a, b)| (a[0] - b[0]).abs().max((a[1] - b[1]).abs()))
+                    .fold(0.0, f32::max);
+                assert!(
+                    furthest < 1e-4,
+                    "speed {speed}, overlap {overlap}: {furthest}"
+                );
+            }
         }
 
         ffskill::runner::remove_temp_dir(&dir);

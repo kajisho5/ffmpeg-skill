@@ -4,11 +4,10 @@
 use super::level::{self, Limiter, Loudness, Sound, TruePeak};
 use super::source::Source;
 use ffskill::analysis::run_analysis;
-use ffskill::runner::{fail, limit_for, require_tool, stream_child, timed_out};
+use ffskill::runner::{Piped, fail, limit_for, require_tool, stream_child, timed_out};
 use ffskill::state::die;
 use senses::voice;
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
-use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 pub const RATE: u64 = 48000;
@@ -354,28 +353,11 @@ pub fn played_stream(path: &str, filters: Option<&str>, mono: bool, emit: impl F
         cmd.extend(["-af".into(), all.join(",")]);
     }
     cmd.extend(["-ar", "48000", "-ac", "2", "-f", "f32le", "-"].map(String::from));
-    let mut child = Command::new(&cmd[0])
-        .args(&cmd[1..])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap_or_else(|e| die(format!("could not run ffmpeg: {e}")));
-    let mut err_pipe = child.stderr.take().unwrap();
-    let err_h = std::thread::spawn(move || {
-        let mut s = Vec::new();
-        let _ = err_pipe.read_to_end(&mut s);
-        s
-    });
-    let stdout = child.stdout.take().unwrap();
-    let read_res = read_f32le_stereo(stdout, emit);
-    let status = child
-        .wait()
-        .unwrap_or_else(|e| die(format!("could not wait for ffmpeg: {e}")));
-    let stderr = String::from_utf8_lossy(&err_h.join().unwrap_or_default()).into_owned();
-    let code = status.code().unwrap_or(-1);
+    let mut child = Piped::start(&cmd, false, true);
+    let read_res = read_f32le_stereo(child.stdout.take().unwrap(), emit);
+    let (code, stderr) = child.end();
     if code != 0 {
-        fail(&cmd, i64::from(code), &stderr, None);
+        fail(&cmd, code, &stderr, None);
     }
     if let Err(e) = read_res {
         die(format!("could not read sound from ffmpeg: {e}"));
@@ -408,22 +390,10 @@ where
         ]
         .map(String::from),
     );
-    let mut child = Command::new(&cmd[0])
-        .args(&cmd[1..])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap_or_else(|e| die(format!("could not run ffmpeg: {e}")));
+    let mut child = Piped::start(&cmd, true, true);
     let stdin = child.stdin.take().unwrap();
     let stdout = child.stdout.take().unwrap();
-    let mut err_pipe = child.stderr.take().unwrap();
-    let (write_res, read_res, stderr) = std::thread::scope(|s| {
-        let err_h = s.spawn(move || {
-            let mut buf = Vec::new();
-            let _ = err_pipe.read_to_end(&mut buf);
-            buf
-        });
+    let (write_res, read_res) = std::thread::scope(|s| {
         let writer = s.spawn(move || -> std::io::Result<()> {
             let mut w = BufWriter::new(stdin);
             let mut err: Option<std::io::Error> = None;
@@ -450,15 +420,11 @@ where
         let write_res = writer
             .join()
             .unwrap_or_else(|_| Err(std::io::Error::other("filter writer panicked")));
-        let stderr = String::from_utf8_lossy(&err_h.join().unwrap_or_default()).into_owned();
-        (write_res, read_res, stderr)
+        (write_res, read_res)
     });
-    let status = child
-        .wait()
-        .unwrap_or_else(|e| die(format!("could not wait for ffmpeg: {e}")));
-    let code = status.code().unwrap_or(-1);
+    let (code, stderr) = child.end();
     if code != 0 {
-        fail(&cmd, i64::from(code), &stderr, None);
+        fail(&cmd, code, &stderr, None);
     }
     if let Err(e) = write_res
         && e.kind() != std::io::ErrorKind::BrokenPipe
@@ -471,9 +437,14 @@ where
 }
 
 /// Pipe 48 kHz samples directly into FFmpeg to encode an AAC track without writing an intermediate WAV.
-pub fn encode_aac_stream(out: &str, mono: bool, produce: impl FnOnce(&mut dyn FnMut(&[[f32; 2]]))) {
+/// `bits`: each second, as FFmpeg reads it.
+pub fn encode_aac_stream(
+    out: &str,
+    mono: bool,
+    bits: &str,
+    produce: impl FnOnce(&mut dyn FnMut(&[[f32; 2]])),
+) {
     let channels = if mono { "1" } else { "2" };
-    let bits = if mono { "128k" } else { "192k" };
     let mut cmd = ffmpeg();
     cmd.extend(
         [
@@ -482,19 +453,7 @@ pub fn encode_aac_stream(out: &str, mono: bool, produce: impl FnOnce(&mut dyn Fn
         ]
         .map(String::from),
     );
-    let mut child = Command::new(&cmd[0])
-        .args(&cmd[1..])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap_or_else(|e| die(format!("could not run ffmpeg: {e}")));
-    let mut err_pipe = child.stderr.take().unwrap();
-    let err_h = std::thread::spawn(move || {
-        let mut s = Vec::new();
-        let _ = err_pipe.read_to_end(&mut s);
-        s
-    });
+    let mut child = Piped::start(&cmd, true, false);
     let write_res = {
         let mut w = BufWriter::new(child.stdin.take().unwrap());
         let ch = if mono { 1usize } else { 2 };
@@ -517,13 +476,9 @@ pub fn encode_aac_stream(out: &str, mono: bool, produce: impl FnOnce(&mut dyn Fn
             None => w.flush(),
         }
     };
-    let status = child
-        .wait()
-        .unwrap_or_else(|e| die(format!("could not wait for ffmpeg: {e}")));
-    let stderr = String::from_utf8_lossy(&err_h.join().unwrap_or_default()).into_owned();
-    let code = status.code().unwrap_or(-1);
+    let (code, stderr) = child.end();
     if code != 0 {
-        fail(&cmd, i64::from(code), &stderr, None);
+        fail(&cmd, code, &stderr, None);
     }
     if let Err(e) = write_res {
         die(format!("could not write sound to ffmpeg: {e}"));
@@ -561,10 +516,11 @@ pub fn deliver_stream<F>(
 where
     F: FnMut(&mut dyn FnMut(&[[f32; 2]])),
 {
+    let bits = if mono { "128k" } else { "192k" };
     let mut meter = Loudness::new();
     produce(&mut |block| meter.push(block));
     let Some(before) = meter.finish().map(|l| l - if mono { TWICE } else { 0.0 }) else {
-        encode_aac_stream(out, mono, |emit| produce(emit));
+        encode_aac_stream(out, mono, bits, |emit| produce(emit));
         return None;
     };
     let mut ceiling = peak - 1.0;
@@ -601,7 +557,7 @@ where
             }
             gain += off;
         }
-        encode_aac_stream(out, mono, |emit| {
+        encode_aac_stream(out, mono, bits, |emit| {
             let mut lim = Limiter::new(gain, ceiling);
             let mut batch: Vec<[f32; 2]> = Vec::with_capacity(BLOCK);
             produce(&mut |block| {

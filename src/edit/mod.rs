@@ -376,7 +376,8 @@ fn ready(w: &Wish, work: &Work, dir: &str) -> Option<Made> {
                 note("the sound is too quiet to measure: its loudness was left alone");
             }
         } else {
-            track::encode_aac_stream(&file, work.mono, |emit| plan.stream(emit));
+            // as `out::sound` encodes a track whose loudness is left alone
+            track::encode_aac_stream(&file, work.mono, "192k", |emit| plan.stream(emit));
         }
         return Some(Made {
             file,

@@ -54,12 +54,12 @@ impl Loudness {
 
     pub fn push(&mut self, block: &[[f32; 2]]) {
         for f in block {
-            for side in 0..2 {
-                let mut x = f[side] as f64;
-                for (k, q) in WEIGHT.iter().enumerate() {
-                    let y = q.b[0] * x + self.z[side][k][0];
-                    self.z[side][k][0] = q.b[1] * x - q.a[0] * y + self.z[side][k][1];
-                    self.z[side][k][1] = q.b[2] * x - q.a[1] * y;
+            for (&v, z) in f.iter().zip(&mut self.z) {
+                let mut x = v as f64;
+                for (q, z) in WEIGHT.iter().zip(z) {
+                    let y = q.b[0] * x + z[0];
+                    z[0] = q.b[1] * x - q.a[0] * y + z[1];
+                    z[1] = q.b[2] * x - q.a[1] * y;
                     x = y;
                 }
                 self.acc += x * x;
@@ -235,10 +235,15 @@ pub fn true_peak(s: &[[f32; 2]]) -> f64 {
 /// Streaming lookahead limiter: O(1) memory, identical samples to [`limited`].
 pub struct Limiter {
     g: f32,
-    top: f32,
-    back: f32,
     window: PeakWindow,
     scaled: Vec<[f32; 2]>,
+    held: Held,
+}
+
+/// The samples a limiter still looks ahead in, and how far it is turned down.
+struct Held {
+    top: f32,
+    back: f32,
     pending: VecDeque<[f32; 2]>,
     min_q: VecDeque<(u64, f32)>,
     seen: u64,
@@ -249,57 +254,68 @@ pub struct Limiter {
     sum: f32,
 }
 
+impl Held {
+    /// One more sample and the peak around it; the one it completes the look ahead of goes out.
+    fn take(&mut self, sample: [f32; 2], peak: f32, emit: &mut impl FnMut([f32; 2])) {
+        let need = if peak > self.top {
+            self.top / peak
+        } else {
+            1.0
+        };
+        self.pending.push_back(sample);
+        while self.min_q.back().is_some_and(|(_, v)| *v >= need) {
+            self.min_q.pop_back();
+        }
+        self.min_q.push_back((self.seen, need));
+        self.seen += 1;
+        if self.pending.len() > AHEAD {
+            self.step(emit);
+        }
+    }
+
+    fn step(&mut self, emit: &mut impl FnMut([f32; 2])) {
+        let Some(sample) = self.pending.pop_front() else {
+            return;
+        };
+        let idx = self.emitted;
+        self.emitted += 1;
+        while self.min_q.front().is_some_and(|(i, _)| *i < idx) {
+            self.min_q.pop_front();
+        }
+        let least = self.min_q.front().map_or(1.0, |(_, v)| *v);
+        self.hold = if least < self.hold {
+            least
+        } else {
+            1.0 - (1.0 - self.hold) * self.back
+        };
+        self.hold = self.hold.min(least);
+        let old = std::mem::replace(&mut self.hist[self.hist_pos], self.hold);
+        self.hist_pos = (self.hist_pos + 1) % self.hist.len();
+        self.sum += self.hold - old;
+        let k = (self.sum / (AHEAD as f32 + 1.0)).min(1.0);
+        emit([sample[0] * k, sample[1] * k]);
+    }
+}
+
 impl Limiter {
     pub fn new(gain: f64, ceiling: f64) -> Self {
         Self {
             g: 10f64.powf(gain / 20.0) as f32,
-            top: 10f64.powf(ceiling / 20.0) as f32,
-            back: (-1.0 / (RATE * 0.06)).exp() as f32,
             window: PeakWindow::new(),
             scaled: Vec::new(),
-            pending: VecDeque::with_capacity(AHEAD + 2),
-            min_q: VecDeque::with_capacity(AHEAD + 2),
-            seen: 0,
-            emitted: 0,
-            hold: 1.0,
-            hist: vec![1.0; AHEAD + 1],
-            hist_pos: 0,
-            sum: AHEAD as f32 + 1.0,
+            held: Held {
+                top: 10f64.powf(ceiling / 20.0) as f32,
+                back: (-1.0 / (RATE * 0.06)).exp() as f32,
+                pending: VecDeque::with_capacity(AHEAD + 2),
+                min_q: VecDeque::with_capacity(AHEAD + 2),
+                seen: 0,
+                emitted: 0,
+                hold: 1.0,
+                hist: vec![1.0; AHEAD + 1],
+                hist_pos: 0,
+                sum: AHEAD as f32 + 1.0,
+            },
         }
-    }
-
-    fn step_sample(
-        pending: &mut VecDeque<[f32; 2]>,
-        min_q: &mut VecDeque<(u64, f32)>,
-        emitted: &mut u64,
-        hold: &mut f32,
-        back: f32,
-        hist: &mut [f32],
-        hist_pos: &mut usize,
-        sum: &mut f32,
-        emit: &mut impl FnMut([f32; 2]),
-    ) {
-        let Some(sample) = pending.pop_front() else {
-            return;
-        };
-        let idx = *emitted;
-        *emitted += 1;
-        while min_q.front().is_some_and(|(i, _)| *i < idx) {
-            min_q.pop_front();
-        }
-        let least = min_q.front().map_or(1.0, |(_, v)| *v);
-        *hold = if least < *hold {
-            least
-        } else {
-            1.0 - (1.0 - *hold) * back
-        };
-        *hold = (*hold).min(least);
-        let old = hist[*hist_pos];
-        hist[*hist_pos] = *hold;
-        *hist_pos = (*hist_pos + 1) % hist.len();
-        *sum += *hold - old;
-        let k = (*sum / (AHEAD as f32 + 1.0)).min(1.0);
-        emit([sample[0] * k, sample[1] * k]);
     }
 
     pub fn push(&mut self, block: &[[f32; 2]], mut emit: impl FnMut([f32; 2])) {
@@ -309,63 +325,18 @@ impl Limiter {
         self.scaled.clear();
         self.scaled
             .extend(block.iter().map(|f| [f[0] * self.g, f[1] * self.g]));
-        let top = self.top;
-        let back = self.back;
-        let pending = &mut self.pending;
-        let min_q = &mut self.min_q;
-        let seen = &mut self.seen;
-        let emitted = &mut self.emitted;
-        let hold = &mut self.hold;
-        let hist = &mut self.hist;
-        let hist_pos = &mut self.hist_pos;
-        let sum = &mut self.sum;
-        self.window.push(&self.scaled, |sample, p| {
-            let need = if p > top { top / p } else { 1.0 };
-            let i = *seen;
-            *seen += 1;
-            pending.push_back(sample);
-            while min_q.back().is_some_and(|(_, v)| *v >= need) {
-                min_q.pop_back();
-            }
-            min_q.push_back((i, need));
-            if pending.len() > AHEAD {
-                Self::step_sample(
-                    pending, min_q, emitted, hold, back, hist, hist_pos, sum, &mut emit,
-                );
-            }
+        let held = &mut self.held;
+        self.window.push(&self.scaled, |sample, peak| {
+            held.take(sample, peak, &mut emit)
         });
     }
 
-    pub fn finish(mut self, mut emit: impl FnMut([f32; 2])) {
-        let top = self.top;
-        let back = self.back;
-        let pending = &mut self.pending;
-        let min_q = &mut self.min_q;
-        let seen = &mut self.seen;
-        let emitted = &mut self.emitted;
-        let hold = &mut self.hold;
-        let hist = &mut self.hist;
-        let hist_pos = &mut self.hist_pos;
-        let sum = &mut self.sum;
-        self.window.finish(|sample, p| {
-            let need = if p > top { top / p } else { 1.0 };
-            let i = *seen;
-            *seen += 1;
-            pending.push_back(sample);
-            while min_q.back().is_some_and(|(_, v)| *v >= need) {
-                min_q.pop_back();
-            }
-            min_q.push_back((i, need));
-            if pending.len() > AHEAD {
-                Self::step_sample(
-                    pending, min_q, emitted, hold, back, hist, hist_pos, sum, &mut emit,
-                );
-            }
-        });
-        while !pending.is_empty() {
-            Self::step_sample(
-                pending, min_q, emitted, hold, back, hist, hist_pos, sum, &mut emit,
-            );
+    pub fn finish(self, mut emit: impl FnMut([f32; 2])) {
+        let mut held = self.held;
+        self.window
+            .finish(|sample, peak| held.take(sample, peak, &mut emit));
+        while !held.pending.is_empty() {
+            held.step(&mut emit);
         }
     }
 }
