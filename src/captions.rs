@@ -621,12 +621,21 @@ fn cue_shape(line: &str, digit: fn(char) -> bool) -> bool {
 
 /// srt_blocks(text): (timing line, text lines) of every cue.
 pub fn srt_blocks(text: &str) -> Vec<(String, Vec<String>)> {
+    blocks_with_ids(text, &mut vec![])
+}
+fn blocks_with_ids(text: &str, ids: &mut Vec<Option<String>>) -> Vec<(String, Vec<String>)> {
     let mut out = vec![];
     for run in split_blank_runs(text) {
         let lines: Vec<&str> = run.split('\n').filter(|l| !l.chars().all(ws)).collect();
         let Some(first) = lines.iter().position(|l| l.contains("-->")) else {
             continue;
         };
+        ids.push(
+            first
+                .checked_sub(1)
+                .map(|i| lines[i].trim().to_owned())
+                .filter(|s| s != "WEBVTT"),
+        );
         let mut timing = lines[first].to_string();
         let mut body: Vec<String> = vec![];
         for ln in &lines[first + 1..] {
@@ -637,7 +646,9 @@ pub fn srt_blocks(text: &str) -> Vec<(String, Vec<String>)> {
                         !t.is_empty() && t.chars().all(|c| c.is_ascii_digit())
                     }
                 {
-                    body.pop();
+                    ids.push(body.pop());
+                } else {
+                    ids.push(None);
                 }
                 out.push((std::mem::take(&mut timing), std::mem::take(&mut body)));
                 timing = ln.to_string();
@@ -693,8 +704,14 @@ pub fn srt_timing_times(line: &str) -> (String, String) {
 /// srt_file_blocks(path): the text and srt_blocks() of the SRT at `path`, a timing line in
 /// digits other than 0-9 refused.
 pub fn srt_file_blocks(path: &str) -> (String, Vec<(String, Vec<String>)>) {
+    checked_blocks(path, &mut vec![])
+}
+fn checked_blocks(
+    path: &str,
+    ids: &mut Vec<Option<String>>,
+) -> (String, Vec<(String, Vec<String>)>) {
     let source = crate::analysis::read_text_or_die(path, "--srt");
-    let blocks = srt_blocks(&source);
+    let blocks = blocks_with_ids(&source, ids);
     for (times, body) in &blocks {
         let (a, b) = srt_timing_times(times);
         let odd = |c: char| c.is_numeric() && !c.is_ascii();
@@ -811,7 +828,13 @@ pub fn pystrip(s: &str) -> &str {
 
 /// parse_srt(path): every cue of an SRT or WebVTT file.
 pub fn parse_srt(path: &str) -> Vec<Cue> {
-    let (source, blocks) = srt_file_blocks(path);
+    parse_srt_with_ids(path).0
+}
+
+/// Parsed cues and their optional SRT numbers or WebVTT identifiers in file order.
+pub fn parse_srt_with_ids(path: &str) -> (Vec<Cue>, Vec<Option<String>>) {
+    let mut ids = vec![];
+    let (source, blocks) = checked_blocks(path, &mut ids);
     let vtt = source
         .trim_start_matches(ws)
         .to_uppercase()
@@ -845,7 +868,7 @@ pub fn parse_srt(path: &str) -> Vec<Cue> {
             DieOpts::default(),
         );
     }
-    cues
+    (cues, ids)
 }
 
 /// write_srt(cues, path)

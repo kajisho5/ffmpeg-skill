@@ -10,7 +10,7 @@ use crate::make::facts::{self, Ask};
 use crate::make::source::Source;
 use editing::captions::{self, Frame, Look, Title, band, top};
 use editing::pace;
-use editing::pages::{Page, Shape, Unit, pages, rows};
+use editing::pages::{Page, Shape, Unit, pages, rows_by};
 use editing::places::Safe;
 use editing::plan::free;
 use editing::style::{Ink, Measure, Style};
@@ -36,6 +36,8 @@ pub struct Over {
 /// The captions, on the clock of what is made.
 pub struct Said {
     pub pages: Vec<Page>,
+    pub report: Option<serde_json::Value>,
+    original: Vec<(usize, Option<String>, f64, f64)>,
     pub language: String,
     /// What was done, in a few words.
     pub did: String,
@@ -190,6 +192,8 @@ pub fn of(w: &Wish, work: &Work, wanted: &str) -> Said {
             note("nobody says anything: there are no captions");
         }
         return Said {
+            report: None,
+            original: vec![],
             did: format!("captions from {from}{}", captions::doubtful(&odd)),
             pages: out,
             language,
@@ -197,32 +201,88 @@ pub fn of(w: &Wish, work: &Work, wanted: &str) -> Said {
             letters,
         };
     }
-    let cues = ffskill::captions::parse_srt(wanted);
+    let (cues, ids) = ffskill::captions::parse_srt_with_ids(wanted);
     if cues.is_empty() {
         die_hint(
             format!("--captions {wanted}: no cue can be read in it"),
             "it has to be .srt or .vtt",
         );
     }
-    // from the source's clock to the output's: a single input's words move with its cuts
     let end = work.seconds();
-    let parts = (w.inputs.len() == 1).then(|| {
-        (0..work.parts.len())
-            .map(|i| work.timing(i, w.speed))
-            .collect::<Vec<_>>()
-    });
-    let went = |a: f64, b: f64| match &parts {
-        Some(parts) => Timing::across(parts, a, b),
-        _ if a < end => vec![(a, b)],
-        _ => vec![],
-    };
+    let parts = w.caption_source.then(|| work.source_clock(w.speed));
+    let mut losses = vec![];
+    let mut mapped = vec![];
+    for (index, cue) in cues.iter().enumerate() {
+        let (a, b) = (cue.0, cue.1);
+        let mut reason = None;
+        let windows = if let Some(parts) = &parts {
+            let mut covered = parts
+                .iter()
+                .flat_map(|p| &p.stretches)
+                .filter(|(x, y)| *x < b && *y > a)
+                .copied()
+                .collect::<Vec<_>>();
+            covered.sort_by(|x, y| x.0.total_cmp(&y.0));
+            let mut through = a;
+            for (x, y) in covered {
+                if x > through + 1e-6 {
+                    break;
+                }
+                through = through.max(y);
+            }
+            if a < 0. || b > work.source_seconds + 1e-6 {
+                reason = Some("outside_source");
+            } else if through + 1e-6 < b {
+                reason = Some("source_removed");
+            }
+            Timing::across(parts, a.max(0.), b.min(work.source_seconds))
+        } else {
+            vec![(a, b)]
+        };
+        let before = mapped.len();
+        for (start, until) in windows {
+            if start >= end || until > end + 1e-6 {
+                reason.get_or_insert("outside_output");
+            }
+            if until.min(end) - start <= 0.02 {
+                reason.get_or_insert("too_short");
+            } else if cue.2.trim().is_empty()
+                || (w.burned() && ffskill::captions::strip_markup(&cue.2).trim().is_empty())
+            {
+                reason = Some("empty_text");
+            } else {
+                mapped.push(((start, until), index));
+            }
+        }
+        if mapped.len() == before {
+            reason.get_or_insert("too_short");
+        }
+        if let Some(reason) = reason {
+            let action = if mapped.len() == before {
+                "dropped"
+            } else {
+                "truncated"
+            };
+            losses.push(
+                serde_json::json!({"cue":index+1,"id":ids[index],"start":a,"end":b,
+                "action":action,"reason":reason}),
+            );
+        }
+    }
+    let clock = if w.caption_source { "source" } else { "output" };
+    if !losses.is_empty() {
+        note(format!(
+            "{} cues dropped or shortened on the {clock} clock in {wanted} (see caption_reports in --json)",
+            losses.len()
+        ));
+    }
     let all: String = cues.iter().map(|c| c.2.as_str()).collect();
     let language = language_of(&all);
     letters = Letters::new(language, &[]);
-    let mut out: Vec<Page> = cues
-        .iter()
-        .flat_map(|c| went(c.0, c.1).into_iter().map(move |t| (t, c)))
-        .map(|((start, until), c)| {
+    let mut entries: Vec<_> = mapped
+        .into_iter()
+        .map(|((start, until), index)| {
+            let c = &cues[index];
             let end = until.min(end);
             let lines = if w.burned() {
                 let text = ffskill::captions::strip_markup(&c.2);
@@ -236,16 +296,24 @@ pub fn of(w: &Wish, work: &Work, wanted: &str) -> Said {
                 .filter(|l| !l.is_empty())
                 .map(|text| vec![Unit { text, start, end }])
                 .collect();
-            Page { start, end, lines }
+            (
+                Page { start, end, lines },
+                (index + 1, ids[index].clone(), c.0, c.1),
+            )
         })
-        .filter(|p: &Page| p.end - p.start > 0.02 && !p.lines.is_empty())
+        .filter(|(p, _)| p.end - p.start > 0.02 && !p.lines.is_empty())
         .collect();
-    out.sort_by(|a, b| a.start.total_cmp(&b.start));
+    entries.sort_by(|a, b| a.0.start.total_cmp(&b.0.start));
+    let (out, original): (Vec<_>, Vec<_>) = entries.into_iter().unzip();
     look.lines = out.iter().map(|p| p.lines.len()).max().unwrap_or(1).max(2);
     if out.is_empty() {
         note("no cue falls into what is kept: there are no captions");
     }
     Said {
+        original,
+        report: Some(
+            serde_json::json!({"file":wanted,"clock":clock,"input_cues":cues.len(),"output_cues":out.len(),"losses":losses}),
+        ),
         did: format!("{} captions", out.len()),
         pages: out,
         language: named(wanted).unwrap_or_else(|| language.into()),
@@ -308,22 +376,49 @@ pub fn over(w: &Wish, work: &Work, dir: &str, said: Option<&mut Said>, g: &mut G
     if let Some(s) = said
         && w.burned()
     {
-        g.did.push(s.did.clone());
+        let mut omitted = 0;
+        let mut picture_loss = |i: usize, shown: Option<u64>, reason: &str| {
+            if shown.is_none() {
+                omitted += 1;
+            }
+            if let Some(report) = &mut s.report {
+                let (cue, id, start, end) = &s.original[i];
+                let page = &s.pages[i];
+                let action = if shown.is_some() {
+                    "truncated"
+                } else {
+                    "dropped"
+                };
+                let mut loss = serde_json::json!({
+                    "cue":cue,"id":id,"start":start,"end":end,"action":action,
+                    "target":"picture","reason":reason,
+                    "output_start":page.start,"output_end":page.end
+                });
+                if let Some(from) = shown {
+                    loss["visible_start"] = serde_json::json!(f.seconds(from));
+                }
+                report["losses"].as_array_mut().unwrap().push(loss);
+            }
+        };
         if !s.pages.is_empty() {
             let (_, bh) = band(f, &s.look);
             let tall = s.look.lines as f64 * s.look.step() as f64 / f.height as f64;
             // two speak at once: the one who came later stands above
-            for (row, own) in rows(s.pages.clone()).iter().enumerate() {
+            let grouped = rows_by(s.pages.iter().cloned().enumerate().collect(), |(_, p)| p);
+            for (row, group) in grouped.into_iter().enumerate() {
                 let middle = 1.0 - edges.bottom - tall * (row as f64 * 1.1 + 0.5);
                 if middle - tall / 2.0 < 0.0 {
-                    let more = own.len();
-                    note(format!(
-                        "{more} captions are left out: so many at the same time do not fit on the picture"
-                    ));
-                    break;
+                    for (i, _) in group {
+                        picture_loss(i, None, "row_capacity");
+                    }
+                    continue;
                 }
+                let (indices, own): (Vec<_>, Vec<_>) = group.into_iter().unzip();
                 let file = format!("{dir}/captions{row}.mov");
-                let film = drawn::film(own, f, &s.look, room, &mut s.letters, &file);
+                let film = drawn::film(&own, f, &s.look, room, &mut s.letters, &file);
+                for (i, shown, reason) in film.changed {
+                    picture_loss(indices[i], shown, reason);
+                }
                 missing(&film.missing);
                 filled.push(Filled {
                     high: (middle - tall / 2.0, middle + tall / 2.0),
@@ -342,6 +437,21 @@ pub fn over(w: &Wish, work: &Work, dir: &str, said: Option<&mut Said>, g: &mut G
                     stays: false,
                 });
             }
+        }
+        let burned = s.pages.len() - omitted;
+        if let Some(report) = &mut s.report {
+            report["burned_cues"] = serde_json::json!(burned);
+            if !w.tracked() && super::beside(w).next().is_none() {
+                report["output_cues"] = serde_json::json!(burned);
+            }
+        }
+        if omitted > 0 {
+            note(format!(
+                "{omitted} captions are left out: no available frames or rows on the picture"
+            ));
+            g.did.push(format!("{burned} captions on the picture"));
+        } else {
+            g.did.push(s.did.clone());
         }
     }
     if let Some(t) = w.title.as_deref().filter(|t| !t.trim().is_empty())

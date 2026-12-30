@@ -1,5 +1,18 @@
 # Changelog
 
+## 5.6.4
+
+- Keep the last copied audio packet when reframing an entire clip. On Windows the test
+  interview previously ended at 4.992 s instead of 5 s.
+
+- [Switch interview shots](docs/interview.md) from reviewed speaker turns and screen
+  positions with `edit --speaker-plan turns.json`. Preview the cuts with `--dry-run --json`
+  and override a switch with timed `--focus`. Edit can also suggest switches from saved
+  `diarization/infer` output. Both paths work without loading a model in edit (#991).
+- Use `--caption-clock source` to move an SRT or WebVTT file timed to several uncut
+  inputs through the edit. The existing output-clock default for multiple inputs stays
+  available. JSON reports dropped or shortened cues with original IDs and times (#995).
+
 ## 5.6.3
 
 - `edit --frame` samples the actual source timestamps and includes each detected cut. A short

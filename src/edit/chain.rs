@@ -237,6 +237,11 @@ impl Call {
         if next.has(&["no_tags"]) && self.has(&["tags", "chapters"]) {
             return None;
         }
+        if self.has(&["speaker_plan", "caption_clock"])
+            || next.has(&["speaker_plan", "caption_clock"])
+        {
+            return None;
+        }
         // a file of captions has the times of the input, and noise is learned from what is around a stretch
         if self.times() && next.has(&["captions", "clean"]) {
             return None;

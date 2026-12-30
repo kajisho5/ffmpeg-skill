@@ -41,6 +41,7 @@ pub struct Sight {
 #[derive(Clone)]
 pub struct Part {
     pub src: Source,
+    source_offset: f64,
     /// First and last-plus-one frame of each stretch used, on the source's own grid.
     pub pieces: Vec<(u64, u64)>,
     /// How many frames of the output it fills.
@@ -69,6 +70,7 @@ impl Part {
 }
 
 pub struct Work {
+    pub source_seconds: f64,
     pub kind: Kind,
     pub output: String,
     pub parts: Vec<Part>,
@@ -81,6 +83,8 @@ pub struct Work {
     /// Everything that is heard has one channel, and so has what is made.
     pub mono: bool,
     pub did: Vec<String>,
+    pub switches: super::speakers::Switches,
+    pub caption_reports: Vec<serde_json::Value>,
     /// The faces as they stand in the output's frame, by its frame number: letters keep off them.
     pub faces: Vec<(u64, Face)>,
     /// What the file says about itself: a file for FFmpeg to read and options. None leaves it to FFmpeg.
@@ -118,6 +122,22 @@ impl Work {
             speed,
         }
     }
+    /// Absolute seconds of the untrimmed input list, including repeated files.
+    /// A split for a crossfade keeps its original input's offset.
+    pub fn source_clock(&self, speed: f64) -> Vec<Timing> {
+        self.parts
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let mut timing = self.timing(i, speed);
+                for (a, b) in &mut timing.stretches {
+                    *a += p.source_offset;
+                    *b += p.source_offset;
+                }
+                timing
+            })
+            .collect()
+    }
     pub fn sound_only(&self) -> bool {
         self.kind == Kind::Sound
     }
@@ -149,7 +169,11 @@ impl Timing {
     /// A file of captions for a single input can cross several overlapping parts.
     pub fn across(parts: &[Self], a: f64, b: f64) -> Vec<(f64, f64)> {
         let mut out: Vec<(f64, f64)> = vec![];
-        for one in parts.iter().flat_map(|p| p.went(a, b)) {
+        // A later input may begin before a cue near the end of the prior
+        // input. Merge on the output clock, including reversed touching spans.
+        let mut ranges: Vec<_> = parts.iter().flat_map(|p| p.went(a, b)).collect();
+        ranges.sort_by(|x, y| x.0.total_cmp(&y.0));
+        for one in ranges {
             match out.last_mut() {
                 Some(l) if one.0 - l.1 < 0.02 && one.1 > l.0 => l.1 = l.1.max(one.1),
                 _ => out.push(one),
@@ -519,6 +543,7 @@ pub fn plan(w: &Wish) -> Work {
     };
     let mut parts = vec![];
     let count = sources.len();
+    let mut offset = 0.;
     for (k, (i, src)) in w.inputs.iter().zip(sources).enumerate() {
         let ends = (k == 0, k + 1 == count);
         let mut pieces = if kind == Kind::Still || src.still {
@@ -555,7 +580,10 @@ pub fn plan(w: &Wish) -> Work {
         } else {
             fills(&src, n)
         };
+        let source_offset = offset;
+        offset += if src.still { src.time(n) } else { src.seconds };
         parts.push(Part {
+            source_offset,
             src,
             pieces,
             frames,
@@ -586,6 +614,7 @@ pub fn plan(w: &Wish) -> Work {
         frames: all - overlap * (parts.len() as u64 - 1),
     };
     let mut work = Work {
+        source_seconds: offset,
         kind,
         output,
         parts,
@@ -596,11 +625,34 @@ pub fn plan(w: &Wish) -> Work {
         cues: None,
         tracks: vec![],
         own_tracks: vec![],
+        switches: Default::default(),
+        caption_reports: vec![],
         keep_picture: false,
         keep_sound: false,
         mono: false,
         did,
     };
+    if let Some(path) = &w.speaker_plan {
+        if !matches!(work.kind, Kind::Video | Kind::Gif)
+            || !pictured
+            || w.centre
+            || w.focus.is_some()
+        {
+            die("--speaker-plan needs video and a crop. Use timed --focus positions for overrides");
+        }
+        if work
+            .parts
+            .iter()
+            .any(|p| matches!(shown_as(w, &p.src, size, Fit::Crop), Shown::All))
+        {
+            die("--speaker-plan needs a different frame shape, e.g. --frame 9:16");
+        }
+        work.switches = super::speakers::read(path, w, &work);
+        work.did.push(format!(
+            "{} views from --speaker-plan {path}",
+            work.switches.views.len()
+        ));
+    }
     for i in 0..work.parts.len() {
         work.parts[i].views = sights(w, &work, i, pictured, fit);
     }
@@ -926,8 +978,12 @@ fn sights(w: &Wish, work: &Work, i: usize, pictured: bool, fit: Fit) -> Vec<Sigh
     // as frames of this part
     let second = work.frame.rate.0 as f64 / work.frame.rate.1 as f64;
     let at = |t: f64| ((t * second).round() as u64).clamp(begins, begins + p.frames) - begins;
-    let views = w
-        .views
+    let views = if w.speaker_plan.is_some() {
+        &work.switches.views
+    } else {
+        &w.views
+    };
+    let views = views
         .iter()
         .filter(|_| pictured && work.kind != Kind::Still);
     let views: Vec<(u64, u64, See)> = views
@@ -1126,5 +1182,9 @@ mod tests {
         let parts = [part(0.0, 0.0), part(3.0, 1.5)];
         assert_eq!(Timing::across(&parts, 1.25, 4.0), [(1.25, 2.5)]);
         assert!(Timing::across(&parts, 2.0, 3.0).is_empty());
+        let parts = [part(0., 0.), part(2., 1.)];
+        for end in [2.5, 2.8] {
+            assert_eq!(Timing::across(&parts, 1.5, end), [(1., 2.)]);
+        }
     }
 }

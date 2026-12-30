@@ -129,6 +129,7 @@ pub struct Wish {
     pub centre: bool,
     pub focus: Option<Focus>,
     pub views: Vec<View>,
+    pub speaker_plan: Option<String>,
     /// Clockwise, in degrees: 0, 90, 180 or 270.
     pub turn: u32,
     pub mirror: (bool, bool),
@@ -139,6 +140,7 @@ pub struct Wish {
     pub contrast: f64,
     pub saturation: f64,
     pub captions: Option<String>,
+    pub caption_source: bool,
     /// More files of captions: each becomes a track of its own.
     pub more_captions: Vec<String>,
     pub captions_to: Vec<To>,
@@ -240,6 +242,7 @@ pub const WISHES: &[(&[&str], &str, Takes, &str)] = &[
     (&["--fit"], "fit", One, "what happens to a picture of another shape: crop, bars, blur, stretch"),
     (&["--bars", "--letterbox", "--pad"], "bars", No, "show all of it, with black bars"),
     (&["--center", "--centre", "--centred", "--centered"], "centre", No, "crop the middle, whoever is where"),
+    (&["--speaker-plan"], "speaker_plan", One, "JSON turns and approved positions for --frame. Preview with --dry-run --json. Timed --focus overrides the plan. The speaker alias for face focus alone does not listen"),
     (&["--focus", "--look-at", "--crop-at", "--gravity", "--anchor"], "focus", One, "what stays in view when the shape changes: left, right, top, bottom, 30%, or a point of the picture: 350,360; for a while: right@4 (from there on), all@4-6. As often as you like"),
     (&["--rotate", "--turn"], "turn", One, "90 (clockwise), 180, 270, left, right"),
     (&["--flip", "--mirror"], "flip", One, "h: left and right change places; v: upside down"),
@@ -249,6 +252,7 @@ pub const WISHES: &[(&[&str], &str, Takes, &str)] = &[
     (&["--contrast"], "contrast", One, "+10% is a little stronger, -10% weaker"),
     (&["--saturation"], "saturation", One, "+20% is more colour, -20% less"),
     (&["--captions", "--subtitles", "--subs", "--srt", "--burn-subtitles"], "captions", One, "write the words of this .srt or .vtt on the picture; auto: listen and write what is said. Several, each a track to choose: --captions en.srt --captions ja.srt --captions-to track"),
+    (&["--caption-clock"], "caption_clock", One, "external captions use source (full inputs in order, before editing) or output seconds. Default: source for one input, output for several"),
     (&["--captions-to", "--subtitles-to", "--subs-to"], "captions_to", One, "where they go instead: a file (talk.srt, talk.vtt), or track: whoever watches can turn them on"),
     (&["--old-captions", "--old-subtitles", "--burned-in", "--hardsubs"], "old_captions", One, "subtitles that are in the picture already: cut leaves them out of the frame (done when it is cropped and new ones are written), keep leaves them in"),
     (&["--title"], "title", One, "a line over the first seconds"),
@@ -432,7 +436,7 @@ fn sides(text: &str) -> Option<(Option<f64>, Option<f64>)> {
     Some((across, down))
 }
 
-fn focus(text: &str) -> Option<Focus> {
+pub(super) fn focus(text: &str) -> Option<Focus> {
     let t = text.trim().to_lowercase();
     if let Some((x, y)) = sides(&t) {
         // the middle is a place as well
@@ -901,6 +905,19 @@ pub fn read() -> Wish {
             wrong("logo_at", &v, "top-right")
         }
     });
+    let caption_source = text("caption_clock").map_or(inputs.len() == 1, |v| {
+        if captions.iter().chain(&more_captions).all(|c| c == "auto") {
+            misread(
+                "--caption-clock needs an external file",
+                "--captions words.srt",
+            );
+        }
+        match v.as_str() {
+            "source" => true,
+            "output" => false,
+            _ => wrong("caption_clock", &v, "source or output"),
+        }
+    });
     let w = Wish {
         inputs,
         output,
@@ -928,6 +945,7 @@ pub fn read() -> Wish {
             .filter(|v| !["face", "speaker", "auto"].contains(&v.to_lowercase().as_str()))
             .map(|v| focus(&v).unwrap_or_else(|| wrong("focus", &v, "left, 30% or 350,360"))),
         views: seen,
+        speaker_plan: text("speaker_plan"),
         turn: text("turn").map_or(0, |v| {
             turn(&v).unwrap_or_else(|| wrong("turn", &v, "90, 180 or 270"))
         }),
@@ -943,6 +961,7 @@ pub fn read() -> Wish {
         captions: captions
             .pop()
             .or_else(|| (words_only || !captions_to.is_empty()).then(|| "auto".into())),
+        caption_source,
         more_captions,
         captions_to,
         old_captions: text("old_captions").map_or(Old::Auto, |v| match v.to_lowercase().as_str() {

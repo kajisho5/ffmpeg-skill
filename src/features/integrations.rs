@@ -9,6 +9,7 @@ mod ocr;
 mod render;
 mod takes;
 mod workers;
+pub(crate) use workers::diarization_turns;
 type Answer = Result<Value, String>;
 pub(super) struct Problem {
     pub kind: &'static str,

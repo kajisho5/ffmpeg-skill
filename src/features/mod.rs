@@ -10,6 +10,7 @@ use std::{
 };
 
 mod integrations;
+pub(crate) use integrations::diarization_turns;
 mod media;
 mod native;
 mod projects;

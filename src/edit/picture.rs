@@ -270,6 +270,15 @@ pub fn graph(w: &Wish, work: &Work, dir: &str, said: Option<&mut Said>) -> Graph
         ));
         g.last = format!("q{n}");
     }
+    // Copied audio must run to EOF. Bound overlay repeats in the video
+    // graph itself, without applying a frame limit to the whole muxer.
+    if work.keep_sound && !over.is_empty() {
+        g.say(format!(
+            "[{}]trim=end_frame={}[capped]",
+            g.last, work.frame.frames
+        ));
+        g.last = "capped".into();
+    }
     let (rise, fall) = w.fade;
     let mut end = vec![];
     if rise > 0.0 {

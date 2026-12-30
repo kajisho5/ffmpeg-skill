@@ -51,12 +51,20 @@ impl Page {
 
 /// Pages that are up at the same time get a row each: the first one the lowest, whoever comes while it is
 /// still there the next one up. As few rows as there are pages at once. Two that only touch take turns.
-pub fn rows(mut pages: Vec<Page>) -> Vec<Vec<Page>> {
+pub fn rows(pages: Vec<Page>) -> Vec<Vec<Page>> {
+    rows_by(pages, |p| p)
+}
+
+/// Keep each page's provenance attached when assigning simultaneous cues to rows.
+pub fn rows_by<T>(mut pages: Vec<T>, page: impl Fn(&T) -> &Page) -> Vec<Vec<T>> {
     const TOUCH: f64 = 0.15;
-    pages.sort_by(|a, b| a.start.total_cmp(&b.start));
-    let mut all: Vec<Vec<Page>> = vec![];
+    pages.sort_by(|a, b| page(a).start.total_cmp(&page(b).start));
+    let mut all: Vec<Vec<T>> = vec![];
     for p in pages {
-        let free = |row: &Vec<Page>| row.last().is_none_or(|l| l.end <= p.start + TOUCH);
+        let free = |row: &Vec<T>| {
+            row.last()
+                .is_none_or(|l| page(l).end <= page(&p).start + TOUCH)
+        };
         match all.iter().position(free) {
             Some(i) => all[i].push(p),
             None => all.push(vec![p]),

@@ -1,5 +1,7 @@
 # Updating one media feature
 
+See [the 19 earlier skills](legacy-commands.md) for command mappings and [one-camera interviews](interview.md) for speaker and subtitle timing.
+
 Start with `ffmpeg-skill edit` for ordinary editing. Use MCP's `edit` for the
 same operation. The separate `tools --json` catalogue lists individual tools
 such as `cut`, `color` and `render` available through MCP's `tool` entry.
