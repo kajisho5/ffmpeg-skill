@@ -716,6 +716,10 @@ def optional_engines_distinguish_input_and_dependency_failures(run):
         stub(worker, """echo '{"ok":false,"error":"engine failed"}' > "$2"; exit 1""")
         fail("transcription/infer", job, "execution")
 
+        for code, kind in ((0, "verification"), (1, "execution")):
+            stub(worker, """echo '{' > "$2"; exit """ + str(code))
+            fail("transcription/infer", job, kind)
+
         # The browser path is relative to the project, even when invoked elsewhere.
         project = run.at / "project"
         project.mkdir()
