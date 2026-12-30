@@ -825,6 +825,20 @@ def a_wrong_call_says_what_is_wrong_and_what_to_write(run):
 
 
 @case
+def edit_unknown_wishes_report_json_before_parsing(run):
+    for words in (
+        "edit --json video.mp4 --frme 9:16 -o typo.mp4",
+        "edit video.mp4 --frme 9:16 -o typo.mp4 --json-brief",
+    ):
+        error = json.loads(run(words, fails=2, json_=False))["error"]
+        assert error["kind"] == "input", error
+        assert "did you mean --frame?" in error["message"], error
+        assert "edit --help" in error["hint"], error
+        assert "did you mean --frame?" in run.said, run.said
+    assert not (run.at / "typo.mp4").exists()
+
+
+@case
 def words_need_a_model_and_a_dry_run_says_so_too(run):
     """4.x's dry run promised captions that the real run then could not write."""
     none = {"FFMPEG_SKILL_MODELS": str(run.at / "no models")}

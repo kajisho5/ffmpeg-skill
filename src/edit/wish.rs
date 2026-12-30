@@ -636,9 +636,10 @@ fn unknown(opts: &[Opt]) {
         let own = crate::find(&tool).map(|_| format!("{tool} --help"));
         let meant = crate::MEANT.iter().find(|m| m.0.contains(&tool.as_str()));
         if let Some(call) = meant.map(|m| m.1.to_string()).or(own) {
-            misread(
-                format!("edit has no {bare}, but there is a call for it"),
-                format!("ffmpeg-skill {call}"),
+            ffskill::args::refused(
+                &format!("edit has no {bare}, but there is a call for it"),
+                &[format!("ffmpeg-skill {call}")],
+                None,
             );
         }
         let longs: Vec<&str> = names
@@ -648,9 +649,10 @@ fn unknown(opts: &[Opt]) {
             .collect();
         let near = editing::near::close_match(bare, &longs);
         let meant = near.map_or(String::new(), |n| format!("; did you mean {n}?"));
-        misread(
-            format!("edit has no {bare}{meant}"),
-            "ffmpeg-skill edit --help lists every wish",
+        ffskill::args::refused(
+            &format!("edit has no {bare}{meant}"),
+            &["ffmpeg-skill edit --help lists every wish".into()],
+            None,
         );
     }
 }
