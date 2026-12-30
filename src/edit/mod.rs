@@ -308,7 +308,14 @@ fn make(
         let mut c = whole.clone();
         c.extend(track.iter().cloned());
         c.extend(out::picture(&output, quality, preset));
-        say(&mut c, &["-r", &rate, "-frames:v", &frames]);
+        say(&mut c, &["-r", &rate]);
+        // -frames:v can stop the entire muxer at the last video PTS (4.96 s
+        // for five seconds at 25 fps), discarding the final copied AAC packet.
+        // A whole input already ends at trim=end_frame in picture::part.
+        // Let the independent audio input run to EOF.
+        if !sound {
+            say(&mut c, &["-frames:v", &frames]);
+        }
         c
     };
     let mut crf = w.crf.unwrap_or(if w.smaller { 26 } else { 18 });

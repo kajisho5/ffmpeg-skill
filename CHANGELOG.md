@@ -2,6 +2,9 @@
 
 ## 5.6.4
 
+- Keep the last copied audio packet when reframing an entire clip. On Windows the test
+  interview previously ended at 4.992 s instead of 5 s.
+
 - [Switch interview shots](docs/interview.md) from reviewed speaker turns and screen
   positions with `edit --speaker-plan turns.json`. Preview the cuts with `--dry-run --json`
   and override a switch with timed `--focus`. No model is needed for this workflow (#991).
