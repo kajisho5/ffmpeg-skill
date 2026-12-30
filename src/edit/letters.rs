@@ -254,6 +254,9 @@ pub fn of(w: &Wish, work: &Work, wanted: &str) -> Said {
                 mapped.push(((start, until), index));
             }
         }
+        if mapped.len() == before {
+            reason.get_or_insert("too_short");
+        }
         if let Some(reason) = reason {
             let action = if mapped.len() == before {
                 "dropped"
@@ -374,6 +377,29 @@ pub fn over(w: &Wish, work: &Work, dir: &str, said: Option<&mut Said>, g: &mut G
         && w.burned()
     {
         let mut omitted = 0;
+        let mut picture_loss = |i: usize, shown: Option<u64>, reason: &str| {
+            if shown.is_none() {
+                omitted += 1;
+            }
+            if let Some(report) = &mut s.report {
+                let (cue, id, start, end) = &s.original[i];
+                let page = &s.pages[i];
+                let action = if shown.is_some() {
+                    "truncated"
+                } else {
+                    "dropped"
+                };
+                let mut loss = serde_json::json!({
+                    "cue":cue,"id":id,"start":start,"end":end,"action":action,
+                    "target":"picture","reason":reason,
+                    "output_start":page.start,"output_end":page.end
+                });
+                if let Some(from) = shown {
+                    loss["visible_start"] = serde_json::json!(f.seconds(from));
+                }
+                report["losses"].as_array_mut().unwrap().push(loss);
+            }
+        };
         if !s.pages.is_empty() {
             let (_, bh) = band(f, &s.look);
             let tall = s.look.lines as f64 * s.look.step() as f64 / f.height as f64;
@@ -382,25 +408,17 @@ pub fn over(w: &Wish, work: &Work, dir: &str, said: Option<&mut Said>, g: &mut G
             for (row, group) in grouped.into_iter().enumerate() {
                 let middle = 1.0 - edges.bottom - tall * (row as f64 * 1.1 + 0.5);
                 if middle - tall / 2.0 < 0.0 {
-                    omitted += group.len();
-                    if let Some(report) = &mut s.report {
-                        for (i, page) in group {
-                            let (cue, id, start, end) = &s.original[i];
-                            report["losses"]
-                                .as_array_mut()
-                                .unwrap()
-                                .push(serde_json::json!({
-                                    "cue":cue,"id":id,"start":start,"end":end,"action":"dropped",
-                                    "target":"picture","reason":"row_capacity",
-                                    "output_start":page.start,"output_end":page.end
-                                }));
-                        }
+                    for (i, _) in group {
+                        picture_loss(i, None, "row_capacity");
                     }
                     continue;
                 }
-                let own: Vec<_> = group.into_iter().map(|(_, page)| page).collect();
+                let (indices, own): (Vec<_>, Vec<_>) = group.into_iter().unzip();
                 let file = format!("{dir}/captions{row}.mov");
                 let film = drawn::film(&own, f, &s.look, room, &mut s.letters, &file);
+                for (i, shown, reason) in film.changed {
+                    picture_loss(indices[i], shown, reason);
+                }
                 missing(&film.missing);
                 filled.push(Filled {
                     high: (middle - tall / 2.0, middle + tall / 2.0),
@@ -429,7 +447,7 @@ pub fn over(w: &Wish, work: &Work, dir: &str, said: Option<&mut Said>, g: &mut G
         }
         if omitted > 0 {
             note(format!(
-                "{omitted} captions are left out: so many at the same time do not fit on the picture"
+                "{omitted} captions are left out: no available frames or rows on the picture"
             ));
             g.did.push(format!("{burned} captions on the picture"));
         } else {

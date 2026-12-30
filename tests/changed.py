@@ -708,6 +708,19 @@ def interview_clocks_preserve_source_and_output_cues(run):
     burn = run("edit base5.mp4 --captions empty-style.srt -o no-empty.mp4")["caption_reports"][0]
     assert burn["output_cues"] == 1 and burn["losses"] == [
         dict(cue=1,id="9",start=1,end=2,action="dropped",reason="empty_text")], burn
+    (run.at / "tiny.srt").write_text(
+        "11\n00:00:00,000 --> 00:00:02,000\nFirst\n\n12\n00:00:01,900 --> 00:00:01,950\nHidden\n\n"
+        "13\n00:00:02,021 --> 00:00:02,045\nSubframe\n\n14\n00:00:03,000 --> 00:00:03,000\nZero\n\n"
+        "15\n00:00:03,500 --> 00:00:03,400\nReversed\n")
+    for clock, target in [("source", ""), ("output", "--captions-to picture,kept.srt")]:
+        doc = run(f"edit base5.mp4 --captions tiny.srt --caption-clock {clock} {target} -o tiny.mp4")
+        tiny = doc["caption_reports"][0]
+        assert tiny["burned_cues"] == 1 and tiny["output_cues"] == (3 if target else 1), tiny
+        assert sorted((r["id"],r["reason"]) for r in tiny["losses"]) == [
+            ("12","row_overlap"), ("13","frame_rounding"), ("14","too_short"), ("15","too_short")], tiny
+        if target:
+            kept = (run.at / "kept.srt").read_text()
+            assert "Subframe" in kept and "Hidden" in kept and kept.count("-->") == 3, kept
     (run.at / "many.srt").write_text("".join(
         f"{100+i}\n00:00:01,000 --> 00:00:02,000\nLine {i}\n\n" for i in range(20)))
     for target in ["", "--captions-to picture,all-lines.srt"]:

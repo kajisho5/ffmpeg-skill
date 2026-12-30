@@ -143,6 +143,8 @@ impl Reel {
 /// What the written film holds.
 pub struct Written {
     pub film: Strip,
+    /// Row-local page index, first frame actually shown (None when omitted), reason.
+    pub changed: Vec<(usize, Option<u64>, &'static str)>,
     /// The box the letters fill at their widest, in the band: x, y, width, height.
     pub filled: (u32, u32, u32, u32),
     /// Letters no font of this machine has.
@@ -164,10 +166,24 @@ pub fn film(
     let mut missing = String::new();
     let mut seen = (size.0, 0u32, size.1, 0u32);
     let mut now = 0u64;
-    for page in pages {
-        let (from, to) = (frame.at(page.start).max(now), frame.at(page.end));
+    let mut changed = vec![];
+    for (i, page) in pages.iter().enumerate() {
+        let first = frame.at(page.start);
+        let (from, to) = (first.max(now), frame.at(page.end));
         if to <= from {
+            changed.push((
+                i,
+                None,
+                if to <= first {
+                    "frame_rounding"
+                } else {
+                    "row_overlap"
+                },
+            ));
             continue;
+        }
+        if first < from {
+            changed.push((i, Some(from), "row_overlap"));
         }
         reel.show(&empty, from - now);
         let set = set(page, frame, look, room, letters);
@@ -203,6 +219,7 @@ pub fn film(
     let (x0, x1, y0, y1) = seen;
     Written {
         film,
+        changed,
         filled: (
             x0.min(x1),
             y0.min(y1),
