@@ -685,6 +685,12 @@ def framing_follows_source_timestamps_across_cuts_and_gaps(run):
             assert all(seen[-49:])
             assert {"lost", "reacquired"} <= {s["state"] for s in plan["output_frames"]}
 
+    trim = run("edit moving.mp4@0.04-0.12 --frame 9:16 -o short-look.mp4")
+    piece, = trim["framing_plan"]
+    assert piece["part"] == 1 and piece["samples"] == piece["selected"] == 0, piece
+    assert piece["output_frames"] == [{"from":0,"to":2,"state":"fallback"}], piece
+    assert face_markers(run, "short-look.mp4") == [True, True]
+
 
 @case
 def optional_engines_distinguish_input_and_dependency_failures(run):

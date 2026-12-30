@@ -299,7 +299,8 @@ fn shots(src: &Clip, pieces: &[(u64, u64)], seen: &Seen, e: &Edit, across: bool)
                 .map(|(n, l)| (before + n - from, faces(l)))
                 .collect();
             let shot = |n: u64| cuts.partition_point(|c| *c <= n);
-            if looks.is_empty() {
+            let borrowed = looks.is_empty();
+            if borrowed {
                 // A trim may leave a tiny piece. Never borrow from across a cut.
                 let middle = (a + b) / 2;
                 let near = seen
@@ -319,6 +320,7 @@ fn shots(src: &Clip, pieces: &[(u64, u64)], seen: &Seen, e: &Edit, across: bool)
             out.push(Shot {
                 from: before + a - from,
                 to: before + b - from,
+                borrowed: borrowed && !looks.is_empty(),
                 seen: looks,
                 held,
                 who,
