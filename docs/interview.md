@@ -1,0 +1,54 @@
+# One camera, two people
+
+Mark where each person sits and when they speak. Run the plan locally without a speech model.
+
+```json
+{
+  "clock": "source",
+  "speakers": {"A": "left", "B": "right"},
+  "turns": [
+    {"start": 0, "end": 2, "speaker_id": "A"},
+    {"start": 2, "end": 4, "speaker_id": "B"},
+    {"start": 4, "end": 5, "speaker_id": "A"}
+  ],
+  "fallback": "wide"
+}
+```
+
+Save this as `turns.json`. Replace the example turns with your own, or use the
+`start`, `end` and `speaker_id` fields of a reviewed diarization result.
+Audio labels alone cannot tell which side of the frame to show. Bare face tracking,
+including the timed `--focus speaker@2` alias, uses visual evidence only.
+
+```sh
+ffmpeg-skill edit interview.mp4 --frame 9:16 --speaker-plan turns.json --dry-run --json -o preview.mp4
+ffmpeg-skill edit interview.mp4 --frame 9:16 --speaker-plan turns.json --focus all@3-4 --captions words.srt --caption-clock source --captions-to out.srt --json -o out.mp4
+```
+
+A narrower frame is required. Review the `speaker_plan` intervals, in output seconds.
+To override a mapping after a change of seats, give a turn its own `"focus":"30%"`
+or a point such as `"focus":"720,270"`. Timed manual focus wins. The plan never
+tries to identify somebody by appearance.
+
+- `minimum` in output seconds suppresses short switches. The default is zero.
+- `min_confidence` is a value from zero to one. With a positive threshold, a turn
+  with no confidence goes to the fallback.
+- Silence, overlaps, unknown labels and low confidence use `wide` by default.
+  Choose `hold` to keep the previous position, or `review` to require an explicit
+  override before encoding. A preview still lists the uncertain intervals.
+- Supply `speaker_plan`, `frame`, `caption_clock` and `json: true` in MCP edit wishes
+  to request the same plan. Input files must be readable by the local host.
+
+## Clocks
+
+Use `source` for the unedited files placed end to end in input order. A repeated file
+occupies its full duration each time. The edit maps intervals through the kept pieces,
+joins, speed change and crossfades. Use `output` for times measured on the finished cut.
+Turn plans always declare a clock. External SRT and WebVTT files default to source time
+with one input or output time with several. Set `--caption-clock` explicitly to change it.
+
+`caption_reports` lists each external file, clock, cue counts and losses. Each loss
+carries the original time range, one-based cue number and file identifier when present.
+`outside_output` often means the captions were timed before editing. `source_removed`
+means source time was excluded from the edit. Empty text and fragments of 20 ms or less
+are also reported. Automatic captions are timed from the audio.

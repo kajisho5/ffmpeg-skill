@@ -687,6 +687,91 @@ def framing_follows_source_timestamps_across_cuts_and_gaps(run):
 
 
 @case
+def interview_clocks_preserve_source_and_output_cues(run):
+    for length in (5, 10):
+        run.make(f"-f lavfi -i color=s=320x180:r=25:d={length} -c:v libx264", f"base{length}.mp4")
+    (run.at / "joined.srt").write_text(
+        "11\n00:00:01,000 --> 00:00:01,800\nOne\n\n22\n00:00:06,000 --> 00:00:06,800\nTwo\n")
+    def make(inputs, options=""):
+        doc = run(f"edit {inputs} --speed 2 --captions joined.srt --captions-to timed.srt {options} -o timed.mp4")
+        return doc["caption_reports"][0], (run.at / "timed.srt").read_text()
+    both = "base5.mp4 base5.mp4"
+    one, reference = make("base10.mp4")
+    assert one["clock"] == "source" and "00:00:00,500" in reference and "00:00:03,000" in reference
+    old, legacy = make(both)
+    assert old["clock"] == "output" and "Two" not in legacy and old["losses"] == [
+        {"cue": 2, "id": "22", "start": 6, "end": 6.8, "action": "dropped", "reason": "outside_output"}]
+    assert make("base10.mp4", "--caption-clock output")[1] == legacy
+    joined, shifted = make(both, "--caption-clock source")
+    assert joined["losses"] == [] and shifted == reference, (joined, shifted)
+    trimmed, _ = make("base5.mp4@1.4-4 base5.mp4@2-4", "--caption-clock source")
+    assert [(i["id"], i["action"], i["reason"]) for i in trimmed["losses"]] == [
+        ("11", "truncated", "source_removed"), ("22", "dropped", "source_removed")]
+    _, faded = make(both, "--caption-clock source --crossfade 0.4")
+    assert "00:00:02,600" in faded, faded
+    for target in ("--captions-to track", ""):
+        doc = run(f"edit {both} --speed 2 --captions joined.srt --caption-clock source {target} -o timed.mp4")
+        assert doc["passed"] and doc["caption_reports"][0]["output_cues"] == 2, doc
+        if target:
+            sub = subprocess.check_output(["ffmpeg", "-v", "error", "-i", "timed.mp4", "-map", "0:s:0",
+                                           "-f", "srt", "-"], cwd=run.at)
+            assert b"One" in sub and b"Two" in sub and b"00:00:03,000" in sub, sub
+        else:
+            for t, visible in [(0.7, True), (1.4, False), (3.2, True)]:
+                pixels = subprocess.check_output(["ffmpeg", "-v", "error", "-ss", str(t), "-i", "timed.mp4",
+                    "-frames:v", "1", "-pix_fmt", "gray", "-f", "rawvideo", "-"], cwd=run.at)
+                assert (max(pixels) > 100) == visible, t
+
+
+@case
+def interview_switches_are_explicit_and_repeatable(run):
+    from mcp import Client
+
+    portrait(run, "[1:v]split=2[u][z];[u]crop=240:280:840:112,drawbox=x=116:y=0:w=8:h=12:color=white:t=fill[p];"
+             "[z]crop=240:280:420:210,drawbox=x=116:y=0:w=8:h=12:color=yellow:t=fill[q];"
+             "[0:v][p]overlay=48:130[d];[d][q]overlay=668:130[v]", name="duo.mp4")
+    turns = [dict(speaker_id=s, start=a, end=b) for s, a, b in [("A", 0, 2), ("B", 2, 4), ("A", 4, 5)]]
+    plan = dict(clock="source", speakers={"A":"left", "B":"right"}, turns=turns)
+    def save(**opts):
+        (run.at / "turns.json").write_text(json.dumps(dict(plan, **opts)))
+    save()
+    cmd = "edit duo.mp4 --frame 9:16 --speaker-plan turns.json -o switch.mp4"
+    preview = run(cmd + " --dry-run")["speaker_plan"]
+    assert not (run.at / "switch.mp4").exists()
+    doc = run(cmd)
+    assert doc["passed"] and preview == doc["speaker_plan"], doc
+    expected = [True]*50 + [False]*50 + [True]*25
+    assert face_markers(run, "switch.mp4") == expected
+
+    def audio(file):
+        return subprocess.check_output(["ffmpeg", "-v", "error", "-i", file, "-map", "0:a", "-f", "s16le", "-"], cwd=run.at)
+    assert audio("duo.mp4") == audio("switch.mp4")
+    client = Client(run.program, run.at)
+    try:
+        client.ask("initialize", {"protocolVersion":"2025-11-25", "capabilities":{}, "clientInfo":{"name":"test","version":"1"}})
+        client.send("notifications/initialized", note=True)
+        args = dict(inputs=["duo.mp4"], output="remote.mp4", wishes=dict(frame="9:16", speaker_plan="turns.json", json=True))
+        result = client.ask("tools/call", {"name":"edit", "arguments":args})["result"]
+        assert not result["isError"] and json.loads(result["content"][0]["text"])["speaker_plan"] == preview, result
+    finally:
+        client.p.stdin.close()
+        client.p.wait(timeout=20)
+    assert face_markers(run, "remote.mp4") == expected
+    fast = run(cmd + " --speed 2 --from 1 --dry-run")
+    assert [s["from"] for s in fast["speaker_plan"]] == [0, 0.52, 1.52], fast
+    save(turns=turns + [dict(start=1, end=3, speaker_id=None)])
+    overlap = run(cmd + " --focus right@1-2 --dry-run")["speaker_plan"]
+    assert [s["reason"] for s in overlap] == ["mapped", "manual", "overlap", "mapped", "mapped"], overlap
+    assert overlap[2]["focus"] == "wide"
+    save(clock="output", min_confidence=.75, turns=[dict(start=0, end=1, speaker_id=None, confidence=1),
+         dict(start=1,end=2,speaker_id="A",confidence=.5)])
+    unknown = run(cmd + " --dry-run")["speaker_plan"]
+    assert [s["reason"] for s in unknown] == ["unknown", "low_confidence", "silence"]
+    save(turns=[dict(start=0,end=1,speaker_id="A")], fallback="review")
+    run(cmd, fails=2)
+
+
+@case
 def optional_engines_distinguish_input_and_dependency_failures(run):
     env = {"PATH": str(run.at), "FFMPEG_SKILL_WORKERS": str(run.at / "missing")}
     def fail(name, job, kind):

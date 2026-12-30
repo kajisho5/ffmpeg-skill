@@ -36,6 +36,7 @@ pub struct Over {
 /// The captions, on the clock of what is made.
 pub struct Said {
     pub pages: Vec<Page>,
+    pub report: Option<serde_json::Value>,
     pub language: String,
     /// What was done, in a few words.
     pub did: String,
@@ -190,6 +191,7 @@ pub fn of(w: &Wish, work: &Work, wanted: &str) -> Said {
             note("nobody says anything: there are no captions");
         }
         return Said {
+            report: None,
             did: format!("captions from {from}{}", captions::doubtful(&odd)),
             pages: out,
             language,
@@ -197,31 +199,79 @@ pub fn of(w: &Wish, work: &Work, wanted: &str) -> Said {
             letters,
         };
     }
-    let cues = ffskill::captions::parse_srt(wanted);
+    let (cues, ids) = ffskill::captions::parse_srt_with_ids(wanted);
     if cues.is_empty() {
         die_hint(
             format!("--captions {wanted}: no cue can be read in it"),
             "it has to be .srt or .vtt",
         );
     }
-    // from the source's clock to the output's: a single input's words move with its cuts
     let end = work.seconds();
-    let parts = (w.inputs.len() == 1).then(|| {
-        (0..work.parts.len())
-            .map(|i| work.timing(i, w.speed))
-            .collect::<Vec<_>>()
-    });
-    let went = |a: f64, b: f64| match &parts {
-        Some(parts) => Timing::across(parts, a, b),
-        _ if a < end => vec![(a, b)],
-        _ => vec![],
-    };
+    let parts = w.caption_source.then(|| work.source_clock(w.speed));
+    let mut losses = vec![];
+    let mut mapped = vec![];
+    for (index, cue) in cues.iter().enumerate() {
+        let (a, b) = (cue.0, cue.1);
+        let mut reason = None;
+        let windows = if let Some(parts) = &parts {
+            let mut covered = parts
+                .iter()
+                .flat_map(|p| &p.stretches)
+                .filter(|(x, y)| *x < b && *y > a)
+                .copied()
+                .collect::<Vec<_>>();
+            covered.sort_by(|x, y| x.0.total_cmp(&y.0));
+            let mut through = a;
+            for (x, y) in covered {
+                if x > through + 1e-6 {
+                    break;
+                }
+                through = through.max(y);
+            }
+            if through + 1e-6 < b {
+                reason = Some("source_removed");
+            }
+            Timing::across(parts, a, b)
+        } else {
+            vec![(a, b)]
+        };
+        let before = mapped.len();
+        for (start, until) in windows {
+            if start >= end || until > end + 1e-6 {
+                reason = Some("outside_output");
+            }
+            if until.min(end) - start <= 0.02 {
+                reason.get_or_insert("too_short");
+            } else if cue.2.trim().is_empty() {
+                reason = Some("empty_text");
+            } else {
+                mapped.push(((start, until), cue));
+            }
+        }
+        if let Some(reason) = reason {
+            let action = if mapped.len() == before {
+                "dropped"
+            } else {
+                "truncated"
+            };
+            losses.push(
+                serde_json::json!({"cue":index+1,"id":ids[index],"start":a,"end":b,
+                "action":action,"reason":reason}),
+            );
+        }
+    }
+    let clock = if w.caption_source { "source" } else { "output" };
+    if !losses.is_empty() {
+        note(format!(
+            "{} cues dropped or shortened on the {clock} clock in {wanted} (see caption_reports in --json)",
+            losses.len()
+        ));
+    }
     let all: String = cues.iter().map(|c| c.2.as_str()).collect();
     let language = language_of(&all);
     letters = Letters::new(language, &[]);
-    let mut out: Vec<Page> = cues
-        .iter()
-        .flat_map(|c| went(c.0, c.1).into_iter().map(move |t| (t, c)))
+    let mut out: Vec<Page> = mapped
+        .into_iter()
         .map(|((start, until), c)| {
             let end = until.min(end);
             let lines = if w.burned() {
@@ -246,6 +296,9 @@ pub fn of(w: &Wish, work: &Work, wanted: &str) -> Said {
         note("no cue falls into what is kept: there are no captions");
     }
     Said {
+        report: Some(
+            serde_json::json!({"file":wanted,"clock":clock,"input_cues":cues.len(),"output_cues":out.len(),"losses":losses}),
+        ),
         did: format!("{} captions", out.len()),
         pages: out,
         language: named(wanted).unwrap_or_else(|| language.into()),

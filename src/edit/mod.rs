@@ -11,6 +11,7 @@ pub mod out;
 mod picture;
 mod smaller;
 mod sound;
+mod speakers;
 mod wish;
 mod work;
 
@@ -63,6 +64,7 @@ pub fn main() {
     let w = wish::read();
     let mut inputs: Vec<String> = w.inputs.iter().map(|i| i.path.clone()).collect();
     let captions = w.captions.clone().filter(|c| c != "auto");
+    inputs.extend(w.speaker_plan.iter().cloned());
     inputs.extend(w.more_captions.iter().chain(&w.chapters_file).cloned());
     inputs.extend(
         [&captions, &w.audio, &w.music, &w.logo, &w.behind]
@@ -145,6 +147,7 @@ fn run(w: &Wish, work: &mut Work, dir: &str) {
     }
     if let Some(s) = &said {
         work.cues = Some(s.pages.len());
+        work.caption_reports.extend(s.report.clone());
         if work.kind == Kind::Words {
             write_sidecar(&work.output, &letters::file(s, &out::ext(&work.output)));
             work.did.push(s.did.clone());
@@ -153,6 +156,8 @@ fn run(w: &Wish, work: &mut Work, dir: &str) {
         if w.tracked() {
             let more = w.more_captions.iter().map(|c| letters::of(w, work, c));
             let more: Vec<letters::Said> = more.collect();
+            work.caption_reports
+                .extend(more.iter().filter_map(|s| s.report.clone()));
             for s in std::iter::once(s)
                 .chain(&more)
                 .filter(|s| !s.pages.is_empty())
@@ -713,6 +718,9 @@ fn told(w: &Wish, work: &Work, checks: &[Condition]) {
             doc.insert("bytes".into(), json!(size as u64));
             doc.insert("passed".into(), json!(odd.is_empty()));
         }
+        if !work.switches.report.is_empty() {
+            doc.insert("speaker_plan".into(), json!(work.switches.report));
+        }
         let mut framing = vec![];
         for (i, part) in work.parts.iter().enumerate() {
             for view in &part.views {
@@ -747,6 +755,9 @@ fn told(w: &Wish, work: &Work, checks: &[Condition]) {
         }
         if !framing.is_empty() {
             doc.insert("framing_plan".into(), json!(framing));
+        }
+        if !work.caption_reports.is_empty() {
+            doc.insert("caption_reports".into(), json!(work.caption_reports));
         }
         doc.insert("did".into(), json!(work.did));
         if !odd.is_empty() {

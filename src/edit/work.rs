@@ -41,6 +41,7 @@ pub struct Sight {
 #[derive(Clone)]
 pub struct Part {
     pub src: Source,
+    source_offset: f64,
     /// First and last-plus-one frame of each stretch used, on the source's own grid.
     pub pieces: Vec<(u64, u64)>,
     /// How many frames of the output it fills.
@@ -81,6 +82,8 @@ pub struct Work {
     /// Everything that is heard has one channel, and so has what is made.
     pub mono: bool,
     pub did: Vec<String>,
+    pub switches: super::speakers::Switches,
+    pub caption_reports: Vec<serde_json::Value>,
     /// The faces as they stand in the output's frame, by its frame number: letters keep off them.
     pub faces: Vec<(u64, Face)>,
     /// What the file says about itself: a file for FFmpeg to read and options. None leaves it to FFmpeg.
@@ -117,6 +120,22 @@ impl Work {
             begins: self.frame.seconds(self.begins(i)),
             speed,
         }
+    }
+    /// Absolute seconds of the untrimmed input list, including repeated files.
+    /// A split for a crossfade keeps its original input's offset.
+    pub fn source_clock(&self, speed: f64) -> Vec<Timing> {
+        self.parts
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let mut timing = self.timing(i, speed);
+                for (a, b) in &mut timing.stretches {
+                    *a += p.source_offset;
+                    *b += p.source_offset;
+                }
+                timing
+            })
+            .collect()
     }
     pub fn sound_only(&self) -> bool {
         self.kind == Kind::Sound
@@ -519,6 +538,7 @@ pub fn plan(w: &Wish) -> Work {
     };
     let mut parts = vec![];
     let count = sources.len();
+    let mut offset = 0.;
     for (k, (i, src)) in w.inputs.iter().zip(sources).enumerate() {
         let ends = (k == 0, k + 1 == count);
         let mut pieces = if kind == Kind::Still || src.still {
@@ -555,7 +575,10 @@ pub fn plan(w: &Wish) -> Work {
         } else {
             fills(&src, n)
         };
+        let source_offset = offset;
+        offset += if src.still { src.time(n) } else { src.seconds };
         parts.push(Part {
+            source_offset,
             src,
             pieces,
             frames,
@@ -596,11 +619,34 @@ pub fn plan(w: &Wish) -> Work {
         cues: None,
         tracks: vec![],
         own_tracks: vec![],
+        switches: Default::default(),
+        caption_reports: vec![],
         keep_picture: false,
         keep_sound: false,
         mono: false,
         did,
     };
+    if let Some(path) = &w.speaker_plan {
+        if !matches!(work.kind, Kind::Video | Kind::Gif)
+            || !pictured
+            || w.centre
+            || w.focus.is_some()
+        {
+            die("--speaker-plan needs video and a crop. Use timed --focus positions for overrides");
+        }
+        if work
+            .parts
+            .iter()
+            .any(|p| matches!(shown_as(w, &p.src, size, Fit::Crop), Shown::All))
+        {
+            die("--speaker-plan needs a different frame shape, e.g. --frame 9:16");
+        }
+        work.switches = super::speakers::read(path, w, &work);
+        work.did.push(format!(
+            "{} views from --speaker-plan {path}",
+            work.switches.views.len()
+        ));
+    }
     for i in 0..work.parts.len() {
         work.parts[i].views = sights(w, &work, i, pictured, fit);
     }
@@ -926,8 +972,12 @@ fn sights(w: &Wish, work: &Work, i: usize, pictured: bool, fit: Fit) -> Vec<Sigh
     // as frames of this part
     let second = work.frame.rate.0 as f64 / work.frame.rate.1 as f64;
     let at = |t: f64| ((t * second).round() as u64).clamp(begins, begins + p.frames) - begins;
-    let views = w
-        .views
+    let views = if w.speaker_plan.is_some() {
+        &work.switches.views
+    } else {
+        &w.views
+    };
+    let views = views
         .iter()
         .filter(|_| pictured && work.kind != Kind::Still);
     let views: Vec<(u64, u64, See)> = views

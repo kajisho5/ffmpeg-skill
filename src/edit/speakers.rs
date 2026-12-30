@@ -1,0 +1,215 @@
+//! Approved speaker labels are attached to positions by the editor. No
+//! label, face size or voice alone establishes where somebody sits.
+use super::wish::{self, See, View, Wish};
+use super::work::{Timing, Work};
+use ffskill::state::die;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Plan {
+    clock: Clock,
+    speakers: BTreeMap<String, String>,
+    turns: Vec<Turn>,
+    #[serde(default)]
+    minimum: f64,
+    #[serde(default)]
+    min_confidence: f64,
+    #[serde(default)]
+    fallback: Fallback,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Clock {
+    Source,
+    Output,
+}
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+enum Fallback {
+    #[default]
+    Wide,
+    Hold,
+    Review,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Turn {
+    speaker_id: Option<String>,
+    start: f64,
+    end: f64,
+    confidence: Option<f64>,
+    focus: Option<String>,
+}
+
+#[derive(Default)]
+pub struct Switches {
+    pub views: Vec<View>,
+    pub report: Vec<Value>,
+}
+
+fn target(value: &str) -> See {
+    match value {
+        "wide" | "all" => See::All,
+        _ => See::At(
+            wish::focus(value)
+                .unwrap_or_else(|| die(format!("--speaker-plan: invalid position {value}"))),
+        ),
+    }
+}
+
+pub fn read(path: &str, w: &Wish, work: &Work) -> Switches {
+    let text = ffskill::analysis::read_text_or_die(path, "--speaker-plan");
+    let plan: Plan =
+        serde_json::from_str(&text).unwrap_or_else(|e| die(format!("--speaker-plan {path}: {e}")));
+    let prob = |p: f64| (0.0..=1.).contains(&p);
+    if !prob(plan.min_confidence) || plan.minimum < 0. || plan.turns.len() > 10000 {
+        die(
+            "--speaker-plan: expected min_confidence in 0..1, nonnegative minimum and at most 10000 turns",
+        );
+    }
+    for (id, value) in &plan.speakers {
+        if id.trim().is_empty() {
+            die("--speaker-plan: empty speaker label");
+        }
+        target(value);
+    }
+    let frame = |t: f64| {
+        ((t * work.frame.rate.0 as f64 / work.frame.rate.1 as f64).round() as u64)
+            .min(work.frame.frames)
+    };
+    let mut out = Switches::default();
+    let mut events: BTreeMap<u64, Vec<(usize, bool)>> = BTreeMap::new();
+    events.entry(0).or_default();
+    events.entry(work.frame.frames).or_default();
+    let parts = matches!(plan.clock, Clock::Source).then(|| work.source_clock(w.speed));
+    for (i, t) in plan.turns.iter().enumerate() {
+        if t.start < 0. || t.end <= t.start || t.confidence.is_some_and(|x| !prob(x)) {
+            die(format!(
+                "--speaker-plan: invalid interval or confidence at turn {}",
+                i + 1
+            ));
+        }
+        if let Some(f) = &t.focus {
+            target(f);
+        }
+        let ranges = match &parts {
+            Some(p) => Timing::across(p, t.start, t.end),
+            None => vec![(t.start, t.end)],
+        };
+        let mut kept = false;
+        for (a, b) in ranges {
+            let (a, b) = (frame(a), frame(b));
+            if b <= a {
+                continue;
+            }
+            events.entry(a).or_default().push((i, true));
+            events.entry(b).or_default().push((i, false));
+            kept = true;
+        }
+        if !kept {
+            out.report.push(json!({"turn":i+1,"reason":"outside_edit"}));
+        }
+    }
+    // A timed --focus always wins, including a wide override across several turns.
+    for v in &w.views {
+        events.entry(frame(v.from)).or_default();
+        if let Some(t) = v.to {
+            events.entry(frame(t)).or_default();
+        }
+    }
+    let mut active = BTreeSet::<usize>::new();
+    let mut last = "wide".to_string();
+    let mut last_change = 0;
+    let mut events = events.into_iter().peekable();
+    while let Some((a, changes)) = events.next() {
+        let Some(&(b, _)) = events.peek() else {
+            break;
+        };
+        for (i, on) in changes {
+            if on {
+                active.insert(i);
+            } else {
+                active.remove(&i);
+            }
+        }
+        let (from, to) = (work.frame.seconds(a), work.frame.seconds(b));
+        let manual = w
+            .views
+            .iter()
+            .rev()
+            .find(|v| frame(v.from) <= a && v.to.is_none_or(|t| frame(t) >= b));
+        let mut requested = None;
+        let mut label = None;
+        let mut reason = match active.len() {
+            0 => "silence",
+            1 => {
+                let t = &plan.turns[*active.first().unwrap()];
+                label = t.speaker_id.as_deref();
+                if t.confidence.unwrap_or(0.) < plan.min_confidence {
+                    "low_confidence"
+                } else if let Some(pos) = t
+                    .focus
+                    .as_ref()
+                    .or_else(|| label.and_then(|id| plan.speakers.get(id)))
+                {
+                    requested = Some(pos.as_str());
+                    if t.focus.is_some() {
+                        "anchor"
+                    } else {
+                        "mapped"
+                    }
+                } else {
+                    "unknown"
+                }
+            }
+            _ => "overlap",
+        };
+        let (said, see) = if let Some(v) = manual {
+            reason = "manual";
+            (v.said.clone(), v.see)
+        } else if let Some(pos) = requested {
+            if pos != last
+                && ((to - from) + 1e-9 < plan.minimum
+                    || a > 0 && work.frame.seconds(a - last_change) + 1e-9 < plan.minimum)
+            {
+                reason = "minimum";
+                (last.clone(), target(&last))
+            } else {
+                (pos.to_owned(), target(pos))
+            }
+        } else {
+            match plan.fallback {
+                Fallback::Hold => (last.clone(), target(&last)),
+                Fallback::Review if !ffskill::state::st().dry_run => die(format!(
+                    "--speaker-plan: {reason} at {from:.3}s needs --focus or an explicit fallback"
+                )),
+                _ => ("wide".into(), See::All),
+            }
+        };
+        out.report.push(
+            json!({"from":from,"to":to,"speaker_id":label,"focus":said,"reason":reason,
+            "review":!matches!(reason,"mapped"|"anchor"|"manual")}),
+        );
+        if said != last {
+            last_change = a;
+            last = if see == See::Face {
+                "wide".into()
+            } else {
+                said.clone()
+            };
+        }
+        match out.views.last_mut() {
+            Some(prev) if prev.see == see => prev.to = Some(to),
+            _ => out.views.push(View {
+                said,
+                see,
+                from,
+                to: Some(to),
+            }),
+        }
+    }
+    out
+}
