@@ -1,16 +1,18 @@
 //! The sound of a job: heard once for the words, then cut to the same frames as the picture and
 //! brought to its loudness.
 
-use super::level::{self, Sound};
+use super::level::{self, Limiter, Loudness, Sound, TruePeak};
 use super::source::Source;
 use ffskill::analysis::run_analysis;
 use ffskill::runner::{fail, limit_for, require_tool, stream_child, timed_out};
 use ffskill::state::die;
 use senses::voice;
-use std::io::{BufWriter, Write};
+use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 pub const RATE: u64 = 48000;
+const BLOCK: usize = 4800;
 
 fn ffmpeg() -> Vec<String> {
     [
@@ -133,30 +135,59 @@ pub fn forget() {
     *shared() = None;
 }
 
+fn wav_header(frames: u64, mono: bool) -> [u8; 44] {
+    let channels = if mono { 1u8 } else { 2 };
+    let each = channels * 4;
+    let bytes = frames.saturating_mul(each as u64).min(u32::MAX as u64 - 44) as u32;
+    let mut head = [0u8; 44];
+    head[0..4].copy_from_slice(b"RIFF");
+    head[4..8].copy_from_slice(&(bytes + 36).to_le_bytes());
+    head[8..16].copy_from_slice(b"WAVEfmt ");
+    head[16..20].copy_from_slice(&16u32.to_le_bytes());
+    head[20..24].copy_from_slice(&[3, 0, channels, 0]);
+    head[24..28].copy_from_slice(&(RATE as u32).to_le_bytes());
+    head[28..32].copy_from_slice(&(RATE as u32 * each as u32).to_le_bytes());
+    head[32..36].copy_from_slice(&[each, 0, 32, 0]);
+    head[36..40].copy_from_slice(b"data");
+    head[40..44].copy_from_slice(&bytes.to_le_bytes());
+    head
+}
+
 /// Write a sound as a WAV file of 32-bit floats. `mono`: of one channel, both being the same.
 pub fn wav(sound: &[[f32; 2]], path: &str, mono: bool) {
+    wav_stream(path, mono, |emit| emit(sound));
+}
+
+/// Stream a sound directly to a WAV file of 32-bit floats without holding all samples in memory.
+pub fn wav_stream(path: &str, mono: bool, produce: impl FnOnce(&mut dyn FnMut(&[[f32; 2]]))) {
     let write = || -> std::io::Result<()> {
         let mut out = BufWriter::new(ffskill::files::own_file(path)?);
-        let channels = if mono { 1u8 } else { 2 };
-        let each = channels * 4;
-        let bytes = (sound.len() * each as usize).min(u32::MAX as usize - 44) as u32;
-        let mut head = b"RIFF".to_vec();
-        head.extend((bytes + 36).to_le_bytes());
-        head.extend(b"WAVEfmt ");
-        head.extend(16u32.to_le_bytes());
-        head.extend([3, 0, channels, 0]);
-        head.extend((RATE as u32).to_le_bytes());
-        head.extend((RATE as u32 * each as u32).to_le_bytes());
-        head.extend([each, 0, 32, 0]);
-        head.extend(b"data");
-        head.extend(bytes.to_le_bytes());
-        out.write_all(&head)?;
-        for f in sound {
-            for side in &f[..channels as usize] {
-                out.write_all(&side.to_le_bytes())?;
+        let channels = if mono { 1usize } else { 2 };
+        out.write_all(&wav_header(0, mono))?;
+        let mut frames = 0u64;
+        let mut err: Option<std::io::Error> = None;
+        produce(&mut |block| {
+            if err.is_some() {
+                return;
             }
+            for f in block {
+                for side in &f[..channels] {
+                    if let Err(e) = out.write_all(&side.to_le_bytes()) {
+                        err = Some(e);
+                        return;
+                    }
+                }
+            }
+            frames += block.len() as u64;
+        });
+        if let Some(e) = err {
+            return Err(e);
         }
-        out.flush()
+        out.flush()?;
+        let mut file = out.into_inner().map_err(|e| e.into_error())?;
+        file.seek(SeekFrom::Start(0))?;
+        file.write_all(&wav_header(frames, mono))?;
+        file.flush()
     };
     write().unwrap_or_else(|e| die(format!("could not write the cut sound: {e}")));
 }
@@ -172,18 +203,24 @@ fn pairs(raw: &[u8]) -> impl Iterator<Item = [f32; 2]> {
 /// (at [`RATE`]) of each, in the order they are to be heard in. Every join fades over 5 ms, so none of them
 /// clicks.
 pub fn cut(src: &Source, pieces: &[(u64, u64)]) -> Sound {
-    // what goes back in the source is read by itself
-    let mut out = vec![];
-    for forward in pieces.chunk_by(|a, b| a.1 <= b.0) {
-        out.extend(cut_forward(src, forward));
-    }
+    let wanted: usize = pieces.iter().map(|p| (p.1 - p.0) as usize).sum();
+    let mut out = Sound::with_capacity(wanted);
+    cut_stream(src, pieces, |block| out.extend_from_slice(block));
     out
 }
 
-fn cut_forward(src: &Source, pieces: &[(u64, u64)]) -> Sound {
+/// Stream the kept pieces of `src` in fixed-size blocks without allocating the whole sound.
+pub fn cut_stream(src: &Source, pieces: &[(u64, u64)], mut emit: impl FnMut(&[[f32; 2]])) {
+    // what goes back in the source is read by itself
+    for forward in pieces.chunk_by(|a, b| a.1 <= b.0) {
+        cut_forward_stream(src, forward, &mut emit);
+    }
+}
+
+fn cut_forward_stream(src: &Source, pieces: &[(u64, u64)], emit: &mut dyn FnMut(&[[f32; 2]])) {
     const FADE: u64 = RATE / 200;
     let (Some(first), Some(last)) = (pieces.first(), pieces.last()) else {
-        return vec![];
+        return;
     };
     let wanted: u64 = pieces.iter().map(|p| p.1 - p.0).sum();
     // the reading starts a little before the first piece
@@ -205,10 +242,11 @@ fn cut_forward(src: &Source, pieces: &[(u64, u64)]) -> Sound {
         .map(String::from),
     );
     let limit = limit_for(&cmd);
-    let mut out: Sound = Vec::with_capacity(wanted as usize);
+    let mut buf: Vec<[f32; 2]> = Vec::with_capacity(BLOCK);
+    let mut written = 0u64;
     let mut at = from;
     let mut i = 0;
-    let ran = stream_child(&cmd, 8 * 4800, limit, |block| {
+    let ran = stream_child(&cmd, 8 * BLOCK, limit, |block| {
         for f in pairs(&block) {
             while i < pieces.len() && at >= pieces[i].1 {
                 i += 1;
@@ -223,7 +261,12 @@ fn cut_forward(src: &Source, pieces: &[(u64, u64)]) -> Sound {
                     (at - a + 1) as f32 / FADE as f32
                 };
                 let k = rise.min((b - at) as f32 / FADE as f32).min(1.0);
-                out.push([f[0] * k, f[1] * k]);
+                buf.push([f[0] * k, f[1] * k]);
+                written += 1;
+                if buf.len() >= BLOCK {
+                    emit(&buf);
+                    buf.clear();
+                }
             }
             at += 1;
         }
@@ -236,13 +279,74 @@ fn cut_forward(src: &Source, pieces: &[(u64, u64)]) -> Sound {
     if ran.code != 0 {
         fail(&cmd, ran.code, &ran.stderr, None);
     }
+    if !buf.is_empty() {
+        emit(&buf);
+        buf.clear();
+    }
     // a sound track shorter than the picture ends in silence
-    out.resize(wanted as usize, [0.0, 0.0]);
-    out
+    if written < wanted {
+        let mut left = (wanted - written) as usize;
+        let zeros = [[0.0f32; 2]; BLOCK];
+        while left > 0 {
+            let take = left.min(BLOCK);
+            emit(&zeros[..take]);
+            left -= take;
+        }
+    }
 }
 
-/// A file as it sounds, through `filters` if any: two channels, 48 kHz. `mono`: it has one.
-pub fn played(path: &str, filters: Option<&str>, mono: bool) -> Sound {
+/// Read raw f32le stereo frames from `reader` until EOF, calling `emit` in blocks without dropping
+/// trailing samples.
+fn read_f32le_stereo(
+    mut reader: impl Read,
+    mut emit: impl FnMut(&[[f32; 2]]),
+) -> std::io::Result<()> {
+    let mut raw = vec![0u8; 8 * BLOCK];
+    let mut carry = [0u8; 8];
+    let mut carry_len = 0usize;
+    let mut frames: Vec<[f32; 2]> = Vec::with_capacity(BLOCK + 1);
+    loop {
+        let n = reader.read(&mut raw)?;
+        if n == 0 {
+            break;
+        }
+        let mut slice = &raw[..n];
+        frames.clear();
+        if carry_len > 0 {
+            let need = 8 - carry_len;
+            if slice.len() < need {
+                carry[carry_len..carry_len + slice.len()].copy_from_slice(slice);
+                carry_len += slice.len();
+                continue;
+            }
+            carry[carry_len..8].copy_from_slice(&slice[..need]);
+            frames.push([
+                f32::from_le_bytes([carry[0], carry[1], carry[2], carry[3]]),
+                f32::from_le_bytes([carry[4], carry[5], carry[6], carry[7]]),
+            ]);
+            slice = &slice[need..];
+            carry_len = 0;
+        }
+        let (chunks, rem) = slice.as_chunks::<8>();
+        for b in chunks {
+            frames.push([
+                f32::from_le_bytes([b[0], b[1], b[2], b[3]]),
+                f32::from_le_bytes([b[4], b[5], b[6], b[7]]),
+            ]);
+        }
+        if !rem.is_empty() {
+            carry[..rem.len()].copy_from_slice(rem);
+            carry_len = rem.len();
+        }
+        if !frames.is_empty() {
+            emit(&frames);
+        }
+    }
+    Ok(())
+}
+
+/// Stream a file as it sounds, through `filters` if any: two channels, 48 kHz. `mono`: it has one.
+pub fn played_stream(path: &str, filters: Option<&str>, mono: bool, emit: impl FnMut(&[[f32; 2]])) {
     let mut cmd = ffmpeg();
     cmd.extend(["-i", path, "-map", "0:a:0"].map(String::from));
     let all: Vec<&str> = filters.into_iter().chain(mono.then_some(BOTH)).collect();
@@ -250,7 +354,187 @@ pub fn played(path: &str, filters: Option<&str>, mono: bool) -> Sound {
         cmd.extend(["-af".into(), all.join(",")]);
     }
     cmd.extend(["-ar", "48000", "-ac", "2", "-f", "f32le", "-"].map(String::from));
-    pairs(&run_analysis(cmd, true, false).raw).collect()
+    let mut child = Command::new(&cmd[0])
+        .args(&cmd[1..])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|e| die(format!("could not run ffmpeg: {e}")));
+    let mut err_pipe = child.stderr.take().unwrap();
+    let err_h = std::thread::spawn(move || {
+        let mut s = Vec::new();
+        let _ = err_pipe.read_to_end(&mut s);
+        s
+    });
+    let stdout = child.stdout.take().unwrap();
+    let read_res = read_f32le_stereo(stdout, emit);
+    let status = child
+        .wait()
+        .unwrap_or_else(|e| die(format!("could not wait for ffmpeg: {e}")));
+    let stderr = String::from_utf8_lossy(&err_h.join().unwrap_or_default()).into_owned();
+    let code = status.code().unwrap_or(-1);
+    if code != 0 {
+        fail(&cmd, i64::from(code), &stderr, None);
+    }
+    if let Err(e) = read_res {
+        die(format!("could not read sound from ffmpeg: {e}"));
+    }
+}
+
+/// Measure integrated loudness (LUFS) and true peak (dBTP) of a file in a single streaming pass.
+pub fn measure_file(path: &str, mono: bool) -> (Option<f64>, f64) {
+    let mut loud = Loudness::new();
+    let mut peak = TruePeak::new();
+    played_stream(path, None, mono, |block| {
+        loud.push(block);
+        peak.push(block);
+    });
+    let lufs = loud.finish().map(|l| l - if mono { TWICE } else { 0.0 });
+    (lufs, peak.finish())
+}
+
+/// Stream 48 kHz stereo samples through an FFmpeg audio filter graph (`atempo`, etc.) in O(1) memory.
+pub fn pipe_filter_stream<P, E>(filters: &str, produce: P, mut emit: E)
+where
+    P: FnOnce(&mut dyn FnMut(&[[f32; 2]])) + Send,
+    E: FnMut(&[[f32; 2]]),
+{
+    let mut cmd = ffmpeg();
+    cmd.extend(
+        [
+            "-f", "f32le", "-ar", "48000", "-ac", "2", "-i", "pipe:0", "-af", filters, "-ar",
+            "48000", "-ac", "2", "-f", "f32le", "pipe:1",
+        ]
+        .map(String::from),
+    );
+    let mut child = Command::new(&cmd[0])
+        .args(&cmd[1..])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|e| die(format!("could not run ffmpeg: {e}")));
+    let stdin = child.stdin.take().unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let mut err_pipe = child.stderr.take().unwrap();
+    let (write_res, read_res, stderr) = std::thread::scope(|s| {
+        let err_h = s.spawn(move || {
+            let mut buf = Vec::new();
+            let _ = err_pipe.read_to_end(&mut buf);
+            buf
+        });
+        let writer = s.spawn(move || -> std::io::Result<()> {
+            let mut w = BufWriter::new(stdin);
+            let mut err: Option<std::io::Error> = None;
+            produce(&mut |block| {
+                if err.is_some() {
+                    return;
+                }
+                for f in block {
+                    if let Err(e) = w
+                        .write_all(&f[0].to_le_bytes())
+                        .and_then(|()| w.write_all(&f[1].to_le_bytes()))
+                    {
+                        err = Some(e);
+                        return;
+                    }
+                }
+            });
+            if let Some(e) = err {
+                return Err(e);
+            }
+            w.flush()
+        });
+        let read_res = read_f32le_stereo(stdout, &mut emit);
+        let write_res = writer
+            .join()
+            .unwrap_or_else(|_| Err(std::io::Error::other("filter writer panicked")));
+        let stderr = String::from_utf8_lossy(&err_h.join().unwrap_or_default()).into_owned();
+        (write_res, read_res, stderr)
+    });
+    let status = child
+        .wait()
+        .unwrap_or_else(|e| die(format!("could not wait for ffmpeg: {e}")));
+    let code = status.code().unwrap_or(-1);
+    if code != 0 {
+        fail(&cmd, i64::from(code), &stderr, None);
+    }
+    if let Err(e) = write_res
+        && e.kind() != std::io::ErrorKind::BrokenPipe
+    {
+        die(format!("could not write sound to ffmpeg: {e}"));
+    }
+    if let Err(e) = read_res {
+        die(format!("could not read filtered sound from ffmpeg: {e}"));
+    }
+}
+
+/// Pipe 48 kHz samples directly into FFmpeg to encode an AAC track without writing an intermediate WAV.
+pub fn encode_aac_stream(out: &str, mono: bool, produce: impl FnOnce(&mut dyn FnMut(&[[f32; 2]]))) {
+    let channels = if mono { "1" } else { "2" };
+    let bits = if mono { "128k" } else { "192k" };
+    let mut cmd = ffmpeg();
+    cmd.extend(
+        [
+            "-y", "-f", "f32le", "-ar", "48000", "-ac", channels, "-i", "pipe:0", "-c:a", "aac",
+            "-b:a", bits, out,
+        ]
+        .map(String::from),
+    );
+    let mut child = Command::new(&cmd[0])
+        .args(&cmd[1..])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|e| die(format!("could not run ffmpeg: {e}")));
+    let mut err_pipe = child.stderr.take().unwrap();
+    let err_h = std::thread::spawn(move || {
+        let mut s = Vec::new();
+        let _ = err_pipe.read_to_end(&mut s);
+        s
+    });
+    let write_res = {
+        let mut w = BufWriter::new(child.stdin.take().unwrap());
+        let ch = if mono { 1usize } else { 2 };
+        let mut err: Option<std::io::Error> = None;
+        produce(&mut |block| {
+            if err.is_some() {
+                return;
+            }
+            for f in block {
+                for side in &f[..ch] {
+                    if let Err(e) = w.write_all(&side.to_le_bytes()) {
+                        err = Some(e);
+                        return;
+                    }
+                }
+            }
+        });
+        match err {
+            Some(e) => Err(e),
+            None => w.flush(),
+        }
+    };
+    let status = child
+        .wait()
+        .unwrap_or_else(|e| die(format!("could not wait for ffmpeg: {e}")));
+    let stderr = String::from_utf8_lossy(&err_h.join().unwrap_or_default()).into_owned();
+    let code = status.code().unwrap_or(-1);
+    if code != 0 {
+        fail(&cmd, i64::from(code), &stderr, None);
+    }
+    if let Err(e) = write_res {
+        die(format!("could not write sound to ffmpeg: {e}"));
+    }
+}
+
+/// A file as it sounds, through `filters` if any: two channels, 48 kHz. `mono`: it has one.
+pub fn played(path: &str, filters: Option<&str>, mono: bool) -> Sound {
+    let mut out = Sound::new();
+    played_stream(path, filters, mono, |block| out.extend_from_slice(block));
+    out
 }
 
 /// [`level::loudness`] of what is delivered in one channel or in two.
@@ -263,6 +547,94 @@ pub fn loudness(sound: &Sound, mono: bool) -> Option<f64> {
 pub struct Level {
     pub lufs: f64,
     pub peak: f64,
+}
+
+/// Streaming version of [`deliver`]: measures loudness, limits, and pipes directly to AAC in O(1)
+/// memory without writing an intermediate WAV file.
+pub fn deliver_stream<F>(
+    mut produce: F,
+    lufs: f64,
+    peak: f64,
+    out: &str,
+    mono: bool,
+) -> Option<Level>
+where
+    F: FnMut(&mut dyn FnMut(&[[f32; 2]])),
+{
+    let mut meter = Loudness::new();
+    produce(&mut |block| meter.push(block));
+    let Some(before) = meter.finish().map(|l| l - if mono { TWICE } else { 0.0 }) else {
+        encode_aac_stream(out, mono, |emit| produce(emit));
+        return None;
+    };
+    let mut ceiling = peak - 1.0;
+    let mut gain = lufs - before;
+    for turn in 0.. {
+        // a limiter takes a little loudness away; past 12 dB more it only flattens the voice
+        for _ in 0..4 {
+            let mut lim = Limiter::new(gain, ceiling);
+            let mut m = Loudness::new();
+            let mut batch: Vec<[f32; 2]> = Vec::with_capacity(BLOCK);
+            produce(&mut |block| {
+                lim.push(block, |f| {
+                    batch.push(f);
+                    if batch.len() >= BLOCK {
+                        m.push(&batch);
+                        batch.clear();
+                    }
+                });
+            });
+            lim.finish(|f| {
+                batch.push(f);
+                if batch.len() >= BLOCK {
+                    m.push(&batch);
+                    batch.clear();
+                }
+            });
+            if !batch.is_empty() {
+                m.push(&batch);
+            }
+            let measured = m.finish().map(|l| l - if mono { TWICE } else { 0.0 });
+            let off = measured.map_or(0.0, |l| lufs - l);
+            if off.abs() < 0.1 || gain + off > lufs - before + 12.0 {
+                break;
+            }
+            gain += off;
+        }
+        encode_aac_stream(out, mono, |emit| {
+            let mut lim = Limiter::new(gain, ceiling);
+            let mut batch: Vec<[f32; 2]> = Vec::with_capacity(BLOCK);
+            produce(&mut |block| {
+                lim.push(block, |f| {
+                    batch.push(f);
+                    if batch.len() >= BLOCK {
+                        emit(&batch);
+                        batch.clear();
+                    }
+                });
+            });
+            lim.finish(|f| {
+                batch.push(f);
+                if batch.len() >= BLOCK {
+                    emit(&batch);
+                    batch.clear();
+                }
+            });
+            if !batch.is_empty() {
+                emit(&batch);
+            }
+        });
+        let (heard_lufs, heard_peak) = measure_file(out, mono);
+        let got = Level {
+            lufs: heard_lufs.unwrap_or(-70.0),
+            peak: heard_peak,
+        };
+        if got.peak <= peak || turn == 3 {
+            return Some(got);
+        }
+        ceiling -= got.peak - peak + 0.2;
+    }
+    unreachable!("the fourth turn returns")
 }
 
 /// Write `sound` as the AAC track that will be delivered, at `lufs` with no peak over `peak` dBTP.

@@ -362,20 +362,21 @@ fn ready(w: &Wish, work: &Work, dir: &str) -> Option<Made> {
     if !matches!(work.kind, Kind::Video | Kind::Sound) {
         return None;
     }
-    let (s, did) = sound::sound(w, work, dir)?;
+    let plan = sound::prepare(w, work, dir)?;
+    let did = plan.did().to_vec();
     let aac = ["mp4", "m4v", "mov", "mkv", "m4a", "aac"].contains(&out::ext(&work.output).as_str());
     let wanted = w.lufs.or(w.place.map(|_| -14.0));
-    if let Some(lufs) = wanted
-        && aac
-        && w.most_bytes.is_none()
-    {
-        // the delivered track itself is measured, and corrected where it has to be
+    if aac && w.most_bytes.is_none() {
         let file = format!("{dir}/sound.m4a");
-        if track::deliver(&s, lufs, -1.0, dir, &file, work.mono)
-            .0
-            .is_none()
-        {
-            note("the sound is too quiet to measure: its loudness was left alone");
+        if let Some(lufs) = wanted {
+            // the delivered track itself is measured, and corrected where it has to be
+            if track::deliver_stream(|emit| plan.stream(emit), lufs, -1.0, &file, work.mono)
+                .is_none()
+            {
+                note("the sound is too quiet to measure: its loudness was left alone");
+            }
+        } else {
+            track::encode_aac_stream(&file, work.mono, |emit| plan.stream(emit));
         }
         return Some(Made {
             file,
@@ -384,11 +385,39 @@ fn ready(w: &Wish, work: &Work, dir: &str) -> Option<Made> {
         });
     }
     let file = format!("{dir}/sound.wav");
-    let s = match wanted.and_then(|t| Some(t - track::loudness(&s, work.mono)?)) {
-        Some(gain) => level::limited(&s, gain, -2.0),
-        None => s,
-    };
-    track::wav(&s, &file, work.mono);
+    let gain = wanted.and_then(|t| {
+        let mut meter = level::Loudness::new();
+        plan.stream(&mut |block| meter.push(block));
+        let before = meter.finish()? - if work.mono { 3.0103 } else { 0.0 };
+        Some(t - before)
+    });
+    if let Some(gain) = gain {
+        track::wav_stream(&file, work.mono, |emit| {
+            let mut lim = level::Limiter::new(gain, -2.0);
+            let mut batch: Vec<[f32; 2]> = Vec::with_capacity(4800);
+            plan.stream(&mut |block| {
+                lim.push(block, |f| {
+                    batch.push(f);
+                    if batch.len() >= 4800 {
+                        emit(&batch);
+                        batch.clear();
+                    }
+                });
+            });
+            lim.finish(|f| {
+                batch.push(f);
+                if batch.len() >= 4800 {
+                    emit(&batch);
+                    batch.clear();
+                }
+            });
+            if !batch.is_empty() {
+                emit(&batch);
+            }
+        });
+    } else {
+        track::wav_stream(&file, work.mono, |emit| plan.stream(emit));
+    }
     Some(Made {
         file,
         ready: false,
@@ -641,8 +670,7 @@ fn checked(w: &Wish, work: &Work) -> Vec<Condition> {
         && matches!(work.kind, Kind::Video | Kind::Sound)
     {
         let one = a["channels"] == 1;
-        let s = track::played(&work.output, None, one);
-        let (l, p) = (track::loudness(&s, one), level::true_peak(&s));
+        let (l, p) = track::measure_file(&work.output, one);
         say(
             "loudness",
             json!(want),
