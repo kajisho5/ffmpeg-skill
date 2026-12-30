@@ -1,5 +1,16 @@
 # Changelog
 
+## 5.6.3
+
+- `edit --frame` samples the actual source timestamps and includes each detected cut. A short
+  shot no longer borrows a face from across a cut. Cached observations are refreshed (#989).
+- The camera can reconnect a single moving face after a brief obstruction. Close competing
+  matches are flagged, and a pan is limited to one picture width per second within a shot (#990).
+- In `edit --json`, `framing_plan` reports sample counts and half-open output frame intervals.
+  Visible and reacquired intervals describe the selected track at sample times. Review lost,
+  ambiguous or unmeasured spans with timed `--focus` overrides such as `all@2-3` or `right@3`.
+  A null `output_face_check` means the encoded result has not been checked for face retention.
+
 ## 5.6.2
 
 - `diarization/score` returns a null error rate and a reason when reference speech covers zero

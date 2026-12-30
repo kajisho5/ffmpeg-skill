@@ -298,17 +298,18 @@ fn shots(src: &Clip, pieces: &[(u64, u64)], seen: &Seen, e: &Edit, across: bool)
                 .filter(|(n, _)| a <= *n && *n < b)
                 .map(|(n, l)| (before + n - from, faces(l)))
                 .collect();
+            let shot = |n: u64| cuts.partition_point(|c| *c <= n);
             if looks.is_empty() {
-                // shorter than the time between two looks: the nearest one tells
+                // A trim may leave a tiny piece. Never borrow from across a cut.
                 let middle = (a + b) / 2;
                 let near = seen
                     .looks
                     .iter()
+                    .filter(|l| shot(src.frame(l.t)) == shot(a))
                     .min_by_key(|l| src.frame(l.t).abs_diff(middle));
                 looks.extend(near.map(|l| (before + middle - from, faces(l))));
             }
             // a choice holds for the shot of the source it was made in
-            let shot = |n: u64| cuts.iter().filter(|c| **c <= n).count();
             let who = e
                 .follow
                 .iter()

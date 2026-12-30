@@ -627,6 +627,65 @@ def short_middle_clip_needs_room_for_two_transitions(run):
 
 
 
+def portrait(run, graph, duration=5, fps="25", name="moving.mp4"):
+    image = Path(__file__).resolve().parents[1] / "brand" / "example-1.jpg"
+    subprocess.run([
+        "ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i",
+        f"color=0x363636:size=960x540:rate={fps}:duration={duration}", "-i", str(image),
+        "-f", "lavfi", "-i", f"sine=frequency=450:sample_rate=48000:duration={duration}",
+        "-filter_complex", graph, "-map", "[v]", "-map", "2:a", "-c:a", "aac",
+        "-c:v", "libx264", "-crf", "13", "-pix_fmt", "yuv420p", "-threads", "3",
+        "-fps_mode", "vfr", name,
+    ], cwd=run.at, check=True)
+
+
+def face_markers(run, name, width=304):
+    pixels = subprocess.check_output([
+        "ffmpeg", "-v", "error", "-xerror", "-i", name, "-vf", "crop=iw:8:0:132,format=rgb24",
+        "-fps_mode", "passthrough", "-f", "rawvideo", "-",
+    ], cwd=run.at)
+    size = width * 8 * 3
+    assert pixels and len(pixels) % size == 0
+    return [any(row[i] > 210 and row[i+1] > 210 and row[i+2] > 210 for i in range(0, len(row), 3))
+            for row in (pixels[n+12*width:n+15*width] for n in range(0, len(pixels), size))]
+
+
+@case
+def framing_follows_source_timestamps_across_cuts_and_gaps(run):
+    face = "[1:v]crop=240:280:840:112,drawbox=x=116:y=0:w=8:h=12:color=white:t=fill[p];"
+
+    def crop():
+        report = run("edit moving.mp4 --frame 9:16 -o narrow.mp4")
+        assert report["passed"]
+        plan, = report["framing_plan"]
+        assert plan["output_face_check"] is None
+        probe = subprocess.check_output(["ffprobe", "-v", "error", "-show_entries",
+            "stream=codec_type,start_time,duration", "-of", "json", "narrow.mp4"], cwd=run.at)
+        streams = {s["codec_type"]: s for s in json.loads(probe)["streams"]}
+        for key in ("start_time", "duration"):
+            assert abs(float(streams["video"][key]) - float(streams["audio"][key])) < 0.05, streams
+        return plan, face_markers(run, "narrow.mp4")
+
+    for shift, rate, drop in [(p, "25", "") for p in range(5)] + [
+            (2, "30000/1001", ""), (3, "25", ",select='not(eq(mod(n,10),4))'")]:
+        portrait(run, face + "[0:v]drawbox=x=0:y=0:w=iw:h=ih:color=0xaaaaaa:t=fill:"
+                 f"enable='mod(floor((n+{shift})/5),2)'[back];"
+                 f"[back][p]overlay=x='48+620*mod(floor((n-1+{shift})/5),2)':y=130{drop}[v]", 4, rate)
+        plan, seen = crop()
+        assert plan["selected"] > 0 and all(seen), (shift, rate, drop, len(seen), sum(seen), plan)
+        if rate == "25" and not drop:
+            assert len(seen) == 100
+
+    for gap, visible in [("", 125), (":enable='not(between(t,2,2.2))'", 119),
+                         (":enable='not(between(t,2,3))'", 99)]:
+        portrait(run, face + f"[0:v][p]overlay=x='48+124*t':y=130{gap}[v]")
+        plan, seen = crop()
+        assert sum(seen) == visible and seen == face_markers(run, "moving.mp4", 960), plan
+        if visible == 99:
+            assert all(seen[-49:])
+            assert {"lost", "reacquired"} <= {s["state"] for s in plan["output_frames"]}
+
+
 @case
 def optional_engines_distinguish_input_and_dependency_failures(run):
     env = {"PATH": str(run.at), "FFMPEG_SKILL_WORKERS": str(run.at / "missing")}

@@ -308,7 +308,8 @@ fn in_runs(src: &Source, runs: Vec<(f64, f64)>, cache: &Cache) -> Seen {
     // a look that failed is not a look that found nobody
     let mut blind: Option<String> = None;
     for (from, to) in runs {
-        let on = json!({"from": few(from), "to": few(to), "rate": LOOKS});
+        let on =
+            json!({"from": few(from), "to": few(to), "rate": LOOKS, "sampling":"scene-pts-v1"});
         let kept = cache.once(
             "seen",
             &on,
