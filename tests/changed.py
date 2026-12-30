@@ -740,15 +740,44 @@ def interview_switches_are_explicit_and_repeatable(run):
     save()
     cmd = "edit duo.mp4 --frame 9:16 --speaker-plan turns.json -o switch.mp4"
     preview = run(cmd + " --dry-run")["speaker_plan"]
-    assert not (run.at / "switch.mp4").exists()
+    assert not (run.at / "switch.mp4").exists(), "dry run wrote switch.mp4"
     doc = run(cmd)
     assert doc["passed"] and preview == doc["speaker_plan"], doc
-    expected = [True]*50 + [False]*50 + [True]*25
-    assert face_markers(run, "switch.mp4") == expected
+    def check_interview(file):
+        # Positive evidence for both sides: white for A, yellow for B. A missing
+        # white marker alone cannot prove the right person was in the crop.
+        pixels = subprocess.check_output(["ffmpeg", "-v", "error", "-xerror", "-i", file,
+            "-vf", "crop=iw:8:0:132,format=rgb24", "-fps_mode", "passthrough", "-f", "rawvideo", "-"], cwd=run.at)
+        size = 304 * 8 * 3
+        assert len(pixels) == 125 * size, (file, "video bytes", len(pixels))
+        for frame in range(125):
+            start = frame * size + 4 * 304 * 3
+            row = pixels[start:start+304*3]
+            marker = [row[i+2] for i in range(0, len(row), 3) if min(row[i],row[i+1]) > 210]
+            assert len(marker) >= 4, (file, frame, "marker missing", marker)
+            yellow = sum(v < 125 for v in marker)
+            white = sum(v > 200 for v in marker)
+            assert (yellow >= 4 and not white if 50 <= frame < 100 else white >= 4 and not yellow), (
+                file, frame, "marker blue values", marker)
 
-    def audio(file):
-        return subprocess.check_output(["ffmpeg", "-v", "error", "-i", file, "-map", "0:a", "-f", "s16le", "-"], cwd=run.at)
-    assert audio("duo.mp4") == audio("switch.mp4")
+        # Check the presentation interval independently of decoder padding in
+        # the last AAC packet, and every mono sample within its five seconds.
+        def audio(name):
+            stream = json.loads(subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "a",
+                "-show_entries", "stream=start_time,duration,sample_rate,channels", "-of", "json", name], cwd=run.at))
+            track, = stream["streams"]
+            assert track["channels"] == 1 and track["sample_rate"] == "48000", (name, track)
+            assert float(track["start_time"]) == 0 and abs(float(track["duration"]) - 5) < .001, (name, track)
+            pcm = subprocess.check_output(["ffmpeg", "-v", "error", "-xerror", "-i", name,
+                "-map", "0:a", "-f", "s16le", "-"], cwd=run.at)
+            end = 5 * 48000 * 2
+            assert end <= len(pcm) < end + 2048, (name, len(pcm))
+            return pcm[:end]
+
+        before, after = audio("duo.mp4"), audio(file)
+        assert before == after, (file, "first changed sample", next(i//2 for i, (a,b) in enumerate(zip(before,after)) if a != b))
+
+    check_interview("switch.mp4")
     client = Client(run.program, run.at)
     try:
         client.ask("initialize", {"protocolVersion":"2025-11-25", "capabilities":{}, "clientInfo":{"name":"test","version":"1"}})
@@ -759,17 +788,17 @@ def interview_switches_are_explicit_and_repeatable(run):
     finally:
         client.p.stdin.close()
         client.p.wait(timeout=20)
-    assert face_markers(run, "remote.mp4") == expected
+    check_interview("remote.mp4")
     fast = run(cmd + " --speed 2 --from 1 --dry-run")
     assert [s["from"] for s in fast["speaker_plan"]] == [0, 0.52, 1.52], fast
     save(turns=turns + [dict(start=1, end=3, speaker_id=None)])
     overlap = run(cmd + " --focus right@1-2 --dry-run")["speaker_plan"]
     assert [s["reason"] for s in overlap] == ["mapped", "manual", "overlap", "mapped", "mapped"], overlap
-    assert overlap[2]["focus"] == "wide"
+    assert overlap[2]["focus"] == "wide", overlap
     save(clock="output", min_confidence=.75, turns=[dict(start=0, end=1, speaker_id=None, confidence=1),
          dict(start=1,end=2,speaker_id="A",confidence=.5)])
     unknown = run(cmd + " --dry-run")["speaker_plan"]
-    assert [s["reason"] for s in unknown] == ["unknown", "low_confidence", "silence"]
+    assert [s["reason"] for s in unknown] == ["unknown", "low_confidence", "silence"], unknown
     save(turns=[dict(start=0,end=1,speaker_id="A")], fallback="hold")
     held = run(cmd + " --focus whole@0.5-1 --dry-run")["speaker_plan"]
     assert held[-1]["focus"] == "whole" and held[-1]["reason"] == "silence", held
