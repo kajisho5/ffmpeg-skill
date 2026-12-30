@@ -329,13 +329,25 @@ pub(super) fn run(domain: &str, v: &Value) -> Outcome {
             out.stderr.chars().take(512).collect::<String>()
         )));
     }
-    // Match CLI input conversion for the worker too. Parsing with different
-    // floating-point readers moved timestamps and landmarks by one ULP.
-    let mut doc = ffskill::pyjson::parse_json(
-        &fs::read_to_string(output).map_err(|e| Problem::verification(e.to_string()))?,
-    )
-    .map_err(Problem::verification)?;
-    if out.code != 0 || doc["ok"] == false {
+    // A failed process may leave a partial response. Prefer an engine's
+    // structured diagnostic if it managed to write one before failing.
+    let parsed = fs::read_to_string(output)
+        .map_err(|e| e.to_string())
+        .and_then(|s| ffskill::pyjson::parse_json(&s));
+    if out.code != 0 {
+        let message = parsed
+            .as_ref()
+            .ok()
+            .and_then(|v| v.get("error"))
+            .map(Value::to_string)
+            .unwrap_or_else(|| out.stderr.chars().take(512).collect());
+        return Err(Problem::execution(format!(
+            "{domain}/{engine_id} exited {}: {message}",
+            out.code
+        )));
+    }
+    let mut doc = parsed.map_err(Problem::verification)?;
+    if doc["ok"] == false {
         return Err(Problem::execution(format!(
             "{domain}/{engine_id}: {}",
             doc["error"]
@@ -360,8 +372,7 @@ pub(super) fn run(domain: &str, v: &Value) -> Outcome {
         }
         let mut probes = vec![];
         for path in &paths {
-            regular(path).map_err(Problem::verification)?;
-            let probe = tool("probe", std::slice::from_ref(path)).map_err(Problem::verification)?;
+            let probe = probe_result(path)?;
             if probe["format"] != "wav"
                 || probe["stream_counts"]["audio"] != 1
                 || !probe["duration"].as_f64().is_some_and(|t| t > 0.)

@@ -48,6 +48,44 @@ impl From<&str> for Problem {
         message.to_owned().into()
     }
 }
+fn media_problem(kind: &str, msg: String, output: bool) -> Problem {
+    match kind {
+        "dependency" | "missing_tool" => Problem::dependency(msg),
+        "verification" => Problem::verification(msg),
+        _ if output => Problem::verification(msg),
+        "input" | "usage" => msg.into(),
+        _ => Problem::execution(msg),
+    }
+}
+
+fn input_media(name: &str, args: &[String]) -> Outcome {
+    super::media::tool_with_kind(name, args).map_err(|(kind, msg)| media_problem(&kind, msg, false))
+}
+
+fn probe_result(path: &str) -> Outcome {
+    regular(path).map_err(Problem::verification)?;
+    super::media::tool_with_kind("probe", &[path.to_owned()])
+        .map_err(|(kind, msg)| media_problem(&kind, msg, true))
+}
+
+#[cfg(test)]
+mod error_tests {
+    use super::*;
+    #[test]
+    fn unsupported_ffmpeg_is_a_dependency_on_both_sides_of_a_render() {
+        for output in [false, true] {
+            assert_eq!(
+                media_problem("missing_tool", "unsupported version".into(), output).kind,
+                "dependency"
+            );
+            assert_eq!(
+                media_problem("input", "bad media".into(), output).kind,
+                if output { "verification" } else { "input" }
+            );
+        }
+    }
+}
+
 fn required(name: &str) -> Result<String, Problem> {
     os::which(name).ok_or_else(|| Problem::dependency(format!("missing {name} on PATH")))
 }

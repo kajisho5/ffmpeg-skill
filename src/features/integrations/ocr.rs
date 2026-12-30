@@ -2,15 +2,6 @@
 //! a text file as an input list: pass it a decoded PNG only.
 use super::*;
 
-fn media(name: &str, args: &[String]) -> Outcome {
-    super::super::media::tool_with_kind(name, args).map_err(|(kind, msg)| match kind.as_str() {
-        "input" | "usage" => msg.into(),
-        "dependency" => Problem::dependency(msg),
-        "verification" => Problem::verification(msg),
-        _ => Problem::execution(msg),
-    })
-}
-
 use std::collections::BTreeMap;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -157,7 +148,7 @@ pub(super) fn run(v: &Value) -> Outcome {
     let lang = langs.join("+");
     required("ffprobe")?;
     required("ffmpeg")?;
-    let meta = media("probe", std::slice::from_ref(&path))?;
+    let meta = input_media("probe", std::slice::from_ref(&path))?;
     let width = meta["video"]["display_width"]
         .as_u64()
         .ok_or("missing video width")?;
@@ -180,7 +171,7 @@ pub(super) fn run(v: &Value) -> Outcome {
         {
             return Err(format!("timestamp outside input: {t}").into());
         }
-        let data = media(
+        let data = input_media(
             "look",
             &[
                 path.clone(),
