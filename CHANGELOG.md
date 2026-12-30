@@ -8,7 +8,7 @@
   transcript rows at cue boundaries and natural breaks while preserving sentence numbers (#1056).
 - Show undo, redo and help on narrow screens (#1038). Offer manual copying if clipboard access fails
   (#1039). Keep a finished render associated with the edit that produced it (#1041).
-- **Only this** selects the entire interval and clears previous manual cuts consistently (#1037).
+- The timeline’s **Only this** action selects the entire interval and clears previous manual cuts consistently (#1037).
   Preserve quoted filenames in the missing-output hint for multi-file edits (#1040).
 
 ## 5.6.6

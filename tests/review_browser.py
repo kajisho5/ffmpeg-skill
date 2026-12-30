@@ -61,6 +61,8 @@ def portable(browser, at, width):
     else:
         restore.press("Enter")
     page.wait_for_function("!asking")
+    if not mobile:
+        assert restore.evaluate("e=>document.activeElement===e")
     restored = js("plan.kept")
     assert len(restored) == len(original)-1 and original[-1] == restored[-1]
     edit, times = js("edit"), js("plan.cut_times")
@@ -148,6 +150,8 @@ def main(app):
             edit, times = portable(browser, at, width)
         restored = render(app, at, "restored", "--edit", json.dumps(edit))
         assert restored["cut_times"] == times
+        pause = next(c for c in restored["conditions"] if c["name"] == "longest_pause")
+        assert pause["result"] == "pass" and pause["got"] <= 0.7, pause
         delta = before["kept"][1][0] - before["kept"][0][1]
         for i in [1,2]:
             shift = restored["captions"][i][0] - before["captions"][i][0]

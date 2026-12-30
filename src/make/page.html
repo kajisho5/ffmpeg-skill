@@ -967,7 +967,7 @@ function pauseList() {
   const restored = edit.restore_pauses || [];
   for (const [a,b] of plan.pause_gaps) {
     const on = within(restored, (a+b)/2);
-    list.append(el('button', {class:'plain', onclick: () => {
+    list.append(el('button', {id:'pause-'+a+'-'+b, class:'plain', onclick: () => {
       const next = on ? restored.flatMap(([x,y]) => [[x,Math.min(y,a)],[Math.max(x,b),y]].filter(r=>r[1]>r[0]))
         : joined([...restored,[a,b]]);
       change({restore_pauses:next});
@@ -1004,6 +1004,7 @@ function panel() {
     el('section', {}, heading(say('Loudness', '音の大きさ'), 'LUFS'), el('div', {class: 'seg wide', role: 'radiogroup'},
       ...[[-14, say('Apps', 'アプリ')], [-16, 'Podcast'], [-23, 'TV']].map(([v, n]) => radio(loud === v, `${n} ${v} LUFS`, {onclick: () => change({lufs: v === -14 ? null : v})}, `${n} ${String(v).replace('-', '−')}`)))),
     checks(), handover());
+  if (focus && focus.startsWith('pause-')) $(focus)?.focus({preventScroll:true});
 }
 const place916 = () => plan && plan.frame[1] > plan.frame[0] && plan.safe[3] !== plan.safe[2] || plan && plan.safe[1] > 0.1;
 const TOLD = {
@@ -1011,7 +1012,7 @@ const TOLD = {
   max_seconds: c => say(`${round(c.got)} long, ${round(c.want)} allowed`, `長さ ${round(c.got)}（${round(c.want)} まで）`),
   loudness: c => say(`Loudness ${c.got.toFixed(1)} LUFS`, `音の大きさ ${c.got.toFixed(1)} LUFS`),
   true_peak: c => say(`Loudest peak ${c.got.toFixed(1)} dBTP`, `音の頂点 ${c.got.toFixed(1)} dBTP`),
-  longest_pause: c => say(`Longest pause ${c.got.toFixed(1)} s`, `いちばん長い間 ${c.got.toFixed(1)}秒`),
+  longest_pause: c => say(`Longest pause excluding restored time ${c.got.toFixed(1)} s`, `復元分を除く最長の間 ${c.got.toFixed(1)}秒`),
   face_in_frame: c => say(`Face in the frame ${Math.round(c.got * 100)}% of the time`, `顔が枠の中にある時間 ${Math.round(c.got * 100)}%`),
   captions: () => say("Captions clear of the app's buttons", '字幕がアプリのボタンに隠れない'),
 };

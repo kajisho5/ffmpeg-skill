@@ -175,7 +175,7 @@ For originals over 300 seconds or a failed preview, the page needs the original 
 that path exists. The finished export always stays separate. [What the page can reveal](PRIVACY.md).
 
 Click **Source** under a transcript row to hear it in the original recording. **Copy cut times** lists each
-source and clip range in elapsed time. Use **Individual pauses** to restore one automatic cut. **Only this**
+source and clip range in elapsed time. Use **Individual pauses** to restore one automatic cut. The timeline’s **Only this** action
 keeps the selected interval and clears previous manual cuts. Chinese text can occupy several rows with
 the same sentence number. For a corrected transcript, start with `ffmpeg-skill review talk.mp4 --captions corrected.srt --language zh`.
 

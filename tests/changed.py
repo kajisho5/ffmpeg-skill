@@ -95,17 +95,21 @@ def review_cut_times_and_chinese_rows(run):
 
 @case
 def review_recovery_hint_round_trips(run):
-    names = ["会議 動画.mp4", "O'Brien 声.mp4"]
+    names = ["-会議 動画.mp4", "O'Brien’s 声.mp4"]
     for src, name in zip(["a.mp4", "b.mp4"],names):
         shutil.copyfile(run.at / src,run.at / name)
-    err = run(["edit",*names,"--no-overwrite"], fails=2)["error"]
+    result = subprocess.run([run.program,"edit","--json","--",*names],cwd=run.at,
+                            capture_output=True,text=True,encoding="utf-8")
+    assert result.returncode == 2, result
+    err = json.loads(result.stdout)["error"]
     args = err["details"]["argv"]
-    assert args == ["ffmpeg-skill","edit",*names,"-o","OUTPUT"], err
+    assert args == ["ffmpeg-skill","edit","-o","OUTPUT","--",*names], err
     if os.name != "nt":
         assert shlex.split(err["hint"]) == args, err
     else:
-        assert "PowerShell" in err["hint"] and "'O''Brien 声.mp4'" in err["hint"], err
-    run([*args[1:-1],"joined.mp4"])
+        assert "PowerShell" in err["hint"] and "'O''Brien’’s 声.mp4'" in err["hint"], err
+    args[3]="joined.mp4"
+    subprocess.run([run.program,*args[1:]],cwd=run.at,check=True,capture_output=True)
     length = subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration",
         "-of","csv=p=0","joined.mp4"],cwd=run.at)
     assert abs(float(length)-7)<.1, length

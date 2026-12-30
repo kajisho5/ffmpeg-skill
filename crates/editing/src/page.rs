@@ -48,7 +48,6 @@ fn review_rows(h: &Heard) -> Vec<(usize, usize, usize)> {
         .split(['-', '_'])
         .next()
         .is_some_and(|l| l.eq_ignore_ascii_case("zh"));
-    let mut cues = h.cue_starts.iter().peekable();
     for (n, s) in h.sentences.iter().enumerate() {
         let mut start = s.from;
         while start < s.to {
@@ -58,15 +57,11 @@ fn review_rows(h: &Heard) -> Vec<(usize, usize, usize)> {
                 let mut best = None;
                 for i in start..s.to {
                     let w = &h.words[i];
-                    let mut cue = false;
-                    while cues.next_if(|t| **t <= w.start + 0.001).is_some() {
-                        cue = true;
-                    }
                     chars += w.text.chars().count();
                     if i == start {
                         continue;
                     }
-                    if cue {
+                    if h.cue_starts.binary_search(&i).is_ok() {
                         end = i;
                         break;
                     }
@@ -273,7 +268,7 @@ mod tests {
             .collect();
         let mut h = Heard::new(words, vec![], "zh-TW".into(), "test.srt".into(), true);
         assert_eq!(h.sentences.len(), 1);
-        h.cue_starts = vec![8., 15., 22.];
+        h.cue_starts = vec![0, 7, 14];
         assert_eq!(review_rows(&h), [(0, 7, 1), (7, 14, 1), (14, 20, 1)]);
         h.cue_starts.clear();
         assert_eq!(review_rows(&h), [(0, 8, 1), (8, 16, 1), (16, 20, 1)]);
@@ -281,6 +276,23 @@ mod tests {
             h.language = lang.into();
             assert_eq!(review_rows(&h), [(0, 20, 1)]);
         }
+    }
+
+    #[test]
+    fn overlapping_cues_keep_their_own_words() {
+        let words = "甲乙丙丁戊己庚辛"
+            .chars()
+            .zip([0., 1., 2., 3., 4., 3., 4., 5.])
+            .map(|(c, t)| Word {
+                text: c.to_string(),
+                start: t,
+                end: t + 1.,
+                sure: 1.,
+            })
+            .collect();
+        let mut h = Heard::new(words, vec![], "zh".into(), "two.srt".into(), true);
+        h.cue_starts = vec![0, 5];
+        assert_eq!(review_rows(&h), [(0, 5, 1), (5, 8, 1)]);
     }
 
     #[test]

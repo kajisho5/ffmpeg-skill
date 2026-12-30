@@ -19,6 +19,8 @@ pub struct Plan {
     pub kept: Vec<(f64, f64)>,
     /// Gaps eligible for individual restoration, including restored ones.
     pub pause_gaps: Vec<(f64, f64)>,
+    /// Restored portions on the finished clock, for independent pause measurement.
+    pub restored: Vec<(f64, f64)>,
     pub window: Window,
     /// The faces as they stand in the finished frame, by its frame number.
     pub faces: Vec<(u64, Face)>,
@@ -92,6 +94,19 @@ pub fn kept(src: &Clip, h: &Heard, e: &Edit) -> Vec<(f64, f64)> {
 
 type Spans = Vec<(f64, f64)>;
 
+/// Share the exact millisecond endpoints used for the browser controls.
+fn gap_times(src: &Clip, (a, b): (f64, f64)) -> (f64, f64) {
+    let t = |v| (src.time(src.frame(v)) * 1000.).round() / 1000.;
+    (t(a), t(b))
+}
+
+fn restored(e: &Edit, (a, b): (f64, f64)) -> bool {
+    let middle = (a + b) * 0.5;
+    e.restore_pauses
+        .iter()
+        .any(|&(x, y)| x <= middle && middle < y)
+}
+
 /// Only restore intervals that survive the identical edit with global pause
 /// shortening disabled. This excludes manual cuts, fillers and unselected speech.
 fn with_pauses(src: &Clip, h: &Heard, e: &Edit) -> (Spans, Spans) {
@@ -123,12 +138,11 @@ fn with_pauses(src: &Clip, h: &Heard, e: &Edit) -> (Spans, Spans) {
     }
     gaps.retain(|&(a, b)| src.frame(b) > src.frame(a));
     if !e.restore_pauses.is_empty() {
-        kept.extend(gaps.iter().copied().filter(|&(a, b)| {
-            let middle = (a + b) * 0.5;
-            e.restore_pauses
-                .iter()
-                .any(|&(x, y)| x <= middle && middle < y)
-        }));
+        kept.extend(
+            gaps.iter()
+                .copied()
+                .filter(|&gap| restored(e, gap_times(src, gap))),
+        );
         kept.sort_by(|x, y| x.0.total_cmp(&y.0));
         kept = merge_kept(kept);
     }
@@ -507,10 +521,7 @@ pub fn plan(
 ) -> Result<Plan, String> {
     let (ranges, gaps) = with_pauses(src, h, e);
     // Display and save the same frame boundaries as the delivered cuts.
-    let pause_gaps = gaps
-        .into_iter()
-        .map(|(a, b)| (src.time(src.frame(a)), src.time(src.frame(b))))
-        .collect();
+    let pause_gaps: Spans = gaps.into_iter().map(|gap| gap_times(src, gap)).collect();
     let pieces = whole(src, &ranges);
     if pieces.is_empty() {
         return Err("nothing is left of the video".into());
@@ -611,11 +622,18 @@ pub fn plan(
             });
             title
         });
+    let restored = pause_gaps
+        .iter()
+        .copied()
+        .filter(|&gap| restored(e, gap))
+        .flat_map(|(a, b)| pace::went(a, b, &kept))
+        .collect();
     Ok(Plan {
         frame,
         pieces,
         kept,
         pause_gaps,
+        restored,
         window,
         faces,
         pages,
@@ -690,6 +708,21 @@ mod tests {
         for t in [1.1, 2.3, 3.1, 3.8, 8.5] {
             assert!(pace::moved(t, &k).is_some(), "{t}: {k:?}");
         }
+    }
+
+    #[test]
+    fn a_changed_gap_matches_the_displayed_frame_midpoint() {
+        let (mut c, mut h) = talk(10.);
+        c.rate = (25, 1);
+        h.words.clear();
+        h.speech = vec![(0., 1.868), (3.908, 6.), (8., 10.)];
+        let e = Edit {
+            restore_pauses: vec![(2., 2.92)],
+            ..Edit::default()
+        };
+        let (k, g) = with_pauses(&c, &h, &e);
+        assert_eq!(gap_times(&c, g[0]), (2., 3.84));
+        assert_eq!(k.len(), 3);
     }
 
     #[test]
