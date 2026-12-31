@@ -36,7 +36,7 @@ With a local vocabulary, use `review INPUT --language zh --glossary terms.txt` o
 Mandarin phrase of 3–32 Han characters or an explicit HEARD=RIGHT pair. Use a pair for shorter names. Check each suggestion against the source
 before accepting it. A similar pronunciation does not establish what was said.
 
-Run `ffmpeg-skill` (or `npx -y --prefer-offline ffmpeg-skill@5.6.14`). For a specified edit, put the changes in **one** call. The answer gives
+Run `ffmpeg-skill` (or `npx -y --prefer-offline ffmpeg-skill@5.6.15`). For a specified edit, put the changes in **one** call. The answer gives
 size, length and check results. Save extra calls for explicit verification or unresolved checks.
 
 ## Change a video or a sound
@@ -58,7 +58,7 @@ video (another container, tags) keeps them all.
 - green screen: `--behind beach.jpg` (or a video)
 - fades: `--fade 1` at both ends, `--fade-in 1`, `--fade-out 1`
 - captions: `--captions subs.srt`, or `--captions auto` to write what is said; `--captions-to out.srt` (or `track`) puts them there instead of on the picture; two languages to choose from: `--captions en.srt --captions ja.srt --captions-to track`. A single input uses source time. With several inputs, captions default to output time. Use `--caption-clock source` for a file timed to the full inputs joined in order, before cuts and speed changes. Check `caption_reports` in `--json` for dropped or shortened cues. Subtitles the picture already has are left out of a cropped frame (`--old-captions keep` leaves them)
-- time: `--speed 2`, `--no-pauses`, `--no-ums` (every um and uh out; needs `ffmpeg-skill setup speech`), `--trim` (only the silence at both ends)
+- time: `--speed 2`, `--no-pauses` (on a screen recording with `--keep-moving`: pauses in which the screen changes stay), `--no-ums` (every um and uh out; needs `ffmpeg-skill setup speech`), `--trim` (only the silence at both ends)
 - sound: `--mute`, `--lufs -14`, `--clean` (hum and noise out), `--gain 6` (dB; only for a while: `--gain -6@0:30-0:40`), `--sound-delay -0.2` (earlier; 0.2 is later), `--audio new.wav` (instead), `--music song.mp3` (under it, quieter while somebody speaks)
 - `--rotate 90` turns clockwise: a picture that fell over to the right needs `--rotate 270`
 - one picture: `-o frame.jpg --at 4`
