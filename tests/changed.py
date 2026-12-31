@@ -2381,15 +2381,18 @@ def a_camera_that_began_late_is_shown_from_there(run):
 @case
 def a_pause_in_which_the_screen_changes_can_stay(run):
     # sound but for 2-5, 6.5-9 and 11-14; the pointer moves all the time, a window opens at 7
-    run.make("""-f lavfi -i color=0xE8E8E8:s=640x360:r=25:d=16 -f lavfi -i color=0x202020:s=12x12:r=25 -f lavfi -i sine=440:d=16
-             -filter_complex "[0][1]overlay=x='100+15*t':y='150+5*sin(3*t)':shortest=1,drawbox=x=300:y=50:w=150:h=120:c=0x3060A0:t=fill:enable='gte(t,7)'[v];
+    run.make("""-f lavfi -i color=0xE8E8E8:s=640x360:r=25:d=16 -f lavfi -i color=0x202020:s=16x16:r=25 -f lavfi -i sine=440:d=16
+             -filter_complex "[0][1]overlay=x='100+40*t':y='150+5*sin(3*t)':shortest=1,drawbox=x=300:y=50:w=150:h=120:c=0x3060A0:t=fill:enable='gte(t,7)'[v];
              [2]volume='if(between(t,2,5)+between(t,6.5,9)+between(t,11,14),0,1)':eval=frame[a]" -map [v] -map [a]
              -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac""", "screen.mp4")
     plain, stays = (run("silence screen.mp4 --list" + more) for more in ("", " --keep-moving"))
     assert "kept_moving" not in plain and len(plain["keep"]) == 4, plain["keep"]
     (one,) = stays["kept_moving"]
     assert len(stays["keep"]) == 3 and stays["silences"] == plain["silences"], stays["keep"]
-    assert one["start"] < 7 <= one["changes_at"] < 7.4 and one["end"] < 9, one
+    assert one["start"] < 7 <= one["changes_at"] < 7.4 and one["end"] < 9.1, one
+    # the change is in the part of the silence that stays beside the sound: the rest of it stays too
+    (late,) = run("silence screen.mp4 --list --keep-moving --margin-tail 1")["kept_moving"]
+    assert abs(late["changes_at"] - one["changes_at"]) < 0.01, late
     assert abs(run("silence screen.mp4 --keep-moving -o kept.mp4")["probe"]["duration"] - stays["kept_duration"]) < 0.1
 
     # the same with somebody talking, in one call of edit
@@ -2402,6 +2405,11 @@ def a_pause_in_which_the_screen_changes_can_stay(run):
     plain, stays = (run("edit shown.mp4 --no-pauses -o cut.mp4" + more) for more in ("", " --keep-moving"))
     assert 2 < stays["seconds"] - plain["seconds"] < 3, (plain, stays)
     assert any("a pause in which the picture changes" in d for d in stays["did"]), stays["did"]
+    # a window that opens just after the last word, in the part of the silence that stays anyway
+    run.make(f"-f s16le -ar 16000 -ac 1 -i {shlex.quote(said.as_posix())} -af atrim=0:3.2,apad=pad_dur=3", "last.wav")
+    run.make("""-f lavfi -i color=0xE8E8E8:s=640x360:r=25:d=6.2 -i last.wav -vf "drawbox=x=300:y=50:w=150:h=120:c=0x3060A0:t=fill:enable='gte(t,3.2)'"
+             -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac""", "last.mp4")
+    assert any("a pause in which" in d for d in run("edit last.mp4 --no-pauses --keep-moving -o cut.mp4")["did"])
     # a recording that holds a picture only where something changes, and one whose picture ends before its sound
     run.make("-i screen.mp4 -vf select='eq(n\\,0)+eq(n\\,175)+eq(n\\,399)' -fps_mode vfr -c:v libx264 -preset ultrafast -c:a copy", "seldom.mp4")
     run.make("-i seldom.mp4 -i screen.mp4 -map 0:v -map 1:a -c copy -t 16", "seldom.mkv")

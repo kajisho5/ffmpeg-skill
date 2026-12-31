@@ -10,7 +10,8 @@ const WIDE: usize = 160;
 const HIGH: usize = 90;
 /// How much lighter or darker a cell has to be, and the part of all cells that makes a change of the picture.
 const STEP: u8 = 20;
-const PART: f64 = 0.0025;
+/// A pointer that moves changes the cells it leaves and those it comes to: this is above twice a large one.
+const PART: f64 = 0.005;
 /// The picture a pause is compared with is from so long before it: what a click changes at once counts too.
 const BEFORE: f64 = 0.25;
 
@@ -24,12 +25,13 @@ pub struct Moving {
     pub part: f64,
 }
 
-/// Those of `pauses` in which the picture changes. `None`: the picture could not be read.
+/// For each of `pauses` the change of the picture in it, if there is one. `None`: the picture could not be read.
+/// A pause is the whole silence, with the parts of it that stay beside the speech anyway: a change is often there.
 ///
 /// The file is read once, from its beginning to the end of the last pause. A recording of a screen may hold a picture
 /// only where something changes: what is in view when a pause begins can be from long before it, and `fps` before
 /// anything is left out goes on showing it.
-pub fn moving(path: &str, pauses: &[(f64, f64)]) -> Option<Vec<Moving>> {
+pub fn moving(path: &str, pauses: &[(f64, f64)]) -> Option<Vec<Option<Moving>>> {
     let mut looks: Vec<Look> = pauses.iter().map(|p| Look::of(*p)).collect();
     let Some(end) = pauses.iter().map(|p| p.1).reduce(f64::max) else {
         return Some(vec![]);
@@ -58,7 +60,7 @@ pub fn moving(path: &str, pauses: &[(f64, f64)]) -> Option<Vec<Moving>> {
     }) else {
         timed_out(&cmd, limit.unwrap_or(0.0));
     };
-    (out.code == 0).then(|| looks.into_iter().filter_map(|l| l.found).collect())
+    (out.code == 0).then(|| looks.into_iter().map(|l| l.found).collect())
 }
 
 /// One pause while the pictures go by: the numbers of the picture before it and of its last one.
@@ -111,14 +113,17 @@ mod tests {
     #[test]
     fn a_pointer_is_no_change_of_the_picture_and_a_menu_is() {
         let still = vec![200u8; WIDE * HIGH];
-        let square = |wide: usize, high: usize, to: u8| {
+        let at = |x: usize, wide: usize, high: usize, to: u8| {
             let mut f = still.clone();
             for y in 40..40 + high {
-                f[y * WIDE + 30..y * WIDE + 30 + wide].fill(to);
+                f[y * WIDE + x..y * WIDE + x + wide].fill(to);
             }
             f
         };
+        let square = |wide, high, to| at(30, wide, high, to);
         assert!(other(&still, &square(3, 3, 0)) < PART);
+        // a large one, from one place to another
+        assert!(other(&at(30, 5, 5, 0), &at(90, 5, 5, 0)) < PART);
         assert!(other(&still, &square(20, 20, 185)) < PART);
         assert!(other(&still, &square(20, 6, 60)) >= PART);
     }

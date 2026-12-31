@@ -387,14 +387,15 @@ fn stretches(
         } else {
             let before: f64 = kept.iter().map(|k| k.1.min(end) - k.0).sum();
             let talk = pace::without(&said, &ums);
-            let mut talk = pace::keep(&talk, &ums, &[], end, &Pace::default());
+            let mut paced = pace::keep(&talk, &ums, &[], end, &Pace::default());
             if w.keep_moving {
-                talk = with_moving(src, talk, &kept, &ums, did);
+                paced = with_moving(src, paced, &talk, &kept, &ums, did);
             }
             kept = kept
                 .iter()
                 .flat_map(|k| {
-                    talk.iter()
+                    paced
+                        .iter()
                         .map(|t| (t.0.max(k.0), t.1.min(k.1)))
                         .collect::<Vec<_>>()
                 })
@@ -408,10 +409,12 @@ fn stretches(
 }
 
 /// `talk` and the pauses around it in which the picture changes. Only those in `kept` are looked at, and where
-/// somebody hesitates (`ums`) is no pause.
+/// somebody hesitates (`ums`) is no pause. `talk` reaches into the silence beside what is `said`: whether the picture
+/// changes is asked of the whole silence.
 fn with_moving(
     src: &Source,
     talk: Vec<(f64, f64)>,
+    said: &[(f64, f64)],
     kept: &[(f64, f64)],
     ums: &[(f64, f64)],
     did: &mut Vec<String>,
@@ -430,12 +433,25 @@ fn with_moving(
         .filter(|p| p.1 - p.0 > 0.01)
         .collect();
     let pauses = pace::without(&pauses, ums);
-    let Some(stay) = moving(&src.path, &pauses) else {
+    let whole = |p: &(f64, f64)| {
+        let within = kept.iter().find(|k| k.0 <= p.0 && p.1 <= k.1).unwrap_or(p);
+        let heard = || said.iter().chain(ums);
+        let from = heard().map(|s| s.1).filter(|t| *t <= p.0);
+        let to = heard().map(|s| s.0).filter(|t| *t >= p.1);
+        (from.fold(within.0, f64::max), to.fold(within.1, f64::min))
+    };
+    let silences: Vec<_> = pauses.iter().map(whole).collect();
+    let Some(found) = moving(&src.path, &silences) else {
         die(format!(
             "--keep-moving: the picture of {} could not be read",
             src.path
         ));
     };
+    let stay: Vec<_> = pauses
+        .iter()
+        .zip(found)
+        .filter_map(|(p, m)| m.map(|_| *p))
+        .collect();
     if stay.is_empty() {
         did.push("the picture changes in none of the pauses".into());
         return talk;
@@ -443,7 +459,7 @@ fn with_moving(
     let said = stay
         .iter()
         .take(5)
-        .map(|m| format!("{} to {}", clock(m.from), clock(m.to)));
+        .map(|m| format!("{} to {}", clock(m.0), clock(m.1)));
     did.push(format!(
         "left {} in which the picture changes: {}{}",
         match stay.len() {
@@ -453,10 +469,7 @@ fn with_moving(
         said.collect::<Vec<_>>().join(", "),
         if stay.len() > 5 { ", ..." } else { "" }
     ));
-    let mut all: Vec<_> = talk
-        .into_iter()
-        .chain(stay.iter().map(|m| (m.from, m.to)))
-        .collect();
+    let mut all: Vec<_> = talk.into_iter().chain(stay).collect();
     all.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut out: Vec<(f64, f64)> = vec![];
     for t in all {

@@ -975,25 +975,27 @@ pub fn main() {
             );
         }
     }
-    let mut quiet: Vec<Span> = if by_sentence {
-        let own = |(span, at): (&Span, &&str)| {
-            let tail = if *at == "sentence_end" {
-                sentence_tail
-            } else {
-                tail
-            };
-            inside_margin(&[*span], duration, tail, lead, sound)
+    // each silence and what goes of it: the margins stay
+    let own = |(i, span): (usize, &Span)| {
+        let tail = if positions.get(i) == Some(&"sentence_end") {
+            sentence_tail
+        } else {
+            tail
         };
-        silences.iter().zip(&positions).flat_map(own).collect()
-    } else {
-        inside_margin(&silences, duration, tail, lead, sound)
+        let goes = inside_margin(&[*span], duration, tail, lead, sound);
+        goes.first().map(|q| (*span, *q))
     };
+    let mut cuts: Vec<(Span, Span)> = silences.iter().enumerate().filter_map(own).collect();
     let mut moved = vec![];
     if keep_moving && Path::new(&input).exists() {
-        moved = crate::moving::moving(&input, &quiet)
+        let whole = |(s, q): &(Span, Span)| (pmin(s.0, q.0), pmax(pmin(s.1, duration), q.1));
+        let found = crate::moving::moving(&input, &cuts.iter().map(whole).collect::<Vec<_>>())
             .unwrap_or_else(|| die("--keep-moving: the picture of this input could not be read"));
-        quiet.retain(|q| !moved.iter().any(|m| m.from == q.0));
+        let mut stays = found.iter().map(Option::is_some);
+        cuts.retain(|_| stays.next() != Some(true));
+        moved = found.into_iter().flatten().collect();
     }
+    let quiet: Vec<Span> = cuts.iter().map(|c| c.1).collect();
     let video_out = truthy(&meta["video"]) && !is_audio_output(output_arg.as_deref().unwrap_or(""));
     let kept_of = |out: &[Span]| {
         let keeps = keep_ranges(&merge_spans(out), duration, min_keep);
