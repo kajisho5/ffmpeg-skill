@@ -2467,12 +2467,14 @@ def spoken_takes_keep_the_colour_of_every_source(run):
     if "zscale" not in subprocess.check_output(["ffmpeg", "-v", "error", "-filters"], text=True):
         return
     orange = "-f lavfi -i color=0xD06030:s=320x180:r=25:d=1,format=gbrp"
-    linear = "zscale=tin=bt709:pin=bt709:min=bt709:rin=tv:t=linear,format=gbrpf32le,zscale=p=bt2020,zscale=t=bt2020-10:m=bt2020nc:r=tv"
+    # FFmpeg 9 writes no primaries unless the frames have them.
+    linear = "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709,zscale=tin=bt709:pin=bt709:min=bt709:rin=tv:t=linear,format=gbrpf32le,zscale=p=bt2020,zscale=t=bt2020-10:m=bt2020nc:r=tv"
     for name, source, change, tags in [
             ("hd", orange, "scale=out_color_matrix=bt709:out_range=tv", "bt709 bt709 bt709 tv"),
             ("sd", orange, "scale=out_color_matrix=bt601:out_range=tv", "smpte170m smpte170m smpte170m tv"),
             ("full", orange, "scale=out_color_matrix=bt709:out_range=pc", "bt709 bt709 bt709 pc"),
-            ("wide", "-i hd.mp4", linear, "bt2020nc bt2020 bt2020-10 tv")]:
+            ("wide", "-i hd.mp4", linear, "bt2020nc bt2020 bt2020-10 tv"),
+            ("half", "-i wide.mp4", "setparams=color_primaries=unknown:color_trc=unknown", "bt2020nc unknown unknown tv")]:
         space, primaries, transfer, span = tags.split()
         run.make(f"{source} -f lavfi -i sine=r=48000:d=1 -map 0:v -map 1:a -vf {change},format=yuv420p "
                  f"-c:v libx264 -crf 8 -colorspace {space} -color_primaries {primaries} "
