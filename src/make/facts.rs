@@ -35,6 +35,9 @@ pub struct Ask {
 /// What an edit uses, a little wider, when that is less than the source: of a talk of an hour only the two
 /// minutes asked for are listened to.
 pub fn hull(e: &Edit, src: &Source) -> Vec<(f64, f64)> {
+    if e.full_transcript && !e.fix.is_empty() {
+        return vec![];
+    }
     around(&e.only, src)
 }
 
@@ -62,6 +65,16 @@ pub fn around(stretches: &[(f64, f64)], src: &Source) -> Vec<(f64, f64)> {
 
 /// `told`: the seconds listened to and the words so far, while it goes on.
 pub fn heard(src: &Source, ask: &Ask, cache: &Cache, told: impl FnMut(f64, &[Word])) -> Heard {
+    recording(src, ask, cache, told, None)
+}
+
+fn recording(
+    src: &Source,
+    ask: &Ask,
+    cache: &Cache,
+    told: impl FnMut(f64, &[Word]),
+    raw: Option<&mut Vec<Value>>,
+) -> Heard {
     let nothing = || Heard::new(vec![], vec![], String::new(), String::new(), false);
     let mut out = nothing();
     let model = if ask.file.is_some() {
@@ -108,6 +121,17 @@ pub fn heard(src: &Source, ask: &Ask, cache: &Cache, told: impl FnMut(f64, &[Wor
                 let said = listen::hear(track, m, lang, heard::thinking_aloud, told);
                 (out.language, out.from, out.known) = (said.language, said.from, true);
                 all = said.words;
+            }
+            // Capture model output before fillers are removed or punctuation moves.
+            if let Some(raw) = raw {
+                raw.extend(all.iter().map(|w| {
+                    json!([
+                        w.text,
+                        few(w.start + zero),
+                        few(w.end + zero),
+                        few(w.sure as f64)
+                    ])
+                }));
             }
             out.speech = pace::speech(&pcm, &chances, &all);
             (out.words, out.ums) = heard::apart(all, &out.language);
@@ -343,10 +367,15 @@ fn in_runs(src: &Source, runs: Vec<(f64, f64)>, cache: &Cache) -> Seen {
 }
 
 /// Listen, and look at the same time where the source is short enough to look at all of it.
-pub fn both(src: &Source, ask: &Ask, cache: &Cache) -> (Heard, Option<Seen>) {
+pub fn both(
+    src: &Source,
+    ask: &Ask,
+    cache: &Cache,
+    raw: Option<&mut Vec<Value>>,
+) -> (Heard, Option<Seen>) {
     std::thread::scope(|s| {
         let eyes = (src.seconds <= LOOK_AT_ALL).then(|| s.spawn(|| seen(src, &[], cache)));
-        let h = heard(src, ask, cache, |_, _| {});
+        let h = recording(src, ask, cache, |_, _| {}, raw);
         (h, eyes.map(joined))
     })
 }

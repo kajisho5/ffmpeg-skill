@@ -1,5 +1,17 @@
 # Changelog
 
+## 5.6.8
+
+- Process long `edit` audio in local blocks, including gain and loudness adjustment (#975,
+  #1002). No network service is involved. `--clean` and `--music` still buffer the track.
+- Check Mandarin terms against a local `--glossary` in `review` and `make short` (#1057).
+  Listen at the source timestamp and accept individual suggestions without retiming words.
+  Copied commands retain the caption, language and speech model options.
+  Keep the full recording's word times for corrections after narrowing a review
+  selection. Limit the last caption's display time to the clip duration.
+- Add a private [Mandarin benchmark](docs/mandarin.md) that scores uncorrected speech
+  recognition separately from glossary suggestions and caption layout.
+
 ## 5.6.7
 
 - Jump from a transcript row to the original recording and copy each cut's source and clip times.

@@ -41,7 +41,7 @@ CHECKS = {
     "clippy-program": (PROGRAM, (), ["cargo clippy --release -- -D warnings"]),
     "test": (PROGRAM, ("skills",), ["cargo test --release"]),
     "changed": (PROGRAM, ("brand/example-1.jpg",), [f"python tests/changed.py --program {P}"]),
-    "edit": (PROGRAM, (), [f"{EDIT} --jobs 4"]),
+    "edit": (PROGRAM, (), [f"{EDIT} --jobs 4", f"python tests/edit_long.py {P}"]),
     "edit-sample": (PROGRAM, (), [f"{EDIT} --part ordinary,whole,moment,clock,twice,guessed,local --jobs 3"]),
     "mcp": (PROGRAM, (), [f"python tests/mcp.py --program {P}"]),
     "prove": (PROGRAM, (), [

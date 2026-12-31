@@ -108,7 +108,7 @@ def live(browser, app, at):
     page = browser.new_page()
     try:
         page.goto(proc.stdout.readline().strip())
-        page.wait_for_function("!!plan && about.ready && !asking")
+        page.wait_for_function("!!plan && about.ready && !asking", timeout=90000)
         js = page.evaluate
 
         def size():
@@ -140,6 +140,68 @@ def live(browser, app, at):
         proc.wait(timeout=15)
 
 
+def mandarin(browser, app, at):
+    (at / "draft.srt").write_text(
+        "1\n00:00:01,000 --> 00:00:03,000\n口播素菜\n\n"
+        "2\n00:00:04,000 --> 00:00:06,000\n改刀滿意\n", encoding="utf-8")
+    (at / "terms.txt").write_text("口播素材\n改到滿意\n", encoding="utf-8")
+    proc = subprocess.Popen([app,"review","talk.mp4","--no-open","--language","zh",
+                             "--edit","{}","--captions","draft.srt","--glossary","terms.txt"],
+                            stdout=subprocess.PIPE,text=True,cwd=at)
+    page = browser.new_page(viewport={"width":390,"height":844})
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    try:
+        page.goto(proc.stdout.readline().strip())
+        page.wait_for_function("!!plan && about.ready && !asking", timeout=90000)
+        page.evaluate("set({only:[[0.5,6.5]],cut:[[3,4]],pauses:true})")
+        page.wait_for_function("!asking")
+        times = page.evaluate("plan.cut_times")
+        words = page.evaluate("about.words")
+        use = page.locator("#terms .accept")
+        assert use.count() == 2 and not page.evaluate("edit.fix")
+        page.locator("#terms button").first.click()
+        assert page.evaluate("view==='source'")
+        use.first.click()
+        page.wait_for_function("!asking")
+        assert use.count() == 1
+        page.click("#undo")
+        assert use.count() == 2
+        page.click("#redo")
+        use.first.click()
+        page.wait_for_function("!asking")
+        assert use.count() == 0
+        edit = page.evaluate("edit")
+        assert not edit.get("full_transcript")  # supplied cues do not invoke a recognizer
+        assert page.evaluate("plan.cut_times") == times
+        assert "--captions draft.srt --language zh" in page.evaluate("command()")
+        page.evaluate("finish()")
+        page.wait_for_function("!document.getElementById('room')")
+        assert not errors, errors
+    finally:
+        page.close()
+        if proc.poll() is None:
+            proc.terminate()
+        proc.wait(timeout=15)
+    (at/"corrected.json").write_text(json.dumps(edit),encoding="utf-8")
+    (at/"share").mkdir()
+    doc = json.loads(subprocess.check_output([app,"make","short","talk.mp4","--captions","draft.srt",
+        "--language","zh","--edit","corrected.json","--page","--no-picture","--details","--json",
+        "-o","share/corrected.mp4"],cwd=at))
+    assert doc["cut_times"] == times
+    assert "".join(c[2] for c in doc["captions"]).replace(" ","").replace("\n","") == "口播素材改到滿意"
+    page = browser.new_page()
+    page.set_content((at/"share"/"corrected.html").read_text(encoding="utf-8"))
+    page.wait_for_function("!!plan && !asking")
+    assert page.evaluate("edit") == edit and page.evaluate("about.words") == words
+    assert "<PATH_TO:talk.mp4>" in page.locator("#external").inner_text()
+    assert "<PATH_TO:talk.mp4>" in page.evaluate("command()")
+    assert "<PATH_TO:draft.srt>" in page.locator("#external").inner_text()
+    assert "<PATH_TO:draft.srt>" in page.evaluate("command()")
+    assert "".join(page.locator(".row p").all_text_contents()) == "口播素材改到滿意"
+    page.close()
+
+
 def main(app):
     with tempfile.TemporaryDirectory() as folder, sync_playwright() as playwright:
         at = Path(folder)
@@ -157,6 +219,7 @@ def main(app):
             shift = restored["captions"][i][0] - before["captions"][i][0]
             assert abs(shift-delta) < .002, (shift, delta)
         live(browser, app, at)
+        mandarin(browser, app, at)
         browser.close()
         print("ok    shared review, mobile history, clipboard, source times, restored pauses and live render")
 

@@ -10,6 +10,7 @@ use super::listen;
 use super::server::{Answer, Asked, Server};
 use super::sound;
 use super::source::Source;
+use super::terms::Glossary;
 use editing::edit::Edit;
 use editing::facts::{Heard, Seen};
 use editing::plan::{self, Plan};
@@ -27,6 +28,33 @@ const PAGE: &str = include_str!("page.html");
 
 fn held<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A saved fix is anchored to the word clock. Reuse the transcript inputs
+/// when copying the command. The dictionary is unnecessary for replay.
+fn replay(ask: &Ask, folder: Option<&Path>) -> Vec<String> {
+    let mut args = vec![];
+    for (flag, v) in [
+        ("--captions", &ask.file),
+        ("--language", &ask.language),
+        ("--model", &ask.model),
+    ] {
+        if let Some(v) = v {
+            args.push(flag.to_owned());
+            let model = flag == "--model";
+            if let Some(dir) = folder
+                && (flag == "--captions"
+                    || model
+                        && (Path::new(v).is_dir() || Path::new(v).components().count() > 1)
+                        && listen::installed_model(v).is_none())
+            {
+                args.push(seen_from(dir, v, model));
+            } else {
+                args.push(v.clone());
+            }
+        }
+    }
+    args
 }
 
 /// What the page has to know about the source.
@@ -85,6 +113,8 @@ static PLANNER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/in-page.wasm")
 pub struct Facts<'a> {
     pub src: &'a Source,
     pub h: &'a Heard,
+    pub ask: &'a Ask,
+    pub suggestions: Option<&'a [Value]>,
     pub seen: &'a Seen,
     pub e: &'a Edit,
     pub plan: &'a Plan,
@@ -120,20 +150,32 @@ fn link(path: &str, folder: &Path) -> String {
 const FILM_SECONDS: f64 = 300.0;
 const FILM_BYTES: f64 = 10e6;
 
-/// What a page that may be sent to somebody says of a file: its path as it was typed or as seen from
-/// the page, and only its name when that would tell where on this machine it lies.
-fn seen_from(folder: &Path, path: &str) -> String {
-    let typed = Path::new(path);
-    if typed.is_relative() {
-        return path.into();
+/// Every path in the replay command is relative to the page directory.
+/// Never expose the original location of a file outside that directory.
+fn seen_from(folder: &Path, path: &str, model: bool) -> String {
+    // Check the target for containment, but keep the typed filename. A link to
+    // draft.srt may have its own .words.json, distinct from the target's.
+    let path = Path::new(path);
+    if let Ok(home) = std::fs::canonicalize(folder)
+        && std::fs::canonicalize(path).is_ok_and(|p| p.starts_with(home))
+        && let Ok(base) = std::path::absolute(folder)
+        && let Ok(typed) = std::path::absolute(path)
+        && let Ok(near) = typed.strip_prefix(base)
+        && near
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)))
+    {
+        if near.as_os_str().is_empty() {
+            return ".".into();
+        }
+        // Keep a directory distinct from an installed model of the same name.
+        if model || near.to_string_lossy().starts_with('-') {
+            return Path::new(".").join(near).to_string_lossy().into_owned();
+        }
+        return near.to_string_lossy().into_owned();
     }
-    let home = std::fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
-    let full = std::fs::canonicalize(path).unwrap_or_else(|_| typed.to_path_buf());
-    let near = full
-        .strip_prefix(&home)
-        .ok()
-        .or(full.file_name().map(Path::new));
-    near.map_or(path.into(), |p| p.to_string_lossy().into())
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    format!("<PATH_TO:{name}>")
 }
 
 /// A small copy of the full source for the editor, including material outside the cut.
@@ -219,7 +261,13 @@ pub fn write(f: &Facts, output: &str, conditions: &[Condition], name: &str) -> V
         "plan": editing::page::drawn(f.plan, f.e),
         "conditions": conditions.iter().map(Condition::to_json).collect::<Vec<_>>(),
     });
-    data["about"]["path"] = json!(seen_from(&folder, &f.src.path));
+    if let Some(items) = f.suggestions {
+        data["about"]["suggestions"] = json!(items);
+    }
+    data["about"]["full_transcript"] =
+        json!(f.ask.file.is_none() && f.ask.within.is_empty() && f.h.known);
+    data["about"]["replay"] = json!(replay(f.ask, Some(&folder)));
+    data["about"]["path"] = json!(seen_from(&folder, &f.src.path, false));
     if !PLANNER.is_empty() {
         data["planner"] = json!(packed(PLANNER));
         data["font"] = json!(packed(senses::letters::OWN_FACE));
@@ -271,6 +319,7 @@ struct Copy {
 struct Session {
     src: Source,
     ask: Ask,
+    glossary: Option<Glossary>,
     cache: Cache,
     edit: Mutex<Edit>,
     heard: Mutex<Option<Arc<Heard>>>,
@@ -352,6 +401,11 @@ impl Session {
         let seen = held(&self.seen);
         let known = h.as_deref().or(read.as_deref());
         let mut about = about(&self.src, known, &seen.0, &held(&self.levels));
+        if let (Some(h), Some(glossary)) = (known, &self.glossary) {
+            about["suggestions"] = json!(glossary.check(h));
+        }
+        about["full_transcript"] = json!(self.ask.file.is_none() && known.is_some_and(|h| h.known));
+        about["replay"] = json!(replay(&self.ask, None));
         if read.is_some() {
             about["early"] = json!(true);
         }
@@ -461,15 +515,7 @@ impl Session {
                 "--progress",
                 "--overwrite",
             ]);
-            for (flag, v) in [
-                ("--captions", &self.ask.file),
-                ("--language", &self.ask.language),
-                ("--model", &self.ask.model),
-            ] {
-                if let Some(v) = v {
-                    c.args([flag, v]);
-                }
-            }
+            c.args(replay(&self.ask, None));
             c.stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -660,7 +706,13 @@ impl Session {
                 if edit.as_object().is_some_and(|e| !e.is_empty()) {
                     let q = ffskill::py::shell_quote;
                     let (file, edit) = (q(&self.src.path), q(&edit.to_string()));
-                    eprintln!("what was changed: ffmpeg-skill make short {file} --edit {edit}");
+                    let options = replay(&self.ask, None)
+                        .iter()
+                        .map(|arg| format!(" {}", q(arg)))
+                        .collect::<String>();
+                    eprintln!(
+                        "what was changed: ffmpeg-skill make short {file}{options} --edit {edit}"
+                    );
                 }
             }
         }
@@ -739,6 +791,11 @@ fn options() -> Vec<Opt> {
             "--edit",
             "edit",
             "an edit to start from, as the page saves it",
+        ),
+        text(
+            "--glossary",
+            "glossary",
+            "local terms to check after listening: Chinese phrases or HEARD=RIGHT, one per line; suggestions only",
         ),
         text(
             "--captions",
@@ -836,6 +893,7 @@ pub fn main() {
     });
     let session = Arc::new(Session {
         cache: Cache::about(&src.path, true),
+        glossary: Glossary::read(text("glossary")),
         ask: Ask {
             file: text("captions"),
             language: text("language"),
@@ -889,4 +947,48 @@ pub fn main() {
         me.end();
     });
     server.run(move |asked| session.answer(asked));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replay_uses_one_base_and_marks_external_files() {
+        let dir = Path::new("src").join("make");
+        let text = |name: &Path| name.to_string_lossy().into_owned();
+        let ask = Ask {
+            file: Some(text(&dir.join("page.html"))),
+            model: Some(text(&dir)),
+            ..Default::default()
+        };
+        assert_eq!(
+            replay(&ask, Some(&dir)),
+            ["--captions", "page.html", "--model", "."]
+        );
+        assert_eq!(seen_from(&dir, "Cargo.toml", false), "<PATH_TO:Cargo.toml>");
+        let unused = Ask {
+            model: Some("uninstalled".into()),
+            file: ask.file.clone(),
+            ..Default::default()
+        };
+        assert_eq!(replay(&unused, Some(&dir))[3], "uninstalled");
+        let external = Ask {
+            model: Some("crates".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            replay(&external, Some(&dir)),
+            ["--model", "<PATH_TO:crates>"]
+        );
+        let relative = Ask {
+            model: Some(text(&dir)),
+            ..Default::default()
+        };
+        assert_eq!(
+            replay(&relative, Some(Path::new("src"))),
+            ["--model".to_string(), text(&Path::new(".").join("make"))]
+        );
+        assert_eq!(replay(&external, None), ["--model", "crates"]);
+    }
 }

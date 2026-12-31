@@ -102,6 +102,13 @@ def main() -> int:
               sorted(p.name for p in d.iterdir()) == ["a.mp4", "o.mp4", "p.mp4"], [p.name for p in d.iterdir()])
         r = call("make_short", {"input": "a.mp4", "output": "s.mp4", "more": {"captions": "off", "max_seconds": 4, "no_picture": True}})
         check("make_short says why not", "4 s" in r["content"][0]["text"], r)
+        (d/"draft.srt").write_text("1\n00:00:01,000 --> 00:00:03,000\n口播素菜\n", encoding="utf-8")
+        (d/"terms.txt").write_text("口播素材\n", encoding="utf-8")
+        r = call("make_short", {"input":"a.mp4", "more":{"captions":"draft.srt", "language":"zh",
+                 "glossary":"terms.txt", "sentences":True, "json":True}})
+        hits = json.loads(r["content"][0]["text"])["suggestions"]
+        check("local glossary suggestions", not r["isError"] and len(hits) == 1 and
+              hits[0]["heard"] == "口播素菜" and hits[0]["suggested"] == "口播素材", r)
         r = call("tool", {"name": "cut", "args": ["a.mp4", "--start", "1", "--end", "2", "-o", "c.mp4"]})
         check("tool", not r["isError"] and (d / "c.mp4").exists(), r)
         r = call("tool", {"name": "cut", "args": ["--help"]})

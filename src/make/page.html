@@ -51,6 +51,12 @@ select{appearance:none;background:var(--raise) url("data:image/svg+xml,%3Csvg xm
 .go.busy.half{color:var(--onlit)}
 
 #said{grid-area:said;overflow:auto;padding:18px 8px 40vh 14px;border-right:1px solid var(--line);scrollbar-width:thin;scrollbar-color:#3a3a44 transparent}
+#terms{margin:0 4px 12px;padding:10px;background:var(--raise);border-radius:8px;font-size:13px}
+#terms summary{cursor:pointer;font-weight:600}
+#terms div{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:10px}
+#terms span{flex-basis:100%;overflow-wrap:anywhere}
+#terms button{border:1px solid var(--line);border-radius:6px;min-height:32px;padding:4px 8px}
+#terms button:hover{color:var(--text);background:var(--line)}
 .row{display:grid;grid-template-columns:26px minmax(0,1fr) auto;gap:4px;padding:5px 6px 5px 0;border-radius:8px}
 .row>button{font-variant-numeric:tabular-nums;color:var(--faint);font-size:11px;height:28px;border-radius:6px;font-weight:600}
 .row>button:hover{background:var(--raise);color:var(--text)}
@@ -327,6 +333,9 @@ function toast(text, bad, ms = 3800) {
 /* ---------- the edit and its past ---------- */
 let last = {key: '', at: 0};
 function set(e, key = '') {
+  // Re-recognizing a smaller window can move a correction onto the next word.
+  if (about?.full_transcript && e.fix?.length) e.full_transcript = true;
+  if (!e.fix?.length) delete e.full_transcript;
   for (const k of Object.keys(e)) if (e[k] === undefined || e[k] === null || Array.isArray(e[k]) && !e[k].length) delete e[k];
   // typing a title is one step, not twenty
   const now = Date.now(), same = key && key === last.key && now - last.at < 1500;
@@ -709,6 +718,7 @@ function transcript() {
     else why.append(about.sound === false ? say('This source has no sound.', '音のない映像です。') : say('Nobody speaks here.', '話し声はありません。'));
     box.append(why); return;
   }
+  if (about.suggestions?.length) box.append(el('details', {id:'terms', open:true}));
   (about.rows || about.sentences).forEach(([a, b, number], i) => {
     const p = el('p');
     for (let j = a; j < b; j++) {
@@ -721,9 +731,28 @@ function transcript() {
     rows.push({row, t, a, b}); box.append(row);
   });
 }
+function suggestions(stay, fixedWords) {
+  const list = $('terms');
+  if (!list) return;
+  const available = item => {
+    for (let i = item.from; i < item.to; ++i) if (!stay[i] || fixedWords[i] !== undefined) return false;
+    return true;
+  };
+  const pending = about.suggestions.filter(available);
+  list.hidden = !pending.length;
+  list.replaceChildren(el('summary', {}, say('Check terms', '用語の確認') + ' (' + pending.length + ')'));
+  for (const item of pending) {
+    const reason = item.basis === 'pinyin' ? say('Similar sound', '発音が近い語') : say('Glossary', '辞書の表記');
+    const time = item.source[0];
+    const source = el('button', {onclick: () => { play(false); look('source'); go(time); }}, say('Source ', '元 ') + stamp(time));
+    const use = el('button', {class:'accept', onclick: () => change({fix:[...(edit.fix || []), ...item.fix]})}, say('Apply', '採用'));
+    list.append(el('div', {}, el('span', {}, item.heard + ' → ' + item.suggested), source, use, el('small', {}, reason)));
+  }
+}
 function words() {
   if (!spans.length) return;
   const s = stays(), fix = fixed();
+  suggestions(s, fix);
   if (spans[lit]) spans[lit].classList.remove('now');
   spans.forEach((w, i) => {
     const f = fix[i], text = f === undefined ? about.words[i][0].trim() : f || about.words[i][0].trim();
@@ -1024,7 +1053,12 @@ function checks() {
     made.url ? el('a', {class: 'plain', href: made.url, download: made.name}, say('Save a copy', 'この端末に保存')) : '');
 }
 const quote = s => /^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, "'\\''")}'`;
-const command = () => `ffmpeg-skill make short ${quote(about.path)} --edit ${quote(JSON.stringify(edit))}`;
+function requiredInputs() {
+  if (DATA.live) return '';
+  const missing = [about.path, ...(about.replay || [])].filter(s => s.startsWith('<PATH_TO:'));
+  return missing.length ? say('Replace these paths and run from the HTML folder', '次のパスを指定し、HTMLのあるフォルダーから実行してください') + ' — ' + missing.join(', ') : '';
+}
+const command = () => `ffmpeg-skill make short ${quote(about.path)}${(about.replay || []).map(v => " " + quote(v)).join("")} --edit ${quote(JSON.stringify(edit))}`;
 async function copy(text, done) {
   try { await navigator.clipboard.writeText(text); return toast(done); } catch {}
   const t = el('textarea', {style: 'position:fixed;opacity:0'});
@@ -1040,7 +1074,7 @@ async function copy(text, done) {
   dialog.onclose = () => dialog.remove();
   document.body.append(dialog); dialog.showModal(); box.select();
 }
-const forAI = () => copy(say(`Make the clip with this edit:\n${command()}`, `この編集で動画を作ってください:\n${command()}`), say('Copied. Paste it to your AI.', 'コピーしました。AIに貼り付けてください。'));
+const forAI = () => copy((requiredInputs() ? requiredInputs() + '\n' : '') + say(`Make the clip with this edit:\n${command()}`, `この編集で動画を作ってください:\n${command()}`), say('Copied. Paste it to your AI.', 'コピーしました。AIに貼り付けてください。'));
 function handover() {
   return el('section', {}, DATA.live ? el('button', {class: 'plain', style: 'margin:0', onclick: forAI}, say('Copy for your AI', 'AIに渡す文をコピー')) : '',
     plan?.cut_times?.length ? el('button', {id:'copyCuts', class:'plain', disabled:plan.of !== edit, onclick:copyCuts}, say('Copy cut times', 'カット時刻をコピー')) : '',
@@ -1128,7 +1162,7 @@ for (const b of ['undo', 'redo', 'help', 'cutter']) $(b).setAttribute('aria-labe
 $('place').onchange = e => { change({for: e.target.value === 'shorts' ? null : e.target.value, frame: null}); e.target.blur(); };
 $('place').setAttribute('aria-label', say('Where it goes', '出す場所'));
 document.querySelector('.tabs').append(...[['said', say('Words', '言葉')], ['look', say('Look', '見た目')]].map(([t, n]) => el('button', {role: 'tab', 'aria-selected': String(t === 'said'), onclick: e => { document.body.dataset.tab = t; for (const b of e.target.parentNode.children) b.setAttribute('aria-selected', String(b === e.target)); }}, n)));
-new ResizeObserver(() => { fit(); draw(); timeline(); }).observe($('room'));
+new ResizeObserver(() => { if (!ended) { fit(); draw(); timeline(); } }).observe($('room'));
 
 /* ---------- closing the tab ends the program, unless another tab is still open ---------- */
 if (DATA.live) {
@@ -1157,6 +1191,10 @@ async function begin() {
           ? say('The source exceeds 300 seconds.', '元の映像が300秒を超えています。')
           : say('Could not embed the preview.', 'プレビューを埋め込めませんでした。');
         $('external').textContent = why + ' ' + say('Keep this HTML with the original file', 'このHTMLの再生には元ファイルが必要です') + ' (' + s.source + ')';
+        $('external').hidden = false;
+      }
+      if (requiredInputs()) {
+        $('external').append(el('div', {}, requiredInputs()));
         $('external').hidden = false;
       }
       engine = await carried();

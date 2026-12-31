@@ -8,6 +8,7 @@ use super::checks::{self, Condition};
 use super::facts::{self, Ask};
 use super::render::{self, How};
 use super::source::Source;
+use super::terms::Glossary;
 use super::{page, picture};
 use editing::edit::{self, Edit};
 use editing::facts::{Heard, Word};
@@ -85,6 +86,11 @@ fn options() -> Vec<Opt> {
             Val::None,
         ),
         flag(
+            "--raw-words",
+            "raw_words",
+            "with --sentences --json: listen anew and include model words before filler removal",
+        ),
+        flag(
             "--sentences",
             "sentences",
             "only list what is said, numbered, and write nothing",
@@ -107,6 +113,11 @@ fn options() -> Vec<Opt> {
             "--keep-ums",
             "keep_ums",
             "leave every um and uh in; they are taken out where a speech model listens",
+        ),
+        text(
+            "--glossary",
+            "glossary",
+            "local terms to check after listening: Chinese phrases or HEARD=RIGHT, one per line; suggestions only",
         ),
         text(
             "--captions",
@@ -346,12 +357,18 @@ fn named(e: &mut Edit, a: &Parsed, h: &Heard) {
     }
 }
 
+struct Report<'a> {
+    suggestions: Option<&'a [Value]>,
+    raw: Option<Vec<Value>>,
+}
+
 /// `needs_choice`: the clip would be too long, and which words matter is not for a program to say.
 fn ask(
     (input, only): (&str, Option<&str>),
     h: &Heard,
     kept: &[(f64, f64)],
     most: f64,
+    report: Report,
     only_list: bool,
     part: Option<(usize, usize)>,
 ) -> ! {
@@ -393,6 +410,22 @@ fn ask(
             .filter(|(i, _)| listed.contains(i))
             .map(|(i, s)| json!([i + 1, few(own(s)), s.text]));
         doc.insert("sentences".into(), list.collect());
+        if let Some(raw) = report.raw {
+            doc.insert("raw_words".into(), Value::Array(raw));
+            doc.insert("language".into(), json!(h.language));
+            doc.insert("from".into(), json!(h.from));
+        }
+        if let Some(items) = report.suggestions {
+            let inside = |v: &&Value| {
+                v["sentence"]
+                    .as_u64()
+                    .is_some_and(|i| listed.contains(&(i as usize - 1)))
+            };
+            doc.insert(
+                "suggestions".into(),
+                items.iter().filter(inside).cloned().collect(),
+            );
+        }
         if part.is_some() {
             doc.insert("of".into(), json!(all));
         } else if all > LONG {
@@ -472,16 +505,25 @@ pub fn main() {
             "add --sentences",
         );
     }
-    let cache = Cache::about(&src.path, !a.flag("no_cache"));
+    let mut raw = a.flag("raw_words").then(Vec::new);
+    if raw.is_some()
+        && (!a.flag("sentences") || !st().json || part.is_some() || text("captions").is_some())
+    {
+        die("--raw-words requires --sentences --json without --part or --captions");
+    }
+    // The ordinary speech cache only stores the transcript after filler removal.
+    let cache = Cache::about(&src.path, raw.is_none() && !a.flag("no_cache"));
 
     // what is so
-    let how = Ask {
+    let glossary = Glossary::read(text("glossary"));
+    let hearing = Ask {
         file: text("captions").filter(|c| c != "off"),
         language: text("language"),
         model: text("model"),
         within: facts::hull(&e, &src),
     };
-    let (h, seen) = facts::both(&src, &how, &cache);
+    let (h, seen) = facts::both(&src, &hearing, &cache, raw.as_mut());
+    let suggestions = glossary.as_ref().map(|list| list.check(&h));
     clock.lap("listen and look");
     named(&mut e, &a, &h);
 
@@ -490,12 +532,34 @@ pub fn main() {
     let only = text("only");
     let asked = (a.input.as_str(), only.as_deref());
     if a.flag("sentences") {
-        ask(asked, &h, &kept, e.most(), true, part);
+        ask(
+            asked,
+            &h,
+            &kept,
+            e.most(),
+            Report {
+                suggestions: suggestions.as_deref(),
+                raw,
+            },
+            true,
+            part,
+        );
     }
     let long: f64 = kept.iter().map(|k| k.1 - k.0).sum();
     if long > e.most() + 0.05 {
         if h.sentences.len() > 1 {
-            ask(asked, &h, &kept, e.most(), false, None);
+            ask(
+                asked,
+                &h,
+                &kept,
+                e.most(),
+                Report {
+                    suggestions: suggestions.as_deref(),
+                    raw: None,
+                },
+                false,
+                None,
+            );
         }
         die_hint(
             format!(
@@ -609,6 +673,8 @@ pub fn main() {
         ffskill::runner::refuse_existing_outputs(std::slice::from_ref(&name));
         page_media = Some(page::write(
             &page::Facts {
+                ask: &hearing,
+                suggestions: suggestions.as_deref(),
                 src: &src,
                 h: &h,
                 seen: &seen,
@@ -642,7 +708,7 @@ pub fn main() {
         page_media,
     };
     if a.flag("details") {
-        told.all(&src, &h, &e);
+        told.all(&src, &h, &e, suggestions.as_deref());
     } else {
         told.short();
     }
@@ -892,7 +958,7 @@ impl Told<'_> {
             .collect()
     }
 
-    fn all(&self, src: &Source, h: &Heard, e: &Edit) {
+    fn all(&self, src: &Source, h: &Heard, e: &Edit, suggestions: Option<&[Value]>) {
         let pair = |k: &(f64, f64)| json!([few(k.0), few(k.1)]);
         let mut extra = vec![
             ("job".to_string(), json!("short")),
@@ -914,6 +980,9 @@ impl Told<'_> {
             ),
             ("kept".into(), self.plan.kept.iter().map(pair).collect()),
         ];
+        if let Some(items) = suggestions {
+            extra.push(("suggestions".into(), json!(items)));
+        }
         if let Some(media) = &self.page_media {
             extra.push(("page_media".into(), media.clone()));
         }
