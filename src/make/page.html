@@ -333,6 +333,9 @@ function toast(text, bad, ms = 3800) {
 /* ---------- the edit and its past ---------- */
 let last = {key: '', at: 0};
 function set(e, key = '') {
+  // Re-recognizing a smaller window can move a correction onto the next word.
+  if (about?.full_transcript && e.fix?.length) e.full_transcript = true;
+  if (!e.fix?.length) delete e.full_transcript;
   for (const k of Object.keys(e)) if (e[k] === undefined || e[k] === null || Array.isArray(e[k]) && !e[k].length) delete e[k];
   // typing a title is one step, not twenty
   const now = Date.now(), same = key && key === last.key && now - last.at < 1500;

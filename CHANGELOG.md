@@ -7,6 +7,8 @@
 - Check Mandarin terms against a local `--glossary` in `review` and `make short` (#1057).
   Listen at the source timestamp and accept individual suggestions without retiming words.
   Copied commands retain the caption, language and speech model options.
+  Keep the full recording's word times for corrections after narrowing a review
+  selection. Limit the last caption's display time to the clip duration.
 - Add a private [Mandarin benchmark](docs/mandarin.md) that scores uncorrected speech
   recognition separately from glossary suggestions and caption layout.
 

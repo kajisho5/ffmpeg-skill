@@ -46,6 +46,8 @@ pub struct Edit {
     pub cut: Vec<(f64, f64)>,
     /// What the word said at a moment should have been. Empty: it is said but not written.
     pub fix: Vec<(f64, String)>,
+    /// Resolve corrections against the full recording used by review, even after selecting a range.
+    pub full_transcript: bool,
     /// Automatic gaps to preserve, in source seconds. Manual exclusions still win.
     pub restore_pauses: Vec<(f64, f64)>,
     pub pauses: bool,
@@ -77,6 +79,7 @@ impl Default for Edit {
             only: vec![],
             cut: vec![],
             fix: vec![],
+            full_transcript: false,
             restore_pauses: vec![],
             pauses: false,
             ums: false,
@@ -228,6 +231,7 @@ impl Edit {
         put("only", !self.only.is_empty(), json!(self.only));
         put("cut", !self.cut.is_empty(), json!(self.cut));
         put("fix", !self.fix.is_empty(), json!(self.fix));
+        put("full_transcript", self.full_transcript, json!(true));
         put(
             "restore_pauses",
             !self.restore_pauses.is_empty(),
@@ -289,6 +293,7 @@ impl Edit {
                         .and_then(|a| a.iter().map(one).collect())
                         .ok_or_else(wrong)?;
                 }
+                "full_transcript" => e.full_transcript = yes()?,
                 "restore_pauses" => e.restore_pauses = stretches(v).ok_or_else(wrong)?,
                 "pauses" => e.pauses = yes()?,
                 "ums" => e.ums = yes()?,
@@ -319,7 +324,7 @@ impl Edit {
                 }
                 "lufs" => e.lufs = number()?,
                 _ => {
-                    const KNOWN: [&str; 20] = [
+                    const KNOWN: [&str; 21] = [
                         "for",
                         "frame",
                         "max_seconds",
@@ -327,6 +332,7 @@ impl Edit {
                         "only",
                         "cut",
                         "fix",
+                        "full_transcript",
                         "restore_pauses",
                         "pauses",
                         "ums",
@@ -429,6 +435,7 @@ mod tests {
             cut: vec![(3.25, 4.0)],
             restore_pauses: vec![(8.5, 9.75)],
             fix: vec![(7.1, "FFmpeg".to_string())],
+            full_transcript: true,
             title: Some("Three things".into()),
             frame: Some("1:1".into()),
             look_at: vec![(1.0, 2.5, 0.3)],

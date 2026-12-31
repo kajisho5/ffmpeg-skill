@@ -127,6 +127,9 @@ def review_mandarin_terms_are_choices_on_the_source_clock(run):
         return "".join(row[2] for row in doc["captions"]).replace(" ","").replace("\n","")
     assert text(doc) == "口播素菜改刀滿意" and text(after) == "口播素材改到滿意", (doc,after)
     assert doc["cut_times"] == after["cut_times"]
+    end=run("make short a.mp4 --language zh --captions zh.srt --only 2.5-3.5 "
+            "--keep-pauses --details --no-picture -o end.mp4")
+    assert end["captions"][-1][1] == end["cut_times"][-1]["clip"][1],end["captions"]
     assert [c[:2] for c in doc["captions"]] == [c[:2] for c in after["captions"]]
     terms.write_text("改到滿意\n", encoding="utf-8")
     assert run(with_terms+"--sentences")["suggestions"] == hits[1:]
@@ -179,6 +182,28 @@ print(json.dumps({"language":"zh","words":[{"word": "呃，", "start":0.2, "end"
     assert 0 <= filler[1] < .4 < filler[2] <= term[1] < 1.5 < term[2] <= 4, doc
     assert "呃" not in str(doc["sentences"]) and first["sentences"] == doc["sentences"],doc
     run(words+" --raw-words --captions zh.srt",fails=1)
+
+
+@case
+def review_range_uses_original_transcript_for_saved_corrections(run):
+    (run.at/"range.py").write_text("""import json,sys,wave
+with wave.open(sys.argv[1]) as w:
+    seconds=w.getnframes()/w.getframerate()
+with open("lengths.txt","a") as out:
+    print(seconds,file=out)
+text="口播素菜" if seconds>3 else "另一句"
+print(json.dumps({"language":"zh","words":[{"word":text,"start":.2,"end":.7}]}))
+""",encoding="utf-8")
+    env={"FFMPEG_SKILL_LISTENER":f'"{sys.executable}" range.py {{wav}}'}
+    command=["make","short","a.mp4","--no-cache","--language","zh","--edit"]
+    edit={"only":[[0,1]],"pauses":True}
+    run(command+[json.dumps(edit),"--sentences"],env=env)
+    edit.update(full_transcript=True,fix=[[.45,"口播素材"]])
+    doc=run(command+[json.dumps(edit),"--details","--no-picture","-o","range.mp4"],env=env)
+    short,full=map(float,(run.at/"lengths.txt").read_text().splitlines())
+    assert short < 3 < full and abs(full-4)<.05, (short,full)
+    assert "".join(row[2] for row in doc["captions"]) == "口播素材",doc["captions"]
+    assert doc["captions"][-1][1] <= doc["cut_times"][-1]["clip"][1],doc["captions"]
 
 
 @case

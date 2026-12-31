@@ -582,11 +582,18 @@ pub fn plan(
         (Some(_), _) if e.captions => OldText::Instead,
         _ => OldText::Stays,
     };
-    let pages = if e.captions && !words.is_empty() && old != OldText::Instead {
+    let mut pages = if e.captions && !words.is_empty() && old != OldText::Instead {
         captions::pages(&words, &h.language, &frame, &look, room(&safe), letters)
     } else {
         vec![]
     };
+    // A caption normally lingers after the word. The last frame is the
+    // latest it can remain visible, including on a cut through the final cue.
+    let duration = frame.seconds(frame.frames);
+    pages.retain_mut(|page| {
+        page.end = page.end.min(duration);
+        page.start < page.end
+    });
     let upright = hh > w;
     let tall = 2.6 * size as f64 / hh as f64;
     let low = 1.0 - safe.bottom - tall / 2.0 - 0.005;

@@ -172,6 +172,7 @@ def mandarin(browser, app, at):
         page.wait_for_function("!asking")
         assert use.count() == 0
         edit = page.evaluate("edit")
+        assert not edit.get("full_transcript")  # supplied cues do not invoke a recognizer
         assert page.evaluate("plan.cut_times") == times
         assert "--captions draft.srt --language zh" in page.evaluate("command()")
         page.evaluate("finish()")

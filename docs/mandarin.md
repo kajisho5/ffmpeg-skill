@@ -23,6 +23,16 @@ time and no longer need the vocabulary file. Run a command copied from live
 HTML file, run the command in the HTML directory. Replace each `<PATH_TO:name>`
 marker with the local source, caption file or model directory. Keep any original
 word-timing file (such as `draft.words.json`) beside its matching subtitle file.
+When moving the HTML, keep its relative inputs in the same layout or update their
+paths in the copied command.
+
+For corrections made against a full speech transcript, the page saves
+`full_transcript: true` with the edit. This reuses the full listening range even
+after selecting a shorter clip. A cache miss can require listening to the entire
+recording again. A page originally created with a limited listening range can
+still have different word timings if you change that range. For reliable replay
+across different models or ranges, use the same timed subtitle file and check
+the exported captions against the original audio.
 
 ## What gets suggested
 

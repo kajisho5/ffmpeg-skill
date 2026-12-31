@@ -43,7 +43,10 @@ fn replay(ask: &Ask, folder: Option<&Path>) -> Vec<String> {
             args.push(flag.to_owned());
             let model = flag == "--model";
             if let Some(dir) = folder
-                && (flag == "--captions" || model && listen::installed_model(v).is_none())
+                && (flag == "--captions"
+                    || model
+                        && (Path::new(v).is_dir() || Path::new(v).components().count() > 1)
+                        && listen::installed_model(v).is_none())
             {
                 args.push(seen_from(dir, v, model));
             } else {
@@ -261,6 +264,8 @@ pub fn write(f: &Facts, output: &str, conditions: &[Condition], name: &str) -> V
     if let Some(items) = f.suggestions {
         data["about"]["suggestions"] = json!(items);
     }
+    data["about"]["full_transcript"] =
+        json!(f.ask.file.is_none() && f.ask.within.is_empty() && f.h.known);
     data["about"]["replay"] = json!(replay(f.ask, Some(&folder)));
     data["about"]["path"] = json!(seen_from(&folder, &f.src.path, false));
     if !PLANNER.is_empty() {
@@ -399,6 +404,7 @@ impl Session {
         if let (Some(h), Some(glossary)) = (known, &self.glossary) {
             about["suggestions"] = json!(glossary.check(h));
         }
+        about["full_transcript"] = json!(self.ask.file.is_none() && known.is_some_and(|h| h.known));
         about["replay"] = json!(replay(&self.ask, None));
         if read.is_some() {
             about["early"] = json!(true);
@@ -961,6 +967,12 @@ mod tests {
             ["--captions", "page.html", "--model", "."]
         );
         assert_eq!(seen_from(&dir, "Cargo.toml", false), "<PATH_TO:Cargo.toml>");
+        let unused = Ask {
+            model: Some("uninstalled".into()),
+            file: ask.file.clone(),
+            ..Default::default()
+        };
+        assert_eq!(replay(&unused, Some(&dir))[3], "uninstalled");
         let external = Ask {
             model: Some("crates".into()),
             ..Default::default()

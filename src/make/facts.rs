@@ -35,6 +35,9 @@ pub struct Ask {
 /// What an edit uses, a little wider, when that is less than the source: of a talk of an hour only the two
 /// minutes asked for are listened to.
 pub fn hull(e: &Edit, src: &Source) -> Vec<(f64, f64)> {
+    if e.full_transcript && !e.fix.is_empty() {
+        return vec![];
+    }
     around(&e.only, src)
 }
 
