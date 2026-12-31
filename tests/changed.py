@@ -213,8 +213,16 @@ def preserve_user_files_on_reinstall(run):
     run(cmd,env=env,fails=1)
     assert (conflict/"file").read_bytes()==b"keep" and notes.read_bytes()==b"notes"
     assert (folder/"SKILL.md").read_bytes()==original
-    # What version 4 left is named and stays.
+    # Stopped after both files were in place: the next setup goes on.
     shutil.rmtree(conflict)
+    run(cmd,env=env)
+    done=folder.parent/"ffmpeg-skill.tmp-124"/"original"
+    done.mkdir(parents=True)
+    (done/"SKILL.md").write_bytes(b"older")
+    run(cmd,env=env)
+    assert (done/"SKILL.md").read_bytes()==b"older"
+    shutil.rmtree(done.parent)
+    # What version 4 left is named and stays.
     (folder/"package.json").write_text('{"name":"ffmpeg-skill","version":"4.40.44"}')
     (folder/"scripts").mkdir()
     (folder/"scripts"/"cut.py").write_text("old")
@@ -233,6 +241,13 @@ def preserve_user_files_on_reinstall(run):
     run(cmd,env=env)
     assert not folder.is_symlink() and (folder/"SKILL.md").read_bytes()==original
     assert (kept/"SKILL.md").read_bytes().endswith(b"old") and (kept/"studio-notes.md").read_bytes()==b"notes"
+    # So does a linked file in it, as a dotfiles manager keeps one.
+    (folder/"SKILL.md").unlink()
+    (folder/"SKILL.md").symlink_to(kept/"SKILL.md")
+    run(cmd,env=env)
+    assert not (folder/"SKILL.md").is_symlink() and (folder/"SKILL.md").read_bytes()==original
+    assert (kept/"SKILL.md").read_bytes().endswith(b"old")
+    assert [p.name for p in folder.parent.iterdir()]==["ffmpeg-skill"]
 
 
 @case
