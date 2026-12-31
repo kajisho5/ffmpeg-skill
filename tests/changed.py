@@ -70,6 +70,22 @@ def replaced(run, words, now):
 
 
 @case
+def chapters_go_with_the_sound_of_a_file_whose_picture_starts_late(run):
+    # The sound moves by a part of a frame there. A hold at the end left the chapters behind.
+    (run.at / "chapters.txt").write_text(";FFMETADATA1\n" + "".join(
+        f"[CHAPTER]\nTIMEBASE=1/1000\nSTART={a}\nEND={b}\ntitle={a}\n" for a, b in ((0, 1000), (1000, 3500))))
+    run.make("-f lavfi -i testsrc2=s=128x72:r=25:d=3 -c:v libx264", "picture.mp4")
+    run.make("-f lavfi -i sine=r=48000:d=3.5 -c:a pcm_s16le", "tone.wav")
+    run.make("-itsoffset 0.53 -i picture.mp4 -i tone.wav -i chapters.txt -map 0:v -map 1:a -map_chapters 2 "
+             "-c:v copy -c:a aac", "chaptered.mp4")
+    for where in ("", "--mode extend", "--at 2"):
+        run(f"freeze chaptered.mp4 {where} --hold 1 -o held.mp4")
+        found = json.loads(subprocess.check_output(
+            ["ffprobe", "-v", "error", "-show_chapters", "-of", "json", "held.mp4"], cwd=run.at))["chapters"]
+        assert len(found) == 2 and abs(float(found[1]["start_time"]) - 1.03) < .002, (where, found)
+
+
+@case
 def preserve_early_and_late_audio_across_freeze_and_reverse(run):
     # The only sound is a marker outside the picture's time span.
     import array
@@ -926,6 +942,20 @@ def a_wrong_call_says_what_is_wrong_and_what_to_write(run):
         e = run(words, fails=2)["error"]
         assert e["message"] == said and hint in e["hint"], (words, e)
         assert run.said.splitlines()[0] == f"error: {said}" and "usage:" not in run.said, run.said
+
+
+@case
+def edit_unknown_wishes_report_json_before_parsing(run):
+    for words in (
+        "edit --json video.mp4 --frme 9:16 -o typo.mp4",
+        "edit video.mp4 --frme 9:16 -o typo.mp4 --json-brief",
+    ):
+        error = json.loads(run(words, fails=2, json_=False))["error"]
+        assert error["kind"] == "input", error
+        assert "did you mean --frame?" in error["message"], error
+        assert "edit --help" in error["hint"], error
+        assert "did you mean --frame?" in run.said, run.said
+    assert not (run.at / "typo.mp4").exists()
 
 
 @case

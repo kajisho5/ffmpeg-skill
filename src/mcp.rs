@@ -33,13 +33,12 @@ fn tools() -> Value {
     json!([
         {
             "name": "edit",
-            "description": "Change a video or a sound: any number of wishes, one encode. Several inputs are joined in \
-    order; in.mp4@5-12 is a part of one.",
+            "description": "One encode. Inputs join in order. in.mp4@5-12 selects a range.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "inputs": {"type": "array", "items": {"type": "string"}},
-                    "output": text("its extension decides what is made: mp4 mov mkv webm gif jpg png mp3 m4a wav srt vtt txt"),
+                    "inputs": {"type": "array", "minItems":1, "items": {"type": "string", "minLength":1}},
+                    "output": text("Extension sets format, e.g. mp4, wav, srt"),
                     "wishes": {
                         "type": "object",
                         "description": "from, to (\"0:10\"), first, last (seconds), only (\"0:05-0:09,1:00-1:04\"), cut \
@@ -47,9 +46,9 @@ fn tools() -> Value {
     \"left\" or \"350,360\" stays in view, \"right@4\" from 4 s on; bars: true shows all of it), size (\"720p\"), width, max_mb, smaller: \
     true; for (tiktok reels shorts x linkedin youtube: that place's frame and loudness); rotate (90), flip (\"h\"), fps, \
     grayscale: true, brightness (\"+10%\"), contrast, saturation; captions (a file, or \"auto\" from the speech), \
-    caption_clock (source or output), speaker_plan (turns JSON path), captions_to (\"out.srt\" or \"track\", not on the picture; to track a list of files is several languages), title, text ([\"ANNA@1-4\"], text_at \"bottom-left\"), logo, behind (a photo or video in place of a green screen); \
+    caption_clock (source or output), speaker_plan (turns JSON path), captions_to (\"out.srt\" or \"track\", not on the picture; to track a list of files is several languages), title, text ([\"ANNA@1-4\"], text_at \"bottom-left\"), logo, behind (a photo or video for green screen); \
     fade, fade_in, fade_out (seconds); speed (2), no_pauses: true, no_ums: true (every um and uh out), trim: true (silence at both ends); mute: true, lufs \
-    (-14), clean: true (hum and noise out), gain (6 dB, or [\"-6@0:30-0:40\"] for a while), audio (instead of its own), music (under it); chapters (\"0:00 \
+    (-14), clean: true (hum and noise out), gain (6 dB, or [\"-6@0:30-0:40\"] for a while), audio (replacement), music (under it); chapters (\"0:00 \
     Intro, 0:20 Talk\"), tag ([\"artist=Anna\"]); at (the moment, for one picture); overwrite: true"
                     }
                 },
@@ -58,9 +57,7 @@ fn tools() -> Value {
         },
         {
             "name": "make_short",
-            "description": "Somebody talks: a vertical clip with the pauses and ums out, the face in the frame, captions lit word by \
-    word and the loudness set. Too long for the place: it answers with the sentences by number and writes nothing; choose \
-    the best and call again with keep.",
+            "description": "Vertical talking clip with face framing, pauses and ums removed, word captions and loudness set. Too long? Choose numbered sentences with keep.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -72,7 +69,7 @@ fn tools() -> Value {
                     "more": {
                         "type": "object",
                         "description": "only (\"1:00-3:00\"), cut, take_out (a word, or a list), fix (\"HEARD=RIGHT\", or a \
-    list), captions (a file, or \"off\"), language, max_seconds, page: true (one HTML file to change it in by hand), overwrite: true"
+    list), captions (a file, or \"off\"), language, max_seconds, page: true (editable HTML), overwrite: true"
                     }
                 },
                 "required": ["input"]
@@ -80,17 +77,21 @@ fn tools() -> Value {
         },
         {
             "name": "look",
-            "description": "See what is in a video: one picture of its moments, each with its time.",
+            "description": "Timestamped sheet or strip.",
             "inputSchema": {
                 "type": "object",
-                "properties": {"input": {"type": "string"}, "at": text("one moment instead: 4.5 or 1:20"), "strip": {"type": "boolean", "description": "all of it from left to right, and when something changes"}},
+                "properties": {
+                    "input": {"type":"string"}, "at":text("One time: 4.5 or 1:20"),
+                    "from":text("Start time"), "to":text("End time"),
+                    "part":text("Slice i/n, e.g. 2/4, instead of from/to"),
+                    "strip":{"type":"boolean","description":"Strip with change times"}
+                },
                 "required": ["input"]
             }
         },
         {
             "name": "tool",
-            "description": format!("Run a CLI tool. Pass [\"--help\"] for usage. prove previews FFmpeg commands. \
-    contract --json lists built-in operations. {}", names.join(" ")),
+            "description": format!("CLI. For edit/make only [\"--help\"] or make [\"short\",\"--help\"] for help. contract --names --json lists more, contract NAME --json tells one. {}", names.join(" ")),
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -192,7 +193,7 @@ fn words(line: &str) -> Vec<String> {
 /// What a call of a tool is on the command line.
 fn command(name: &str, a: &Value) -> Result<Vec<String>, String> {
     let need = |k: &str| {
-        let v = a[k].as_str().filter(|v| !v.is_empty());
+        let v = a[k].as_str().filter(|v| !v.trim().is_empty());
         v.map(String::from).ok_or(format!("{name} needs {k}"))
     };
     let some = |k: &str| {
@@ -220,17 +221,19 @@ fn command(name: &str, a: &Value) -> Result<Vec<String>, String> {
     Ok(match name {
         "edit" => {
             let inputs = match &a["inputs"] {
-                Value::String(s) => vec![s.clone()],
-                Value::Array(l) => l
+                Value::String(s) if !s.trim().is_empty() => vec![s.clone()],
+                Value::Array(l) if !l.is_empty() => l
                     .iter()
-                    .filter_map(Value::as_str)
-                    .map(String::from)
-                    .collect(),
-                _ => vec![],
+                    .enumerate()
+                    .map(|(i, v)| {
+                        v.as_str()
+                            .filter(|s| !s.trim().is_empty())
+                            .map(String::from)
+                            .ok_or_else(|| format!("edit inputs[{i}] must be a nonempty string"))
+                    })
+                    .collect::<Result<Vec<_>, _>>()?,
+                _ => return Err("edit needs inputs".into()),
             };
-            if inputs.is_empty() {
-                return Err("edit needs inputs".into());
-            }
             let more = options(&a["wishes"], &["--text", "--tag"])?;
             [
                 vec!["edit".into()],
@@ -242,7 +245,19 @@ fn command(name: &str, a: &Value) -> Result<Vec<String>, String> {
         }
         "make_short" => {
             let mut c = vec!["make".into(), "short".into(), need("input")?];
-            if let Some(o) = a["output"].as_str() {
+            // null and "" are a field a client filled in without a wish; any other type is a mistake
+            for k in ["output", "for", "title", "keep"] {
+                if !(a[k].is_null() || a[k].is_string()) {
+                    return Err(format!("make_short needs {k} as a string"));
+                }
+            }
+            let more = &a["more"];
+            if !(more.is_null() || more.is_object() || more.is_array() || more.is_string()) {
+                return Err(
+                    "make_short needs more options as an object, command line or list".into(),
+                );
+            }
+            if let Some(o) = a["output"].as_str().filter(|o| !o.trim().is_empty()) {
                 c.extend(["-o".into(), o.into()]);
             }
             for k in ["for", "title", "keep"] {
@@ -259,14 +274,6 @@ fn command(name: &str, a: &Value) -> Result<Vec<String>, String> {
         }
         "tool" => {
             let n = need("name")?;
-            if find(&n).is_none()
-                && !crate::features::built_in(&n)
-                && !["prove", "doctor", "setup", "tools"].contains(&n.as_str())
-            {
-                return Err(format!(
-                    "there is no tool {n:?}; the description of `tool` lists them"
-                ));
-            }
             let args = match &a["args"] {
                 Value::Array(l) => l
                     .iter()
@@ -275,6 +282,21 @@ fn command(name: &str, a: &Value) -> Result<Vec<String>, String> {
                 Value::String(s) => words(s),
                 _ => vec![],
             };
+            if matches!(n.as_str(), "edit" | "make") {
+                if args != ["--help"] && !(n == "make" && args == ["short", "--help"]) {
+                    return Err(format!(
+                        "use {n}{} directly or request --help",
+                        if n == "make" { "_short" } else { "" }
+                    ));
+                }
+            } else if find(&n).is_none()
+                && !crate::features::built_in(&n)
+                && !["prove", "doctor", "setup", "tools"].contains(&n.as_str())
+            {
+                return Err(format!(
+                    "there is no tool {n:?}; the description of `tool` lists them"
+                ));
+            }
             [vec![n], args].concat()
         }
         n => return Err(format!("there is no tool {n:?}")),
@@ -318,7 +340,7 @@ impl Server {
         words: &[String],
         job: &Job,
         step: impl Fn(&str),
-    ) -> Result<(String, i64), String> {
+    ) -> Result<(String, String, i64), String> {
         let me = std::env::current_exe().map_err(|e| e.to_string())?;
         let mut child = Command::new(me)
             .args(words)
@@ -371,12 +393,7 @@ impl Server {
                 }
             }
         }
-        Ok((
-            format!("{}\n{}", first.trim_end(), rest.trim_end())
-                .trim()
-                .to_string(),
-            code,
-        ))
+        Ok((first, rest, code))
     }
 
     fn call(&self, p: &Value, job: &Job, step: impl Fn(&str)) -> Value {
@@ -389,9 +406,17 @@ impl Server {
         let folder = (name == "look").then(|| ffskill::runner::make_temp_dir("mcp-"));
         let picture = folder.as_ref().map(|f| format!("{f}/look.jpg"));
         if let Some(p) = &picture {
-            words.extend(["-o".into(), p.clone()]);
+            words.extend(["-o".into(), p.clone(), "--json".into()]);
         }
-        let done = self.run(&words, job, step);
+        let mut done = self.run(&words, job, step);
+        // the picture goes with the answer, and its file is gone by then: no line names it
+        if let (Some(p), Ok((_, log, _))) = (&picture, &mut done) {
+            *log = log
+                .lines()
+                .filter(|l| !l.contains(p.as_str()))
+                .collect::<Vec<_>>()
+                .join("\n");
+        }
         let bytes = picture.and_then(|p| std::fs::read(p).ok());
         if let Some(f) = folder {
             ffskill::runner::remove_temp_dir(&f);
@@ -399,15 +424,52 @@ impl Server {
         match done {
             Err(e) => failed(format!("error: {e}")),
             // 3: it asks which sentences to keep, which is an answer
-            Ok((said, code)) => match bytes {
-                Some(b) if code == 0 => {
+            Ok((out, log, code)) => {
+                let mut content = vec![];
+                let mut result = json!({"isError":code!=0 && code!=3});
+                let mut document = serde_json::from_str::<Value>(&out)
+                    .ok()
+                    .filter(|v| v.is_object() || v.is_array());
+                if let Some(b) = bytes.filter(|_| code == 0) {
                     let data = ffskill::base64(&b);
-                    json!({"content": [{"type": "image", "data": data, "mimeType": "image/jpeg"}], "isError": false})
+                    content.push(json!({"type":"image","data":data,"mimeType":"image/jpeg"}));
+                    // The temporary JPEG is already gone. Report the measurements,
+                    // not paths to a file the client cannot open.
+                    if let Some(Value::Object(obj)) = &mut document {
+                        obj.retain(|key, _| {
+                            matches!(
+                                key.as_str(),
+                                "changes"
+                                    | "status"
+                                    | "verified"
+                                    | "wrote"
+                                    | "ink"
+                                    | "guides"
+                                    | "comparisons"
+                            )
+                        });
+                    }
                 }
-                _ => {
-                    json!({"content": [{"type": "text", "text": said}], "isError": code != 0 && code != 3})
+                if let Some(doc) = document {
+                    let text = if name == "look" {
+                        doc.to_string()
+                    } else {
+                        out.trim_end().to_string()
+                    };
+                    content.push(json!({"type":"text","text":text}));
+                    if doc.is_object() {
+                        result["structuredContent"] = doc;
+                    }
+                    if !log.trim().is_empty() {
+                        content.push(json!({"type":"text","text":log.trim_end()}));
+                    }
+                } else {
+                    let said = format!("{}\n{}", out.trim_end(), log.trim_end());
+                    content.push(json!({"type":"text","text":said.trim()}));
                 }
-            },
+                result["content"] = Value::Array(content);
+                result
+            }
         }
     }
 

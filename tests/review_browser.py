@@ -202,6 +202,35 @@ def mandarin(browser, app, at):
     page.close()
 
 
+def replay_srt(browser, app, at):
+    """Run the actual handoff after changing a title without a speech model."""
+    import shlex
+    (at/"captions.srt").write_text("1\n00:00:00,500 --> 00:00:02,800\n日本語の字幕\n\n"
+                                  "2\n00:00:03,000 --> 00:00:05,500\n講演の続き\n", encoding="utf-8")
+    def render_to(name, *args):
+        return json.loads(subprocess.check_output([app, "make", "short", "talk.mp4", *args,
+            "--no-picture", "--json", "--details", "-o", name+".mp4"], cwd=at))
+    first = render_to("handoff", "--only", "0-5", "--captions", "captions.srt", "--keep-pauses",
+                      "--keep-ums", "--for", "youtube", "--frame", "16:9", "--page")
+    page = browser.new_page(locale="en-US")
+    page.set_content((at/"handoff.html").read_text(encoding="utf-8"))
+    page.wait_for_function("typeof plan !== 'undefined' && !!plan && !asking")
+    page.evaluate("""Object.defineProperty(navigator,'clipboard',{value:{writeText:async x=>window.copied=x}});
+                     true""")
+    page.fill("#title", "講演会")
+    page.wait_for_function("!asking")
+    page.click("#make")
+    page.wait_for_function("!!window.copied")
+    command = page.evaluate("window.copied").splitlines()[-1]
+    page.close()
+    args = shlex.split(command)
+    assert args[:4] == ["ffmpeg-skill","make","short","talk.mp4"], command
+    assert args[args.index("--captions")+1] == "captions.srt" and "講演会" in command, command
+    second = render_to("replay", *args[4:])
+    assert first["captions"] and first["captions"] == second["captions"], (first["captions"],second["captions"])
+    assert first["cut_times"] == second["cut_times"]
+
+
 def main(app):
     with tempfile.TemporaryDirectory() as folder, sync_playwright() as playwright:
         at = Path(folder)
@@ -218,6 +247,7 @@ def main(app):
         for i in [1,2]:
             shift = restored["captions"][i][0] - before["captions"][i][0]
             assert abs(shift-delta) < .002, (shift, delta)
+        replay_srt(browser, app, at)
         live(browser, app, at)
         mandarin(browser, app, at)
         browser.close()

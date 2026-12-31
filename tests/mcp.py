@@ -84,6 +84,8 @@ def main() -> int:
         check("four tools", [x["name"] for x in r["tools"]] == ["edit", "make_short", "look", "tool"], r)
         check("nothing new in an old answer", "resultType" not in r and "ttlMs" not in r, r)
         # ---- each tool
+        schema = {t["name"]: t["inputSchema"]["properties"] for t in r["tools"]}
+        check("look range schema", set(schema["look"]) == {"input", "at", "strip", "from", "to", "part"}, schema["look"])
         call = lambda name, a, **meta: c.ask("tools/call", {"name": name, "arguments": a, **meta})["result"]  # noqa: E731
         r = call("edit", {"inputs": ["a.mp4"], "output": "o.mp4", "wishes": {"from": 1, "to": "0:03", "frame": "1:1", "mute": True}})
         check("edit", not r["isError"] and "360x360, 2.0 s" in r["content"][0]["text"] and (d / "o.mp4").exists(), r)
@@ -95,13 +97,87 @@ def main() -> int:
         check("a wish there is none of", r["isError"] and "--sepia" in r["content"][0]["text"], r)
         r = call("edit", {"output": "q.mp4"})
         check("no inputs", r["isError"] and "inputs" in r["content"][0]["text"], r)
+        for bad in [None, "", "  ", 12, False, {"path": "second.mp4"}]:
+            r = call("edit", {"inputs": ["a.mp4", bad], "output": "partial.mp4"})
+            check("refuse the whole edit", r["isError"] and "inputs" in r["content"][0]["text"]
+                  and not (d/"partial.mp4").exists(), r)
+        for key, bad in [("inputs", []), ("inputs", 3), ("inputs", {"a": "a.mp4"}), ("output", 3), ("output", ["partial.mp4"]),
+                         ("wishes", 3), ("wishes", True)]:
+            r = call("edit", {"inputs": ["a.mp4"], "output": "partial.mp4", key: bad})
+            check(f"refuse {key} {bad!r}", r["isError"] and key in r["content"][0]["text"]
+                  and not (d/"partial.mp4").exists(), r)
+        for key in ["output", "for", "title", "keep", "more"]:
+            r = call("make_short", {"input": "a.mp4", key: 3})
+            check("reject malformed " + key, r["isError"] and key in r["content"][0]["text"], r)
+        # a client that fills in every field of the form
+        r = call("make_short", {"input": "a.mp4", "output": "s.mp4", "title": None, "keep": "", "for": None, "more": None})
+        check("fields left empty", "needs" not in r["content"][0]["text"], r)
+        for left in d.glob("s.*"):
+            left.unlink()
+        r = call("tool", {"name": "contract", "args": ["--names", "--json"]})
+        names = r["structuredContent"]
+        check("the names are short", "qc/streams" in names["native"] and "cut" in names["tools"] and len(r["content"][0]["text"]) < 6000, str(r)[:300])
+        r = call("tool", {"name": "contract", "args": ["qc/streams", "--json"]})
+        check("one of them", list(r["structuredContent"]) == ["name", "native"] and len(r["content"][0]["text"]) < 2000, str(r)[:300])
+        r = call("tool", {"name": "contract", "args": ["qc/none", "--json"]})
+        check("a name it has not", r["isError"] and "--names" in r["content"][0]["text"], r)
+        for tool, args in [("edit", ["--help"]), ("make", ["--help"]), ("make", ["short", "--help"])]:
+            r = call("tool", {"name": tool, "args": args})
+            check(tool+" help", not r["isError"] and "ffmpeg-skill "+tool in r["content"][0]["text"], r)
+        r = call("tool", {"name": "edit", "args": ["a.mp4", "-o", "bypass.mp4"]})
+        check("help only", r["isError"] and not (d/"bypass.mp4").exists(), r)
         r = call("look", {"input": "a.mp4"})
         ok = r["content"][0].get("type") == "image" and base64.b64decode(r["content"][0]["data"])[:3] == b"\xff\xd8\xff"
+        check("look names no file that is gone", not any("look.jpg" in b.get("text", "") for b in r["content"]), r["content"][1:])
         check("look answers with the picture", ok and r["content"][0]["mimeType"] == "image/jpeg", str(r)[:300])
         check("look leaves nothing", sorted(p.name for p in d.iterdir()) == ["a.mp4", "cache", "o.mp4", "p.mp4"] or
               sorted(p.name for p in d.iterdir()) == ["a.mp4", "o.mp4", "p.mp4"], [p.name for p in d.iterdir()])
+        def decoded(r):
+            text = [b["text"] for b in r["content"] if b["type"] == "text"]
+            try:
+                return json.loads(text[0]), " ".join(text[1:])
+            except (IndexError, ValueError):
+                return {}, ""
+
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=red:s=160x90:r=25:d=2",
+                        "-f", "lavfi", "-i", "color=blue:s=160x90:r=25:d=2", "-filter_complex",
+                        "concat=n=2:v=1:a=0", "-c:v", "libx264", str(d/"shots.mp4")], check=True)
+        cli = json.loads(subprocess.check_output([program, "look", "shots.mp4", "--strip", "--json", "-o",
+                                                 "strip.jpg"], cwd=d, stderr=subprocess.PIPE))
+        r = call("look", {"input": "shots.mp4", "strip": True})
+        meta, diag = decoded(r)
+        check("look strip times", not r["isError"] and r["content"][0]["type"] == "image"
+              and meta.get("changes") == cli["changes"] == [2.0] and "0:02" in diag, (meta, diag))
+        seen = []
+        for opts in [{}, {"part": "1/2"}, {"from": "1", "to": "3"}, {"from": "2.5"}]:
+            flags = [w for k, v in opts.items() for w in ("--" + k, v)]
+            subprocess.run([program, "look", "shots.mp4", *flags, "-o", "range.jpg", "--overwrite"], cwd=d, check=True,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            r = call("look", {"input": "shots.mp4", **opts})
+            check(f"look range {opts}", not r["isError"] and r["content"][0]["type"] == "image"
+                  and base64.b64decode(r["content"][0]["data"]) == (d/"range.jpg").read_bytes(), str(r)[:200])
+            seen.append(r["content"][0].get("data"))
+        check("every range is another picture", len(set(seen)) == len(seen))
+        r = call("look", {"input": "missing.mp4", "strip": True})
+        check("failed look", r["isError"] and all(b["type"] == "text" for b in r["content"]), r)
+        r = call("edit", {"inputs": ["a.mp4"], "output": "long.mp4", "wishes": {"first": 10000, "json": True}})
+        doc, diag = decoded(r)
+        check("JSON plus warning", not r["isError"] and doc and "ends at" in diag, r)
+        r = call("tool", {"name": "probe", "args": ["missing.mp4", "--json"]})
+        doc, diag = decoded(r)
+        check("JSON plus error", r["isError"] and doc.get("error") and "missing.mp4" in diag, r)
         r = call("make_short", {"input": "a.mp4", "output": "s.mp4", "more": {"captions": "off", "max_seconds": 4, "no_picture": True}})
         check("make_short says why not", "4 s" in r["content"][0]["text"], r)
+        (d/"sentences.srt").write_text("1\n00:00:00,100 --> 00:00:02,400\nOne sentence.\n\n"
+                                       "2\n00:00:03,100 --> 00:00:05,900\nSecond sentence.\n", encoding="utf-8")
+        r = call("make_short", {"input": "a.mp4", "output": "choice.mp4",
+                 "more": {"captions": "sentences.srt", "max_seconds": 2, "json": True}})
+        doc, _ = decoded(r)
+        check("choice is an answer", not r["isError"] and doc.get("status") == "needs_choice"
+              and doc == r.get("structuredContent") and not (d/"choice.mp4").exists(), r)
+        r = call("tool", {"name": "probe", "args": ["a.mp4", "--json"]})
+        doc, _ = decoded(r)
+        check("ordinary JSON", not r["isError"] and doc and r.get("structuredContent") == doc, r)
         (d/"draft.srt").write_text("1\n00:00:01,000 --> 00:00:03,000\n口播素菜\n", encoding="utf-8")
         (d/"terms.txt").write_text("口播素材\n", encoding="utf-8")
         r = call("make_short", {"input":"a.mp4", "more":{"captions":"draft.srt", "language":"zh",

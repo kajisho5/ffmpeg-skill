@@ -10,7 +10,9 @@ For multi-take dialogue, see [transcript-led editing and join review](../docs/ta
 ## Discover what is present
 
 ```sh
-ffmpeg-skill contract --json
+ffmpeg-skill contract --names --json            # every name, 4 KB
+ffmpeg-skill contract qc/streams --json         # what one of them takes
+ffmpeg-skill contract --json                    # all of it, 290 KB, for a program
 ffmpeg-skill contract --diagnose --json
 ffmpeg-skill video-editing/ripple '{"rate":"25/1","frames":100,"job":{"spans":[{"start":1,"end":2}]}}' --json
 ffmpeg-skill qc/streams '{"input":{"data_streams":1},"output":{"stream_counts":{"data":0}}}' --json

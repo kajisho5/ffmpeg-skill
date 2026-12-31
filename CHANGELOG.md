@@ -1,5 +1,18 @@
 # Changelog
 
+## 5.6.10
+
+- MCP: refuse the whole `edit` when one input is not a file name (#1010), list every range field of
+  `look` (#1016), and return its measured change times next to the picture (#1031). JSON answers
+  come alone, also as `structuredContent`, with warnings in a block of their own (#1030).
+- MCP: read the help of `edit` and `make` through `tool` (#1032). `contract --names --json` lists
+  every operation in 4 KB and `contract NAME --json` describes one. The full contract is 290 KB.
+- Answer an unknown wish of `edit --json` in JSON (#1025).
+- Keep the captions file in what the review page copies for the agent (#1036), and keep the page
+  inside a 320 px wide screen.
+- Keep chapters with the sound when `freeze` holds the end of a file whose picture starts late. They were
+  up to one frame early.
+
 ## 5.6.9
 
 - Preserve early and late audio when `freeze` and `reverse` receive tracks that start
