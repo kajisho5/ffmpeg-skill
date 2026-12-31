@@ -23,13 +23,15 @@ use crate::runner::{
     classify_ffmpeg_failure, ext_of, ffmpeg_base, probed_maps, refuse_unwritten_output, run_ffmpeg,
     run_keeping_subtitles,
 };
-use crate::state::{DieOpts, die, die_with, info, note, parse_py_float, refuse, st};
+use crate::state::{DieOpts, die, die_hint, die_with, info, note, parse_py_float, refuse, st};
 use serde_json::{Map, Value, json};
 
 const TOOL: &str = "loudness";
 const TP_TOLERANCE_DB: f64 = 0.1;
 const AUDIO_LENGTH_TOLERANCE: f64 = 0.03;
 const LUFS_TOLERANCE: f64 = 1.0;
+/// loudnorm takes no true peak below this.
+const LOWEST_CEILING: f64 = -9.0;
 const STAT_KEYS: [&str; 5] = [
     "input_i",
     "input_tp",
@@ -300,15 +302,28 @@ fn normalize(
     tp_max: f64,
     output: &str,
 ) -> Vec<(String, Value)> {
-    let sr: i64 = args
-        .sample_rate
-        .map(|s| s as i64)
-        .filter(|s| *s != 0)
-        .or_else(|| meta["audio"]["sample_rate"].as_i64().filter(|s| *s != 0))
-        .unwrap_or(48000);
     let ext = ext_of(output).to_lowercase();
     let bitrate_pinned = args.audio_bitrate.is_some();
     let codec = audio_codec_of(&ext).unwrap_or_default();
+    // the rates these two write; the others take the source's
+    let writes = |rate: i64| {
+        let is = |name: &str| codec.iter().any(|c| c == name);
+        !(is("libopus") && ![8000, 12000, 16000, 24000, 48000].contains(&rate)
+            || is("libmp3lame") && rate > 48000)
+    };
+    let asked = args.sample_rate.map(|s| s as i64).filter(|s| *s != 0);
+    if let Some(rate) = asked.filter(|r| !writes(*r)) {
+        die_hint(
+            format!("--sample-rate {rate}: a {ext} file cannot have it"),
+            "--sample-rate 48000",
+        );
+    }
+    let sr: i64 = asked
+        .or_else(|| {
+            let own = meta["audio"]["sample_rate"].as_i64();
+            own.filter(|s| *s != 0 && writes(*s))
+        })
+        .unwrap_or(48000);
     let aac_ext = codec.iter().any(|c| c == "aac");
     let own_rate = if aac_ext {
         codec
@@ -439,7 +454,11 @@ fn normalize(
                 g(tp_max)
             ));
         } else {
-            ceiling -= overshoot + 0.2;
+            if ceiling <= LOWEST_CEILING {
+                rounds -= 1;
+                break;
+            }
+            ceiling = (ceiling - overshoot - 0.2).max(LOWEST_CEILING);
             info(&format!(
                 "true peak {:.2} dBTP exceeds the requested {} dBTP after encoding (codec overshoot); re-encoding with the loudnorm ceiling at {ceiling:.2} dBTP",
                 fl(get(&after, "input_tp")),
@@ -524,7 +543,9 @@ fn normalize(
     let out_audio = audio_length(&written);
     match (in_audio, out_audio) {
         (Some(ia), Some(oa)) => {
-            let tol = (1024.0 / sr as f64).max(AUDIO_LENGTH_TOLERANCE);
+            // an .mp3 states its length with what the encoder put before and after the sound: up to three frames
+            let frames = if ext == ".mp3" { 3.0 * 1152.0 } else { 1024.0 };
+            let tol = (frames / sr as f64).max(AUDIO_LENGTH_TOLERANCE);
             let want = ia + lead;
             verification.push(json!({"step": "duration", "property": "audio_duration",
                 "ok": (oa - want).abs() <= tol, "expected": round_to(want, 3), "measured": round_to(oa, 3),

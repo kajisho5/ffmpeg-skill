@@ -97,7 +97,13 @@ impl Lock {
             return Ok(Lock(None));
         }
         let abs = abspath(output);
-        let path = path_join(&dirname(&abs), &format!(".{}.ffskill-lock", basename(&abs)));
+        let path = path_join(
+            &dirname(&abs),
+            &format!(
+                ".{}.ffskill-lock",
+                crate::files::hidden_stem(&basename(&abs))
+            ),
+        );
         let held = |file, until| {
             st().locks.push(Taken {
                 path: path.clone(),
@@ -176,7 +182,10 @@ fn create(path: &str) -> io::Result<(File, SystemTime)> {
     });
     let _ = remove_file(&tmp);
     match linked {
-        Ok(f) => Ok((f, until)),
+        Ok(f) => {
+            os::keep_locked(&f);
+            Ok((f, until))
+        }
         Err(e) if e.kind() == ErrorKind::AlreadyExists => Err(e),
         Err(_) => create_in_place(path, until).map(|f| (f, until)),
     }
@@ -185,6 +194,7 @@ fn create(path: &str) -> io::Result<(File, SystemTime)> {
 fn create_in_place(path: &str, until: SystemTime) -> io::Result<File> {
     let mut f = os::held(OpenOptions::new().write(true).create_new(true)).open(path)?;
     write(&mut f, until)?;
+    os::keep_locked(&f);
     Ok(f)
 }
 
@@ -222,6 +232,12 @@ fn holder(path: &str) -> Holder {
     out.deadline = Some(deadline);
     out.pid = (pid > 0).then_some(pid);
     if pid > 0 && !crate::signals::alive(pid) {
+        (out.alive, out.why) = (Some(false), "pid_dead");
+        return out;
+    }
+    // the PID of this very run, which has no such lock: in a container every first program has the same one
+    let own = u32::try_from(pid).is_ok_and(|p| p == std::process::id());
+    if own && !st().locks.iter().any(|l| l.path == path) && !os::kept_locked(path) {
         (out.alive, out.why) = (Some(false), "pid_dead");
         return out;
     }

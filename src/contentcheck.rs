@@ -252,14 +252,42 @@ fn total(s: &Spans) -> f64 {
 }
 
 /// `: 0.00-1.50s, ...` on the file's clock, the first five.
-fn at(s: &Spans, origin: f64) -> String {
+/// The time a track does not fill, as spans like the ones measured in it.
+fn with_ends(mut all: Spans, meta: &Value, track: &str, end: f64) -> Spans {
+    const LEAST: f64 = 0.5;
+    let t = &meta[track];
+    let start = |v: &Value| v["start_time"].as_f64().unwrap_or(0.0);
+    let from = start(t) - crate::decision::file_origin(meta);
+    if t.is_null() || end <= 0.0 {
+        return all;
+    }
+    if from > LEAST {
+        all.push((0.0, from.min(end)));
+    }
+    if let Some(length) = crate::analysis::own_length(t)
+        && end - (from + length) > LEAST
+    {
+        all.push(((from + length).max(0.0), end));
+    }
+    all.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut out: Spans = vec![];
+    for (a, b) in all {
+        match out.last_mut() {
+            Some(l) if a <= l.1 + 0.05 => l.1 = l.1.max(b),
+            _ => out.push((a, b)),
+        }
+    }
+    out
+}
+
+fn at(s: &Spans) -> String {
     if s.is_empty() {
         return String::new();
     }
     let shown: Vec<String> = s
         .iter()
         .take(5)
-        .map(|(a, b)| format!("{:.2}-{:.2}s", a - origin, b - origin))
+        .map(|(a, b)| format!("{a:.2}-{b:.2}s"))
         .collect();
     format!(": {}{}", shown.join(", "), more(s.len()))
 }
@@ -458,6 +486,9 @@ pub fn rows(path: &str, meta: &Value, dur: f64, row: &mut Rows) {
     let black = black_spans(&o.stderr, &close);
     let frozen = spans(&o.stderr, "lavfi.freezedetect.freeze", &|x| x, Some(end));
     let silence = spans(&o.stderr, "silence", &close, Some(end));
+    // what lies before a track begins and after it ends is heard and seen too
+    let frozen = with_ends(frozen, meta, "video", end);
+    let silence = with_ends(silence, meta, "audio", end);
     let gaps = if has_a {
         dropouts(path, meta, end)
     } else {
@@ -492,7 +523,7 @@ pub fn rows(path: &str, meta: &Value, dur: f64, row: &mut Rows) {
         row.add(
             "black",
             grade(share, 0.10, 0.95),
-            json!(format!("{:.0}% black{}", share * 100.0, at(&black, origin))),
+            json!(format!("{:.0}% black{}", share * 100.0, at(&black))),
             "<= 10% black",
             "ffmpeg-skill look --at a time in the black spans listed; trim them with ffmpeg-skill cut or re-export from the master",
             "an all-black or mostly black picture is usually a failed render or a missing clip",
@@ -507,7 +538,7 @@ pub fn rows(path: &str, meta: &Value, dur: f64, row: &mut Rows) {
         row.add(
             "frozen",
             grade(longest, limit, 0.95 * end),
-            json!(format!("longest {longest:.1}s{}", at(&frozen, origin))),
+            json!(format!("longest {longest:.1}s{}", at(&frozen))),
             &format!("<= {limit:.1}s frozen"),
             "ffmpeg-skill look --at a time in the frozen spans listed: a still title card is fine, a stuck decode is not",
             "a picture that never changes is usually a stuck frame, not the edit",
@@ -592,7 +623,7 @@ pub fn rows(path: &str, meta: &Value, dur: f64, row: &mut Rows) {
             json!(format!(
                 "{:.0}% silent{}",
                 share * 100.0,
-                at(&silence, origin)
+                at(&silence)
             )),
             &format!("<= 50% below {} dBFS", g(SILENT_DBFS)),
             "ffmpeg-skill silence to cut the gaps, or ffmpeg-skill audio --replace when the track is empty",

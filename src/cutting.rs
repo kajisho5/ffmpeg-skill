@@ -1782,7 +1782,7 @@ pub fn keyframe_times(path: &str, lo: f64, hi: f64, stream: &str) -> Option<Vec<
         "-read_intervals",
         &iv,
         "-show_entries",
-        "frame=pts_time",
+        "frame=key_frame,pts_time",
         "-of",
         "csv=p=0",
         path,
@@ -1790,7 +1790,8 @@ pub fn keyframe_times(path: &str, lo: f64, hi: f64, stream: &str) -> Option<Vec<
     if out.code != 0 {
         return None;
     }
-    let read = |l: &str| parse_py_float(py_strip(l).trim_end_matches(','));
+    // the VP9 decoder skips nothing: what is no keyframe is left out here
+    let read = |l: &str| parse_py_float(py_strip(l).strip_prefix("1,")?.trim_end_matches(','));
     let mut keys: Vec<f64> = out.stdout.lines().filter_map(read).collect();
     keys.retain(|k| *k <= hi + 1e-6);
     keys.sort_by(f64::total_cmp);

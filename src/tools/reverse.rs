@@ -44,11 +44,19 @@ pub fn main() {
     let crf = a.int("crf").unwrap_or(18) as i64;
     let preset = a.str("preset").unwrap();
 
-    let meta = probe(&a.input, Role::Input);
+    let mut meta = probe(&a.input, Role::Input);
     if meta["video"].is_null() {
         die("input has no video stream");
     }
     let has_audio = !meta["audio"].is_null() && !a.flag("no_audio");
+    let span = has_audio
+        .then(|| crate::decision::offset_span(&meta))
+        .flatten();
+    if span.is_none()
+        && let Some(length) = crate::probe::played(&meta)
+    {
+        meta["duration"] = json!(length);
+    }
     let output = a
         .str("output")
         .filter(|o| !o.is_empty())
@@ -62,9 +70,6 @@ pub fn main() {
         .or(Some(fr).filter(|r| *r != 0.0))
         .or(nz(&v["fps"]))
         .unwrap_or(30.0);
-    let span = has_audio
-        .then(|| crate::decision::offset_span(&meta))
-        .flatten();
     let frames = if let Some(span) = span {
         crate::decision::offset_frames(span, rate) as f64
     } else {

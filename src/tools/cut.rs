@@ -385,6 +385,22 @@ fn cut_one(
     }
     let mut edit_list = false;
     let mut notes: Vec<String> = vec![];
+    // the copy keeps the pictures from the keyframe on behind an edit list, and AV1 decoders show them
+    if !reencode
+        && !audio_only
+        && tolerance >= 0.0
+        && EDIT_LIST_EXTS.contains(&ext_of(dst).to_lowercase().as_str())
+        && py_str(&meta["video"]["codec"]) == "av1"
+        && c::keyframes_near(src, start)
+            .iter()
+            .all(|k| (k - start).abs() > 0.002)
+    {
+        info(&format!(
+            "{start:.3}s is not a keyframe, and an AV1 copy would show the pictures before it; re-encoding this segment"
+        ));
+        reencode = true;
+        reasons.push("av1_preroll".into());
+    }
     let ext = ext_of(dst).to_lowercase();
     if reencode && ext == ".wma" {
         if let Some(last) = given.last()

@@ -438,8 +438,9 @@ impl Clip {
             .as_f64()
             .filter(|v| *v > 0.)
             .ok_or("missing frame rate")?;
-        if (actual - self.duration).abs() > 0.5 / fps + 1e-6 {
-            return Err("render differs from timeline by more than half a frame".into());
+        // a stretch is written in whole frames: up to one more than the time that was asked for
+        if (actual - self.duration).abs() > 1. / fps + 1e-6 {
+            return Err("render differs from timeline by more than a frame".into());
         }
         // A word crossing a picture hold still occupies one continuous
         // source interval. Coalesce only when both clocks are contiguous.

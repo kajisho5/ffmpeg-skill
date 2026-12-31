@@ -30,12 +30,27 @@ pub fn copy(from: &str, to: &str) -> io::Result<()> {
     whole(to, |f| io::copy(&mut read, f).map(drop))
 }
 
+/// The part of a hidden name that says whose it is. A name may be 255 bytes long, and a hidden one says more than
+/// the one it stands for: of a long one the beginning, and a word for the whole of it.
+pub fn hidden_stem(stem: &str) -> String {
+    const MOST: usize = 190;
+    if stem.len() <= MOST {
+        return stem.into();
+    }
+    let mut to = MOST - 17;
+    while !stem.is_char_boundary(to) {
+        to -= 1;
+    }
+    let word = crate::py::sha256_hex(stem.as_bytes());
+    format!("{}-{}", &stem[..to], &word[..16])
+}
+
 /// An empty file beside `to` under a hidden name of this run, with its extension; what went wrong with the name
 /// that was tried.
 pub fn reserve(to: &str, tag: Option<&str>) -> Result<String, (String, io::Error)> {
     let (d, base) = (dirname(to), basename(to));
     let ext = ext_of(&base);
-    let stem = &base[..base.len() - ext.len()];
+    let stem = hidden_stem(&base[..base.len() - ext.len()]);
     let tag = tag.map_or(String::new(), |t| format!("{t}-"));
     let mut n = 1;
     loop {

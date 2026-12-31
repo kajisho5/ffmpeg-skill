@@ -124,6 +124,11 @@ pub(super) fn asked(a: &Parsed, input: Option<&str>) -> Option<Asked> {
     let merge = a.flag("merge");
     let making = split.is_some() || part.is_some();
     if !merge && !making {
+        if let Some(g) = text("glossary") {
+            note(format!(
+                "--glossary {g} was not read: the list belongs to --split, --part and --merge"
+            ));
+        }
         return None;
     }
     let flag = if merge {

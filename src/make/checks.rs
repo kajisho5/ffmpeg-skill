@@ -59,8 +59,16 @@ pub fn conditions(
         "max_seconds",
         json!(most),
         long.map_or(Value::Null, few),
-        long.is_some_and(|s| s <= most + 0.05 && (s - plan.seconds()).abs() < 0.15),
+        long.is_some_and(|s| s <= most + 0.05),
     );
+    if long.is_some_and(|s| (s - plan.seconds()).abs() >= 0.15) {
+        say(
+            "length",
+            few(plan.seconds()),
+            long.map_or(Value::Null, few),
+            false,
+        );
+    }
     if sound {
         // measured on the encoded track, which the clip then holds as it is
         let l = made.level;

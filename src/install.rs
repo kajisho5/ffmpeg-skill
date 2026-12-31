@@ -775,7 +775,25 @@ fn uninstall(a: &Parsed, all: &[Target]) {
         too = sharing_here(&home(), &config());
         too.retain(|name| !SHARING.iter().any(|(f, n)| n == name && a.flag(f)));
     }
-    all.iter().for_each(|t| take(&t.folder));
+    // what setup wrote goes, and the folder with it unless something else is in it
+    let mut stays = vec![];
+    for t in all {
+        let folder = &t.folder;
+        let others: Vec<String> = match std::fs::read_dir(folder) {
+            Ok(d) if !folder.is_symlink() => d
+                .flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .filter(|n| !MANAGED.contains(&n.as_str()))
+                .collect(),
+            _ => vec![],
+        };
+        if others.is_empty() {
+            take(folder);
+        } else {
+            MANAGED.iter().for_each(|n| take(&folder.join(n)));
+            stays.push((folder.clone(), others));
+        }
+    }
     // named agents: the others keep using the program
     let everything = (a.flag("all") || !named(a)) && !a.flag("project") && a.str("dir").is_none();
     if everything {
@@ -801,7 +819,7 @@ fn uninstall(a: &Parsed, all: &[Target]) {
     if st().json {
         println!(
             "{}",
-            json!({"status": "completed", "dry_run": st().dry_run, "removed": gone, "also_read_by": too})
+            json!({"status": "completed", "dry_run": st().dry_run, "removed": gone, "also_read_by": too, "left": stays.iter().map(|s| &s.0).collect::<Vec<_>>()})
         );
     } else if gone.is_empty() {
         println!("there was nothing to remove");
@@ -812,6 +830,14 @@ fn uninstall(a: &Parsed, all: &[Target]) {
             "removed"
         };
         gone.iter().for_each(|p| println!("{word} {}", p.display()));
+        for (folder, files) in &mut stays {
+            files.sort();
+            println!(
+                "not from setup, so left in {}: {}",
+                folder.display(),
+                files.join(", ")
+            );
+        }
         if !too.is_empty() {
             println!("{} read the skill there too", too.join(", "));
         }

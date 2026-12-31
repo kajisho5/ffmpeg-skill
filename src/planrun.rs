@@ -465,14 +465,28 @@ pub fn execute(plan: &Value, path: &str) -> ! {
         } else {
             "content".into()
         };
-        info(&format!(
-            "plan done{shown}, but the {label} check {}",
-            match &unrun {
-                Some(u) => format!("could not run, so nothing was checked: {u}"),
-                None if rows.is_empty() => "failed".into(),
-                None => format!("failed: {}", rows.join(", ")),
-            }
-        ));
+        let how = match &unrun {
+            Some(u) => format!("could not run, so nothing was checked: {u}"),
+            None if rows.is_empty() => "failed".into(),
+            None => format!("failed: {}", rows.join(", ")),
+        };
+        die_with(
+            "verification",
+            format!("plan done{shown}, but the {label} check {how}"),
+            DieOpts {
+                extra: vec![
+                    ("output".into(), output),
+                    ("plan".into(), json!(path)),
+                    ("plan_sha256".into(), json!(ctx.digest)),
+                    ("unbound_inputs".into(), json!(unbound)),
+                    ("tool".into(), json!(tool)),
+                    ("stages".into(), json!([tool, "check"])),
+                    ("check".into(), check),
+                    ("tool_result".into(), doc),
+                ],
+                ..Default::default()
+            },
+        );
     } else {
         let advised = guidance_warns(&check);
         info(&format!(

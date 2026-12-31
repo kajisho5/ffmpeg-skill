@@ -415,7 +415,7 @@ pub fn validate(proj: &Value, timeline: bool, stop_after: Option<&str>) {
             }
             if !item["speed"].is_null() && !timeline {
                 let spd = float_of(&item["speed"]).unwrap_or(f64::NAN);
-                if !(0.0..f64::INFINITY).contains(&spd) {
+                if !(spd > 0.0 && spd.is_finite()) {
                     die(format!(
                         "clips[{i}]: speed must be a positive number, got {}",
                         repr60(&item["speed"])

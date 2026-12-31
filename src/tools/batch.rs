@@ -732,10 +732,12 @@ impl Batch {
 
     fn pass_key(&self) -> String {
         format!(
-            "{}{}{}",
+            "{}{}{}{}",
             recipe_key(&self.recipe),
             gpu::cache_word(),
-            side_inputs_key(&self.recipe)
+            side_inputs_key(&self.recipe),
+            // a rough preview is not the finished file
+            if st().fast { ":fast" } else { "" }
         )
     }
 

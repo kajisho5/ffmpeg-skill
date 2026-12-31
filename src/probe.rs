@@ -407,6 +407,26 @@ fn still_rotation(path: &str) -> i64 {
     0
 }
 
+/// How long a file plays. FFmpeg writes a Matroska file's length as the moment it ends, a start above 0 with it, and
+/// other programs without: where that can make a difference the end is looked up.
+pub fn played(meta: &Value) -> Option<f64> {
+    let stated = meta["duration"].as_f64()?;
+    let start = crate::decision::file_origin(meta);
+    let format = meta["format"].as_str().unwrap_or("");
+    if start < 0.1 || !format.split(',').any(|f| matches!(f, "matroska" | "webm")) {
+        return Some(stated);
+    }
+    let path = meta["file"].as_str().unwrap_or("");
+    let ends = packet_ends(path, &json!({"duration": stated.to_string()}));
+    let last = ends.iter().map(|e| e.1).fold(f64::NEG_INFINITY, f64::max);
+    let real = crate::round_to(last - start, 6);
+    Some(if real > 0.0 && real < stated {
+        real
+    } else {
+        stated
+    })
+}
+
 /// Where each stream's packets end in the file's last 10 s, by stream index.
 fn packet_ends(path: &str, fmt: &Value) -> Vec<(i64, f64)> {
     let start = to_float(&fmt["start_time"]).unwrap_or(0.0);

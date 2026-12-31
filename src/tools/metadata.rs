@@ -261,6 +261,11 @@ fn ffmeta_escape(value: &str) -> String {
     out
 }
 
+/// A title that goes into the command instead of the file of chapters.
+fn last_backslash(c: &Chapter) -> bool {
+    c.title.ends_with('\\')
+}
+
 fn write_ffmetadata(chapters: &[Chapter], path: &str) {
     let mut lines = vec![";FFMETADATA1".to_string()];
     for c in chapters {
@@ -269,7 +274,11 @@ fn write_ffmetadata(chapters: &[Chapter], path: &str) {
             "TIMEBASE=1/1000".to_string(),
             format!("START={}", (c.start * 1000.0).round_ties_even() as i64),
             format!("END={}", (c.end * 1000.0).round_ties_even() as i64),
-            format!("title={}", ffmeta_escape(&c.title)),
+            // ffmpeg reads a backslash at the end of a line as one more line of it: see `last_backslash`
+            format!(
+                "title={}",
+                ffmeta_escape(if last_backslash(c) { "" } else { &c.title })
+            ),
         ]);
     }
     crate::runner::write_own(path, &(lines.join("\n") + "\n"));
@@ -989,6 +998,11 @@ pub fn main() {
     );
     cmd.extend(carried_stream_maps(Some(&input), &output, true, false));
     let mut tail: Vec<String> = vec![];
+    for (i, c) in chapters.iter().flatten().enumerate() {
+        if last_backslash(c) {
+            tail.extend([format!("-metadata:c:{i}"), format!("title={}", c.title)]);
+        }
+    }
     for (k, v) in &tags {
         tail.extend(["-metadata".into(), format!("{k}={v}")]);
         // Existing per-stream comments otherwise override the new global

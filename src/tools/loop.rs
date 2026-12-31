@@ -277,6 +277,41 @@ fn seamless_unit_cmd(
     cmd
 }
 
+/// Read by the list of files, this one would play what it does not play by itself: the pictures before the
+/// beginning that a cut without encoding leaves behind an edit list, or the time before a clock that does not
+/// start at 0.
+fn own_clock(meta: &Value, path: &str) -> bool {
+    if crate::probe::played(meta) != meta["duration"].as_f64() {
+        return true;
+    }
+    let first = crate::runner::ffprobe_quiet(&[
+        "-v",
+        "error",
+        "-select_streams",
+        "v:0",
+        "-read_intervals",
+        "%+#1",
+        "-show_entries",
+        "packet=flags",
+        "-of",
+        "csv=p=0",
+        path,
+    ]);
+    first.is_some_and(|o| o.stdout.lines().next().is_some_and(|f| f.contains('D')))
+}
+
+/// The clip as it plays, for the list of files to read.
+fn plain_unit_cmd(src: &str, unit: &str, has_audio: bool) -> Vec<String> {
+    let mut cmd = ffmpeg_base();
+    cmd.extend(["-i", src, "-map", "0:v:0"].map(String::from));
+    cmd.extend(["-c:v", "ffv1", "-fps_mode", "passthrough"].map(String::from));
+    if has_audio {
+        cmd.extend(["-map", "0:a:0", "-c:a", "flac"].map(String::from));
+    }
+    cmd.push(unit.into());
+    cmd
+}
+
 fn mean_step(a: &[u8], b: &[u8]) -> f64 {
     let s: i64 = a
         .iter()
@@ -513,6 +548,9 @@ pub fn main() {
                 ),
                 true,
             );
+        } else if own_clock(&meta, &input) {
+            repeat = crate::os::path_join(&dir, "unit.mkv");
+            run_ffmpeg(plain_unit_cmd(&input, &repeat, has_audio), true);
         }
         let line = concat_list_line(&repeat) + "\n";
         crate::runner::write_own(&listfile, &line.repeat((stream_loop + 1) as usize));

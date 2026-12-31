@@ -2416,6 +2416,25 @@ fn picture_reads(graph: &str, inputs: &[usize]) -> Vec<(usize, usize)> {
         .collect()
 }
 
+/// The tool's own scaling to square pixels, to even sides: it comes after the one that made the picture even.
+fn even_squares(graph: &str) -> String {
+    let steps = graph.split(',').map(|step| {
+        let (head, size) = step.split_once("scale=")?;
+        let (w, h) = size.split_once(':')?;
+        let (w, h): (u32, u32) = (w.parse().ok()?, h.parse().ok()?);
+        Some(format!("{head}scale={}:{}", w / 2 * 2, h / 2 * 2))
+    });
+    let words: Vec<&str> = graph.split(',').collect();
+    let all: Vec<String> = steps
+        .enumerate()
+        .map(|(i, even)| {
+            let squares = words.get(i + 1).is_some_and(|n| n.starts_with("setsar=1"));
+            even.filter(|_| squares).unwrap_or_else(|| words[i].into())
+        })
+        .collect();
+    all.join(",")
+}
+
 /// The odd-size retry: the same command with an even scale at the end of its -vf; in a
 /// -filter_complex, on each read of the first input's picture, the source the tools' graphs keep the
 /// size of, through every input that opens that file (a cut opens it once per range).
@@ -2441,7 +2460,7 @@ fn odd_dimension_retry(cmd: &[String], stderr: &str) -> Option<Vec<String>> {
             done = *to;
         }
         rest.push_str(&graph[done..]);
-        new[i + 1] = even + &rest;
+        new[i + 1] = even + &even_squares(&rest);
         return Some(new);
     }
     if let Some(i) = new.iter().position(|a| a == "-vf") {
@@ -2619,7 +2638,7 @@ fn can_stage(output: &str) -> bool {
 
 /// What runs that were killed have left of `output` under their hidden names.
 fn sweep_siblings(d: &str, stem: &str, ext: &str) {
-    let front = format!(".{stem}.ffskill-");
+    let front = format!(".{}.ffskill-", crate::files::hidden_stem(stem));
     let Ok(all) = std::fs::read_dir(if d.is_empty() { "." } else { d }) else {
         return;
     };
@@ -2650,7 +2669,10 @@ pub fn sweep_left(output: &str) {
     let base = basename(output);
     let ext = ext_of(&base);
     sweep_siblings(&dirname(output), &base[..base.len() - ext.len()], &ext);
-    let lock = path_join(&dirname(output), &format!(".{base}.ffskill-lock"));
+    let lock = path_join(
+        &dirname(output),
+        &format!(".{}.ffskill-lock", crate::files::hidden_stem(&base)),
+    );
     if Path::new(&lock).exists() {
         // taken over, since its owner is gone, and given back
         drop(Lock::acquire(output));
@@ -3024,7 +3046,7 @@ pub fn place_output(src: &str, dst: &str) {
 pub fn sibling_temp(dst: &str, tag: &str) -> String {
     let (d, base) = (dirname(dst), basename(dst));
     let ext = ext_of(&base);
-    let stem = &base[..base.len() - ext.len()];
+    let stem = crate::files::hidden_stem(&base[..base.len() - ext.len()]);
     let pid = std::process::id();
     let join = |name: String| path_join(&d, &name);
     let mut path = join(format!(".{stem}.ffskill-{tag}-{pid}{ext}"));

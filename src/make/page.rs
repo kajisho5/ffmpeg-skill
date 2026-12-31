@@ -538,7 +538,11 @@ impl Session {
     fn next_output(&self, e: &Edit) -> String {
         let plain = super::output_for(&self.src.path, e);
         let ours = held(&self.made);
-        let free = |p: &str| ours.iter().any(|m| m == p) || !Path::new(p).exists();
+        // the picture of it is written beside it
+        let sheet = |p: &str| format!("{}.png", ffskill::captions::splitext_root(p));
+        let free = |p: &str| {
+            ours.iter().any(|m| m == p) || !(Path::new(p).exists() || Path::new(&sheet(p)).exists())
+        };
         let stem = ffskill::captions::splitext_root(&plain);
         std::iter::once(plain)
             .chain((2..).map(|n| format!("{stem}-{n}.mp4")))

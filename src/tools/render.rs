@@ -1566,6 +1566,11 @@ fn render_pack(names: &[String], a: &Parsed) {
     let input = &a.input;
     let stem = path_stem(input);
     let outdir = match val(a, "output") {
+        // a folder that is there, or a name that ends as one
+        Some(o) if o.ends_with(std::path::is_separator) || Path::new(&o).is_dir() => {
+            let bare = o.trim_end_matches(std::path::is_separator);
+            if bare.is_empty() { o } else { bare.to_string() }
+        }
         Some(o) => path_parent(&o),
         None => dirname(&realpath(input)),
     };

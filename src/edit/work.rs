@@ -320,8 +320,11 @@ fn stretches(
         did.push(format!("{} stretches of {}", kept.len(), clock(end)));
     }
     if !w.cut.is_empty() {
+        let long =
+            |all: &[(f64, f64)]| all.iter().map(|k| k.1.min(end) - k.0.min(end)).sum::<f64>();
+        let before = long(&kept);
         kept = uncut(kept, w);
-        let out: f64 = w.cut.iter().map(|c| c.1.min(end) - c.0.min(end)).sum();
+        let out = before - long(&kept);
         did.push(format!("took out {out:.1} s"));
     }
     let trims = w.trim && (ends.0 || ends.1);

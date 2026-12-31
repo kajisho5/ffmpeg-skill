@@ -106,6 +106,24 @@ fn tools() -> Value {
     ])
 }
 
+/// A value that begins with a dash is one word with its option, or it is taken for another.
+fn pair(name: String, value: String) -> Vec<String> {
+    if value.starts_with('-') {
+        vec![format!("{name}={value}")]
+    } else {
+        vec![name, value]
+    }
+}
+
+/// A file's name that begins with a dash is no option.
+fn file(name: String) -> String {
+    if name.starts_with('-') && name != "-" {
+        format!("./{name}")
+    } else {
+        name
+    }
+}
+
 /// A wish's words: `{"max_mb": 10}` is `--max-mb 10`, `{"mute": true}` is `--mute`.
 fn options(given: &Value, repeated: &[&str]) -> Result<Vec<String>, String> {
     let mut out = vec![];
@@ -127,14 +145,14 @@ fn options(given: &Value, repeated: &[&str]) -> Result<Vec<String>, String> {
                         if repeated.contains(&name.as_str()) || !l.iter().all(Value::is_number) =>
                     {
                         for v in l {
-                            out.extend([name.clone(), one(v)?]);
+                            out.extend(pair(name.clone(), one(v)?));
                         }
                     }
                     Value::Array(l) => {
                         let l: Result<Vec<_>, _> = l.iter().map(one).collect();
                         out.extend([name, l?.join(",")]);
                     }
-                    v => out.extend([name, one(v)?]),
+                    v => out.extend(pair(name, one(v)?)),
                 }
             }
         }
@@ -239,14 +257,14 @@ fn command(name: &str, a: &Value) -> Result<Vec<String>, String> {
             let more = options(&a["wishes"], &["--text", "--tag"])?;
             [
                 vec!["edit".into()],
-                inputs,
-                vec!["-o".into(), need("output")?],
+                inputs.into_iter().map(file).collect(),
+                vec!["-o".into(), file(need("output")?)],
                 more,
             ]
             .concat()
         }
         "make_short" => {
-            let mut c = vec!["make".into(), "short".into(), need("input")?];
+            let mut c = vec!["make".into(), "short".into(), file(need("input")?)];
             // null and "" are a field a client filled in without a wish; any other type is a mistake
             for k in ["output", "for", "title", "keep"] {
                 if !(a[k].is_null() || a[k].is_string()) {
