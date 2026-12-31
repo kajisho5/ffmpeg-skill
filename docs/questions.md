@@ -52,6 +52,24 @@ Rows break at punctuation and between words, not inside one. How well the words 
 and no error rate is claimed here. [Check the terms of your project](mandarin.md), and measure your own recordings with
 the script described there.
 
+## Chinese fillers
+
+`silence --filler` takes out 嗯, 呃 and 唔, and so do the ranges proposed for [several takes](takes.md). 那个, 这个, 就是 and
+然后 stay: they are ordinary words as well, and taking them all out breaks sentences. Name the ones to take out with
+`--filler-extra 那个`, and see the list first with `--filler-list`. A sound that the listener did not write down is
+not found.
+
+## A silence in which something happens on the screen
+
+Silences are found by the sound alone, so the two seconds after a click go too. `silence --list` shows what would be
+taken out and writes nothing. Take out only the ones that may go, with `cut --remove`, or give more room around speech
+with `--margin-tail 2`.
+
+## Letters on a light picture
+
+What is behind them is not measured. `edit --title` puts them on a plate and `edit --text` gives them a dark edge, so
+both can be read on white. `overlay --text` has a thin edge only: add `--box`.
+
 ## Remotion and HyperFrames
 
 `remotion-ffmpeg/render` runs the Remotion in your own project. It fails unless the file has exactly the size, rate and

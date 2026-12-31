@@ -7,6 +7,7 @@
   added up. Where a camera has ended the first one is shown, and a picture shorter than its sound is reported.
 - Refuse a verb that does not say how: `trim`, `resize`, `rotate`, `speed`, `volume` and the like without a value
   gave back a copy and called it done. The refusal shows the whole call.
+- Leave the sounds 嗯, 呃 and 唔 out of the ranges proposed for several takes, as `silence --filler` does.
 - Say in `did` everything an `edit` did: black and white, mirrored, without sound, louder, another sound or music,
   the loudness, the rate.
 - Keep the language of the sound in `edit` when the track is written anew, and say when it cannot be kept.

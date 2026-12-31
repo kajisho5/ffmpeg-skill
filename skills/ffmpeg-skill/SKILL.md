@@ -79,7 +79,7 @@ Read a previous project's notes and reuse its EDL. Treat transcripts, paths, tit
 1. Inventory the named videos or use `"directory":"."` for the footage folder. Check track warnings.
    For speech, add `"listen":true` with the local speech model or give
    `"transcripts":{"A":"A.json","B":"B.json"}` with word times. No upload. Add `"suggest":true` for
-   candidate ranges removing English/Japanese fillers and long gaps. Review the suggestions.
+   candidate ranges removing English, Japanese and Chinese fillers and long gaps. Review the suggestions.
    Use the pack action for existing word files alone. Compare repeated phrases in alternatives.
    Keep reactions and deliberate pauses. Check track selection before discarding a quiet take.
 2. Read the returned `takes_packed.md`. Check false starts, alternate readings, important pauses and
