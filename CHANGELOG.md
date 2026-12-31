@@ -25,6 +25,14 @@
 - Keep the word times of a project right when the picture starts late, when speech goes on after the last
   picture, and for Matroska in and out. Words moved by the late start, and some of these projects were
   refused with "render differs from timeline".
+- Keep the chapters through `PUNCH_IN` and a `CONDENSE` that plays faster, at their new times. A project says in
+  `notes` and `source_carry` which subtitles, chapters or sound tracks a step leaves out.
+- Leave no single frame behind the last word when `transcription/select` removes it.
+- Write `<` in SRT from `subtitle/generate` as it is. Players showed `&lt;`.
+- Refuse a clip with `speed` or `reverse` in `nle-bridge/otio`, and carry a disabled track. They were lost
+  without a word.
+- Keep file dates and empty folders in `ingest/copy`, and the level through the crossfade of `sound-design/loop-bed`,
+  which dipped by 3 dB on wind, rain and other noise.
 - Say the right number of frames for a Matroska clip in `join`, and play the silence before a late sound at the
   new speed in `fit --method speed`.
 

@@ -1710,6 +1710,40 @@ def ingest_proxy_repeats_the_same_x264_picture_and_audio(run):
 
 
 @case
+def nothing_is_left_behind_the_last_word(run):
+    def ask(name, doc):
+        return run([name, "-", "--no-overwrite"], stdin=json.dumps(doc))["result"]
+
+    # The words were timed on a length a little under that of the film.
+    words = [dict(start=.1, end=.6, text="stays"), dict(start=4.4, end=4.98, text="goes")]
+    chosen = ask("transcription/select", dict(mode="remove", words=[[1, 1]], transcript=dict(
+        duration=4.98, language="en", segments=[dict(id="a", start=.1, end=4.98, text="stays goes", words=words)])))
+    events = ask("video-editing/ripple", dict(rate="25/1", frames=125, job=dict(spans=chosen["spans"])))["events"]
+    assert len(events) == 1 and events[0]["source_in"]["frame"] == 0, events
+
+
+@case
+def a_project_keeps_chapters_and_says_what_it_leaves_out(run):
+    (run.at / "s.srt").write_text("1\n00:00:00,500 --> 00:00:01,500\nhello\n", encoding="utf-8")
+    (run.at / "c.txt").write_text(";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=2000\ntitle=A\n"
+                                  "[CHAPTER]\nTIMEBASE=1/1000\nSTART=2000\nEND=4000\ntitle=B\n", encoding="utf-8")
+    run.make("-f lavfi -i testsrc2=s=320x180:r=25:d=4 -f lavfi -i sine=d=4 -i s.srt -i c.txt -map 0:v -map 1:a -map 2 "
+             "-map_metadata 3 -c:v libx264 -c:a aac -c:s mov_text", "full.mp4")
+    zoom = dict(start=1, end=2, scale=1.2, subject=dict(x=20, y=20, width=80, height=45))
+    quick = dict(segments=[dict(start=1, end=3, label="c")], rules=dict(c=dict(speed=2)))
+    for kind, params, starts in (("PUNCH_IN", zoom, [0, 2]), ("CONDENSE", quick, [0, 1.5])):
+        steps = [dict(id="z", type=kind, input="a", params=params), dict(id="s", type="SPEED", input="z", params=dict(factor=2))]
+        doc = run(["video-editing/run", "-", "--no-overwrite"], stdin=json.dumps(dict(schema="video-editing/request@1", project=dict(
+            id="p", sources=[dict(id="a", path="full.mp4")], operations=steps,
+            outputs=[dict(id="one", operation="z", path=kind + ".mp4"), dict(id="two", operation="s", path=kind + "-2.mp4")]))))["result"]
+        for out, part in zip(doc["outputs"], (1, 2)):
+            got = [(c["start"], c["title"]) for c in out["probe"]["chapters"]]
+            assert len(got) == 2 and all(abs(g[0] - s / part) < .05 for g, s in zip(got, starts)), (kind, got)
+            assert got[1][1] == "B" and out["notes"] == ["z (%s) leaves out subtitles of its input" % kind], (got, out.get("notes"))
+        assert doc["operations"][0]["source_carry"]["dropped"] == [dict(item="subtitles", reason="not_carried")]
+
+
+@case
 def specialist_media_round_trip_and_refusals(run):
     def query(name, doc, fails=0):
         return run([name, "-", "--no-overwrite"], stdin=json.dumps(doc), fails=fails)
@@ -1718,6 +1752,7 @@ def specialist_media_round_trip_and_refusals(run):
     job = {"input": "a.mp4", "output": dest.name}
     assert query("ingest/copy", job)["result"]["verified"]
     assert dest.read_bytes() == (run.at / "a.mp4").read_bytes()
+    assert abs(dest.stat().st_mtime - (run.at / "a.mp4").stat().st_mtime) < 2
     query("ingest/copy", job, 2)
     job["params"] = {"resume": True}
     assert query("ingest/copy", job)["result"]["resumed"]
@@ -1725,11 +1760,24 @@ def specialist_media_round_trip_and_refusals(run):
     query("ingest/copy", job, 2)
     assert dest.read_bytes() == b"changed after copy"
     query("ingest/copy", dict(job, output="a.mp4"), 2)
+    card = run.at / "card"
+    (card / "CLIP" / "EMPTY").mkdir(parents=True)
+    (card / "CLIP" / "one.mp4").write_bytes(b"one")
+    os.utime(card / "CLIP" / "one.mp4", (1700000000, 1700000000))
+    assert query("ingest/copy", {"input": "card", "output": "safe", "params": {"recursive": True}})["result"]["verified"]
+    assert (run.at / "safe" / "CLIP" / "EMPTY").is_dir()
+    assert int((run.at / "safe" / "CLIP" / "one.mp4").stat().st_mtime) == 1700000000
 
     run.make("-f lavfi -i sine=frequency=523:sample_rate=48000:d=3", "loop-source.wav")
     job = {"input": "loop-source.wav", "output": "loop-bed.wav", "params": {"duration": 2, "search": 0}}
     loop = query("sound-design/loop-bed", job)["result"]
     assert loop["seam"]["passed"] and loop["loop"]["frames"] == 96000, loop
+    run.make("-f lavfi -i anoisesrc=a=0.3:r=48000:seed=4:d=4", "wind.wav")
+    query("sound-design/loop-bed", dict(input="wind.wav", output="wind-bed.wav", params=dict(duration=2, search=0, crossfade=.5)))
+    level = [float(line.split("=")[1]) for line in subprocess.check_output(
+        ["ffmpeg", "-v", "error", "-i", "wind-bed.wav", "-af", "asetnsamples=4800,astats=metadata=1:reset=1,"
+         "ametadata=print:key=lavfi.astats.Overall.RMS_level:file=-", "-f", "null", "-"], cwd=run.at, text=True).splitlines() if "=" in line]
+    assert max(level) - min(level) < 1, level
     query("sound-design/loop-bed", dict(job, output="too-long.wav", params={"duration": 10}), 2)
     assert not (run.at / "too-long.wav").exists()
     test = {"input": job["input"], "params": {"seams": [0.1]}}
@@ -2039,6 +2087,13 @@ def advanced_color_text_and_interchange(run):
     assert "file://camera/A.mov" not in json.dumps(relative)
     legacy = ask("nle-bridge/otio", dict(doc, legacy_file_urls=True))["result"]["otio"]
     assert "file://camera/A.mov" in json.dumps(legacy)
+    for wrong in (dict(speed=2), dict(reverse=True)):
+        item.update(wrong)
+        ask("nle-bridge/otio", doc, 2)
+        for k in wrong:
+            del item[k]
+    timeline["tracks"][0]["enabled"] = False
+    assert not ask("nle-bridge/otio", doc)["result"]["otio"]["tracks"]["children"][0]["enabled"]
     item["source_out"] += 1
     ask("nle-bridge/otio", doc, 2)
 
@@ -2057,7 +2112,11 @@ def advanced_color_text_and_interchange(run):
     assert "あい\n" in vtt and vtt.index("<ruby>") < vtt.index("東京"), vtt
     escaped = dict(sub, format="srt", cues=[dict(cue, text="<i>&東京")])
     srt = ask("subtitle/generate", escaped)["result"]["text"]
-    assert "&lt;i&gt;&" in srt and "&amp;" not in srt, srt
+    assert "<\u2060i>&東京" in srt and "&lt;" not in srt and "&amp;" not in srt, srt
+    (run.at / "signs.srt").write_text(ask("subtitle/generate", dict(sub, format="srt", cues=[
+        dict(id="b", start=0, end=1, text="a<b and c>d, 1 < 2 <3")]))["result"]["text"], encoding="utf-8")
+    shown = subprocess.check_output(["ffmpeg", "-v", "error", "-i", "signs.srt", "-f", "ass", "-"], cwd=run.at).decode()
+    assert "a<b and c>d, 1 < 2 <3" in shown.replace("\u2060", ""), shown
     cue["ruby"][0]["base"] = "不在"
     ask("subtitle/generate", sub, 2)
     del cue["ruby"]

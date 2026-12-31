@@ -251,9 +251,16 @@ fn sequence(src: &str, out: &str, p: &Value, punch: bool) -> Answer {
             parts.push(part)
         }
     }
+    // Each part has the chapters of its own place, and a film made of them only those of the first.
+    let chapters = info["chapters"].as_array().is_some_and(|c| !c.is_empty());
+    let whole = if chapters {
+        dir.file(&format!("whole{}", os::ext_of(out)))
+    } else {
+        out.to_string()
+    };
     let lengths = if parts.len() == 1 {
-        files::put_new(&parts[0], out).map_err(|e| e.to_string())?;
-        let made = media::tool("probe", &[out.into()])?;
+        files::put_new(&parts[0], &whole).map_err(|e| e.to_string())?;
+        let made = media::tool("probe", std::slice::from_ref(&whole))?;
         vec![
             made["video"]["duration"]
                 .as_f64()
@@ -262,7 +269,7 @@ fn sequence(src: &str, out: &str, p: &Value, punch: bool) -> Answer {
     } else {
         let joined = media::run(
             "video-editing/concat",
-            &json!({"inputs":parts,"output":out,"params":{"transition":"none","width":width,"height":height,"fps":info["video"]["avg_frame_rate"]}}),
+            &json!({"inputs":parts,"output":whole,"params":{"transition":"none","width":width,"height":height,"fps":info["video"]["avg_frame_rate"]}}),
         )?;
         let report = &joined["result"];
         let rate = seconds(&report["frame_rate"])?;
@@ -276,7 +283,44 @@ fn sequence(src: &str, out: &str, p: &Value, punch: bool) -> Answer {
         .map(|((a, b, _), long)| Some((*a, *b, long?)))
         .collect();
     let played = played.ok_or("a part was not measured")?;
+    if chapters {
+        let mut cmd = ffskill::runner::ffmpeg_base();
+        cmd.extend(["-i".into(), whole]);
+        let mut cmd =
+            ffskill::runner::with_mapped_chapters(cmd, &info, |t| in_film(&played, t), None);
+        for x in [
+            "-map",
+            "0:V",
+            "-map",
+            "0:a?",
+            "-c",
+            "copy",
+            "-movflags",
+            "+faststart",
+        ] {
+            cmd.push(x.into());
+        }
+        cmd.push(out.into());
+        let made = ffskill::runner::run_ffmpeg_quiet(cmd);
+        if made.code != 0 {
+            return Err(format!(
+                "the chapters were not written: {}",
+                made.stderr.trim()
+            ));
+        }
+    }
     Ok(json!({"measurements":{"window":crop,"spans":spans,"played":played}}))
+}
+/// Where a moment of the source is in the film; the next moment that is played, for one that is not.
+fn in_film(played: &[(f64, f64, f64)], t: f64) -> f64 {
+    let mut at = 0.;
+    for &(a, b, long) in played {
+        if t < b {
+            return at + (t - a).max(0.) * long / (b - a);
+        }
+        at += long;
+    }
+    at
 }
 pub(super) fn render(k: &str, inputs: &[String], out: &str, p: &mut Value) -> Answer {
     let src = &inputs[0];

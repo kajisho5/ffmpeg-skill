@@ -89,6 +89,7 @@ publication. Use a fresh output name.
 
 For a fresh directory tree use `ingest/copy` with `params.recursive=true`.
 The destination must be separate. Resume only reuses complete matching files.
+Empty folders are made too, and a copied file keeps its date where the disk can hold one.
 An existing history or manifest blocks the copy. A successful transfer writes a
 first ASC MHL generation with a C4 chain and a SHA-256 manifest. Check
 `result.verified` before using the copy. Retain the original card.

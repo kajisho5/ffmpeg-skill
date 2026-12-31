@@ -425,7 +425,8 @@ impl Plan {
         let stage = media::Stage::new(&self.targets[0].path)?;
         let mut paths = self.sources.clone();
         let mut records = vec![];
-        let mut probes = BTreeMap::new();
+        let mut probes: BTreeMap<String, Value> = BTreeMap::new();
+        let mut lost: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for i in order {
             let s = &self.steps[i];
             let inputs: Vec<_> = s.refs.iter().map(|r| paths[r].clone()).collect();
@@ -475,13 +476,51 @@ impl Plan {
             if probe["stream_counts"][stream].as_u64().unwrap_or(0) == 0 {
                 return Err(format!("{}: missing {stream}", s.id));
             }
+            let mut dropped = vec![];
+            if !audio {
+                for key in &s.refs {
+                    if !probes.contains_key(key) {
+                        let found = media::tool("probe", std::slice::from_ref(&paths[key]))?;
+                        probes.insert(key.clone(), found);
+                    }
+                }
+                let most = |f: &dyn Fn(&Value) -> usize| {
+                    s.refs.iter().map(|r| f(&probes[r])).max().unwrap_or(0)
+                };
+                let list =
+                    |key: &'static str| move |p: &Value| p[key].as_array().map_or(0, Vec::len);
+                for (item, key) in [
+                    ("subtitles", "subtitle_streams"),
+                    ("chapters", "chapters"),
+                    ("sound tracks", "audio_streams"),
+                ] {
+                    if list(key)(&probe) < most(&list(key))
+                        && (key != "chapters" || list(key)(&probe) == 0)
+                    {
+                        dropped.push(json!({"item":item,"reason":"not_carried"}));
+                    }
+                }
+                let mut told: Vec<String> = vec![];
+                for r in &s.refs {
+                    told.extend(lost.get(r).cloned().unwrap_or_default());
+                }
+                told.extend(dropped.iter().map(|d| {
+                    let what = d["item"].as_str().unwrap_or("");
+                    format!("{} ({k}) leaves out {what} of its input", s.id)
+                }));
+                lost.insert(s.id.clone(), told);
+            }
             if self.domain == "video-editing" {
                 let src: Vec<_> = s.refs.iter().map(|key| &clips[key]).collect();
                 let clip = timeline::Clip::apply(k, &src, &inputs, &s.params, &result, &probe)?;
                 clips.insert(s.id.clone(), clip);
             }
-            records.push(json!({"operation":s.id,"kind":k,"inputs":s.refs,"duration":duration,"stream_counts":probe["stream_counts"],"measurements":result.get("measurements")}));
-            probes.insert(&s.id, probe);
+            let mut record = json!({"operation":s.id,"kind":k,"inputs":s.refs,"duration":duration,"stream_counts":probe["stream_counts"],"measurements":result.get("measurements")});
+            if !dropped.is_empty() {
+                record["source_carry"] = json!({"dropped":dropped});
+            }
+            records.push(record);
+            probes.insert(s.id.clone(), probe);
             paths.insert(s.id.clone(), dst);
         }
         // Check every output, including late exports, before publishing any file.
@@ -493,7 +532,7 @@ impl Plan {
             let tmp = dir.file(&format!("ready{ext}"));
             let src = &paths[&t.from];
             let mut info = probes[&t.from].clone();
-            let mut notes = vec![];
+            let mut notes = lost.get(&t.from).cloned().unwrap_or_default();
             let step = self.steps.iter().find(|s| s.id == t.from).unwrap();
             if self.domain == "audio-production" && step.kind != "TRACK_SET" {
                 let peak = sound::peak(src).map_err(|e| format!("{}: {e}", t.path))?;

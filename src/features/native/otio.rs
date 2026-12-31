@@ -318,6 +318,14 @@ fn export(t: &Value, legacy_file_urls: bool) -> Answer {
                 item["source_out"].is_null() || item["source_out"] == first + n,
                 "unsupported speed or mismatched source duration",
             )?;
+            check(
+                item["speed"].is_null() || item["speed"] == 1 || item["speed"] == 1.,
+                "unsupported speed: render the clip first",
+            )?;
+            check(
+                item["reverse"].is_null() || item["reverse"] == false,
+                "unsupported reverse: render the clip first",
+            )?;
             let mut meta = json!({"id":id,"kind":"clip"});
             for k in ["gain_db", "layer"] {
                 if !item[k].is_null() {
@@ -357,6 +365,7 @@ fn export(t: &Value, legacy_file_urls: bool) -> Answer {
         }
         let mut track = group("Track.1", name(tr, "name"), children);
         track["kind"] = json!(if video { "Video" } else { "Audio" });
+        track["enabled"] = json!(tr["enabled"] != false);
         tracks.push(track)
     }
     let mut stack = group("Stack.1", "tracks", tracks);

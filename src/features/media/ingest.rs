@@ -39,6 +39,7 @@ fn walk(
     root: &str,
     parts: &mut Vec<String>,
     files: &mut BTreeMap<String, Vec<String>>,
+    folders: &mut Vec<Vec<String>>,
 ) -> Result<(), String> {
     check_path(root, false)?;
     if parts.len() > 64 {
@@ -63,7 +64,8 @@ fn walk(
         let kind = entry.file_type().map_err(|e| e.to_string())?;
         parts.push(name);
         if kind.is_dir() {
-            walk(&path, parts, files)?;
+            folders.push(parts.clone());
+            walk(&path, parts, files, folders)?;
         } else if kind.is_file() {
             if files.len() >= 100000 {
                 return Err("more than 100000 source files".into());
@@ -191,19 +193,28 @@ pub(super) fn tree(src: &str, out: &str, p: &Map<String, Value>) -> Answer {
         return Err("refusing to replace existing history or manifest".into());
     }
     let mut inventory = BTreeMap::new();
-    walk(src, &mut vec![], &mut inventory)?;
+    let mut folders = vec![];
+    walk(src, &mut vec![], &mut inventory, &mut folders)?;
     if inventory.is_empty() {
         return Err("empty source card".into());
     }
     let now = utc_now();
     if Path::new(out).is_dir() {
         let mut prior = BTreeMap::new();
-        walk(out, &mut vec![], &mut prior)?;
+        walk(out, &mut vec![], &mut prior, &mut vec![])?;
         if prior.keys().any(|k| !resume || !inventory.contains_key(k)) {
             return Err("destination is not empty or has unrelated files".into());
         }
     }
     directory(out)?;
+    // Empty folders as well: a card is told by them.
+    for parts in &folders {
+        let mut path = out.to_owned();
+        for part in parts {
+            path = os::path_join(&path, part);
+            directory(&path)?;
+        }
+    }
     let mut rows = String::new();
     let mut entries = vec![];
     let mut reused = 0;
@@ -229,6 +240,10 @@ pub(super) fn tree(src: &str, out: &str, p: &Map<String, Value>) -> Answer {
             if digest(&tmp)? != sha {
                 return Err(format!("staged copy mismatch: {key}"));
             }
+            // The day it was shot is often written nowhere else.
+            if let Ok(shot) = fs::metadata(&input).and_then(|m| m.modified()) {
+                files::dated(Path::new(&tmp), shot);
+            }
             files::put_new(&tmp, &output).map_err(|e| format!("{output}: {e}"))?;
         }
         let (actual, read_id, bytes, _) = hashes(&output)?;
@@ -239,7 +254,7 @@ pub(super) fn tree(src: &str, out: &str, p: &Map<String, Value>) -> Answer {
         entries.push(json!({"path":key,"size":size,"sha256":sha,"mtime":mtime}));
     }
     let mut latest = BTreeMap::new();
-    walk(src, &mut vec![], &mut latest)?;
+    walk(src, &mut vec![], &mut latest, &mut vec![])?;
     if latest != inventory {
         return Err("source inventory changed during copy".into());
     }
