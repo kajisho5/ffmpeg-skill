@@ -179,9 +179,20 @@ fn contract() -> Value {
             }
             props[opt.dest] = field;
         }
+        // The tools that take a file with nothing but sound: tests/changed.py runs each on one.
         let audio_only = matches!(
             name,
-            "audio" | "join" | "cut" | "loudness" | "probe" | "silence"
+            "audio"
+                | "check"
+                | "cut"
+                | "join"
+                | "loudness"
+                | "metadata"
+                | "probe"
+                | "scenes"
+                | "silence"
+                | "sync"
+                | "waveform"
         );
         tool["audio_only"] = json!(audio_only);
         tool["input_schema"] = json!({"type":"object","properties":props});

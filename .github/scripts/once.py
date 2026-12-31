@@ -50,14 +50,14 @@ CHECKS = {
         f"python tests/prove_faults.py --program {P} --jobs 4",
     ]),
     # an edit of an edit says one call that does both: it makes the same as the two. A third of the pairs, two minutes;
-    # after a change of src/edit/chain.rs run them all
-    "chains": (PROGRAM, (), [f"python tests/chains.py --program {P} --jobs 4 --part 1/3"]),
+    # all of them in a round that leaves nothing out, and while src/edit/chain.rs is not what it is in the version that is out
+    "chains": (PROGRAM, (), [f"python tests/chains.py --program {P} --jobs 4 --part {{PAIRS}}"]),
     # the same call once more, after one of the files it reads was changed
     "stale": (PROGRAM, (), [f"python tests/stale.py --program {P} --jobs 4"]),
     "issues": (PROGRAM, PAGES, [f"python tests/issues.py --program {P}"]),
     "odd": (PROGRAM, (), [f"python tests/odd.py --program {P} --count 1500 --jobs 4"]),
     "bounds": (PROGRAM, (), [f"python tests/bounds.py --program {P} --jobs 4"]),
-    "npm": (PROGRAM, ("npm", *PAGES), [f"python npm/build.py --try {P}"]),
+    "npm": (PROGRAM, ("npm", "THIRD_PARTY_NOTICES.txt", *PAGES), [f"python npm/build.py --try {P}"]),
     # drawn text in 24 scripts, mixed scripts and emoji: the font, the line breaks, the pictures
     "text": (LIBRARY, ("tests/text.jsonl.gz",), [
         "cargo build --release --example text",
@@ -127,8 +127,27 @@ def files(name):
 
 
 def told(name, every=None):
-    """The commands of a check, with this round's numbers in them."""
-    return [line.format(SHARD=os.environ.get("SHARD", ""), EVERY=every or os.environ.get("EVERY", "")) for line in CHECKS[name][2]]
+    """The commands of a check, with this round's numbers in them. `every` = "1": those of a round that has all cases."""
+    pairs = "1/1" if every == "1" or name == "chains" and all_pairs() else "1/3"
+    return [line.format(SHARD=os.environ.get("SHARD", ""), EVERY=every or os.environ.get("EVERY", ""), PAIRS=pairs) for line in CHECKS[name][2]]
+
+
+def git(*a):
+    return subprocess.run(["git", *a], cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
+
+
+def out_here(tag):
+    """The version that is out, fetched when this copy does not have it."""
+    if git("rev-parse", "-q", "--verify", f"refs/tags/{tag}").returncode:
+        git("fetch", "-q", "--depth", "1", "origin", f"refs/tags/{tag}:refs/tags/{tag}")
+
+
+def all_pairs():
+    tag, chain = os.environ.get("REFERENCE", ""), "src/edit/chain.rs"
+    if os.environ.get("EVERYTHING") == "true" or not tag:
+        return True
+    out_here(tag)
+    return git("rev-parse", "-q", "--verify", f"{tag}:{chain}").stdout.strip() != tracked(chain)[chain]
 
 
 def key(name, every=None):
@@ -141,9 +160,7 @@ def as_it_is_out(name):
     tag = os.environ.get("REFERENCE", "")
     if CHECKS[name][1] is not MEANT or not tag:
         return False
-    git = lambda *a: subprocess.run(["git", *a], cwd=ROOT, capture_output=True, text=True, encoding="utf-8")  # noqa: E731
-    if git("rev-parse", "-q", "--verify", f"refs/tags/{tag}").returncode:
-        git("fetch", "-q", "--depth", "1", "origin", f"refs/tags/{tag}:refs/tags/{tag}")
+    out_here(tag)
     was = {line.split("\t", 1)[1]: line.split()[2] for line in git("ls-tree", "-r", tag).stdout.splitlines()}
     was.update({f: but_its_version(f, git("show", f"{tag}:{f}").stdout) for f in ("Cargo.toml", "Cargo.lock") if f in was})
     now = files(name)
@@ -199,6 +216,21 @@ def check():
     flow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     named = {n for m in re.finditer(r"once\.py (?:run|ask) ([\w -]+)", flow) for n in m[1].split()}
     assert named == set(CHECKS), named ^ set(CHECKS)
+    # nothing shows a version in other places before npm and GitHub both have it
+    release = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+    later = re.split(r"\n      - ", release.split("gh release edit", 1)[1])[1:]
+    assert len(later) == 4, later
+    for step in later:
+        held = "steps.out.outcome == 'success'" in step
+        assert held if "cancelled()" in step or "always()" in step else "if: env.STABLE" in step, step
+    import out
+    assert out.asset("v1.2.3", "win32", "ARM64") == out.asset("v1.2.3", "win32", "AMD64") == "ffmpeg-skill-1.2.3-win32-x64.zip"
+    assert out.asset("v1.2.3", "darwin", "arm64") == "ffmpeg-skill-1.2.3-darwin-arm64.tar.gz"
+    # the steps that need FFmpeg ask for each of theirs
+    asked = set(re.search(r"once\.py ask (clippy test .*?) >>", flow)[1].split())
+    done = set(re.findall(r"once\.py run ([\w-]+)", flow.split("\n  linux:", 1)[1].split("\n  compare:", 1)[0]))
+    assert asked == done, asked ^ done
+    assert told("chains", "1")[0].endswith("--part 1/1")
     of = {n: files(n) for n in CHECKS}
     for f, all_of, none_of in (("src/make/server.rs", {"test", "edit", "mcp"}, {"compare", "text", "words"}), ("src/tools/cut.rs", set(CHECKS), set()),
                                ("tests/compare_batch.py", {"compare", "compare-sample"}, {"edit", "test"}), ("README.md", {"npm", "issues"}, {"compare", "test"})):

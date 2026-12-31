@@ -37,6 +37,7 @@ use crate::runner::{
 };
 use crate::state::{die, info, parse_py_float, refuse, st, warn};
 use serde_json::{Map, Value, json};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 mod spoken;
@@ -483,17 +484,28 @@ fn cut_levels(path: &str, tm: &TimeMap, duration: f64, fillers: &[Span]) -> Opti
         raw.clone(),
     ];
     let out = run_analysis(cmd, false, false);
-    let data = std::fs::read(&raw).unwrap_or_default();
-    if out.code != 0 || data.is_empty() {
+    let mut file = std::fs::File::open(&raw).ok();
+    let size = file.as_ref().and_then(|f| f.metadata().ok());
+    let size = size.map_or(0, |m| m.len());
+    if out.code != 0 || size == 0 {
         remove_temp_dir(&tmp);
         return None;
     }
     let mut res = vec![];
     for (t, ot, edge) in points {
         let first = 0i64.max((t * CUT_LEVEL_RATE as f64).round_ties_even() as i64 - half) as usize;
-        let start = (first * frame).min(data.len());
-        let end = (start + 2 * half as usize * frame).min(data.len());
-        let chunk = &data[start..end];
+        // only what stands around the cut is read: the sound of a long recording is large
+        let mut data = vec![];
+        let read = file.as_mut().map(|f| {
+            f.seek(SeekFrom::Start((first * frame) as u64))?;
+            f.take(2 * half as u64 * frame as u64)
+                .read_to_end(&mut data)
+        });
+        if !matches!(read, Some(Ok(_))) {
+            remove_temp_dir(&tmp);
+            return None;
+        }
+        let chunk = &data[..];
         let chunk = &chunk[..chunk.len() / frame * frame];
         let block: Vec<i64> = chunk
             .as_chunks::<2>()

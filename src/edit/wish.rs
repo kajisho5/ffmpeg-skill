@@ -222,7 +222,7 @@ const CORNERS: [&str; 5] = [
 /// Every wish: its names, the key it is kept under, whether a value follows, and what `--help` says.
 #[rustfmt::skip]
 pub const WISHES: &[(&[&str], &str, Takes, &str)] = &[
-    (&["-o", "--output", "--out"], "output", One, "the file to write; its extension says what it is: mp4, mov, mkv, webm, gif, jpg, png, mp3, m4a, wav"),
+    (&["-o", "--output", "--out"], "output", One, "the file to write; its extension says what it is (listed below)"),
     (&["--from", "--start", "--ss", "-ss", "--begin"], "from", One, "where to begin: 12.5, 1:30"),
     (&["--to", "--end", "-to"], "to", One, "where to end"),
     (&["--duration", "--seconds", "--length", "-t"], "long", One, "how long it may be, from the beginning"),
@@ -278,7 +278,7 @@ pub const WISHES: &[(&[&str], &str, Takes, &str)] = &[
     (&["--for", "--platform"], "place", One, "where it goes: reels, shorts, tiktok, x, linkedin, youtube. Sets frame, loudness and the longest it may be"),
     (&["--max-mb", "--max-size", "--under", "--target-size", "--size-limit"], "most_mb", One, "no bigger than this: 10, 900KB"),
     (&["--smaller", "--compress"], "smaller", No, "as small as it gets before it shows: every video is tried at several strengths first"),
-    (&["--as", "--format"], "ext", One, "what to make when there is no -o: mp4, webm, gif, jpg, mp3, ..."),
+    (&["--as", "--format"], "ext", One, "what to make when there is no -o: one of the same extensions"),
     (&["--at", "--time"], "at", One, "for a picture: the moment to take"),
     (&["--chapters"], "chapters", One, "\"0:00 Intro, 0:20 Talk\", or a file with one on each line"),
     (&["--tag", "--metadata", "-metadata"], "tags", Many, "what the file says about itself: \"artist=Anna\". As often as you like"),
@@ -322,6 +322,11 @@ pub fn help() -> String {
         t.push_str(&format!("  {first:18} {help}\n"));
     }
     t.push_str("  --overwrite        replace a file that is there\n  --dry-run          say what would be done\n  --json             the answer as JSON\n");
+    t.push_str(&format!("\nOUTPUT is one of: {}\n", super::out::known()));
+    t.push_str(
+        "Of several sound tracks only the first is in what is made: `probe` shows them, and the answer says so in\n\
+         `notes`. Subtitles stay where the output can hold them and nothing is cut or sped up; `notes` says which do not.\n",
+    );
     t
 }
 
@@ -416,8 +421,13 @@ fn turn(text: &str) -> Option<u32> {
 
 /// Two values written `a,b` or `axb`, each with its unit.
 fn pair(text: &str) -> Option<[(f64, String); 2]> {
-    let (a, b) = text.split_once([',', 'x', ' '])?;
-    Some([measured(a)?, measured(b)?])
+    // the x of 640x360, and not the one of 20px,20px
+    let (a, b) = text
+        .split_once([',', ' '])
+        .or_else(|| text.split_once('x'))?;
+    let both = [measured(a)?, measured(b)?];
+    let known = |u: &str| matches!(u, "" | "px" | "%");
+    both.iter().all(|(_, u)| known(u)).then_some(both)
 }
 
 /// Sides by name, as parts: `left`, `bottom`, `top-right`.
@@ -471,7 +481,10 @@ fn letters_at(text: &str) -> Option<At> {
         return Some(At::Side(x.unwrap_or(0.5), y.unwrap_or(0.5)));
     }
     match pair(&t)? {
-        [(x, a), (y, b)] if a == "%" && b == "%" => Some(At::Point(x / 100.0, y / 100.0)),
+        [(x, a), (y, b)] if a == "%" && b == "%" => {
+            let inside = |v: f64| (0.0..=100.0).contains(&v);
+            (inside(x) && inside(y)).then_some(At::Point(x / 100.0, y / 100.0))
+        }
         [(x, a), (y, b)] if a == "%" || b == "%" || x < 0.0 || y < 0.0 => None,
         [(x, _), (y, _)] if x <= 1.0 && y <= 1.0 => Some(At::Point(x, y)),
         [(x, _), (y, _)] => Some(At::Corner(x, y)),
@@ -746,6 +759,25 @@ pub fn read() -> Wish {
             );
         }
         output = words.pop();
+    }
+    // a verb that does not say how, and nothing else does: a copy would pass for the work
+    if let Some(verb) = super::VERB.get()
+        && let Some((_, wishes, like)) = super::OPEN.iter().find(|o| o.0.contains(&verb.as_str()))
+        && !wishes.iter().any(|k| a.given.contains(k))
+    {
+        let joins = wishes.is_empty();
+        let stretch =
+            (joins || wishes.contains(&"from")) && words.iter().any(|w| !input(w).only.is_empty());
+        if !stretch && !(joins && words.len() > 1) {
+            misread(
+                format!("{verb} does not say how: nothing would change"),
+                if joins {
+                    format!("ffmpeg-skill {verb} A.mp4 B.mp4 -o OUT.mp4")
+                } else {
+                    format!("ffmpeg-skill {verb} IN.mp4 {like} -o OUT.mp4")
+                },
+            );
+        }
     }
     let wrong = |k: &str, v: &str, like: &str| -> ! {
         misread(

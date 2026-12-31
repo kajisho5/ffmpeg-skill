@@ -93,7 +93,8 @@ PROBE_CASES = [[f] for f, _ in PROBE_FIXTURES] + [
 ]
 
 
-def compare_probe(before, program, work):
+def compare_probe(before, program, work, twice=False):
+    program = before if twice else program
     d = work / "probe"
     d.mkdir()
     (d / "meta.txt").write_text(";FFMETADATA1\ntitle=Chaptered\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=1500\ntitle=One\n"
@@ -112,8 +113,8 @@ def compare_probe(before, program, work):
         for base in ([str(before)], [str(program)]):
             proc = subprocess.run(base + argv, cwd=d, capture_output=True, text=True, encoding="utf-8", errors="replace")
             # ffmpeg's log prefixes carry the address of a context, which differs on every run
-            text = re.sub(r"@ (0x)?[0-9a-fA-F]+\]", "@ ADDR]", proc.stdout)
-            got.append((proc.returncode, changes.alike(text)))
+            text = [re.sub(r"@ (0x)?[0-9a-fA-F]+\]", "@ ADDR]", said) for said in (proc.stdout, proc.stderr)]
+            got.append((proc.returncode, changes.alike(text[0]), changes.alike(text[1])))
         same = got[0] == got[1]
         label = "same" if same else "meant" if changes.meant("probe", " ".join(argv)) else "DIFF"
         failures += label == "DIFF"
@@ -121,8 +122,9 @@ def compare_probe(before, program, work):
         if not same:
             import difflib
             print(f"      exit codes: before {got[0][0]}, now {got[1][0]}")
-            for line in list(difflib.unified_diff(got[0][1].splitlines(), got[1][1].splitlines(), "old", "new", lineterm=""))[2:40]:
-                print("      " + line)
+            for old, new in zip(got[0][1:], got[1][1:]):
+                for line in list(difflib.unified_diff(old.splitlines(), new.splitlines(), "old", "new", lineterm=""))[2:40]:
+                    print("      " + line)
     return len(PROBE_CASES), failures
 
 
@@ -5005,7 +5007,7 @@ def main() -> int:
     changes.read_meant(Path(args.before) / ("ffmpeg-skill" + EXE))
     total, failures = 0, 0
     if "probe" in tools:
-        n, f = compare_probe(before / ("probe" + EXE), rs / ("probe" + EXE), work)
+        n, f = compare_probe(before / ("probe" + EXE), rs / ("probe" + EXE), work, args.twice)
         total, failures = total + n, failures + f
     writing = [t for t in tools if t in WRITE_TOOLS]
     if writing:

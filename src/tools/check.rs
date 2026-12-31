@@ -301,6 +301,24 @@ fn aspect_name(w: i64, h: i64) -> String {
     format!("{n}:{m}")
 }
 
+/// `16:9`, `1920:1080` or `1.91:1`: the two sides.
+fn ratio(text: &str) -> Option<(f64, f64)> {
+    let (w, h) = text.trim().split_once(':')?;
+    let side = |t: &str| t.trim().parse::<f64>().ok();
+    let good = |v: &f64| v.is_finite() && *v > 0.0;
+    Some((side(w).filter(good)?, side(h).filter(good)?))
+}
+
+/// Whether a file of the shape `has` (by [`aspect_name`]) is what was asked for, however it is written.
+fn same_aspect(asked: &str, has: &str) -> bool {
+    let whole = |v: f64| v.fract() == 0.0 && v < 1e9;
+    match (ratio(asked), ratio(has)) {
+        (Some((w, h)), _) if whole(w) && whole(h) => aspect_name(w as i64, h as i64) == has,
+        (Some((w, h)), Some((a, b))) => (w / h - a / b).abs() < 0.01,
+        _ => asked == has,
+    }
+}
+
 const YUV_PREFIXES: [&str; 12] = [
     "yuv", "yuvj", "nv", "p01", "p21", "p41", "y21", "uyvy", "yuyv", "ayuv", "vuya", "xv",
 ];
@@ -432,7 +450,7 @@ fn picture_rows(r: &mut Rows, spec: &Spec, place: Option<&str>, meta: &Value) {
     match allowed {
         Some(list) => r.add(
             "aspect",
-            if list.contains(&aspect) { "PASS" } else { "FAIL" },
+            if list.iter().any(|x| same_aspect(x, &aspect)) { "PASS" } else { "FAIL" },
             aspect.clone(),
             &list.join("/"),
             &format!("ffmpeg-skill fit --aspect {} --fit pad (keeps everything, adds bars) or crop (fills the frame, loses the edges: check the subject with ffmpeg-skill look)", list[0]),
@@ -929,6 +947,15 @@ pub fn main() {
         None => {}
     }
     if let Some(list) = &aspect {
+        if let Some(bad) = list.split(',').find(|x| ratio(x).is_none()) {
+            crate::args::usage_error(
+                TOOL,
+                &format!(
+                    "--aspect {:?} is no shape: write 9:16, or 16:9,1:1",
+                    bad.trim()
+                ),
+            );
+        }
         spec.aspects = Some(list.split(',').map(|x| x.trim().to_string()).collect());
     }
     spec.lufs = own("lufs").or(spec.lufs);

@@ -24,6 +24,7 @@ from manifests import ABOUT, HOME, KEYWORDS, NAME, OWNER, PAGE, files, version
 
 ROOT = Path(__file__).resolve().parent.parent
 SYSTEMS = ("linux-x64", "linux-arm64", "darwin-arm64", "darwin-x64", "win32-x64")  # as Node names them
+BESIDE = ("LICENSE", "THIRD_PARTY_NOTICES.txt")  # goes out wherever the program does
 PACK = ("const z=require('zlib'),f=require('fs'),[,i,o]=process.argv;const b=f.readFileSync(i);"
         "f.writeFileSync(o,z.brotliCompressSync(b,{params:{[z.constants.BROTLI_PARAM_QUALITY]:11,[z.constants.BROTLI_PARAM_LGWIN]:24,"
         "[z.constants.BROTLI_PARAM_SIZE_HINT]:b.length}}))")
@@ -37,11 +38,12 @@ def package(out: Path, programs: dict, v: str):
         "description": f"{ABOUT} Agent Skill for Claude Code, Cursor, Codex, Gemini CLI, GitHub Copilot, OpenCode and Muse Code, and an MCP server.",
         "keywords": KEYWORDS, "license": "MIT", "author": OWNER, "homepage": PAGE,
         "repository": {"type": "git", "url": f"git+{HOME}.git"}, "bugs": f"{HOME}/issues", "funding": f"https://github.com/sponsors/{OWNER}",
-        "bin": {NAME: "bin/ffmpeg-skill.js"}, "files": ["bin/", "programs/*.br", "skills/"], "engines": {"node": ">=18"},
+        "bin": {NAME: "bin/ffmpeg-skill.js"}, "files": ["bin/", "programs/*.br", "skills/", "THIRD_PARTY_NOTICES.txt"], "engines": {"node": ">=18"},
     }, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     shutil.copy(ROOT / "npm" / "ffmpeg-skill.js", out / "bin")
     (out / "bin" / "ffmpeg-skill.js").chmod(0o755)
-    shutil.copy(ROOT / "LICENSE", out)
+    for name in BESIDE:
+        shutil.copy(ROOT / name, out)
     shutil.copytree(ROOT / "skills", out / "skills")
     for kind, program in programs.items():
         subprocess.run([shutil.which("node"), "-e", PACK, str(program), str(out / "programs" / f"{kind}.br")], check=True)
@@ -93,6 +95,24 @@ def here():
     return f"{system}-{'arm64' if system != 'win32' and platform.machine().lower() in ('arm64', 'aarch64') else 'x64'}"
 
 
+def archives(t: Path):
+    """A release packed from stand-ins: every archive has the program and the licences, and nothing else."""
+    import release
+    for kind in SYSTEMS:
+        one = t / "stand-ins" / f"program-{kind}" / ("ffmpeg-skill.exe" if kind.startswith("win32") else "ffmpeg-skill")
+        one.parent.mkdir(parents=True)
+        one.write_bytes(kind.encode())
+    release.pack(t / "stand-ins", t / "packed", version())
+    right = True
+    for kind in SYSTEMS:
+        windows = kind.startswith("win32")
+        file = t / "packed" / "release" / f"{NAME}-{version()}-{kind}{'.zip' if windows else '.tar.gz'}"
+        shutil.unpack_archive(file, t / "unpacked" / kind, **({} if windows else {"filter": "data"}))
+        had = {p.name: p.read_bytes() for p in (t / "unpacked" / kind).iterdir()}
+        right &= had == {**{n: (ROOT / n).read_bytes() for n in BESIDE}, NAME + (".exe" if windows else ""): kind.encode()}
+    return right
+
+
 def attempt(program: Path):
     """Pack, install from the packed file alone, and start it by its name."""
     if os.name == "nt" and not program.exists():
@@ -119,6 +139,9 @@ def attempt(program: Path):
         r = run("setup", "--no-ffmpeg")
         ok.append(("setup", (home / ".claude" / "skills" / "ffmpeg-skill" / "SKILL.md").is_file() and "ffmpeg-skill" in r.stdout))
         ok.append(("an exit code comes through", run("edit", "nothing.mp4", "-o", "x.mp4").returncode == 1))
+        there = app / "node_modules" / "ffmpeg-skill"
+        ok.append(("the licences are in the package", all((there / n).read_bytes() == (ROOT / n).read_bytes() for n in BESIDE)))
+        ok.append(("and in what GitHub offers", archives(t)))
         size = (t / file).stat().st_size / 1e6
     for what, right in ok:
         print(f"{'ok   ' if right else 'WRONG'} {what}")

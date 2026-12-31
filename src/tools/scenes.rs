@@ -8,9 +8,9 @@
 //! runs both on the same inputs.
 
 use crate::analysis::{
-    PROBED_VIDEO, decode_gray_frames, decode_pcm_mono, decode_pcm_mono_checked, default_font_file,
-    detect_scenes, dry_run_input_pending, guard_sidecar, input_length, rms_envelope, seek_args,
-    square_pixels, write_sidecar,
+    PROBED_VIDEO, Reader, decode_gray_frames, decode_pcm_mono_checked, default_font_file,
+    detect_scenes, dry_run_input_pending, guard_sidecar, input_length, read_pcm_mono, rms,
+    rms_envelope, seek_args, square_pixels, write_sidecar,
 };
 use crate::args::{
     Opt, Parsed, Ty, Val, apply_common, choice, common_plain, opt, parse, refuse_unread,
@@ -31,6 +31,7 @@ const TOOL: &str = "scenes";
 const SHOT_FPS: f64 = 4.0;
 const SHOT_W: usize = 48;
 const SHOT_H: usize = 27;
+const PEAK_STEP_S: f64 = 0.25;
 const SPEECH_STEP_S: f64 = 1.0;
 /// What the sound is decoded at to find its beat, its peaks and what is speech.
 const BEAT_RATE: i64 = 22050;
@@ -281,8 +282,7 @@ fn shot_flow_label(path: &str, start: f64, end: f64) -> Value {
     json!({"start": round_to(start, 3), "end": round_to(end, 3), "label": label, "flow_magnitude": mag})
 }
 
-fn audio_peaks_db(samples: &[f64], rate: i64, step_s: f64) -> Vec<Value> {
-    let env = rms_envelope(samples, (rate as f64 * step_s) as usize);
+fn audio_peaks_db(env: &[f64], step_s: f64) -> Vec<Value> {
     let mut peaks = vec![];
     for (i, &val) in env.iter().enumerate() {
         if val <= 1e-6 {
@@ -296,23 +296,20 @@ fn audio_peaks_db(samples: &[f64], rate: i64, step_s: f64) -> Vec<Value> {
     peaks
 }
 
-fn speech_music_ratio(samples: &[f64], rate: i64, step_s: f64) -> Vec<Value> {
-    let step = ((rate as f64 * step_s) as usize).max(1);
-    let mut zcrs = vec![];
-    let mut i = 0;
-    while samples.len() >= step && i + step <= samples.len() {
-        let block = &samples[i..i + step];
-        let crossings = block
-            .windows(2)
-            .filter(|p| (p[0] >= 0.0) != (p[1] >= 0.0))
-            .count();
-        zcrs.push(crossings as f64 / (block.len().saturating_sub(1)).max(1) as f64);
-        i += step;
-    }
+/// How often the sound goes through zero.
+fn crossings(block: &[f64]) -> f64 {
+    let n = block
+        .windows(2)
+        .filter(|p| (p[0] >= 0.0) != (p[1] >= 0.0))
+        .count();
+    n as f64 / (block.len().saturating_sub(1)).max(1) as f64
+}
+
+fn speech_music_ratio(zcrs: &[f64], step_s: f64) -> Vec<Value> {
     if zcrs.is_empty() {
         return vec![];
     }
-    let mut sorted = zcrs.clone();
+    let mut sorted = zcrs.to_vec();
     sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     let mut med = sorted[sorted.len() / 2];
     if med == 0.0 {
@@ -611,21 +608,45 @@ pub fn main() {
     let step_s = 0.5;
     let peaks_db = a.flag("audio_peaks");
     let speech = a.flag("speech");
-    let need_fine = peaks_db || speech || beats;
-    let fine: Option<Vec<f64>> = (need_fine && has_audio).then(|| {
-        if beats {
-            decode_pcm_mono_checked(&input, BEAT_RATE, None, 0.0)
+    // Only the beats look at the whole sound at once. Everything else is a number for each window of it.
+    let fine: Option<Vec<f64>> =
+        (beats && has_audio).then(|| decode_pcm_mono_checked(&input, BEAT_RATE, None, 0.0));
+    let (mut env, mut peak_env, mut zcrs) = (vec![], vec![], vec![]);
+    if has_audio {
+        let rate = if peaks_db || speech || beats {
+            BEAT_RATE
         } else {
-            decode_pcm_mono(&input, BEAT_RATE)
+            8000
+        };
+        let window = |s: f64| ((rate as f64 * s) as usize).max(1);
+        let speech_window = window(SPEECH_STEP_S);
+        let (mut a, mut b, mut c) = (
+            |x: &[f64]| env.push(rms(x)),
+            |x: &[f64]| peak_env.push(rms(x)),
+            |x: &[f64]| {
+                if x.len() == speech_window {
+                    zcrs.push(crossings(x));
+                }
+            },
+        );
+        let mut readers: [Reader; 3] = [
+            (window(step_s), &mut a),
+            (window(PEAK_STEP_S), &mut b),
+            (speech_window, &mut c),
+        ];
+        let read = match &fine {
+            Some(all) => {
+                for (step, each) in &mut readers {
+                    all.chunks(*step).for_each(each);
+                }
+                true
+            }
+            None => read_pcm_mono(&input, rate, &mut readers),
+        };
+        if !read {
+            (env, peak_env, zcrs) = (vec![], vec![], vec![]);
         }
-    });
-    let env = match &fine {
-        Some(s) => rms_envelope(s, (22050.0 * step_s) as usize),
-        None if has_audio => {
-            rms_envelope(&decode_pcm_mono(&input, 8000), (8000.0 * step_s) as usize)
-        }
-        None => vec![],
-    };
+    }
 
     let mut scenes: Vec<Value> = vec![];
     for w in bounds.windows(2) {
@@ -727,18 +748,12 @@ pub fn main() {
         result.push(("shots".into(), json!(shots)));
     }
 
-    let fine_or_decode = |fine: &Option<Vec<f64>>| -> Vec<f64> {
-        match fine {
-            Some(s) => s.clone(),
-            None => decode_pcm_mono(&input, BEAT_RATE),
-        }
-    };
     if peaks_db {
         if !has_audio {
             result.push(("audio_peaks_db".into(), json!([])));
             info("--audio-peaks: no audio stream, nothing to measure");
         } else {
-            let p = audio_peaks_db(&fine_or_decode(&fine), 22050, 0.25);
+            let p = audio_peaks_db(&peak_env, PEAK_STEP_S);
             info(&format!("--audio-peaks: {} peaks", p.len()));
             result.push(("audio_peaks_db".into(), json!(p)));
         }
@@ -748,7 +763,7 @@ pub fn main() {
             result.push(("speech".into(), json!([])));
             info("--speech: no audio stream, nothing to measure");
         } else {
-            let s = speech_music_ratio(&fine_or_decode(&fine), 22050, SPEECH_STEP_S);
+            let s = speech_music_ratio(&zcrs, SPEECH_STEP_S);
             info(&format!("--speech: {} one-second windows", s.len()));
             result.push(("speech".into(), json!(s)));
         }

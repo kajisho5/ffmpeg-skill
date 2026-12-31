@@ -40,6 +40,7 @@ size, length and check results. Save extra calls for explicit verification or un
     ffmpeg-skill edit IN... -o OUT [wishes]
 
 OUT's extension decides what is made: mp4 mov mkv webm gif jpg png mp3 m4a wav, or srt vtt txt (what is said).
+Of several sound tracks only the first is kept, and `notes` says so.
 
 - part: `--from 0:10 --to 0:40`, `--first 15`, `--last 5`, `--cut 12-15` (without it), `--only 0:05-0:09,1:00-1:04`
 - join: several INs in order; `a.mp4@5-12` is a part of one; `--crossfade 1`. Photos too: `a.jpg@0-3 b.jpg@0-3`

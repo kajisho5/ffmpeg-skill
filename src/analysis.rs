@@ -298,6 +298,61 @@ pub fn decode_channel(
     start: f64,
     channel: Option<usize>,
 ) -> Result<Vec<f64>, String> {
+    let out = run_analysis(pcm_call(path, rate, seconds, start, channel), false, false);
+    if out.code != 0 || out.raw.is_empty() {
+        return Err(out.stderr);
+    }
+    let samples = out.raw.as_chunks::<2>().0.iter();
+    Ok(samples
+        .map(|b| i16::from_le_bytes(*b) as f64 / 32768.0)
+        .collect())
+}
+
+/// A length of a block in samples, and what is done with every block.
+pub type Reader<'a> = (usize, &'a mut dyn FnMut(&[f64]));
+
+/// What [`decode_pcm_mono`] gives, handed over in blocks, so that a long recording is never held whole. Each
+/// of `readers` is a block length in samples and what is done with every block; the last may be shorter.
+/// False when the file cannot be decoded: what was handed over is then no measurement.
+pub fn read_pcm_mono(path: &str, rate: i64, readers: &mut [Reader]) -> bool {
+    let cmd = guard_input_names(pcm_call(path, rate, None, 0.0, None));
+    refuse_url_media(&cmd);
+    let limit = limit_for(&cmd);
+    let mut held: Vec<Vec<f64>> = readers.iter().map(|_| vec![]).collect();
+    let mut any = false;
+    let ran = crate::runner::stream_whole(&cmd, 1 << 16, limit, |piece| {
+        any = true;
+        let samples = piece.as_chunks::<2>().0.iter();
+        let samples: Vec<f64> = samples
+            .map(|b| i16::from_le_bytes(*b) as f64 / 32768.0)
+            .collect();
+        for ((step, each), held) in readers.iter_mut().zip(&mut held) {
+            held.extend_from_slice(&samples);
+            let whole = held.len() / *step * *step;
+            held[..whole].chunks(*step).for_each(&mut **each);
+            held.drain(..whole);
+        }
+        true
+    });
+    let Some(out) = ran else {
+        timed_out(&cmd, limit.unwrap_or(0.0))
+    };
+    for ((_, each), held) in readers.iter_mut().zip(&held) {
+        if !held.is_empty() {
+            each(held);
+        }
+    }
+    out.code == 0 && any
+}
+
+/// The call that decodes the first audio track to mono samples on the clock of the file.
+fn pcm_call(
+    path: &str,
+    rate: i64,
+    seconds: Option<f64>,
+    start: f64,
+    channel: Option<usize>,
+) -> Vec<String> {
     crate::planfile::reads(path);
     let ffmpeg = require_tool("ffmpeg");
     let pan = channel
@@ -340,23 +395,17 @@ pub fn decode_channel(
         .iter()
         .map(|s| s.to_string()),
     );
-    let out = run_analysis(cmd, false, false);
-    if out.code != 0 || out.raw.is_empty() {
-        return Err(out.stderr);
-    }
-    let samples = out.raw.as_chunks::<2>().0.iter();
-    Ok(samples
-        .map(|b| i16::from_le_bytes(*b) as f64 / 32768.0)
-        .collect())
+    cmd
 }
 
 /// rms_envelope(samples, step): RMS per block of `step` samples, the short tail block kept.
 pub fn rms_envelope(samples: &[f64], step: usize) -> Vec<f64> {
     let step = step.max(1);
-    samples
-        .chunks(step)
-        .map(|block| (block.iter().fold(0.0, |s, x| s + x * x) / block.len() as f64).sqrt())
-        .collect()
+    samples.chunks(step).map(rms).collect()
+}
+
+pub fn rms(block: &[f64]) -> f64 {
+    (block.iter().fold(0.0, |s, x| s + x * x) / block.len() as f64).sqrt()
 }
 
 /// decode_gray_frames(path, fps, w, h, start=, seconds=, check=False): 8-bit grey frames.

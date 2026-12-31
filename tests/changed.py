@@ -1059,6 +1059,127 @@ def a_wrong_call_says_what_is_wrong_and_what_to_write(run):
 
 
 @case
+def a_verb_that_does_not_say_how_is_refused(run):
+    run.make("-f lavfi -i testsrc2=s=160x90:r=25:d=2 -f lavfi -i sine=d=2 -c:v libx264 -c:a aac","verb.mp4")
+    for verb in ("trim","clip","resize","scale","rotate","flip","speed","fade","subtitle","watermark","volume",
+                 "letterbox","concat","merge"):
+        said=run(f"{verb} verb.mp4 -o verbed.mp4",fails=2)["error"]
+        assert "does not say how" in said["message"] and verb in said["hint"],said
+        assert not (run.at/"verbed.mp4").exists()
+    for call in ("trim verb.mp4@0-1","rotate verb.mp4 --rotate 90","volume verb.mp4 --gain 2","letterbox verb.mp4 --frame 1:1",
+                 "concat verb.mp4 verb.mp4","merge verb.mp4@0-1,1.5-2","convert verb.mp4","mute verb.mp4"):
+        assert run(call+" -o verbed.mp4")["passed"],call
+    assert "speed 8" in run("timelapse verb.mp4 -o verbed.mp4",fails=2)["error"]["hint"]
+
+
+@case
+def an_edit_says_everything_it_did(run):
+    run.make("-f lavfi -i testsrc2=s=160x90:r=25:d=2 -f lavfi -i sine=d=2 -c:v libx264 -c:a aac "
+             "-metadata:s:a:0 language=jpn","told.mp4")
+    run.make("-f lavfi -i sine=300:d=2","other.wav")
+    for wish,words in (("--grayscale","black and white"),("--mute","without sound"),("--flip h","left and right"),
+                       ("--flip v","upside down"),("--gain 2","+2 dB"),("--volume 150%","+3.5 dB"),("--lufs -16","-16 LUFS"),
+                       ("--audio other.wav","other.wav instead"),("--music other.wav","other.wav under"),
+                       ("--fps 24","24 pictures a second from 25")):
+        did=run(f"edit told.mp4 {wish} -o told_out.mp4")["did"]
+        assert any(words in d for d in did),(wish,did)
+    did=run("edit told.mp4 --rotate 180 -o told_out.mp4")["did"]
+    assert did==["turned by 180 degrees"],did
+
+    def language(path):
+        return subprocess.check_output(["ffprobe","-v","error","-select_streams","a","-show_entries",
+                                        "stream_tags=language","-of","csv=p=0",path],cwd=run.at,text=True).strip()
+    for wish in ("--gain 2","--cut 0.5-1","--speed 2","--grayscale"):
+        run(f"edit told.mp4 {wish} -o told_out.mp4")
+        assert language("told_out.mp4")=="jpn",wish
+    # another file's sound is not in that language
+    assert "language" in " ".join(run("edit told.mp4 --audio other.wav -o told_out.mp4")["notes"])
+    assert language("told_out.mp4")!="jpn"
+
+
+@case
+def letters_are_placed_inside_the_picture(run):
+    run.make("-f lavfi -i testsrc2=s=160x90:r=25:d=1 -c:v libx264","place.mp4")
+    for where in ("50%,150%","20cm,8cm","400,20","10,90"):
+        code=1 if where in ("400,20","10,90") else 2
+        assert "--text-at" in run(f"edit place.mp4 --text HI --text-at {where} -o placed.mp4",fails=code)["error"]["message"]
+    for where in ("50%,80%","0.5,0.8","40,20","20px,20px","bottom-left"):
+        assert run(f"edit place.mp4 --text HI --text-at {where} -o placed.mp4")["passed"],where
+
+
+@case
+def a_shape_is_the_same_however_it_is_written(run):
+    run.make("-f lavfi -i testsrc2=s=160x90:r=25:d=1 -c:v libx264","shape.mp4")
+    for shape,code in (("16:9",0),("1920:1080",0),("32:18",0),("1.78:1",0),("4:3,32:18",0),("4:3",1),("9:16",1),("wide",2),("0:9",2)):
+        run(f"check shape.mp4 --aspect {shape} --no-loudness",fails=code)
+
+
+@case
+def the_contract_knows_what_takes_sound_alone(run):
+    run.make("-f lavfi -i sine=d=2:r=48000","alone.wav")
+    run.make("-f lavfi -i sine=d=2:r=48000","alone2.wav")
+    calls=dict(audio="--gain 1 -o alone_out.wav",check="",cut="--start 0 --end 1 -o alone_out.wav",join="alone2.wav -o alone_out.wav",
+               loudness="",metadata="--title x -o alone_out.wav",probe="",scenes="--audio-peaks",silence="--list",
+               sync="alone2.wav",waveform="-o alone_out.mp4")
+    known={t["name"] for t in run(["contract","--no-overwrite"])["tools"] if t["audio_only"]}
+    assert known==set(calls),known^set(calls)
+    for tool,more in calls.items():
+        run([tool,"alone.wav",*shlex.split(more)])
+
+
+@case
+def setup_finds_claude_where_it_was_moved_to(run):
+    home=run.at/"moved-home"
+    (home/".codex").mkdir(parents=True)
+    own=run.at/"moved-claude"
+    own.mkdir()
+    env=dict(HOME=str(home),USERPROFILE=str(home),CLAUDE_CONFIG_DIR=str(own),XDG_CONFIG_HOME=str(home/"config"),
+             XDG_DATA_HOME=str(home/"data"),APPDATA=str(home/"app"),LOCALAPPDATA=str(home/"local"))
+    found=json.dumps(run("setup --dry-run --no-ffmpeg --no-overwrite",env=env))
+    assert "moved-claude" in found and "Codex" in found,found
+    own.rmdir()
+    assert "moved-claude" not in json.dumps(run("setup --dry-run --no-ffmpeg --no-overwrite",env=env))
+
+
+@case
+def setup_and_doctor_judge_ffmpeg_alike(run):
+    if os.name=="nt":
+        return  # the stand-ins are shell scripts
+    home=run.at/"judged-home"
+    home.mkdir()
+
+    def machine(**said):
+        at=run.at/("judged-"+"-".join(f"{n}{v}" for n,v in said.items()))
+        at.mkdir()
+        for name,version in said.items():
+            if version=="real":
+                (at/name).symlink_to(shutil.which(name))
+            else:
+                (at/name).write_text(f"#!/bin/sh\necho {name} version {version} Copyright\n")
+                (at/name).chmod(0o755)
+        env=dict(PATH=str(at),HOME=str(home),XDG_DATA_HOME=str(home/"data"),XDG_CONFIG_HOME=str(home/"config"))
+        def ask(words,code):
+            return run(words+" --no-overwrite",fails=code,env=env)
+        return ask
+
+    old=machine(ffmpeg="5.1.8",ffprobe="5.1.8")
+    assert old("setup --no-ffmpeg",1)["ffmpeg"]=="unsupported"
+    assert old("doctor",127)["error"]["reason"]=="ffmpeg_unsupported"
+    mixed=machine(ffmpeg="5.1",ffprobe="7.1")
+    assert mixed("setup --no-ffmpeg",1)["ffmpeg"]=="unsupported"
+    assert mixed("doctor",127)["error"]["details"]["version"]=="5.1"
+    half=machine(ffmpeg="real")
+    assert half("setup --no-ffmpeg",1)["ffmpeg"]=="missing"
+    assert half("doctor",1)["missing"]==["ffprobe"]
+    none=machine()
+    assert none("doctor",1)["missing"]==["ffmpeg","ffprobe"]
+    good=machine(ffmpeg="real",ffprobe="real")
+    assert good("setup --no-ffmpeg",0)["ffmpeg"]=="present"
+    here=good("doctor",0)
+    assert here["ready"] and here["ffmpeg"]==here["ffprobe"],here
+
+
+@case
 def edit_unknown_wishes_report_json_before_parsing(run):
     for words in (
         "edit --json video.mp4 --frme 9:16 -o typo.mp4",

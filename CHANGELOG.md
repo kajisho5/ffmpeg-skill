@@ -1,5 +1,24 @@
 # Changelog
 
+## 5.6.12
+
+- Refuse a verb that does not say how: `trim`, `resize`, `rotate`, `speed`, `volume` and the like without a value
+  gave back a copy and called it done. The refusal shows the whole call.
+- Say in `did` everything an `edit` did: black and white, mirrored, without sound, louder, another sound or music,
+  the loudness, the rate.
+- Keep the language of the sound in `edit` when the track is written anew, and say when it cannot be kept.
+- Refuse `--text-at` outside the picture or in a unit that is no pixel and no percent.
+- Take `check --aspect` in any spelling of a shape: `1920:1080` and `1.78:1` are `16:9`. What is no shape is refused.
+- Read long recordings in `scenes` and `silence` a piece at a time: half an hour of sound takes 50 MB, not 619.
+  Hash the files of `export --preset key-fill` the same way, and fail when one cannot be read.
+- Say in `contract` that `check`, `metadata`, `scenes`, `sync` and `waveform` take a file with only sound.
+- Find Claude Code in `setup` where `CLAUDE_CONFIG_DIR` says, also beside other agents.
+- Judge FFmpeg the same way in `setup` and `doctor`: an old build is `unsupported` in both, `ffmpeg` is asked for its
+  own version and not only `ffprobe`, and `doctor` names the one of the two that is missing.
+- Put the licences of everything built into the program beside it, in every package: `THIRD_PARTY_NOTICES.txt`.
+- List every format in `edit --help`, and what happens to further sound tracks. Lead from `timelapse` to
+  `edit --speed`, and say which megabyte `check --max-mb` counts.
+
 ## 5.6.11
 
 - Keep the file that was there when `cut --cut-params` or `--ripple` with `--overwrite` does not hold.

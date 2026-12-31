@@ -74,7 +74,7 @@ def pack(programs, out, v):
     (out / "release").mkdir(parents=True)
     sums = []
     for kind, path in found.items():
-        beside = [(path, path.name), (ROOT / "LICENSE", "LICENSE")]
+        beside = [(path, path.name), *((ROOT / name, name) for name in build.BESIDE)]
         if kind.startswith("win32"):
             to = out / "release" / f"{NAME}-{v}-{kind}.zip"
             with zipfile.ZipFile(to, "w", zipfile.ZIP_DEFLATED) as z:
