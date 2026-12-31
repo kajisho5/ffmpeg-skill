@@ -391,6 +391,40 @@ def replay_srt(browser, app, at):
     assert first["cut_times"] == second["cut_times"]
 
 
+def question(browser, app, at):
+    """The one screen an agent asks on: played, answered by keys, and handed back."""
+    asked = {"opening": [{"title": "The second", "from": 3, "why": "the point first"}, {"from": 1}], "unsure": [5]}
+
+    def review(*more):
+        return json.loads(subprocess.check_output([app, "review", "talk.mp4", *more, "--json"], cwd=at))
+    for width in [1100, 390]:
+        doc = review("--ask", json.dumps(asked), "--captions", "talk.srt", "--language", "en", "--no-open", "--overwrite")
+        page = browser.new_page(viewport={"width": width, "height": 844}, locale="en-US")
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.goto(doc["address"])
+        # a browser without H.264 has a copy made first
+        page.wait_for_function("plans.length === 2 && cards.every(c => c.back) && !$('note').textContent", timeout=60000)
+        js = page.evaluate
+        assert js("document.documentElement.scrollWidth <= innerWidth")
+        page.keyboard.press("Tab")
+        page.keyboard.press("ArrowRight")
+        assert js("picked === 1")
+        page.locator(".shot button").first.click()
+        page.wait_for_function("now && now.i === 0 && V[now.k].currentTime > plans[0].kept[0][0] + .3")
+        short = js("plans[0].seconds")
+        page.get_by_text("Leave in", exact=True).click()
+        page.wait_for_function(f"plans[0].seconds > {short}")
+        assert js("!now")
+        page.fill("#wish", "larger captions")
+        page.keyboard.press("Enter")
+        page.wait_for_selector(".end")
+        answer = review("--answer")
+        assert [answer[k] for k in ("opening", "cut", "wish", "by")] == [1, [], "larger captions", "you"], answer
+        assert not errors, errors
+        page.close()
+
+
 def main(app):
     with tempfile.TemporaryDirectory() as folder, sync_playwright() as playwright:
         at = Path(folder)
@@ -410,9 +444,10 @@ def main(app):
             assert abs(shift-delta) < .002, (shift, delta)
         replay_srt(browser, app, at)
         live(browser, app, at)
+        question(browser, app, at)
         mandarin(browser, app, at)
         browser.close()
-        print("ok    shared review, words by keys alone, mobile history, clipboard, source times, restored pauses and live render")
+        print("ok    shared review, words by keys alone, mobile history, clipboard, source times, restored pauses, live render and a question")
 
 
 if __name__ == "__main__":
