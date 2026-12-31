@@ -3206,6 +3206,37 @@ def spoken_takes_pack_grade_export_and_overlay_checks(run):
     assert len(list(path.parent.glob("render-*"))) == 1
 
 
+@case
+def letters_go_from_top_to_bottom(run):
+    def written(name, at=1):
+        """Left, top, right and bottom of what is magenta."""
+        wide, high = 480, 270
+        p = subprocess.check_output(["ffmpeg", "-v", "error", "-ss", str(at), "-i", name, "-frames:v", "1", "-vf",
+                                     f"scale={wide}:{high}", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], cwd=run.at)
+        on = [i for i in range(wide * high) if p[3*i] > 190 and p[3*i+1] < 90 and p[3*i+2] > 190]
+        assert on, f"nothing is written in {name}"
+        return min(i % wide for i in on), min(on) // wide, max(i % wide for i in on), max(on) // wide
+
+    portrait(run, "[1:v]crop=240:280:840:112[p];[0:v][p]overlay=x=80:y=120[v]", 2, name="left.mp4")
+    portrait(run, "[1:v]crop=240:280:840:112[p];[0:v][p]overlay=x=780:y=120[v]", 2, name="right.mp4")
+    ink = " --text-color '#FF00FF' --text-vertical "
+    for name, side in (("left", True), ("right", False)):
+        did = run(f"edit {name}.mp4 --text 12345{ink}-o down.mp4")["did"]
+        assert any("from top to bottom" in d for d in did), did
+        a, b, c, d = written("down.mp4")
+        assert d - b > 4 * (c - a) and (a > 380 if side else c < 100), (name, a, b, c, d)
+    # one that is too long goes on in the next column, above the captions; a word is turned
+    (run.at / "low.srt").write_text("1\n00:00:00,000 --> 00:00:02,000\nbelow\n")
+    run(["edit", "left.mp4", "--text", "1 2 3 " * 8, *shlex.split(ink), "--text-size", "8%", "-o", "long.mp4"])
+    a, b, c, d = written("long.mp4")
+    assert c - a > 30 and d < 257, (a, b, c, d)
+    run(["edit", "left.mp4", "--text", "Coffee", *shlex.split(ink), "--text-at", "center", "-o", "word.mp4"])
+    a, b, c, d = written("word.mp4")
+    assert d - b > 2 * (c - a) and abs(a + c - 480) < 12 and abs(b + d - 270) < 12, (a, b, c, d)
+    assert run(f"edit left.mp4 --title 12345 --text 678{ink}-o both.mp4")["passed"]
+    assert "there is neither" in run("edit left.mp4 --text-vertical -o none.mp4", fails=1)["error"]["message"]
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--program", type=Path, required=True)

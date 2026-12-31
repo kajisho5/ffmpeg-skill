@@ -180,6 +180,16 @@ pub fn balanced(
     lines
 }
 
+/// The dark letters of a title.
+pub fn plain_title(size: f32) -> Style {
+    Style {
+        edge: 0.0,
+        drop_ink: Ink::NONE,
+        ink: Ink(20, 20, 24, 1.0),
+        ..Style::caption(size)
+    }
+}
+
 /// A title over the first seconds: dark letters on light plates, one for each line.
 #[derive(Clone, Debug)]
 pub struct Title {
@@ -204,13 +214,7 @@ impl Title {
         letters: &mut impl Measure,
     ) -> Title {
         let size = frame.width.min(frame.height) as f32 * 0.074;
-        let ink = Ink(20, 20, 24, 1.0);
-        let style = Style {
-            edge: 0.0,
-            drop_ink: Ink::NONE,
-            ink,
-            ..Style::caption(size)
-        };
+        let style = plain_title(size);
         let widest =
             (frame.width as f32 * room as f32).min(frame.height as f32 * 0.95) - size * 0.7;
         let lines = balanced(text, language, widest, &style, letters);

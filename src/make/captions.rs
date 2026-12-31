@@ -339,6 +339,53 @@ pub fn block(lines: &[String], style: &Style, align: f32, letters: &mut Letters)
     }
 }
 
+/// `lines` as columns, the first one at the right. `plates`: on light ones, like a title.
+pub fn columns(lines: &[String], style: &Style, plates: bool, letters: &mut Letters) -> Block {
+    let set: Vec<_> = lines.iter().map(|l| letters.column(l, style)).collect();
+    let s = style.size;
+    // a plate reaches beyond its letters at both ends
+    let (step, beyond) = if plates {
+        (s * 1.42, s * 0.35)
+    } else {
+        (s * 1.28, 0.0)
+    };
+    let width = set.len().max(1) as f32 * step;
+    let height = set.iter().map(|c| c.length).fold(1.0, f32::max) + 2.0 * beyond;
+    let around = (style.edge + style.soft * 3.0 + style.drop + s * 0.35).ceil();
+    let side = |v: f32| ((v + 2.0 * around).ceil() as u32).next_multiple_of(2);
+    let mut picture = blank((side(width), side(height)));
+    let left = |i: usize| around + width - (i as f32 + 1.0) * step;
+    if plates {
+        for (i, c) in set.iter().enumerate() {
+            let white = Ink(255, 255, 255, 1.0);
+            let long = c.length + 2.0 * beyond;
+            plate(
+                &mut picture,
+                left(i),
+                around,
+                step + 1.0,
+                long,
+                s * 0.3,
+                white,
+            );
+        }
+    }
+    for (i, c) in set.iter().enumerate() {
+        let (x, y) = (left(i) + (step - s) / 2.0, around + beyond);
+        letters.draw(&mut picture, &c.line, x, y, style, |_| style.ink);
+    }
+    let mut missing: Vec<char> = set.iter().flat_map(|c| c.line.missing.clone()).collect();
+    missing.sort_unstable();
+    missing.dedup();
+    Block {
+        picture,
+        width,
+        height,
+        around,
+        missing: missing.into_iter().collect(),
+    }
+}
+
 /// Write the block as a film of `frames` frames: it comes and goes softly.
 pub fn block_film(b: &Block, frames: u64, rate: (u32, u32), out: &str) {
     let size = (b.picture.width(), b.picture.height());

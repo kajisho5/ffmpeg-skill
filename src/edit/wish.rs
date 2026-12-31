@@ -3,6 +3,7 @@
 //! usually written: `1:30`, `720p`, `9:16`, `+6dB`, `2MB`.
 
 use editing::edit::{Old, ranges, time};
+use editing::places::Safe;
 use editing::places::{FRAMES, Place, place};
 use editing::style::Ink;
 use ffskill::args::{Opt, Parsed, Ty, Val, common_of, opt, parse_many};
@@ -39,6 +40,30 @@ pub enum At {
     Point(f64, f64),
     /// Their upper left corner, in pixels.
     Corner(f64, f64),
+}
+
+impl At {
+    /// The upper left corner of a block, in pixels: its size and the frame's, and what the frame's edges keep free.
+    pub fn corner(
+        self,
+        (wide, tall): (f64, f64),
+        (fw, fh): (f64, f64),
+        edges: &Safe,
+    ) -> (f64, f64) {
+        match self {
+            // from one side of the free space to the other
+            At::Side(a, b) => (
+                edges.left * fw + a * ((1.0 - edges.left - edges.right) * fw - wide),
+                edges.top * fh + b * ((1.0 - edges.top - edges.bottom) * fh - tall),
+            ),
+            At::Point(a, b) => (a * fw - wide / 2.0, b * fh - tall / 2.0),
+            At::Corner(a, b) if a >= fw || b >= fh => ffskill::state::die_hint(
+                format!("--text-at {a},{b} is outside the picture, which is {fw}x{fh}"),
+                "--text-at 50%,80%, or bottom-left",
+            ),
+            At::Corner(a, b) => (a, b),
+        }
+    }
 }
 
 /// What is to stay in view when the picture's shape changes.
@@ -152,6 +177,8 @@ pub struct Wish {
     pub letters_at: Option<At>,
     pub letters_ink: Ink,
     pub letters_size: Option<LetterSize>,
+    /// The title and the letters go from top to bottom.
+    pub downwards: bool,
     pub logo: Option<String>,
     /// What a green or blue screen is replaced with.
     pub behind: Option<String>,
@@ -262,6 +289,7 @@ pub const WISHES: &[(&[&str], &str, Takes, &str)] = &[
     (&["--text-at", "--text-position"], "letters_at", One, "top, bottom, left, right, center, bottom-left ..., or 50%,80%; unsaid: at the bottom, off faces and captions"),
     (&["--text-color", "--text-colour"], "letters_ink", One, "white (default), yellow, red, #FFD60A; the captions too"),
     (&["--text-size", "--font-size"], "letters_size", One, "48 (pixels) or 6% (of the height)"),
+    (&["--text-vertical", "--vertical-text", "--tategaki"], "downwards", No, "write --title and --text from top to bottom, as Japanese is on a sign; captions stay as they are"),
     (&["--logo", "--watermark", "--overlay"], "logo", One, "a picture laid into a corner"),
     (&["--logo-at", "--position", "--corner"], "logo_at", One, "top-left, top-right (default), bottom-left, bottom-right, center"),
     (&["--behind", "--background", "--replace-background", "--green-screen", "--greenscreen", "--chromakey", "--chroma-key"], "behind", One, "a photo or a video in place of the green or blue screen somebody stands before"),
@@ -998,6 +1026,12 @@ pub fn read() -> Wish {
             "pass --no-pauses as well",
         );
     }
+    if a.flag("downwards") && text("title").is_none() && a.list("letters").is_empty() {
+        ffskill::state::die_hint(
+            "--text-vertical says how --title and --text are written, and there is neither",
+            "--title \"苦くならないコーヒー\" --text-vertical",
+        );
+    }
     let w = Wish {
         inputs,
         output,
@@ -1071,6 +1105,7 @@ pub fn read() -> Wish {
             }
             _ => wrong("letters_size", &v, "48 or 6%"),
         }),
+        downwards: a.flag("downwards"),
         logo: text("logo"),
         behind: text("behind"),
         logo_at,

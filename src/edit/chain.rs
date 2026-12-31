@@ -47,6 +47,7 @@ const DRAWN: &[&str] = &[
     "letters_at",
     "letters_ink",
     "letters_size",
+    "downwards",
     "logo",
     "logo_at",
 ];
@@ -256,6 +257,7 @@ impl Call {
             "letters_at",
             "letters_ink",
             "letters_size",
+            "downwards",
             "old_captions",
             "captions_to",
         ];
@@ -498,6 +500,7 @@ mod tests {
             ("--for reels", "--fade 1"),
             ("--fade 1", "--lufs -14"),
             ("--text A --text-at top", "--text B"),
+            ("--text A --text-vertical", "--title B"),
             ("--tag a=b", "--no-tags"),
             ("--title A", "--title B"),
         ] {

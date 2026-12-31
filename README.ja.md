@@ -112,7 +112,7 @@ ffmpeg-skill edit talk.mp4 -o out.mp4 --from 0:15 --to 0:25 \
 | 何本かをつなぐ | `edit a.mp4 b.mp4@5-12 -o out.mp4`。`--crossfade 1` で溶けるようにつながる |
 | 形を変える（顔を追う。何人かいれば、いちばん大きく映っている人） | `--frame 9:16` · `1:1` · `4:5`。全体を残すなら `--bars` か `--fit blur`。顔ではなくここを、なら `--focus left` · `350,360`。4秒から別の所を見せるなら `--bars --focus right@4` · `all@4-6` |
 | 出す場所に合わせる | `--for tiktok` · `reels` · `shorts` · `x` · `linkedin` · `youtube` |
-| 文字を載せる | `--captions subs.srt` · `--captions auto` · `--title "..."` · `--text "アンナ@1-4"` · `--logo logo.png` |
+| 文字を載せる | `--captions subs.srt` · `--captions auto` · `--title "..."` · `--text "アンナ@1-4"` · 縦書き `--text-vertical` · `--logo logo.png` |
 | 緑の背景から抜いて、別の景色の前に | `--behind harbour.mp4`。写真でもよい |
 | 音を変える | `--lufs -14` · `--clean`（うなりと雑音を取る） · `--music song.mp3` · `--audio new.wav` · `--gain 6` · `--sound-delay 0.2` · `--mute` |
 | 間を詰める、「えー」を抜く、速さ、フェード | `--no-pauses` · `--no-ums` · `--trim`（前後の無音だけ） · `--speed 2` · `--fade 1` |

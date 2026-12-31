@@ -53,7 +53,7 @@ video (another container, tags) keeps them all.
 - size: `--size 1280x720`, `720p`, `50%`, `--width 320`; `--max-mb 10`; `--smaller`
 - `--for tiktok` (or reels, shorts, x, linkedin, youtube): that place's frame and loudness
 - picture: `--flip h`, `--fps 24`, `--grayscale`, `--brightness +10%` (also `--contrast`, `--saturation`)
-- on it: `--title "TEXT"` (the first 3 s), `--text "ANNA@1-4" --text-at bottom-left --text-color yellow` (the captions too), `--logo logo.png --logo-at bottom-right`
+- on it: `--title "TEXT"` (the first 3 s), `--text "ANNA@1-4" --text-at bottom-left --text-color yellow` (the captions too), `--text-vertical` (title and text from top to bottom, for Japanese), `--logo logo.png --logo-at bottom-right`
 - interview: `--frame 9:16 --speaker-plan turns.json` uses approved positions and turns, e.g. `{"clock":"source","speakers":{"A":"left","B":"right"},"turns":[{"start":0,"end":2,"speaker_id":"A"},{"start":2,"end":4,"speaker_id":"B"}]}`. To reuse a saved `diarization/infer` response, replace the `turns` field with `"diarization":"voices.json"`. Preview with `--dry-run --json`. Unmapped or overlapping speech defaults to wide. Override with `--focus all@1-2`. Face focus alone does not identify who is talking.
 - green screen: `--behind beach.jpg` (or a video)
 - fades: `--fade 1` at both ends, `--fade-in 1`, `--fade-out 1`

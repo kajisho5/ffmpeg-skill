@@ -1,5 +1,12 @@
 # Changelog
 
+## 5.6.16
+
+- Write from top to bottom: `edit --text-vertical` turns `--title` and `--text` into columns, the first one at the
+  right, as Japanese stands on a sign. The long vowel mark, brackets and full stops take their upright forms, a
+  number of one or two digits stays upright in one square, and Latin words are turned. What is too long for the frame
+  goes on in the next column, and columns keep off faces and captions. Captions stay as they are.
+
 ## 5.6.15
 
 - Leave the pauses in which the screen changes: `--keep-moving`, for `silence` and for `edit --no-pauses`. On a screen
