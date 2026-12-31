@@ -56,7 +56,7 @@ EDL to revise a multi-take edit.
 
 ## From the specialist skills to the same executable
 
-Run `ffmpeg-skill contract --json` and look up the exact operation before calling it. Each action below
+Run `ffmpeg-skill contract --names --json`, then `ffmpeg-skill contract NAME --json` for the exact operation before calling it. Each action below
 is an example. Some reuse a single tool that was already available. Others do a calculation, import a
 project or call a separately installed engine. A row does not imply support for every upstream option.
 

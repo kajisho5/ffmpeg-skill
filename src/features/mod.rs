@@ -210,6 +210,55 @@ fn contract() -> Value {
     doc
 }
 
+const TABLES: [&str; 7] = [
+    "tools",
+    "native",
+    "media",
+    "project_graphs",
+    "single_operation_importers",
+    "integrations",
+    "providers",
+];
+
+/// The names in the contract, table by table: all of it is some 290 KB, too much for an agent to read.
+fn names() -> Value {
+    let doc = contract();
+    let of = |table: &Value| -> Vec<Value> {
+        match table {
+            Value::Array(rows) => rows.iter().map(|r| r["name"].clone()).collect(),
+            Value::Object(rows) => rows.keys().map(|k| json!(k)).collect(),
+            _ => vec![],
+        }
+    };
+    let mut out = json!({"next":"contract NAME --json: what one of them takes"});
+    for t in TABLES {
+        out[t] = json!(of(&doc[t]));
+    }
+    out
+}
+
+/// What the contract says of one name, in each table that has it.
+fn entry(name: &str) -> Value {
+    let doc = contract();
+    let mut out = json!({"name":name});
+    for t in TABLES {
+        let found = match &doc[t] {
+            Value::Array(rows) => rows.iter().find(|r| r["name"] == name),
+            rows => rows.get(name),
+        };
+        if let Some(v) = found {
+            out[t] = v.clone();
+        }
+    }
+    if out.as_object().is_some_and(|o| o.len() == 1) {
+        failure(
+            "input",
+            format!("the contract has no {name}; contract --names --json lists what it has"),
+        )
+    }
+    out
+}
+
 fn diagnose() -> Value {
     let cmd = runner::sibling_tool("doctor");
     let output = Command::new(&cmd[0])
@@ -265,10 +314,19 @@ fn internal() {
         let answer = match argv.as_slice() {
             [] => contract(),
             [a] if a == "--diagnose" => diagnose(),
-            [a] if a == "--help" => return println!("ffmpeg-skill contract --json [--diagnose]"),
+            [a] if a == "--names" => names(),
+            [a] if a == "--help" => {
+                return println!(
+                    "ffmpeg-skill contract --names --json    every name in it\n\
+                     ffmpeg-skill contract NAME --json       what one of them takes\n\
+                     ffmpeg-skill contract --json            all of it, for a program (290 KB)\n\
+                     ffmpeg-skill contract --diagnose --json"
+                );
+            }
+            [a] if !a.starts_with('-') => entry(a),
             _ => failure(
                 "input",
-                "expected contract --json or contract --diagnose --json",
+                "expected contract with --names, NAME, --diagnose or nothing, and --json",
             ),
         };
         return println!("{answer}");

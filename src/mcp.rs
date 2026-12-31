@@ -91,7 +91,7 @@ fn tools() -> Value {
         },
         {
             "name": "tool",
-            "description": format!("CLI. For edit/make only [\"--help\"] or make [\"short\",\"--help\"] for help. contract --json lists operations. {}", names.join(" ")),
+            "description": format!("CLI. For edit/make only [\"--help\"] or make [\"short\",\"--help\"] for help. contract --names --json lists more, contract NAME --json tells one. {}", names.join(" ")),
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -245,19 +245,19 @@ fn command(name: &str, a: &Value) -> Result<Vec<String>, String> {
         }
         "make_short" => {
             let mut c = vec!["make".into(), "short".into(), need("input")?];
+            // null and "" are a field a client filled in without a wish; any other type is a mistake
             for k in ["output", "for", "title", "keep"] {
-                if a.get(k).is_some() {
-                    need(k)?;
+                if !(a[k].is_null() || a[k].is_string()) {
+                    return Err(format!("make_short needs {k} as a string"));
                 }
             }
-            if let Some(more) = a.get("more")
-                && !(more.is_object() || more.is_array() || more.is_string())
-            {
+            let more = &a["more"];
+            if !(more.is_null() || more.is_object() || more.is_array() || more.is_string()) {
                 return Err(
                     "make_short needs more options as an object, command line or list".into(),
                 );
             }
-            if let Some(o) = a["output"].as_str() {
+            if let Some(o) = a["output"].as_str().filter(|o| !o.trim().is_empty()) {
                 c.extend(["-o".into(), o.into()]);
             }
             for k in ["for", "title", "keep"] {
@@ -408,7 +408,15 @@ impl Server {
         if let Some(p) = &picture {
             words.extend(["-o".into(), p.clone(), "--json".into()]);
         }
-        let done = self.run(&words, job, step);
+        let mut done = self.run(&words, job, step);
+        // the picture goes with the answer, and its file is gone by then: no line names it
+        if let (Some(p), Ok((_, log, _))) = (&picture, &mut done) {
+            *log = log
+                .lines()
+                .filter(|l| !l.contains(p.as_str()))
+                .collect::<Vec<_>>()
+                .join("\n");
+        }
         let bytes = picture.and_then(|p| std::fs::read(p).ok());
         if let Some(f) = folder {
             ffskill::runner::remove_temp_dir(&f);

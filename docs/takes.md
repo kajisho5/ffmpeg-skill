@@ -1,8 +1,8 @@
 # Cut a conversation from several takes
 
 `video-editing/takes` runs in the local CLI. It accepts a single JSON request or
-`- --json` with the request on stdin. Check `contract --json` under `integrations`
-before using it. A successful command and editorial approval are separate results.
+`- --json` with the request on stdin. Check that `contract --names --json` has it under
+`integrations` before using it. A successful command and editorial approval are separate results.
 
 ## Read the footage
 

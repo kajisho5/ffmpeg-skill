@@ -104,6 +104,18 @@ def main() -> int:
         for key in ["output", "for", "title", "keep", "more"]:
             r = call("make_short", {"input": "a.mp4", key: 3})
             check("reject malformed " + key, r["isError"] and key in r["content"][0]["text"], r)
+        # a client that fills in every field of the form
+        r = call("make_short", {"input": "a.mp4", "output": "s.mp4", "title": None, "keep": "", "for": None, "more": None})
+        check("fields left empty", "needs" not in r["content"][0]["text"], r)
+        for left in d.glob("s.*"):
+            left.unlink()
+        r = call("tool", {"name": "contract", "args": ["--names", "--json"]})
+        names = r["structuredContent"]
+        check("the names are short", "qc/streams" in names["native"] and "cut" in names["tools"] and len(r["content"][0]["text"]) < 6000, str(r)[:300])
+        r = call("tool", {"name": "contract", "args": ["qc/streams", "--json"]})
+        check("one of them", list(r["structuredContent"]) == ["name", "native"] and len(r["content"][0]["text"]) < 2000, str(r)[:300])
+        r = call("tool", {"name": "contract", "args": ["qc/none", "--json"]})
+        check("a name it has not", r["isError"] and "--names" in r["content"][0]["text"], r)
         for tool, args in [("edit", ["--help"]), ("make", ["--help"]), ("make", ["short", "--help"])]:
             r = call("tool", {"name": tool, "args": args})
             check(tool+" help", not r["isError"] and "ffmpeg-skill "+tool in r["content"][0]["text"], r)
@@ -111,6 +123,7 @@ def main() -> int:
         check("help only", r["isError"] and not (d/"bypass.mp4").exists(), r)
         r = call("look", {"input": "a.mp4"})
         ok = r["content"][0].get("type") == "image" and base64.b64decode(r["content"][0]["data"])[:3] == b"\xff\xd8\xff"
+        check("look names no file that is gone", not any("look.jpg" in b.get("text", "") for b in r["content"]), r["content"][1:])
         check("look answers with the picture", ok and r["content"][0]["mimeType"] == "image/jpeg", str(r)[:300])
         check("look leaves nothing", sorted(p.name for p in d.iterdir()) == ["a.mp4", "cache", "o.mp4", "p.mp4"] or
               sorted(p.name for p in d.iterdir()) == ["a.mp4", "o.mp4", "p.mp4"], [p.name for p in d.iterdir()])

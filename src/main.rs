@@ -41,7 +41,7 @@ fn overview() -> String {
         out.push_str(&format!("  {}\n", line.trim_end()));
     }
     out.push_str(
-        "\nffmpeg-skill contract --json lists native operations and optional CLI providers.\n",
+        "\nffmpeg-skill contract --names --json lists native operations and optional CLI providers, contract NAME --json what one takes.\n",
     );
     out.trim_end().to_string()
 }
