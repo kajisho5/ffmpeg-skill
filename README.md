@@ -179,6 +179,12 @@ source and clip range in elapsed time. Use **Individual pauses** to restore one 
 keeps the selected interval and clears previous manual cuts. Chinese text can occupy several rows with
 the same sentence number. For a corrected transcript, start with `ffmpeg-skill review talk.mp4 --captions corrected.srt --language zh`.
 
+**Check Mandarin terms locally.** Put `口播素材` and `改到滿意` on separate lines in a UTF-8 file, then run
+`ffmpeg-skill review talk.mp4 --language zh --glossary terms.txt`. Review can suggest `口播素材` for `口播素菜`.
+Use **Source** to check the recording and **Apply** to accept one spelling. Undo works as usual.
+The same file works with `make short --sentences --json` and `make short --details --json`.
+[How matches work, limits and the private benchmark](docs/mandarin.md).
+
 ## Checked, not assumed
 
 Every file that is written is opened again and measured: its size and shape, its length, its frame rate, whether the

@@ -94,6 +94,41 @@ def review_cut_times_and_chinese_rows(run):
 
 
 @case
+def review_mandarin_terms_are_choices_on_the_source_clock(run):
+    (run.at / "zh.srt").write_text(
+        "1\n00:00:00,500 --> 00:00:01,500\n口播素菜\n\n"
+        "2\n00:00:02,500 --> 00:00:03,500\n改刀滿意\n", encoding="utf-8")
+    terms = run.at / "private-terms.txt"
+    terms.write_text("口播素材\n改到滿意\n其他私密詞\n", encoding="utf-8")
+    base = "make short a.mp4 --language zh --captions zh.srt --cut 1.5-2.5 --keep-pauses "
+    assert "suggestions" not in run(base+"--sentences")
+    with_terms = base+"--glossary private-terms.txt "
+    hits = run(with_terms+"--sentences")["suggestions"]
+    assert [(v["heard"],v["suggested"]) for v in hits] == [("口播素菜","口播素材"),("改刀滿意","改到滿意")], hits
+    assert [v["source"] for v in hits] == [[.5,1.5],[2.5,3.5]]
+    assert all(v["basis"] == "pinyin" for v in hits)
+    doc = run(with_terms+"--page --details --no-picture -o before.mp4")
+    html = (run.at / doc["page"]).read_text(encoding="utf-8")
+    data,_ = json.JSONDecoder().raw_decode(html.split("const DATA = ",1)[1])
+    assert "其他私密詞" not in html and "private-terms.txt" not in html
+    assert doc["suggestions"] == hits == data["about"]["suggestions"]
+    edit = data["edit"]
+    assert not edit.get("fix")
+    edit["fix"] = [pair for v in hits for pair in v["fix"]]
+    (run.at / "accepted.json").write_text(json.dumps(edit),encoding="utf-8")
+    after = run("make short a.mp4 --language zh --captions zh.srt --edit accepted.json "
+                "--details --no-picture -o after.mp4")
+    def text(doc):
+        return "".join(row[2] for row in doc["captions"]).replace(" ","").replace("\n","")
+    assert text(doc) == "口播素菜改刀滿意" and text(after) == "口播素材改到滿意", (doc,after)
+    assert doc["cut_times"] == after["cut_times"]
+    assert [c[:2] for c in doc["captions"]] == [c[:2] for c in after["captions"]]
+    terms.write_text("改到滿意\n", encoding="utf-8")
+    assert run(with_terms+"--sentences")["suggestions"] == hits[1:]
+    run(base+"--glossary absent.txt --sentences",fails=1)
+
+
+@case
 def review_recovery_hint_round_trips(run):
     names = ["-会議 動画.mp4", "O'Brien’s 声.mp4"]
     for src, name in zip(["a.mp4", "b.mp4"],names):

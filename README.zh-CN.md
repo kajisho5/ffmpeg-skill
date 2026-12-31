@@ -26,6 +26,11 @@ npx ffmpeg-skill setup
 
 点击字幕下方的 **Source** 时间即可回到原视频。**Copy cut times** 可复制原视频与成片中每个片段的起止时间。用 **Individual pauses** 单独还原停顿。较长的中文句子可以分行显示，句子编号保持不变。使用校对过的字幕时，请运行 `ffmpeg-skill review talk.mp4 --captions corrected.srt --language zh`。
 
+**在本地核对普通话术语。** 将 `口播素材` 和 `改到滿意` 分行写入 UTF-8 文件 `terms.txt`，运行
+`ffmpeg-skill review talk.mp4 --language zh --glossary terms.txt`。
+如果识别成了“口播素菜”，页面会提示“口播素材”。点 **Source** 回听原声，点 **Apply** 只修改这一处字幕，可撤销。
+[匹配规则和测试方法（英文）](docs/mandarin.md)
+
 这条命令会把 skill 放到你电脑上的智能体（Claude Code、Cursor、Codex、Gemini CLI、GitHub Copilot、OpenCode、Muse Code）查找的位置；如果没有 FFmpeg，也会一并安装。然后直接告诉你的智能体：
 
 > 把 talk.mp4 做成一条 Short，标题是“说出要改什么”。

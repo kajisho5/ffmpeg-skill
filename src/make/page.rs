@@ -10,6 +10,7 @@ use super::listen;
 use super::server::{Answer, Asked, Server};
 use super::sound;
 use super::source::Source;
+use super::terms::Glossary;
 use editing::edit::Edit;
 use editing::facts::{Heard, Seen};
 use editing::plan::{self, Plan};
@@ -27,6 +28,23 @@ const PAGE: &str = include_str!("page.html");
 
 fn held<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A saved fix is anchored to the word clock. Reuse the transcript inputs
+/// when copying the command. The dictionary is unnecessary for replay.
+fn replay(ask: &Ask, folder: Option<&Path>) -> Vec<String> {
+    let mut args = vec![];
+    for (flag, v) in [
+        ("--captions", &ask.file),
+        ("--language", &ask.language),
+        ("--model", &ask.model),
+    ] {
+        if let Some(v) = v {
+            args.push(flag.to_owned());
+            args.push(folder.map_or_else(|| v.clone(), |d| seen_from(d, v)));
+        }
+    }
+    args
 }
 
 /// What the page has to know about the source.
@@ -85,6 +103,8 @@ static PLANNER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/in-page.wasm")
 pub struct Facts<'a> {
     pub src: &'a Source,
     pub h: &'a Heard,
+    pub ask: &'a Ask,
+    pub suggestions: Option<&'a [Value]>,
     pub seen: &'a Seen,
     pub e: &'a Edit,
     pub plan: &'a Plan,
@@ -219,6 +239,10 @@ pub fn write(f: &Facts, output: &str, conditions: &[Condition], name: &str) -> V
         "plan": editing::page::drawn(f.plan, f.e),
         "conditions": conditions.iter().map(Condition::to_json).collect::<Vec<_>>(),
     });
+    if let Some(items) = f.suggestions {
+        data["about"]["suggestions"] = json!(items);
+    }
+    data["about"]["replay"] = json!(replay(f.ask, Some(&folder)));
     data["about"]["path"] = json!(seen_from(&folder, &f.src.path));
     if !PLANNER.is_empty() {
         data["planner"] = json!(packed(PLANNER));
@@ -271,6 +295,7 @@ struct Copy {
 struct Session {
     src: Source,
     ask: Ask,
+    glossary: Option<Glossary>,
     cache: Cache,
     edit: Mutex<Edit>,
     heard: Mutex<Option<Arc<Heard>>>,
@@ -352,6 +377,10 @@ impl Session {
         let seen = held(&self.seen);
         let known = h.as_deref().or(read.as_deref());
         let mut about = about(&self.src, known, &seen.0, &held(&self.levels));
+        if let (Some(h), Some(glossary)) = (known, &self.glossary) {
+            about["suggestions"] = json!(glossary.check(h));
+        }
+        about["replay"] = json!(replay(&self.ask, None));
         if read.is_some() {
             about["early"] = json!(true);
         }
@@ -461,15 +490,7 @@ impl Session {
                 "--progress",
                 "--overwrite",
             ]);
-            for (flag, v) in [
-                ("--captions", &self.ask.file),
-                ("--language", &self.ask.language),
-                ("--model", &self.ask.model),
-            ] {
-                if let Some(v) = v {
-                    c.args([flag, v]);
-                }
-            }
+            c.args(replay(&self.ask, None));
             c.stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -660,7 +681,13 @@ impl Session {
                 if edit.as_object().is_some_and(|e| !e.is_empty()) {
                     let q = ffskill::py::shell_quote;
                     let (file, edit) = (q(&self.src.path), q(&edit.to_string()));
-                    eprintln!("what was changed: ffmpeg-skill make short {file} --edit {edit}");
+                    let options = replay(&self.ask, None)
+                        .iter()
+                        .map(|arg| format!(" {}", q(arg)))
+                        .collect::<String>();
+                    eprintln!(
+                        "what was changed: ffmpeg-skill make short {file}{options} --edit {edit}"
+                    );
                 }
             }
         }
@@ -739,6 +766,11 @@ fn options() -> Vec<Opt> {
             "--edit",
             "edit",
             "an edit to start from, as the page saves it",
+        ),
+        text(
+            "--glossary",
+            "glossary",
+            "local terms to check after listening: Chinese phrases or HEARD=RIGHT, one per line; suggestions only",
         ),
         text(
             "--captions",
@@ -836,6 +868,7 @@ pub fn main() {
     });
     let session = Arc::new(Session {
         cache: Cache::about(&src.path, true),
+        glossary: Glossary::read(text("glossary")),
         ask: Ask {
             file: text("captions"),
             language: text("language"),

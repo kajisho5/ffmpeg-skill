@@ -15,6 +15,7 @@ mod server;
 mod short;
 pub(crate) mod sound;
 pub(crate) mod source;
+mod terms;
 
 use ffskill::args::{argv, refused, set_call};
 pub(crate) use ffskill::state::going_on;

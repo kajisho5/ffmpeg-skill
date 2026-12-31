@@ -8,6 +8,7 @@ use super::checks::{self, Condition};
 use super::facts::{self, Ask};
 use super::render::{self, How};
 use super::source::Source;
+use super::terms::Glossary;
 use super::{page, picture};
 use editing::edit::{self, Edit};
 use editing::facts::{Heard, Word};
@@ -107,6 +108,11 @@ fn options() -> Vec<Opt> {
             "--keep-ums",
             "keep_ums",
             "leave every um and uh in; they are taken out where a speech model listens",
+        ),
+        text(
+            "--glossary",
+            "glossary",
+            "local terms to check after listening: Chinese phrases or HEARD=RIGHT, one per line; suggestions only",
         ),
         text(
             "--captions",
@@ -352,6 +358,7 @@ fn ask(
     h: &Heard,
     kept: &[(f64, f64)],
     most: f64,
+    suggestions: Option<&[Value]>,
     only_list: bool,
     part: Option<(usize, usize)>,
 ) -> ! {
@@ -393,6 +400,17 @@ fn ask(
             .filter(|(i, _)| listed.contains(i))
             .map(|(i, s)| json!([i + 1, few(own(s)), s.text]));
         doc.insert("sentences".into(), list.collect());
+        if let Some(items) = suggestions {
+            let inside = |v: &&Value| {
+                v["sentence"]
+                    .as_u64()
+                    .is_some_and(|i| listed.contains(&(i as usize - 1)))
+            };
+            doc.insert(
+                "suggestions".into(),
+                items.iter().filter(inside).cloned().collect(),
+            );
+        }
         if part.is_some() {
             doc.insert("of".into(), json!(all));
         } else if all > LONG {
@@ -475,13 +493,15 @@ pub fn main() {
     let cache = Cache::about(&src.path, !a.flag("no_cache"));
 
     // what is so
-    let how = Ask {
+    let glossary = Glossary::read(text("glossary"));
+    let hearing = Ask {
         file: text("captions").filter(|c| c != "off"),
         language: text("language"),
         model: text("model"),
         within: facts::hull(&e, &src),
     };
-    let (h, seen) = facts::both(&src, &how, &cache);
+    let (h, seen) = facts::both(&src, &hearing, &cache);
+    let suggestions = glossary.as_ref().map(|list| list.check(&h));
     clock.lap("listen and look");
     named(&mut e, &a, &h);
 
@@ -490,12 +510,28 @@ pub fn main() {
     let only = text("only");
     let asked = (a.input.as_str(), only.as_deref());
     if a.flag("sentences") {
-        ask(asked, &h, &kept, e.most(), true, part);
+        ask(
+            asked,
+            &h,
+            &kept,
+            e.most(),
+            suggestions.as_deref(),
+            true,
+            part,
+        );
     }
     let long: f64 = kept.iter().map(|k| k.1 - k.0).sum();
     if long > e.most() + 0.05 {
         if h.sentences.len() > 1 {
-            ask(asked, &h, &kept, e.most(), false, None);
+            ask(
+                asked,
+                &h,
+                &kept,
+                e.most(),
+                suggestions.as_deref(),
+                false,
+                None,
+            );
         }
         die_hint(
             format!(
@@ -609,6 +645,8 @@ pub fn main() {
         ffskill::runner::refuse_existing_outputs(std::slice::from_ref(&name));
         page_media = Some(page::write(
             &page::Facts {
+                ask: &hearing,
+                suggestions: suggestions.as_deref(),
                 src: &src,
                 h: &h,
                 seen: &seen,
@@ -642,7 +680,7 @@ pub fn main() {
         page_media,
     };
     if a.flag("details") {
-        told.all(&src, &h, &e);
+        told.all(&src, &h, &e, suggestions.as_deref());
     } else {
         told.short();
     }
@@ -892,7 +930,7 @@ impl Told<'_> {
             .collect()
     }
 
-    fn all(&self, src: &Source, h: &Heard, e: &Edit) {
+    fn all(&self, src: &Source, h: &Heard, e: &Edit, suggestions: Option<&[Value]>) {
         let pair = |k: &(f64, f64)| json!([few(k.0), few(k.1)]);
         let mut extra = vec![
             ("job".to_string(), json!("short")),
@@ -914,6 +952,9 @@ impl Told<'_> {
             ),
             ("kept".into(), self.plan.kept.iter().map(pair).collect()),
         ];
+        if let Some(items) = suggestions {
+            extra.push(("suggestions".into(), json!(items)));
+        }
         if let Some(media) = &self.page_media {
             extra.push(("page_media".into(), media.clone()));
         }
