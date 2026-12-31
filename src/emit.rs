@@ -195,6 +195,8 @@ fn lost_alpha(output: &str, meta: &Value) -> bool {
         || !truthy(&meta["video"])
         || !s.first_input.as_ref().is_some_and(|f| f.alpha)
         || kept
+        // a run that writes it as a picture of its own has not lost it
+        || s.commands.iter().any(|c| c.contains("alphaextract"))
         || s.notes
             .iter()
             .any(|n| n.contains("alpha") || n.contains("transparen"))

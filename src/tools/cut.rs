@@ -391,9 +391,10 @@ fn cut_one(
         && tolerance >= 0.0
         && EDIT_LIST_EXTS.contains(&ext_of(dst).to_lowercase().as_str())
         && py_str(&meta["video"]["codec"]) == "av1"
-        && c::keyframes_near(src, start)
+        && start - crate::decision::stream_starts(meta).0 > 0.002
+        && c::keyframes_near(src, start + crate::decision::file_origin(meta))
             .iter()
-            .all(|k| (k - start).abs() > 0.002)
+            .all(|k| (k - crate::decision::file_origin(meta) - start).abs() > 0.002)
     {
         info(&format!(
             "{start:.3}s is not a keyframe, and an AV1 copy would show the pictures before it; re-encoding this segment"

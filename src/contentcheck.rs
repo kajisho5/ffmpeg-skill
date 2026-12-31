@@ -251,7 +251,6 @@ fn total(s: &Spans) -> f64 {
     s.iter().fold(0.0, |t, (a, b)| t + (b - a).max(0.0))
 }
 
-/// `: 0.00-1.50s, ...` on the file's clock, the first five.
 /// The time a track does not fill, as spans like the ones measured in it.
 fn with_ends(mut all: Spans, meta: &Value, track: &str, end: f64) -> Spans {
     const LEAST: f64 = 0.5;
@@ -280,6 +279,7 @@ fn with_ends(mut all: Spans, meta: &Value, track: &str, end: f64) -> Spans {
     out
 }
 
+/// `: 0.00-1.50s, ...` on the file's clock, the first five.
 fn at(s: &Spans) -> String {
     if s.is_empty() {
         return String::new();

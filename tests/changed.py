@@ -11,6 +11,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -3239,8 +3240,8 @@ def letters_go_from_top_to_bottom(run):
                                      "-pix_fmt", "gray", "-f", "rawvideo", "-"], cwd=run.at) for n in ("left.mp4", "low.mp4")]
     band = min(i for i, (x, y) in enumerate(zip(*seen)) if i > 480 * 135 and abs(x - y) > 90) // 480
     many = ["--text", "1 2 3 " * 8, "--text-vertical", "--text-size", "8%"]
-    run(["edit", "left.mp4", *many, "--captions", "low.srt", "--text-color", "#FF00FF", "-o", "long.mp4"])
-    magenta = subprocess.check_output(["ffmpeg", "-v", "error", "-ss", "1", "-i", "long.mp4", "-frames:v", "1", "-vf",
+    run(["edit", "left.mp4", *many, "--captions", "low.srt", "--text-color", "#FF00FF", "-o", "many.mp4"])
+    magenta = subprocess.check_output(["ffmpeg", "-v", "error", "-ss", "1", "-i", "many.mp4", "-frames:v", "1", "-vf",
                                        "scale=480:270", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], cwd=run.at)
     rows_ = [sum(magenta[3*i] > 190 and magenta[3*i+1] < 90 and magenta[3*i+2] > 190 for i in range(480*y, 480*(y+1)))
              for y in range(270)]
@@ -3866,6 +3867,54 @@ def the_page_saves_beside_an_edit_that_was_there(run):
         page.wait()
     assert (run.at / "sv" / "film.edit.json").read_text() == "{}"
     assert names[0] == names[1] and names[0].endswith("film.edit-2.json"), names
+
+
+@case
+def a_cut_that_takes_the_only_caption_still_cuts(run):
+    (run.at / "music.srt").write_text("1\n00:00:01,000 --> 00:00:03,000\nMusic\n")
+    run("make short a.mp4 --captions music.srt --cut 1.5-2.7 -o nomusic.mp4")
+    assert abs(long_of(run, "nomusic.mp4")[1] - 2.8) < 0.15, long_of(run, "nomusic.mp4")
+
+
+@case
+def a_listener_may_log_in_json_beside_its_subtitles(run):
+    (run.at / "logs.py").write_text("""import pathlib, sys
+print('{"event": "load"}'); print('{"event": "done"}')
+pathlib.Path(sys.argv[2], "sound.srt").write_text("1\\n00:00:00,200 --> 00:00:02,000\\nHello from beside.\\n")
+""")
+    env = {"FFMPEG_SKILL_LISTENER": f'"{sys.executable}" logs.py {{wav}} {{folder}}', "FFMPEG_SKILL_CACHE": "off",
+           "FFMPEG_SKILL_MODELS": str(run.at / "no models")}
+    run("caption a.mp4 --transcribe --write-srt logs.srt -o o.mp4", env=env)
+    assert "Hello from" in " ".join((run.at / "logs.srt").read_text().split()), (run.at / "logs.srt").read_text()
+
+
+@case
+def an_av1_copy_from_a_late_first_picture_stays_a_copy(run):
+    if "libsvtav1" not in subprocess.run(["ffmpeg", "-v", "error", "-encoders"], capture_output=True, text=True).stdout:
+        return
+    run.make("-itsoffset 0.021 -f lavfi -i testsrc2=s=160x90:r=25:d=4 -f lavfi -i sine=d=4 -c:v libsvtav1 -preset 12 -g 50 -c:a libopus", "av1late.mkv")
+    doc = run("cut av1late.mkv --start 0 --end 3 -o av1late.mp4")
+    assert doc["lossless"], doc
+
+
+@case
+def what_is_finished_stays_when_a_later_file_is_stopped(run):
+    if os.name == "nt":
+        return
+    names = [run.at / f"long_loudnorm_{t}.mp4" for t in ("streaming", "ebu-r128", "broadcast-jp")]
+    for n in names:
+        n.write_bytes(b"old")
+    p = subprocess.Popen([str(run.program), "loudness", "long.mp4", "--versions", "streaming,ebu-r128,broadcast-jp", "--overwrite"],
+                         cwd=run.at, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # the second one stands under its name: the first is finished, and this one is still being measured
+    until = time.time() + 60
+    while names[1].read_bytes()[:3] == b"old" and p.poll() is None and time.time() < until:
+        time.sleep(0.005)
+    p.send_signal(signal.SIGINT)
+    assert p.wait(30) == 130, p.returncode
+    assert names[0].stat().st_size > 1000, "the finished one was thrown away"
+    assert names[1].read_bytes() == b"old" and names[2].read_bytes() == b"old"
+    assert not [f.name for f in run.at.iterdir() if "ffskill" in f.name]
 
 
 def main() -> int:

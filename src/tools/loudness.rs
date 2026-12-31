@@ -606,6 +606,7 @@ fn versions(args: &Args, meta: &Value, plan: &[(String, f64, f64)]) {
             );
         }
         let doc = normalize(args, meta, &stats, *lufs, *tp, &out);
+        crate::runner::settled(&out);
         let field = |k: &str| doc.iter().find(|(x, _)| x == k).map(|(_, v)| v.clone());
         dropped = dropped || field("dropped_non_av_streams").is_some_and(|v| truthy(&v));
         let mut v = json!({"target": label, "output": out,

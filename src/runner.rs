@@ -2259,7 +2259,20 @@ fn put_back(output: &str) {
     };
     let (_, hidden) = s.kept_old.remove(i);
     drop(s);
-    let _ = crate::files::put(&hidden, output);
+    if crate::files::put(&hidden, output).is_ok() {
+        // two names of one file: giving the one to the other leaves both
+        let _ = std::fs::remove_file(&hidden);
+    }
+}
+
+/// `output` is made and found good, and the run goes on to another file: what stood there before is not needed again.
+pub fn settled(output: &str) {
+    let mut s = st();
+    if let Some(i) = s.kept_old.iter().position(|(o, _)| o == output) {
+        let (_, hidden) = s.kept_old.remove(i);
+        drop(s);
+        let _ = std::fs::remove_file(hidden);
+    }
 }
 
 fn remember_output(cmd: &[String]) {
@@ -2993,6 +3006,7 @@ fn run_told(
             keep_old(&output);
             if let Err(e) = crate::files::put(&tmp, &output) {
                 cleanup_partial_output(&exec_cmd);
+                put_back(&output);
                 die_with(
                     "output",
                     format!("could not replace {output} with the new output: {e}"),

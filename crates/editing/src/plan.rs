@@ -209,11 +209,12 @@ fn timed(src: &Clip, h: &Heard, e: &Edit, pauses: bool) -> Spans {
             &parts(&chosen, &h.words, src.seconds),
         )
     };
+    // a word that `cut` takes out does not hold back the edges of that cut
     let staying: Vec<&Word> = h
         .words
         .iter()
         .zip(&chosen)
-        .filter(|(_, c)| **c)
+        .filter(|(w, c)| **c && !middle_in(&e.cut, w))
         .map(|(w, _)| w)
         .collect();
     in_time(said, &staying, e)
@@ -280,6 +281,11 @@ fn merge_kept(out: Spans) -> Spans {
     once
 }
 
+fn middle_in(all: &[(f64, f64)], w: &Word) -> bool {
+    let middle = (w.start + w.end) / 2.0;
+    all.iter().any(|r| r.0 <= middle && middle < r.1)
+}
+
 /// Which words stay.
 pub fn chosen(h: &Heard, e: &Edit) -> Vec<bool> {
     let mut stays = vec![e.keep.is_none(); h.words.len()];
@@ -288,12 +294,8 @@ pub fn chosen(h: &Heard, e: &Edit) -> Vec<bool> {
             stays[s.from..s.to].fill(true);
         }
     }
-    let within = |all: &[(f64, f64)], w: &Word| {
-        let middle = (w.start + w.end) / 2.0;
-        all.iter().any(|r| r.0 <= middle && middle < r.1)
-    };
     for (stay, w) in stays.iter_mut().zip(&h.words) {
-        *stay &= (e.only.is_empty() || within(&e.only, w)) && !within(&e.cut, w);
+        *stay &= (e.only.is_empty() || middle_in(&e.only, w)) && !middle_in(&e.cut, w);
     }
     stays
 }
