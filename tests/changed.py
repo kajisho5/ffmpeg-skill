@@ -2334,6 +2334,30 @@ def spoken_takes_keep_the_colour_of_every_source(run):
                                          "scale=in_color_matrix=bt709:in_range=tv:flags=accurate_rnd+full_chroma_int,format=rgb24", "-f", "rawvideo", "-"], cwd=run.at)
         assert all(abs(x - y) <= 5 for x, y in zip(shown, wanted)), (name, tuple(shown[:3]))
 
+    # A layer in RGB and a coloured caption, back to back over grey: the right colour in every frame of
+    # the slot, whatever the frame rate of the layer.
+    run.make("-f lavfi -i color=gray:s=320x180:r=30:d=2 -f lavfi -i sine=r=48000:d=2 -c:v libx264 "
+             "-colorspace bt709 -color_primaries bt709 -color_trc bt709 -c:a aac", "grey.mp4")
+    run.make("-f lavfi -i color=0xD06030:s=320x90:r=25:d=2,format=rgb24 -c:v qtrle", "layer.mov")
+    run.make("-f lavfi -i color=0xD06030:s=320x90,format=rgb24 -frames:v 1", "layer.png")
+    (run.at / "cue.srt").write_text("1\n00:00:00,000 --> 00:00:02,000\nMMMM\n", encoding="utf-8")
+    doc = dict(version=1, sources={"A": "grey.mp4"}, canvas=[320, 180], grade="none", ranges=[dict(source="A", start=0, end=2)],
+               subtitles="cue.srt", captions=dict(color="D06030", size=60, outline=0, margin=5),
+               overlays=[dict(file="layer.mov", start_in_output=.2, duration=.8), dict(file="layer.mov", start_in_output=1, duration=.5),
+                         dict(file="layer.png", start_in_output=1.5, duration=.3, still=True)])
+    (run.at / "colour.json").write_text(json.dumps(doc), encoding="utf-8")
+    job = run(["video-editing/takes", "-", "--no-overwrite"], stdin=json.dumps(dict(
+        action="render", edl="colour.json", approved=True, quality="final", normalize=False)))["result"]
+    raw = subprocess.check_output(["ffmpeg", "-v", "error", "-i", job["output"], "-vf",
+                                   "scale=in_color_matrix=bt709:in_range=tv:flags=accurate_rnd+full_chroma_int,format=rgb24", "-f", "rawvideo", "-"], cwd=run.at)
+    size = 320 * 180 * 3
+    near = lambda p: all(abs(x - y) <= 8 for x, y in zip(p, wanted))
+    covered = [near(raw[i + 320 * 20 * 3:][:3]) for i in range(0, len(raw), size)]
+    assert covered == [6 <= n < 54 for n in range(60)], [n for n, c in enumerate(covered) if c != (6 <= n < 54)]
+    letters = raw[size * 57 + 320 * 95 * 3:size * 58]
+    drawn = sum(near(letters[i:i + 3]) for i in range(0, len(letters), 3))
+    assert drawn > 400, drawn
+
 
 @case
 def spoken_takes_folder_word_sync_mix_inspection_and_history(run):

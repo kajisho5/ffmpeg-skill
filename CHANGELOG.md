@@ -9,6 +9,8 @@
   `notes`, and `AUTOMIX` takes 96 kHz sources.
 - Convert BT.601, BT.2020 and full-range sources to BT.709 in `video-editing/takes`. The film was labelled
   BT.709 without a conversion, which shifted the colours of SD, 4K and some phone footage.
+  Layers in RGB and coloured captions keep their colour too, and no frame of the film shows between two
+  layers that follow each other.
 - Put the ranges of `CONDENSE` and `PUNCH_IN` on whole frames once. No picture comes twice, the sound
   has no hole at the joins, and the timeline is as long as the film.
 - Hold the last picture for as long as the sound goes on, and fail `edit` when the picture stops

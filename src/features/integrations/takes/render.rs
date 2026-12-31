@@ -318,20 +318,28 @@ fn composite(
             String::new()
         };
         let first = frame_at(a, plan.hz);
-        let end = frame_at(b, plan.hz);
+        let frames = frame_at(b, plan.hz) - first;
+        let colour = layer_to_bt709(path)?;
+        // One picture for each frame of the film in the slot, and none after it: a layer with a clock
+        // of its own left the last frame of its slot uncovered.
         let clock = if ov.graphic.is_some() {
-            format!("settb=1/({}),setpts=N+{first}", plan.rate)
+            String::new()
         } else {
-            format!("settb=AVTB,setpts=PTS-STARTPTS+{a:.9}/TB")
+            format!("setpts=PTS-STARTPTS,fps={}:start_time=0,", plan.rate)
         };
-        // FFmpeg 6.1 can count secondary frames in overlay's n. Use
-        // presentation time on the delivery grid for both boundaries.
-        let frame = format!("round(t*({}))", plan.rate);
-        chain.push_str(&format!("[{}:v:0]{hold}{clock}[o{i}];[{last}][o{i}]overlay=eof_action=pass:repeatlast=0:enable='gte({frame},{first})*lt({frame},{end})'[v{i}];",i+1));
+        chain.push_str(&format!(
+            "[{}:v:0]{hold}{colour}{clock}trim=end_frame={frames},settb=1/({}),setpts=N+{first}[o{i}];\
+             [{last}][o{i}]overlay=eof_action=pass:repeatlast=0[v{i}];",
+            i + 1,
+            plan.rate
+        ));
         last = format!("v{i}");
     }
     if !matches!(edl.subtitles.as_deref(), None | Some("none")) {
-        chain.push_str(&format!("[{last}]{}[sub];", edl.captions.filter()?));
+        let film = json!({"video":{"pix_fmt":"yuv420p","color_space":"bt709","color_primaries":"bt709","color_transfer":"bt709","color_range":"tv"}});
+        let colour = edl.captions.color.as_deref().unwrap_or("FFFFFF");
+        let drawn = ffskill::color::drawn_chain(&edl.captions.filter()?, &film, &[colour], "null");
+        chain.push_str(&format!("[{last}]{drawn}[sub];"));
         last = "sub".into()
     }
     let map = format!("[{last}]");
