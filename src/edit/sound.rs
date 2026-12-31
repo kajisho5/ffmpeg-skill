@@ -709,6 +709,7 @@ mod tests {
             letters_at: None,
             letters_ink: editing::style::Ink::WHITE,
             letters_size: None,
+            downwards: false,
             logo: None,
             behind: None,
             logo_at: "top-right".into(),

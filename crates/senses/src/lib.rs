@@ -3,6 +3,7 @@
 //! here works on pixels and samples in memory; the program feeds them from ffmpeg. What is done with
 //! what they find is decided in the `editing` crate.
 
+pub mod column;
 pub mod double;
 pub mod faces;
 pub mod film;

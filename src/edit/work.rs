@@ -381,6 +381,12 @@ fn stretches(
     } else if w.no_ums {
         note("nobody says um in it: none was taken out");
     }
+    if w.keep_moving && !src.meta["video"].is_object() {
+        die(format!(
+            "--keep-moving looks at the picture, and {} has none",
+            src.path
+        ));
+    }
     if w.no_pauses && src.sound {
         if said.is_empty() {
             note("there is nothing to hear in this sound: no pause was taken out");
@@ -419,12 +425,6 @@ fn with_moving(
     ums: &[(f64, f64)],
     did: &mut Vec<String>,
 ) -> Vec<(f64, f64)> {
-    if !src.meta["video"].is_object() {
-        die(format!(
-            "--keep-moving looks at the picture, and {} has none",
-            src.path
-        ));
-    }
     let ends = talk.iter().map(|t| t.0).chain([src.seconds]);
     let starts = [0.0].into_iter().chain(talk.iter().map(|t| t.1));
     let pauses: Vec<_> = starts

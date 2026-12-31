@@ -85,6 +85,7 @@ fn idle(w: &Wish, kind: Kind) -> Vec<&'static str> {
         (w.contrast != 1.0, "--contrast"),
         (w.saturation != 1.0, "--saturation"),
         (!w.letters.is_empty(), "--text"),
+        (w.downwards, "--text-vertical"),
         (w.logo.is_some(), "--logo"),
         (w.behind.is_some(), "--behind"),
     ];

@@ -5,8 +5,8 @@
 
 use cosmic_text::fontdb::{self, Family};
 use cosmic_text::{
-    Attrs, Buffer, CacheKey, CacheKeyFlags, Fallback, FontSystem, LetterSpacing, Metrics, Shaping,
-    SwashCache, SwashContent, Weight, Wrap,
+    Attrs, Buffer, CacheKey, CacheKeyFlags, Fallback, FeatureTag, FontFeatures, FontSystem,
+    LetterSpacing, Metrics, Shaping, SwashCache, SwashContent, Weight, Wrap,
 };
 use tiny_skia::{
     FillRule, FilterQuality, LineJoin, Paint, Path, PathBuilder, Pixmap, PixmapPaint, Rect, Stroke,
@@ -32,7 +32,13 @@ struct Glyph {
     y: f32,
     word: usize,
     picture: bool,
+    turn: Turn,
 }
+
+/// What an outline is multiplied with before it goes to its place: two rows of two.
+pub(crate) type Turn = [f32; 4];
+/// As it is.
+pub(crate) const WHOLE: Turn = [1.0, 0.0, 0.0, 1.0];
 
 /// One line of text ready to be drawn.
 pub struct Line {
@@ -42,6 +48,24 @@ pub struct Line {
     pub width: f32,
     /// Characters no font of this machine has.
     pub missing: Vec<char>,
+}
+
+impl Line {
+    /// Which forms of its font a word is drawn with.
+    pub(crate) fn forms(&self, word: usize) -> Vec<u16> {
+        let own = self.glyphs.iter().filter(|g| g.word == word);
+        own.map(|g| g.key.glyph_id).collect()
+    }
+
+    /// Each word somewhere else: how it is turned, and where its left end on the baseline goes.
+    pub(crate) fn place(&mut self, put: &[(Turn, f32, f32)]) {
+        for g in &mut self.glyphs {
+            let (t, x, y) = put[g.word];
+            let along = g.x - self.words[g.word].0;
+            let own = (along * t[0] + g.y * t[1], along * t[2] + g.y * t[3]);
+            (g.x, g.y, g.turn) = (x + own.0, y + own.1, t);
+        }
+    }
 }
 
 /// The faces to look for when the asked one lacks a letter, on every system at once.
@@ -200,6 +224,30 @@ impl Letters {
 
     /// `words` in a row, each with the space it carries, shaped as one line.
     pub fn line(&mut self, words: &[&str], style: &Style) -> Line {
+        self.shaped(words, style, &[], false)
+    }
+
+    /// The installed face that East Asian text is drawn with.
+    pub(crate) fn square_face(&self) -> Option<&'static str> {
+        let all = cjk(self.fonts.locale()).iter().chain(cjk("ja"));
+        all.copied().find(|f| self.has(f))
+    }
+
+    /// What `outline` covers of a word: left, top, right and bottom, from its left end on the baseline.
+    pub(crate) fn ink(&mut self, line: &Line, word: usize) -> Option<[f32; 4]> {
+        let b = self.outlines(line, 0.0, 0.0, |w| w == word)?.bounds();
+        let from = line.words[word].0;
+        Some([b.left() - from, b.top(), b.right() - from, b.bottom()])
+    }
+
+    /// `faces`: a face of its own for some words. `down`: with the forms a font has for text from top to bottom.
+    pub(crate) fn shaped(
+        &mut self,
+        words: &[&str],
+        style: &Style,
+        faces: &[Option<&str>],
+        down: bool,
+    ) -> Line {
         let family = Family::Name(&style.family);
         let attrs = Attrs::new()
             .family(family)
@@ -209,14 +257,22 @@ impl Letters {
         if style.spacing != 0.0 {
             attrs.letter_spacing_opt = Some(LetterSpacing(style.spacing));
         }
+        if down {
+            let mut forms = FontFeatures::new();
+            forms.enable(FeatureTag::new(b"vert"));
+            attrs = attrs.font_features(forms);
+        }
         let mut buffer = Buffer::new(&mut self.fonts, Metrics::new(style.size, style.size * 1.25));
         buffer.set_wrap(Wrap::None);
         buffer.set_size(None, None);
         buffer.set_rich_text(
-            words
-                .iter()
-                .enumerate()
-                .map(|(i, w)| (*w, attrs.clone().metadata(i))),
+            words.iter().enumerate().map(|(i, w)| {
+                let mut own = attrs.clone().metadata(i);
+                if let Some(Some(face)) = faces.get(i) {
+                    own = own.family(Family::Name(face));
+                }
+                (*w, own)
+            }),
             &attrs,
             Shaping::Advanced,
             None,
@@ -255,6 +311,7 @@ impl Letters {
                     y: g.y - g.font_size * g.y_offset,
                     word: g.metadata,
                     picture: false,
+                    turn: WHOLE,
                 });
             }
         }
@@ -334,13 +391,29 @@ impl Letters {
             let Some(commands) = self.shapes.get_outline_commands(&mut self.fonts, g.key) else {
                 continue;
             };
+            let t = g.turn;
+            // an outline goes up where the picture goes down
+            let to = |x: f32, up: f32| {
+                let y = -up;
+                (dx + (x * t[0] + y * t[1]), dy + (x * t[2] + y * t[3]))
+            };
             for c in commands {
                 match *c {
-                    C::MoveTo(p) => path.move_to(dx + p.x, dy - p.y),
-                    C::LineTo(p) => path.line_to(dx + p.x, dy - p.y),
-                    C::QuadTo(a, p) => path.quad_to(dx + a.x, dy - a.y, dx + p.x, dy - p.y),
+                    C::MoveTo(p) => {
+                        let p = to(p.x, p.y);
+                        path.move_to(p.0, p.1)
+                    }
+                    C::LineTo(p) => {
+                        let p = to(p.x, p.y);
+                        path.line_to(p.0, p.1)
+                    }
+                    C::QuadTo(a, p) => {
+                        let (a, p) = (to(a.x, a.y), to(p.x, p.y));
+                        path.quad_to(a.0, a.1, p.0, p.1)
+                    }
                     C::CurveTo(a, b, p) => {
-                        path.cubic_to(dx + a.x, dy - a.y, dx + b.x, dy - b.y, dx + p.x, dy - p.y)
+                        let (a, b, p) = (to(a.x, a.y), to(b.x, b.y), to(p.x, p.y));
+                        path.cubic_to(a.0, a.1, b.0, b.1, p.0, p.1)
                     }
                     C::Close => path.close(),
                 }
