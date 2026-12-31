@@ -215,6 +215,27 @@ def an_edit_keeps_every_frame_behind_the_aac_lead(run):
 
 
 @case
+def condensed_ranges_lie_on_the_frames(run):
+    # Eleven ranges between two frames each: every part was rounded up, so pictures came twice and the
+    # timeline was a third of a second shorter than the film.
+    run.make("-f lavfi -i \"color=black:s=160x90:r=25:d=4,geq=lum='25+2*N':cb=128:cr=128\" "
+             "-f lavfi -i sine=r=48000:d=4 -c:v libx264 -crf 0 -pix_fmt yuv420p -c:a aac","counted.mp4")
+    segments=[{"label":"x","start":round(i*.33+.11,3),"end":round(i*.33+.22,3)} for i in range(11)]
+    for rule in ("cut",{"speed":2}):
+        project=dict(id="demo",sources=[dict(id="a",path="counted.mp4")],
+                     operations=[dict(id="o",type="CONDENSE",input="a",params=dict(segments=segments,rules=dict(x=rule)))],
+                     outputs=[dict(id="film",path="condensed.mp4",operation="o")])
+        (run.at/"condensed.mp4").unlink(missing_ok=True)
+        made=run(["video-editing/run","-","--no-overwrite"],
+                 stdin=json.dumps({"schema":"video-editing/request@1","project":project}))["result"]
+        shown=measured_frames(run,"condensed.mp4")
+        long=float(made["outputs"][0]["timeline"]["duration"]["seconds"])
+        assert abs(long-len(shown)/25)<.001,(rule,long,len(shown)/25)
+        if rule=="cut":
+            assert len(set(shown))==len(shown),("a picture comes twice",shown)
+
+
+@case
 def preserve_user_files_on_reinstall(run):
     home = run.at/"isolated-install"
     home.mkdir()

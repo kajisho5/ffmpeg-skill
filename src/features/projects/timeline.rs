@@ -176,6 +176,11 @@ impl Clip {
             c
         };
         let mut new = Self::default();
+        // Without a change of speed the cutter made it, and says what it cut.
+        let kind = match kind {
+            "CONDENSE" if result["measurements"]["played"].is_null() => "CUT",
+            _ => kind,
+        };
         match kind {
             "CONCAT" => {
                 let report = &result["result"];
@@ -282,9 +287,14 @@ impl Clip {
                 }
             }
             "CONDENSE" => {
-                for (a, b, f) in video_fx::pieces(p, c.duration)? {
-                    new.append(c, a, b, new.duration, f)?;
+                let played = &result["measurements"]["played"];
+                let mut at = 0.;
+                for s in played.as_array().ok_or("missing played ranges")? {
+                    let (a, b, long) = (seconds(&s[0])?, seconds(&s[1])?, seconds(&s[2])?);
+                    new.append(c, a, b.min(c.duration), at, (b - a) / long)?;
+                    at += long;
                 }
+                new.duration = at;
             }
             "SPEED" => new.append(c, 0., c.duration, 0., seconds(&p["factor"])?)?,
             "IMAGE_INSERT" => {

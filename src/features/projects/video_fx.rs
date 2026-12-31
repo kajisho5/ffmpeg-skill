@@ -162,6 +162,42 @@ fn sequence(src: &str, out: &str, p: &Value, punch: bool) -> Answer {
     } else {
         pieces(p, duration)?
     };
+    // On the frames of the source, once: cut one by one, every part was rounded up to a whole picture,
+    // so frames came twice and the sound had a hole at each join.
+    let frame = |t: f64| (t * fps).round() / fps;
+    let spans: Vec<_> = spans
+        .into_iter()
+        .map(|(a, b, f)| {
+            let end = if b >= duration - 0.5 / fps {
+                b
+            } else {
+                frame(b)
+            };
+            (frame(a), end, f)
+        })
+        .filter(|(a, b, _)| b - a > 0.5 / fps)
+        .collect();
+    if spans.is_empty() {
+        return Err("nothing is left that is as long as one frame".into());
+    }
+    if !punch && spans.iter().all(|s| s.2 == 1.) {
+        let kept: Vec<_> = spans
+            .iter()
+            .map(|(a, b, _)| format!("{a:.6}-{b:.6}"))
+            .collect();
+        let cut = media::tool(
+            "cut",
+            &[
+                src.into(),
+                "--segments".into(),
+                kept.join(","),
+                "--accurate".into(),
+                "-o".into(),
+                out.into(),
+            ],
+        )?;
+        return Ok(json!({"result":cut,"measurements":{"window":null,"spans":spans}}));
+    }
     let dir = media::Stage::new(out)?;
     let mut parts = vec![];
     for (i, &(a, b, f)) in spans.iter().enumerate() {
@@ -211,15 +247,32 @@ fn sequence(src: &str, out: &str, p: &Value, punch: bool) -> Answer {
             parts.push(part)
         }
     }
-    if parts.len() == 1 {
+    let lengths = if parts.len() == 1 {
         files::put_new(&parts[0], out).map_err(|e| e.to_string())?;
+        let made = media::tool("probe", &[out.into()])?;
+        vec![
+            made["video"]["duration"]
+                .as_f64()
+                .or(made["duration"].as_f64()),
+        ]
     } else {
-        media::run(
+        let joined = media::run(
             "video-editing/concat",
             &json!({"inputs":parts,"output":out,"params":{"transition":"none","width":width,"height":height,"fps":info["video"]["avg_frame_rate"]}}),
         )?;
-    }
-    Ok(json!({"measurements":{"window":crop,"spans":spans}}))
+        let report = &joined["result"];
+        let rate = seconds(&report["frame_rate"])?;
+        let frames = report["clip_frames"].as_array();
+        let frames = frames.ok_or("missing join frame counts")?.iter();
+        frames.map(|n| n.as_f64().map(|n| n / rate)).collect()
+    };
+    let played: Option<Vec<_>> = spans
+        .iter()
+        .zip(lengths)
+        .map(|((a, b, _), long)| Some((*a, *b, long?)))
+        .collect();
+    let played = played.ok_or("a part was not measured")?;
+    Ok(json!({"measurements":{"window":crop,"spans":spans,"played":played}}))
 }
 pub(super) fn render(k: &str, inputs: &[String], out: &str, p: &mut Value) -> Answer {
     let src = &inputs[0];

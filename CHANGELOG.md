@@ -4,6 +4,8 @@
 
 - Keep the file that was there when `cut --cut-params` or `--ripple` with `--overwrite` does not hold.
 - Keep every frame of a 24 fps Matroska file with AAC in `edit` and `make short`: a third was lost.
+- Put the ranges of `CONDENSE` and `PUNCH_IN` on whole frames once. No picture comes twice, the sound
+  has no hole at the joins, and the timeline is as long as the film.
 - Hold the last picture for as long as the sound goes on, and fail `edit` when the picture stops
   before the sound.
 
