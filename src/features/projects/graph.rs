@@ -444,7 +444,7 @@ impl Plan {
                 return Err(format!("{}: conflicting output formats", s.id));
             }
             let ext = if audio && s.kind != "TRACK_SET" {
-                ".wav"
+                ffskill::decision::BETWEEN_STEPS
             } else {
                 exts.first().map(String::as_str).unwrap_or(".mp4")
             };
@@ -493,12 +493,25 @@ impl Plan {
             let tmp = dir.file(&format!("ready{ext}"));
             let src = &paths[&t.from];
             let mut info = probes[&t.from].clone();
+            let mut notes = vec![];
             let step = self.steps.iter().find(|s| s.id == t.from).unwrap();
-            if self.domain == "audio-production"
-                && step.kind != "TRACK_SET"
-                && !ext.eq_ignore_ascii_case(".wav")
-            {
-                media::tool("audio", &[src.clone(), "-o".into(), tmp.clone()])?;
+            if self.domain == "audio-production" && step.kind != "TRACK_SET" {
+                let peak = sound::peak(src).map_err(|e| format!("{}: {e}", t.path))?;
+                // One step of sixteen bits above full scale is rounding.
+                if peak > 1. + 1. / 32768. {
+                    notes.push(format!(
+                        "the sound goes {:.1} dB over full scale and is cut off there: lower the levels, or finish with NORMALIZE or a limiter",
+                        20. * peak.log10()
+                    ));
+                }
+                // Sixteen bits first, whatever the container, so every format gets the same samples.
+                let pcm = dir.file("pcm.wav");
+                media::tool("audio", &[src.clone(), "-o".into(), pcm.clone()])?;
+                if ext.eq_ignore_ascii_case(".wav") {
+                    files::share(&pcm, &tmp).map_err(|e| format!("{}: {e}", t.path))?;
+                } else {
+                    media::tool("audio", &[pcm, "-o".into(), tmp.clone()])?;
+                }
                 info = media::tool("probe", std::slice::from_ref(&tmp))?;
                 if info["stream_counts"]["audio"] != 1
                     || info["duration"].as_f64().is_none_or(|n| n <= 0.)
@@ -510,6 +523,9 @@ impl Plan {
             }
             info["file"] = json!(t.path);
             let mut item = json!({"id":t.id,"operation":t.from,"path":t.path,"probe":info});
+            if !notes.is_empty() {
+                item["notes"] = json!(notes);
+            }
             if step.kind == "MATCH_REFERENCE" {
                 let goal = records
                     .iter()

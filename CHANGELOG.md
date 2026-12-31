@@ -4,6 +4,9 @@
 
 - Keep the file that was there when `cut --cut-params` or `--ripple` with `--overwrite` does not hold.
 - Keep every frame of a 24 fps Matroska file with AAC in `edit` and `make short`: a third was lost.
+- Keep sound between the steps of an audio project in floating point. `MIX` followed by `NORMALIZE`, or a
+  gain up and down again, no longer distorts. Sound that is still over full scale at the end is reported in
+  `notes`, and `AUTOMIX` takes 96 kHz sources.
 - Put the ranges of `CONDENSE` and `PUNCH_IN` on whole frames once. No picture comes twice, the sound
   has no hole at the joins, and the timeline is as long as the film.
 - Hold the last picture for as long as the sound goes on, and fail `edit` when the picture stops

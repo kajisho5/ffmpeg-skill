@@ -1765,8 +1765,22 @@ pub fn audio_codec_of(ext: &str) -> Option<Vec<String>> {
     Some(v.iter().map(|s| s.to_string()).collect())
 }
 
+/// The name of a project's sound between two steps, in its private stage folder.
+pub const BETWEEN_STEPS: &str = ".between.wav";
+/// Sound between two steps is floating point: sixteen bits would cut off what a later step turns down.
+fn between_steps(path: &str) -> bool {
+    path.ends_with(BETWEEN_STEPS)
+        && crate::os::basename(&crate::os::dirname(path)).starts_with(".ffskill-")
+}
+
 /// audio_codec_for(output, bitrate): a codec the output's container holds, at `bitrate` if given.
 pub fn audio_codec_for(output: &str, bitrate: Option<&str>) -> Vec<String> {
+    if between_steps(output) {
+        // Past 4 GB a plain WAV cannot say how long it is.
+        return ["-c:a", "pcm_f32le", "-rf64", "auto"]
+            .map(String::from)
+            .into();
+    }
     let ext = crate::runner::ext_of(output).to_lowercase();
     let Some(mut args) = audio_codec_of(&ext) else {
         return vec![

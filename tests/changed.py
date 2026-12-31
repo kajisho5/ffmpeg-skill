@@ -1854,6 +1854,49 @@ def ducking_repeats_and_multitrack_projects(run):
 
 
 @case
+def sound_between_project_steps_is_not_cut_off(run):
+    # Ten times as loud and back again: the sound between the two steps was sixteen bits and lost its tops.
+    from array import array
+    run.make("-f lavfi -i sine=frequency=440:sample_rate=48000:duration=1,volume=6 -ac 1", "loud.wav")
+
+    def samples(path):
+        raw = subprocess.check_output(["ffmpeg", "-v", "error", "-i", path, "-f", "s16le", "-"], cwd=run.at)
+        found = array("h", raw)
+        if sys.byteorder != "little":
+            found.byteswap()
+        return found
+
+    def ask(path, *steps):
+        ops = [dict(op_id=f"o{i}", type=kind, inputs=refs, parameters=p) for i, (kind, refs, p) in enumerate(steps)]
+        project = dict(project_id="mix", sources=[dict(source_id="a", path="loud.wav")],
+                       tracks=[dict(track_id="a", source_id="a")], operations=ops,
+                       outputs=[dict(output_id="one", operation=f"op:o{len(ops) - 1}", format="wav", path=path)])
+        job = {"schema": "audio-production/request@1", "project": project}
+        return run(["audio-production/run", "-", "--no-overwrite"], stdin=json.dumps(job))["result"]["outputs"][0]
+
+    loud, back = ("GAIN", ["track:a"], dict(gain_db=20)), dict(gain_db=-20)
+    sound = samples("loud.wav")
+    for path, steps in [("gain.wav", [loud, ("GAIN", ["op:o0"], back)]),
+                        ("mixed.wav", [loud, ("AUTOMIX", ["op:o0", "op:o0"], dict(window_ms=24, max_gain_rate_db_per_s=200)),
+                                       ("GAIN", ["op:o1"], dict(gain_db=-23.0103))])]:
+        out = ask(path, *steps)
+        made = samples(path)
+        scale = max(made) / max(sound)
+        assert len(made) == len(sound) and "notes" not in out, out
+        assert max(abs(x - y * scale) for x, y in zip(made, sound)) < 3, (path, scale)
+        assert out["probe"]["audio"]["codec"] == "pcm_s16le", out
+    # Twenty times as loud is above 0 LUFS, more than FFmpeg's loudness filter takes.
+    ask("levelled.wav", ("GAIN", ["track:a"], dict(gain_db=26)), ("NORMALIZE", ["op:o0"], dict(target_lufs=-23, true_peak_db=-2)))
+    made = samples("levelled.wav")
+    scale = max(made) / max(sound)
+    # The filter's change of sample rate reaches the last few samples of the file.
+    assert max(abs(x - y * scale) for x, y in zip(made[:-100], sound)) < 3, scale
+    # What is still over full scale at the end is said.
+    out = ask("over.wav", ("GAIN", ["track:a"], dict(gain_db=3)), ("GAIN", ["op:o0"], dict(gain_db=3)))
+    assert "over full scale" in out["notes"][0], out
+
+
+@case
 def recursive_ingest_rechecks_existing_files(run):
     import xml.etree.ElementTree as ET
 
