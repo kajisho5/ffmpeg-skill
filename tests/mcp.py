@@ -101,6 +101,11 @@ def main() -> int:
             r = call("edit", {"inputs": ["a.mp4", bad], "output": "partial.mp4"})
             check("refuse the whole edit", r["isError"] and "inputs" in r["content"][0]["text"]
                   and not (d/"partial.mp4").exists(), r)
+        for key, bad in [("inputs", []), ("inputs", 3), ("inputs", {"a": "a.mp4"}), ("output", 3), ("output", ["partial.mp4"]),
+                         ("wishes", 3), ("wishes", True)]:
+            r = call("edit", {"inputs": ["a.mp4"], "output": "partial.mp4", key: bad})
+            check(f"refuse {key} {bad!r}", r["isError"] and key in r["content"][0]["text"]
+                  and not (d/"partial.mp4").exists(), r)
         for key in ["output", "for", "title", "keep", "more"]:
             r = call("make_short", {"input": "a.mp4", key: 3})
             check("reject malformed " + key, r["isError"] and key in r["content"][0]["text"], r)
@@ -143,9 +148,16 @@ def main() -> int:
         meta, diag = decoded(r)
         check("look strip times", not r["isError"] and r["content"][0]["type"] == "image"
               and meta.get("changes") == cli["changes"] == [2.0] and "0:02" in diag, (meta, diag))
-        for opts in [{"part": "1/2"}, {"from": "1", "to": "3"}]:
+        seen = []
+        for opts in [{}, {"part": "1/2"}, {"from": "1", "to": "3"}, {"from": "2.5"}]:
+            flags = [w for k, v in opts.items() for w in ("--" + k, v)]
+            subprocess.run([program, "look", "shots.mp4", *flags, "-o", "range.jpg", "--overwrite"], cwd=d, check=True,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
             r = call("look", {"input": "shots.mp4", **opts})
-            check("look range", not r["isError"] and r["content"][0]["type"] == "image", str(r)[:200])
+            check(f"look range {opts}", not r["isError"] and r["content"][0]["type"] == "image"
+                  and base64.b64decode(r["content"][0]["data"]) == (d/"range.jpg").read_bytes(), str(r)[:200])
+            seen.append(r["content"][0].get("data"))
+        check("every range is another picture", len(set(seen)) == len(seen))
         r = call("look", {"input": "missing.mp4", "strip": True})
         check("failed look", r["isError"] and all(b["type"] == "text" for b in r["content"]), r)
         r = call("edit", {"inputs": ["a.mp4"], "output": "long.mp4", "wishes": {"first": 10000, "json": True}})

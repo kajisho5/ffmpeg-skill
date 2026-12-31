@@ -309,8 +309,8 @@ pub fn main() {
     } else {
         // Nothing before the hold moves, but the chapters of a file with an offset go with its sound.
         let cmd = match span {
-            Some(_) => with_mapped_chapters(cmd, &meta, |t| t - origin, None),
-            None => cmd,
+            Some(_) if origin != 0. => with_mapped_chapters(cmd, &meta, |t| t - origin, None),
+            _ => cmd,
         };
         run_keeping_subtitles(cmd, &output)
     };
