@@ -291,9 +291,9 @@ pub fn main() {
     } else {
         cmd.push("-an".into());
     }
+    let origin = span.map_or(0., |_| crate::decision::chapter_origin(&meta, rate));
     let dropped = if !holds_end {
         let moved = if at_start { lead } else { actual_hold };
-        let origin = span.map_or(0., |_| crate::decision::chapter_origin(&meta));
         let mut cmd = with_mapped_chapters(
             cmd,
             &meta,
@@ -307,6 +307,11 @@ pub fn main() {
         run_ffmpeg(cmd, true);
         crate::probe::other_streams(&meta)
     } else {
+        // Nothing before the hold moves, but the chapters of a file with an offset go with its sound.
+        let cmd = match span {
+            Some(_) => with_mapped_chapters(cmd, &meta, |t| t - origin, None),
+            None => cmd,
+        };
         run_keeping_subtitles(cmd, &output)
     };
 

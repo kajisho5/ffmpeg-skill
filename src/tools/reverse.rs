@@ -156,7 +156,7 @@ pub fn main() {
         cmd.push("-an".into());
     }
     let (length, origin) = if span.is_some() {
-        (frames / rate, crate::decision::chapter_origin(&meta))
+        (frames / rate, crate::decision::chapter_origin(&meta, rate))
     } else {
         (nz(&meta["duration"]).unwrap_or(vdur), 0.)
     };

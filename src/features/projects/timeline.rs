@@ -107,9 +107,11 @@ impl Clip {
     // A leading or trailing held picture is still live time for words
     // and captions. Keep source coordinates on the file clock throughout.
     fn padded(&self, input: &Value, span: f64, rate: f64) -> Result<Self, String> {
-        use ffskill::decision::{offset_frames, stream_starts};
+        use ffskill::decision::{offset_frames, offset_lead};
         let duration = offset_frames(span, rate) as f64 / rate;
-        let start = stream_starts(input).0.clamp(0., duration);
+        let (lead, moved) = offset_lead(input, rate);
+        let start = lead.min(duration);
+        let own = start - moved;
         let length = ffskill::analysis::own_length(&input["video"]).unwrap_or(self.duration);
         let end = (start + length).min(duration);
         let mut out = Self::default();
@@ -122,14 +124,15 @@ impl Clip {
             out.segments.push(Segment {
                 start: 0.,
                 end: start,
-                held_frame: Some(first.held_frame.unwrap_or_else(|| first.at(start))),
+                offset: first.offset - moved * first.rate,
+                held_frame: Some(first.held_frame.unwrap_or_else(|| first.at(own))),
                 ..first.clone()
             });
         }
         out.append(self, 0., end - start, start, 1.)?;
         for s in &mut out.segments {
             if s.start >= start {
-                s.offset += start * s.rate;
+                s.offset += own * s.rate;
             }
         }
         if end < duration {
