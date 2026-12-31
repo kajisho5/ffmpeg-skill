@@ -328,7 +328,14 @@ mod tests {
     }
     #[test]
     fn no_unreadable_listener_results() {
+        // a last word that runs a little past the picture ends with it
         let mut w = [token("late", 0.9)];
+        assert!(validate(&mut w, "voice", 0.95).is_ok());
+        assert_eq!((w[0].start, w[0].end), (0.9, 0.95));
+        // one that runs far past it, or begins after it, was not heard in this file
+        w[0].end = 1.46;
+        assert!(validate(&mut w, "voice", 0.95).is_err());
+        let mut w = [token("late", 0.96)];
         assert!(validate(&mut w, "voice", 0.95).is_err());
         w[0].end = w[0].start;
         assert!(validate(&mut w, "voice", 2.).is_err());
