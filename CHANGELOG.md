@@ -2,6 +2,9 @@
 
 ## 5.6.12
 
+- Keep `multicam` in time to the end. A camera that lost frames near a cut made every later picture late or early, one
+  that stopped before the others left a film with 25 s of picture and 40 s of sound, and cuts between two frames
+  added up. Where a camera has ended the first one is shown, and a picture shorter than its sound is reported.
 - Refuse a verb that does not say how: `trim`, `resize`, `rotate`, `speed`, `volume` and the like without a value
   gave back a copy and called it done. The refusal shows the whole call.
 - Say in `did` everything an `edit` did: black and white, mirrored, without sound, louder, another sound or music,
@@ -18,6 +21,8 @@
 - Put the licences of everything built into the program beside it, in every package: `THIRD_PARTY_NOTICES.txt`.
 - List every format in `edit --help`, and what happens to further sound tracks. Lead from `timelapse` to
   `edit --speed`, and say which megabyte `check --max-mb` counts.
+- Say in one page what happens over a size limit, to captions across a cut, to a dubbed line that is too long, when a
+  camera drops frames, and what of a Remotion render is checked: `docs/questions.md`.
 - Grade the benchmark by what is seen and heard. A black picture or silence of the right size and length passed in 13 of
   the 24 requests. The published runs were graded before this and have not been repeated.
 

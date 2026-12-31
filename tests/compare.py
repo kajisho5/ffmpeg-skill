@@ -3995,6 +3995,28 @@ REFERENCE_MAY_VARY = set(WRITE_TOOLS)
 SECOND_RUNS = []
 
 
+def what_varied(a, b):
+    """In words, what two answers differ in: an encoder's other samples are one thing, another time or count is not."""
+    said, kinds = [], {"0": "picture", "1": "sound"}
+    a, b = json.loads(json.dumps(a)), json.loads(json.dumps(b))
+    da, db = (x.pop("decoded", None) or {} for x in (a, b))
+    rows = [[[f.strip() for f in line.split(",")] for line in (d.pop("av", None) or "").splitlines() if line and line[0] != "#"] for d in (da, db)]
+    for stream in sorted({r[0] for part in rows for r in part}):
+        one, two = ([r for r in part if r[0] == stream] for part in rows)
+        what = kinds.get(stream, f"stream {stream}")
+        if len(one) != len(two):
+            said.append(f"COUNT of the {what}: {len(one)} and {len(two)}")
+        elif [r[1:4] for r in one] != [r[1:4] for r in two]:
+            said.append(f"TIMES of the {what}")
+        other = sum(x[-1] != y[-1] for x, y in zip(one, two))
+        if other:
+            said.append(f"samples of the {what} in {other} of {len(one)}")
+    if da != db:
+        said.append("what is said of the streams")
+    said += [f"the answer's {k}" for k in sorted(set(a) | set(b)) if a.get(k) != b.get(k)]
+    return "; ".join(said) or "nothing"
+
+
 def compare_write_tool(tool, before, program, work: Path, fx: Path, twice: bool, only: str = ""):
     if tool == "render":  # projects, not one input: its own fixtures, cases and runner
         import compare_render
@@ -4087,13 +4109,13 @@ def compare_write_tool(tool, before, program, work: Path, fx: Path, twice: bool,
                 of_now.append(run(sides[1][1], f"{tool}_{i:02d}_new{n + 3}"))
             if any(a == b for a in of_before for b in of_now):
                 same, label = True, "same (on a second run)"
-                SECOND_RUNS.append(f"{tool} {name}")
+                SECOND_RUNS.append(f"{tool} {name} [{what_varied(results['old'], results['new'])}]")
             elif before2 != results["old"] or now2 != results["new"]:
                 for side, base in sides:
                     results[side] = run(base, f"{tool}_{i:02d}_{side}_nd", ["NONDET"])
                 same = results["old"] == results["new"]
                 label = "same (output varies)" if same else "DIFF"
-                SECOND_RUNS.append(f"{tool} {name}")
+                SECOND_RUNS.append(f"{tool} {name} [{what_varied(of_before[0], of_now[0])}]")
             else:
                 results["new"] = now2
         if not same and changes.meant(tool, name):
@@ -5035,7 +5057,9 @@ def main() -> int:
     if changes.MET:
         print(f"{len(changes.MET)} of them differ as tests/meant.txt says: {', '.join(changes.MET)}")
     if SECOND_RUNS:
-        print(f"{len(SECOND_RUNS)} of them on a second run, since the first differed: {', '.join(SECOND_RUNS)}")
+        print(f"{len(SECOND_RUNS)} of them on a second run, since the first differed in:")
+        for run in SECOND_RUNS:
+            print(f"      {run}")
     return 1 if failures or changes.OF_PYTHON else 0
 
 

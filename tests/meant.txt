@@ -21,3 +21,18 @@
 5.6.11 | cut | --smart of a transport stream | A seek to 0 is no longer written into the call: the output is the same.
 5.6.11 | cut | --audition of a copy | A part from before the first picture ends on its own frames, and a seek to 0 is not written.
 5.6.11 | cut | an odd frame, several ranges | The first part ends on its own frames: the pictures are the same, the sound of the next part lies 0.2 ms elsewhere.
+5.6.12 | multicam | --switch | Each shot fills its own frames and shows its camera at the right moment: the call is another, and pictures at cuts between two frames move by up to 0.1 s.
+5.6.12 | multicam | --auto | Each shot fills its own frames and shows its camera at the right moment: the call is another, and pictures at cuts between two frames move by up to 0.1 s.
+5.6.12 | multicam | --edl | Each shot fills its own frames and shows its camera at the right moment: the call is another, and pictures at cuts between two frames move by up to 0.1 s.
+5.6.12 | multicam | --width 160 --height 90 | Each shot fills its own frames and shows its camera at the right moment: the call is another, and pictures at cuts between two frames move by up to 0.1 s.
+5.6.12 | multicam | --fps | Each shot fills its own frames and shows its camera at the right moment: the call is another, and pictures at cuts between two frames move by up to 0.1 s.
+5.6.12 | multicam | --preset ultrafast | Each shot fills its own frames and shows its camera at the right moment: the call is another, and pictures at cuts between two frames move by up to 0.1 s.
+5.6.12 | multicam | --codec hevc | Each shot fills its own frames and shows its camera at the right moment: the call is another, and pictures at cuts between two frames move by up to 0.1 s.
+5.6.12 | multicam | --fix-drift on short clips, a render | Each shot fills its own frames and shows its camera at the right moment: the call is another, and pictures at cuts between two frames move by up to 0.1 s.
+5.6.12 | multicam | a BT.601 camera | Each shot fills its own frames and shows its camera at the right moment: the call is another, and pictures at cuts between two frames move by up to 0.1 s.
+5.6.12 | multicam | the default output | Each shot fills its own frames and shows its camera at the right moment: the call is another, and pictures at cuts between two frames move by up to 0.1 s.
+5.6.12 | multicam | a dry run | Each shot fills its own frames and shows its camera at the right moment: the call is another, and pictures at cuts between two frames move by up to 0.1 s.
+5.6.12 | multicam | without --json | Each shot fills its own frames and shows its camera at the right moment: the call is another, and pictures at cuts between two frames move by up to 0.1 s.
+5.6.12 | multicam | --json-brief | Each shot fills its own frames and shows its camera at the right moment: the call is another, and pictures at cuts between two frames move by up to 0.1 s.
+5.6.12 | multicam | --write-project of a camera | Each shot fills its own frames and shows its camera at the right moment: the call is another, and pictures at cuts between two frames move by up to 0.1 s.
+5.6.12 | multicam | subtitles of a camera | Each shot fills its own frames and shows its camera at the right moment: the call is another, and pictures at cuts between two frames move by up to 0.1 s.

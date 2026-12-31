@@ -191,6 +191,7 @@ Every file that is written is opened again and measured: its size and shape, its
 sound is there and as loud as it should be, whether it stays under the limit you gave. What did not come out right is
 said first, and what cannot be measured is reported as not measured. A file that is already there is replaced only when
 you say `--overwrite`, and your source is never touched.
+[What happens when a file is too big, a dubbed line too long or a camera drops frames](docs/questions.md).
 
 ## Why not let the agent write FFmpeg itself?
 

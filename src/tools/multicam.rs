@@ -12,6 +12,7 @@ use crate::analysis::{
 };
 use crate::args::{Opt, Ty, Val, apply_common, choice, common, opt, parse_many};
 use crate::color::mix_color_chains_line;
+use crate::cutting::{own_end, video_end};
 use crate::decision::source_rate;
 use crate::decision::{
     KEEP_TOP_BAND, X264_PRESETS, aac_args, av_trim, conform_output_t, conform_to_length,
@@ -512,7 +513,7 @@ pub fn main() {
         "yuv420p"
     };
     let geo = format!(
-        "scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={fps_text},format={pixfmt}"
+        "scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={fps_text}:start_time=0,format={pixfmt}"
     );
     for (path, m) in inputs.iter().zip(&metas) {
         if !square_pixels(&m["video"]).is_empty()
@@ -530,7 +531,54 @@ pub fn main() {
     let mut project_clips: Vec<Value> = vec![];
     let convert = mix_color_chains_line(&metas, &metas[0], false);
     let mut rendered: Vec<Cut> = vec![];
-    for (i, &(s, e, c0)) in filled.iter().enumerate() {
+    // where each picture ends on the reference's clock: a camera that stopped has nothing more to show
+    let ends: Vec<f64> = (0..n)
+        .map(|c| {
+            video_end(&inputs[c], &metas[c])
+                .or(metas[c]["duration"].as_f64())
+                .map_or(f64::INFINITY, |end| end / ratios[c] + offsets[c])
+        })
+        .collect();
+    for (path, m) in inputs.iter().zip(&metas) {
+        if let (Some(v), Some(a)) = (own_end(&m["video"]), own_end(&m["audio"]))
+            && a - v > 0.1
+        {
+            note(format!(
+                "the picture of {path} ends {:.2} s before its sound: if the camera lost frames on the way, the lips are off after that place, look at the shots of it",
+                a - v
+            ));
+        }
+    }
+    let frame = 1.0 / fps_val;
+    let mut shots: Vec<Cut> = vec![];
+    for &(s, e, c) in &filled {
+        if c == 0 || e <= ends[c] + frame {
+            shots.push((s, e, c));
+            continue;
+        }
+        // on a frame of the film, and not for less than one
+        let end = (ends[c] * fps_val + 1e-6).floor() / fps_val;
+        let from = if end - s < frame { s } else { end };
+        record_fallback(
+            &format!(
+                "the picture of camera {c} ends at reference {:.2}s; using camera 0 for that range ({from:.3}-{e:.3}s)",
+                ends[c]
+            ),
+            "camera_ended",
+            vec![
+                ("start", json!(round_to(from, 3))),
+                ("end", json!(round_to(e, 3))),
+                ("requested_camera", json!(c)),
+                ("camera", json!(0)),
+                ("ends_at", json!(round_to(ends[c], 3))),
+            ],
+        );
+        if from > s {
+            shots.push((s, from, c));
+        }
+        shots.push((from, e, 0));
+    }
+    for (i, &(s, e, c0)) in shots.iter().enumerate() {
         let mut c = c0;
         let mut src_s = (s - offsets[c]) * ratios[c];
         let mut src_e = (e - offsets[c]) * ratios[c];
@@ -559,13 +607,16 @@ pub fn main() {
         } else {
             format!("{sqp},")
         };
+        // Each shot fills its own frames and no others, whatever its camera left out: one that began or ended in a
+        // gap was shorter or longer than its place, and every shot after it was off.
         let retime = if (ratios[c] - 1.0).abs() > 1e-7 {
-            format!("(PTS-STARTPTS)/{:.9}", ratios[c])
+            format!("(PTS-{src_s:.4}/TB)/{:.9}", ratios[c])
         } else {
-            "PTS-STARTPTS".into()
+            format!("PTS-{src_s:.4}/TB")
         };
+        let frames = (round_int(e * fps_val) - round_int(s * fps_val)).max(1);
         parts.push(format!(
-            "[{c}:v]trim=start={src_s:.4}:end={src_e:.4},setpts={retime},{}{sq}{geo}[v{i}]",
+            "[{c}:v]trim=start={src_s:.4}:end={src_e:.4},setpts={retime},{}{sq}{geo},tpad=stop_mode=clone:stop=-1,trim=end_frame={frames}[v{i}]",
             convert[c]
         ));
         labels.push(format!("[v{i}]"));
@@ -581,7 +632,7 @@ pub fn main() {
     parts.push(format!(
         "{}concat=n={}:v=1:a=0[vout]",
         labels.join(""),
-        filled.len()
+        rendered.len()
     ));
     let a = audio;
     let a_start = if offsets[a] < 0.0 { -offsets[a] } else { 0.0 };
@@ -656,7 +707,7 @@ pub fn main() {
     let dry = st().dry_run;
     if let Some(path) = &edl {
         if !dry {
-            let text: String = filled
+            let text: String = rendered
                 .iter()
                 .map(|(s, e, _)| format!("{s:.3}-{e:.3}\n"))
                 .collect();
@@ -674,7 +725,7 @@ pub fn main() {
     info(&format!(
         "wrote {output} ({}, {} cuts, audio from input {a})",
         fmt_secs(r["duration"].as_f64()),
-        filled.len()
+        rendered.len()
     ));
     let mut extra: Vec<(String, Value)> = vec![(
         "cuts".into(),

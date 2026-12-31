@@ -2256,6 +2256,43 @@ def recursive_ingest_rechecks_existing_files(run):
 
 
 @case
+def a_camera_that_loses_frames_or_stops_keeps_the_others_in_time(run):
+    """The brightness says what moment is shown: every frame of the film has to show its own."""
+    scene = "color=black:s=160x90:r={}:d={},format=yuv420p,geq=lum='16+20*(T+{})':cb=128:cr=128"
+    run.make('-f lavfi -i anoisesrc=d=10:c=pink:a=0.4:seed=5:r=48000 -af tremolo=f=0.7:d=0.8', "said.wav")
+    coded = "-c:v libx264 -preset ultrafast -crf 1 -c:a aac"
+    run.make(f'-f lavfi -i "{scene.format(25, 10, 0)}" -i said.wav {coded}', "first.mp4")
+    lost = "select='not(between(n,75,84))'"
+    run.make(f'-f lavfi -i "{scene.format(25, 10, 0)}" -i said.wav -vf "{lost}" -fps_mode vfr {coded}', "gap.mp4")
+    run.make(f'-f lavfi -i "{scene.format(25, 10, 0)},{lost},setpts=N/25/TB" -i said.wav {coded}', "shorter.mp4")
+    run.make("-i first.mp4 -t 5 -c copy", "stops.mp4")
+    run.make(f'-f lavfi -i "{scene.format(30, 9, 0.513)}" -ss 0.513 -i said.wav -t 9 {coded}', "later.mp4")
+
+    def film(camera, switch):
+        doc = run(f"multicam first.mp4 {camera} -o film.mp4 --switch {switch}")
+        text = subprocess.run(["ffmpeg", "-v", "error", "-i", "film.mp4", "-vf", "signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-",
+                               "-fps_mode", "passthrough", "-f", "null", "-"], cwd=run.at, capture_output=True, text=True, check=True).stdout
+        times = [float(t) for t in re.findall(r"pts_time:([\d.]+)", text)]
+        shown = [(float(y) - 16) / 20 for y in re.findall(r"YAVG=([\d.]+)", text)]
+        assert len(times) == 250, (camera, switch, len(times))
+        return doc, [b - a for a, b in zip(times, shown)]
+
+    # the shot of the camera ends in its gap, begins in it, or holds it
+    for switch in ("0-3:1,3-10:0", "0-3.2:0,3.2-6:1,6-10:0", "3", "0.7"):
+        _, off = film("gap.mp4", switch)
+        assert max(map(abs, off[90:])) < 0.09 and sum(abs(v) > 0.09 for v in off) <= 10, (switch, max(off), min(off))
+    for switch in ("0.7", "1.234"):
+        _, off = film("later.mp4", switch)
+        assert max(map(abs, off)) < 0.09, (switch, max(off), min(off))
+    doc, off = film("stops.mp4", "2")
+    assert max(map(abs, off)) < 0.09 and [c for *_, c in doc["cuts"]] == [0, 1, 0, 0, 0], (doc["cuts"], max(off))
+    assert [f["code"] for f in doc["diagnostics"]["fallbacks"]] == ["camera_ended"], doc["diagnostics"]
+    # frames that are gone without a trace in the times cannot be put right, but it is said
+    doc, _ = film("shorter.mp4", "2")
+    assert "shorter.mp4 ends 0.40 s before its sound" in " ".join(doc["notes"]), doc["notes"]
+
+
+@case
 def match_reference_remeasures_output(run):
     run.make("-f lavfi -i anoisesrc=d=5:c=pink:r=48000:a=0.2:s=221 -ac 2", "reference.wav")
     run.make("-i reference.wav -af lowshelf=f=250:g=-4,highshelf=f=4000:g=4,volume=-6dB", "target.wav")
