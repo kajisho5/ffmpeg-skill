@@ -19,7 +19,7 @@ pub(super) fn grades(input: Option<String>, start: Option<f64>, end: Option<f64>
         if a < 0. || b <= a || b > m.duration + 0.001 {
             return Err("grade range outside input".into());
         }
-        let (filter, stats) = grade::auto(".", &path, a, b - a, grade::tone(m.hdr))?;
+        let (filter, stats) = grade::auto(".", &path, a, b - a, &m.colour)?;
         report["analysis"] =
             json!({"start":a,"end":b,"hdr_to_sdr":m.hdr,"filter":filter,"stats":stats});
     } else if start.is_some() || end.is_some() {
@@ -55,6 +55,7 @@ struct Plan<'a> {
 }
 fn edges(r: &Range, t: &Take, pad: f64, hz: f64) -> Result<(f64, u64), String> {
     let (mut a, mut b) = (r.start, r.end);
+    let mut wanted: Option<(f64, f64)> = None;
     if a < 0. || b <= a || b > t.meta.duration + 0.001 {
         return Err(format!("range outside {}", r.source));
     }
@@ -68,26 +69,42 @@ fn edges(r: &Range, t: &Take, pad: f64, hz: f64) -> Result<(f64, u64), String> {
             hi = hi.min(w.start)
         } else {
             a = a.min(w.start - pad);
-            b = b.max(w.end + pad)
+            b = b.max(w.end + pad);
+            let (from, to) = wanted.unwrap_or((w.start, w.end));
+            wanted = Some((from.min(w.start), to.max(w.end)));
         }
     }
     a = a.max(lo);
     b = b.min(hi);
-    let frames = ((b - a) * hz).round().max(1.) as u64;
-    let length = frames as f64 / hz;
-    if length < 0.06 || length > hi - lo + 0.001 {
-        return Err(format!(
-            "{}: need a longer gap for a frame-safe cut and 30ms fades",
-            r.source
-        ));
+    let mut frames = ((b - a) * hz).round().max(1.) as u64;
+    let mut length = frames as f64 / hz;
+    let mut start = a.min(hi - length).max(lo);
+    let splits = |start: f64, end: f64| {
+        wanted.is_some_and(|(from, to)| start > from + 1e-7 || end < to - 1e-7)
+    };
+    if length > hi - lo + 0.001 || splits(start, start + length) {
+        let (from, to) = wanted.unwrap_or((r.start, r.end));
+        // The whole frames that fit, when they hold what is wanted.
+        frames = ((b - a) * hz + 1e-6).floor() as u64;
+        length = frames as f64 / hz;
+        start = a.max(to - length);
+        if length < to - from - 1e-7 {
+            // Neighbours that leave no room for them: the wanted words stay in full, and the cut lands
+            // inside the neighbour, no further than the fade hides.
+            const FADE: f64 = 0.03;
+            frames = ((to - from) * hz - 1e-6).ceil().max(1.) as u64;
+            length = frames as f64 / hz;
+            start = (from - (length - (to - from)) / 2.)
+                .min((hi + FADE).min(t.meta.duration) - length)
+                .max((lo - FADE).max(0.));
+            if start + length > hi + FADE + 1e-6 {
+                length = 0.;
+            }
+        }
     }
-    let start = a.min(hi - length).max(lo);
-    let end = start + length;
-    if t.words.iter().filter(|w| w.kind == "word").any(|w| {
-        w.start < r.end && w.end > r.start && (w.start < start - 1e-7 || w.end > end + 1e-7)
-    }) {
+    if length < 0.06 || splits(start, start + length) {
         return Err(format!(
-            "{}: cut would split a word, widen the range",
+            "{}: need a longer range for whole frames and 30ms fades",
             r.source
         ));
     }
@@ -155,6 +172,10 @@ fn plan<'a>(edl: &'a Edl, takes: &'a BTreeMap<String, Take>) -> Result<Plan<'a>,
         let before = words.len();
         for w in &t.words {
             if w.end <= start + 1e-7 || w.start >= start + duration - 1e-7 {
+                continue;
+            }
+            // whole frames reach a little into a word that was left out: under the fade, and not said
+            if w.kind == "word" && (w.end <= r.start || w.start >= r.end) {
                 continue;
             }
             let mut w = w.clone();
@@ -225,7 +246,7 @@ impl Shot<'_> {
         crf: &str,
     ) -> Result<(), String> {
         let t = self.take;
-        let tone = grade::tone(t.meta.hdr);
+        let tone = &t.meta.colour;
         let color = if self.grade == "auto" {
             grade::auto(dir, &t.path, self.start, self.duration, tone)?.0
         } else {
@@ -318,20 +339,28 @@ fn composite(
             String::new()
         };
         let first = frame_at(a, plan.hz);
-        let end = frame_at(b, plan.hz);
+        let frames = frame_at(b, plan.hz) - first;
+        let colour = layer_to_bt709(path)?;
+        // One picture for each frame of the film in the slot, and none after it: a layer with a clock
+        // of its own left the last frame of its slot uncovered.
         let clock = if ov.graphic.is_some() {
-            format!("settb=1/({}),setpts=N+{first}", plan.rate)
+            String::new()
         } else {
-            format!("settb=AVTB,setpts=PTS-STARTPTS+{a:.9}/TB")
+            format!("setpts=PTS-STARTPTS,fps={}:start_time=0,", plan.rate)
         };
-        // FFmpeg 6.1 can count secondary frames in overlay's n. Use
-        // presentation time on the delivery grid for both boundaries.
-        let frame = format!("round(t*({}))", plan.rate);
-        chain.push_str(&format!("[{}:v:0]{hold}{clock}[o{i}];[{last}][o{i}]overlay=eof_action=pass:repeatlast=0:enable='gte({frame},{first})*lt({frame},{end})'[v{i}];",i+1));
+        chain.push_str(&format!(
+            "[{}:v:0]{hold}{colour}{clock}trim=end_frame={frames},settb=1/({}),setpts=N+{first}[o{i}];\
+             [{last}][o{i}]overlay=eof_action=pass:repeatlast=0[v{i}];",
+            i + 1,
+            plan.rate
+        ));
         last = format!("v{i}");
     }
     if !matches!(edl.subtitles.as_deref(), None | Some("none")) {
-        chain.push_str(&format!("[{last}]{}[sub];", edl.captions.filter()?));
+        let film = json!({"video":{"pix_fmt":"yuv420p","color_space":"bt709","color_primaries":"bt709","color_transfer":"bt709","color_range":"tv"}});
+        let colour = edl.captions.color.as_deref().unwrap_or("FFFFFF");
+        let drawn = ffskill::color::drawn_chain(&edl.captions.filter()?, &film, &[colour], "null");
+        chain.push_str(&format!("[{last}]{drawn}[sub];"));
         last = "sub".into()
     }
     let map = format!("[{last}]");
@@ -389,7 +418,8 @@ pub(super) fn process(file: &str, opts: Option<Options>) -> Answer {
     let srt = match edl.subtitles.as_deref() {
         None | Some("none") => None,
         Some("auto") if p.cues.is_empty() => return Err("no words for automatic subtitles".into()),
-        Some("auto") => Some(captions::srt_text(&p.cues)),
+        // Burned in, a brace opens markup whatever follows, unless a backslash stands before it.
+        Some("auto") => Some(captions::srt_text(&p.cues).replace('{', "\\{")),
         Some(path) => {
             let f = source(&base, path);
             regular(&f)?;
@@ -645,4 +675,71 @@ fn load_all(base: &str, edl: &Edl) -> Result<BTreeMap<String, Take>, String> {
         );
     }
     Ok(takes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cut(
+        words: &[(f64, f64)],
+        range: (f64, f64),
+        long: f64,
+        hz: f64,
+    ) -> Result<(f64, f64), String> {
+        let range = Range {
+            source: "a".into(),
+            start: range.0,
+            end: range.1,
+            grade: None,
+            note: None,
+            beat: None,
+            reason: None,
+            quote: None,
+        };
+        let words = words
+            .iter()
+            .map(|&(start, end)| Word {
+                text: "x".into(),
+                start,
+                end,
+                kind: "word".into(),
+                speaker_id: None,
+            })
+            .collect();
+        let take = Take {
+            track: 0,
+            path: String::new(),
+            words,
+            meta: Meta {
+                duration: long,
+                audio: true,
+                tracks: 1,
+                audio_duration: None,
+                wave_track: 0,
+                aspect: 1.,
+                fps: "25".into(),
+                width: 16,
+                height: 16,
+                hdr: false,
+                colour: String::new(),
+                frames: None,
+            },
+        };
+        edges(&range, &take, 0.05, hz).map(|(start, n)| (start, start + n as f64 / hz))
+    }
+
+    #[test]
+    fn a_range_keeps_its_length_and_its_words() {
+        // 10.1 s are 252.5 frames: 252 of them, and not the last word alone
+        let (a, b) = cut(&[(9.9, 10.1)], (0., 10.1), 10.1, 25.).unwrap();
+        assert!(a < 0.04 && b > 10.1 - 1e-6 && b < 10.1 + 1e-6, "{a} {b}");
+        // between two neighbours: the word whole, and at most a fade of what stands beside it
+        let near = [(0.5, 1.), (1., 1.31), (1.31, 2.)];
+        let (a, b) = cut(&near, (1., 1.31), 3., 25.).unwrap();
+        assert!(a <= 1. && b >= 1.31 && a > 0.97 && b < 1.34, "{a} {b}");
+        // one frame a second cannot part them
+        let near = [(0.6, 1.), (1., 1.1), (1.1, 1.5)];
+        assert!(cut(&near, (1., 1.1), 3., 1.).is_err());
+    }
 }

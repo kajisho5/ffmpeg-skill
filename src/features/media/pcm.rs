@@ -275,17 +275,21 @@ pub(super) fn render(src: &str, out: &str, p: Map<String, Value>) -> Answer {
     };
     cut(src, &a, n - 2 * f, 3 * f)?;
     cut(src, &b, 0, n)?;
-    tool(
-        "join",
-        &[
-            a,
-            b,
-            "--transition=fade".into(),
-            format!("--duration={:.9}", sec(f)),
-            format!("--output={joined}"),
-            format!("--sample-rate={r}"),
-        ],
-    )?;
+    // Two places of one sound add up like strangers unless they match: straight ramps dip by 3 dB then.
+    let curve = if similarity < 0.5 { "qsin" } else { "tri" };
+    let codec = tool("probe", std::slice::from_ref(&a))?["audio_streams"][0]["codec"].clone();
+    let mut cmd = ffskill::runner::ffmpeg_base();
+    cmd.extend(["-i".into(), a, "-i".into(), b, "-filter_complex".into()]);
+    cmd.push(format!("[0:a][1:a]acrossfade=ns={f}:c1={curve}:c2={curve}"));
+    cmd.extend([
+        "-c:a".into(),
+        codec.as_str().unwrap_or("pcm_s24le").into(),
+        joined.clone(),
+    ]);
+    let made = ffskill::runner::run_ffmpeg_quiet(cmd);
+    if made.code != 0 {
+        return Err(format!("the loop was not joined: {}", made.stderr.trim()));
+    }
     cut(&joined, &tmp, 2 * f, n)?;
     let (y, rate, mut info) = read(&tmp, Some(0))?;
     if r != rate

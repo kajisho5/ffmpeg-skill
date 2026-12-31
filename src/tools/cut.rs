@@ -429,9 +429,8 @@ fn cut_one(
             cmd.extend(["-af".into(), format!("{head}atrim=end={dur:.6},{pad}")]);
         } else {
             let m = c::seek_margin(meta, start);
+            cmd.extend(crate::decision::seek_args(meta, start - m));
             cmd.extend([
-                "-ss".into(),
-                format!("{:.6}", start - m),
                 "-i".into(),
                 src.to_string(),
                 "-ss".into(),
@@ -442,6 +441,12 @@ fn cut_one(
             cmd.extend(stream_maps(meta, dst, false));
             if !c::cfr_filter_seek(meta, 0.0).is_empty() {
                 cmd.extend(["-vf".into(), c::cfr_filter_seek(meta, m)]);
+            } else if start < crate::decision::late_picture(meta)
+                && let Some(rate) = meta["video"]["r_frame_rate"].as_str()
+            {
+                // FFmpeg 9 leaves a hole before the first picture, where 6 to 8 hold it.
+                let hold = c::fps_from(rate, m);
+                cmd.extend(["-vf".into(), hold]);
             }
         }
         cmd.extend(strs(&["-sn", "-dn"]));
@@ -1334,6 +1339,17 @@ pub fn main() {
     if a.float("audition_seconds").is_some() && !nonempty(&s("audition")) {
         die("--audition-seconds sizes the --audition clips: pass --audition DIR as well");
     }
+    // These two are measured after the encode, and a cut that is not what was asked must not cost
+    // the file that was there: it is made beside it and takes its place once it holds.
+    let (dest, output) =
+        if typed && !st().dry_run && a.flag("overwrite") && std::path::Path::new(&output).is_file()
+        {
+            let beside = sibling_temp(&output, "cut");
+            st().temp_files.push(beside.clone());
+            (Some(output), beside)
+        } else {
+            (None, output)
+        };
     let adir = s("audition").filter(|d| !d.is_empty());
     let mut clips: Vec<String> = vec![];
     if let Some(dir) = &adir {
@@ -1829,6 +1845,18 @@ pub fn main() {
     {
         die_with("verification", reason, DieOpts::default());
     }
+    let (output, result) = match dest {
+        Some(dest) => {
+            place_output_move(&output, &dest);
+            st().temp_files.retain(|f| *f != output);
+            for o in &mut outcomes {
+                *o = outcome(&meta, &dest, o.reencoded, o.reasons.clone());
+            }
+            let placed = probe(&dest, Role::Output);
+            (dest, placed)
+        }
+        None => (output, result),
+    };
     let expected: f64 = requested.iter().map(|(s0, e)| e - s0).sum();
     let reencoded = join_reencoded || outcomes.iter().any(|o| o.reencoded);
     // report_precision

@@ -347,6 +347,7 @@ fn left_behind() -> Vec<String> {
         .iter()
         .filter(|p| std::path::Path::new(p).is_file())
         .filter(|p| !s.temp_dirs.iter().any(|d| p.starts_with(d.as_str())))
+        .filter(|p| !s.temp_files.iter().any(|t| crate::os::realpath(t) == **p))
         .cloned()
         .collect();
     all.sort();

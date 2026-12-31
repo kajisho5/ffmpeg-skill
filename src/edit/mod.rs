@@ -639,6 +639,14 @@ fn checked(w: &Wish, work: &Work) -> Vec<Condition> {
         };
         // an encoder rounds the sound up to its own blocks, and an mp3 adds one
         let slack = 0.06 + f.seconds(1);
+        // the file is as long as its longest track: a picture that stops before the sound is said by its own length
+        let picture = v["duration"]
+            .as_f64()
+            .filter(|_| work.kind == Kind::Video && !work.keep_picture);
+        let long = match picture {
+            Some(p) if (p - want).abs() > slack => Some(p),
+            _ => long,
+        };
         say(
             "seconds",
             few(want),

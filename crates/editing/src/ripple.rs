@@ -213,7 +213,13 @@ impl Edge {
         } else {
             (if incoming { first } else { last }, "no_frame_in_window")
         };
-        let f = f.min(clock.total);
+        // Nothing is kept behind the last word: the frame a rounded length leaves there goes with it.
+        let rest = clock.total * clock.frame - hi;
+        let (f, rule) = if !incoming && !plain && !self.kept && rest <= clock.frame {
+            (clock.total, "end_of_source")
+        } else {
+            (f.min(clock.total), rule)
+        };
         (
             f,
             json!({"frame":f,"target":clock.seconds(target),"placed":clock.seconds(point),"silence":silent.is_some(),

@@ -1,6 +1,7 @@
 mod reference;
 mod stages;
 use super::*;
+use ffskill::decision::{BETWEEN_STEPS, between_steps};
 pub(super) fn render(k: &str, inputs: &[String], out: &str, p: &mut Value) -> Answer {
     match k {
         "MATCH_REFERENCE" => return reference::apply(inputs, out, p),
@@ -8,8 +9,9 @@ pub(super) fn render(k: &str, inputs: &[String], out: &str, p: &mut Value) -> An
         "SILENCE_REMOVE" => return stages::silence(&inputs[0], out, p),
         "VERSION" => {
             p.as_object_mut().unwrap().remove("tolerance_lufs");
-            return one_step("audio-production", "normalize", &inputs[0], out, p.clone());
+            return normalize(&inputs[0], out, p.clone());
         }
+        "NORMALIZE" => return normalize(&inputs[0], out, p.clone()),
         "STEM" | "LANGUAGE" => {
             return mix(
                 if k == "STEM" { "MIX" } else { "MIX_TRACKS" },
@@ -91,6 +93,7 @@ pub(super) fn render(k: &str, inputs: &[String], out: &str, p: &mut Value) -> An
 }
 
 mod samples;
+pub(super) use samples::peak;
 use serde::Deserialize;
 #[derive(Deserialize, Default, Clone)]
 #[serde(default, deny_unknown_fields)]
@@ -114,6 +117,23 @@ struct Mix {
     levels: Option<Vec<Level>>,
     duck: Option<Duck>,
     starts: Option<Vec<f64>>,
+}
+/// loudnorm takes no sound above 0 LUFS, which a mix between two steps can be: turn it down first.
+fn normalize(input: &str, out: &str, p: Value) -> Answer {
+    const PEAK_DB: f64 = -12.;
+    let peak = if between_steps(input) {
+        peak(input).map_err(|e| e.to_string())?
+    } else {
+        0.
+    };
+    if peak <= 1. {
+        return one_step("audio-production", "normalize", input, out, p);
+    }
+    let stage = media::Stage::new(out)?;
+    let lower = stage.file(&format!("lower{BETWEEN_STEPS}"));
+    let gain = PEAK_DB - 20. * peak.log10();
+    audio(vec![input.into(), format!("--gain={gain:.6}")], &lower)?;
+    one_step("audio-production", "normalize", &lower, out, p)
 }
 fn audio(mut args: Vec<String>, out: &str) -> Result<(), String> {
     args.extend(["-o".into(), out.into()]);
@@ -149,7 +169,7 @@ fn mix(kind: &str, inputs: &[String], out: &str, params: &Value) -> Answer {
     if kind == "AUTOMIX" {
         let mut mono = vec![];
         for (i, src) in inputs.iter().enumerate() {
-            let path = stage.file(&format!("input{i}.wav"));
+            let path = stage.file(&format!("input{i}{BETWEEN_STEPS}"));
             let mut args = vec![src.clone()];
             match channels[i] {
                 1 => (),
@@ -227,9 +247,9 @@ fn mix(kind: &str, inputs: &[String], out: &str, params: &Value) -> Answer {
         let mut path = inputs[i].clone();
         let pos = (pan && channels[i] == 1).then_some(l.pan.unwrap_or(0.));
         if starts[i] > 0. || pos.is_some() {
-            let tmp = stage.file(&format!("input{i}.wav"));
+            let tmp = stage.file(&format!("input{i}{BETWEEN_STEPS}"));
             audio(vec![path], &tmp)?;
-            path = stage.file(&format!("placed{i}.wav"));
+            path = stage.file(&format!("placed{i}{BETWEEN_STEPS}"));
             samples::place(&tmp, &path, starts[i], pos).map_err(|e| e.to_string())?;
         }
         live.push((path, l.gain_db));
@@ -243,7 +263,7 @@ fn mix(kind: &str, inputs: &[String], out: &str, params: &Value) -> Answer {
         head = if live.is_empty() {
             out.into()
         } else {
-            stage.file("head.wav")
+            stage.file(&format!("head{BETWEEN_STEPS}"))
         };
         audio(args, &head)?;
         gain = 0.;
@@ -255,7 +275,7 @@ fn mix(kind: &str, inputs: &[String], out: &str, params: &Value) -> Answer {
         let dst = if j + 1 == n {
             out.into()
         } else {
-            stage.file(&format!("fold{j}.wav"))
+            stage.file(&format!("fold{j}{BETWEEN_STEPS}"))
         };
         let mut args = vec![
             head,

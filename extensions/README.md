@@ -52,6 +52,8 @@ codecs or valid input media. The provider catalog is a separate interface.
 The [media registry](media.json) describes required parameters, permitted names
 and fixed flags. Values starting with `@` require Rust translation. Query
 `ffmpeg-skill audio-production/filler_remove --help` to inspect one route.
+In `audio-production/noise_reduction`, `strength_db` is the level under which sound counts as noise, in dB below
+full scale: 20 takes more away than 60.
 Use `"dry_run":true` inside the job for a writer that supports it. PCM and
 copy operations reject dry runs. Check `result.dry_run` before using a path.
 No operation automatically retries through a provider.
@@ -89,6 +91,7 @@ publication. Use a fresh output name.
 
 For a fresh directory tree use `ingest/copy` with `params.recursive=true`.
 The destination must be separate. Resume only reuses complete matching files.
+Empty folders are made too, and a copied file keeps its date where the disk can hold one.
 An existing history or manifest blocks the copy. A successful transfer writes a
 first ASC MHL generation with a C4 chain and a SHA-256 manifest. Check
 `result.verified` before using the copy. Retain the original card.

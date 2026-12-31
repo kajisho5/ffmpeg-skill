@@ -230,11 +230,24 @@ pub(super) fn generate(doc: &Value) -> Answer {
         let sep = if format == "srt" { ',' } else { '.' };
         let (start, end) = (clock(c.start, sep), clock(c.end, sep));
         let mut body = String::new();
-        // FFmpeg's SubRip decoder leaves literal ampersands alone,
-        // including the five characters in an encoded ampersand.
+        // SubRip has no way to write a sign of its markup: players and FFmpeg show "&lt;" as it stands.
+        // A mark of no width behind a "<" that would begin a tag keeps it a plain sign.
         let literal = |text: &str| {
             if format == "srt" {
-                text.replace('<', "&lt;").replace('>', "&gt;")
+                let mut out = String::new();
+                for (i, c) in text.char_indices() {
+                    out.push(c);
+                    let rest = &text[i + c.len_utf8()..];
+                    if c == '<'
+                        && rest
+                            .trim_start()
+                            .starts_with(|n: char| n == '/' || n.is_ascii_alphabetic())
+                        && rest.contains('>')
+                    {
+                        out.push('\u{2060}');
+                    }
+                }
+                out
             } else {
                 esc(text)
             }

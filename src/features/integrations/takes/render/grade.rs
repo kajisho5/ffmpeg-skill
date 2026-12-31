@@ -24,13 +24,6 @@ pub(super) fn preset(s: &str) -> Result<&str, String> {
         _ => Err(format!("unsupported grade: {s}")),
     }
 }
-pub(super) fn tone(hdr: bool) -> &'static str {
-    if hdr {
-        "zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p,"
-    } else {
-        ""
-    }
-}
 pub(super) fn auto(
     dir: &str,
     path: &str,

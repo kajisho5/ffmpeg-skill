@@ -395,6 +395,9 @@ fn copy(src: &str, out: &str, p: &Map<String, Value>) -> Answer {
     if digest(out)? != hash {
         return Err(format!("{out}: readback mismatch"));
     }
+    if let Ok(shot) = std::fs::metadata(src).and_then(|m| m.modified()) {
+        files::dated(std::path::Path::new(out), shot);
+    }
     Ok(json!({"tool":"copy","output":out,"resumed":skipped,"sha256":hash,"verified":true}))
 }
 

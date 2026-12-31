@@ -1778,8 +1778,22 @@ pub fn audio_codec_of(ext: &str) -> Option<Vec<String>> {
     Some(v.iter().map(|s| s.to_string()).collect())
 }
 
+/// The name of a project's sound between two steps, in its private stage folder.
+pub const BETWEEN_STEPS: &str = ".between.wav";
+/// Sound between two steps is floating point: sixteen bits would cut off what a later step turns down.
+pub fn between_steps(path: &str) -> bool {
+    path.ends_with(BETWEEN_STEPS)
+        && crate::os::basename(&crate::os::dirname(path)).starts_with(".ffskill-")
+}
+
 /// audio_codec_for(output, bitrate): a codec the output's container holds, at `bitrate` if given.
 pub fn audio_codec_for(output: &str, bitrate: Option<&str>) -> Vec<String> {
+    if between_steps(output) {
+        // Past 4 GB a plain WAV cannot say how long it is.
+        return ["-c:a", "pcm_f32le", "-rf64", "auto"]
+            .map(String::from)
+            .into();
+    }
     let ext = crate::runner::ext_of(output).to_lowercase();
     let Some(mut args) = audio_codec_of(&ext) else {
         return vec![
@@ -1976,7 +1990,25 @@ pub fn seek_margin(meta: &Value, at: f64) -> f64 {
     let by_timestamp = fmt.split(',').any(|f| f == "mpegts" || f == "mpeg");
     let m = if by_timestamp { 10.0 } else { 1.0 };
     let low = if at < m { at } else { m };
+    if at - low < late_picture(meta) {
+        return at.max(0.0);
+    }
     if low > 0.0 { low } else { 0.0 }
+}
+
+/// When the first picture comes, if that is after the start of the file. An input seek to any place
+/// before it lands on that picture, and the sound up to there is never read.
+pub fn late_picture(meta: &Value) -> f64 {
+    let at = stream_starts(meta).0;
+    if at > 0.001 { at } else { 0.0 }
+}
+
+/// The input seek to `to`: none to the start of a file whose picture comes late.
+pub fn seek_args(meta: &Value, to: f64) -> Vec<String> {
+    if to <= 0.0 && late_picture(meta) > 0.0 {
+        return vec![];
+    }
+    vec!["-ss".into(), format!("{to:.6}")]
 }
 
 /// x264_args(crf, preset, keep_bt709=False): the SDR line with no BT.709 tags and no matrix

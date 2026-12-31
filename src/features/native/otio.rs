@@ -318,6 +318,14 @@ fn export(t: &Value, legacy_file_urls: bool) -> Answer {
                 item["source_out"].is_null() || item["source_out"] == first + n,
                 "unsupported speed or mismatched source duration",
             )?;
+            check(
+                item["speed"].is_null() || item["speed"] == 1 || item["speed"] == 1.,
+                "unsupported speed: render the clip first",
+            )?;
+            check(
+                item["reverse"].is_null() || item["reverse"] == false,
+                "unsupported reverse: render the clip first",
+            )?;
             let mut meta = json!({"id":id,"kind":"clip"});
             for k in ["gain_db", "layer"] {
                 if !item[k].is_null() {
@@ -357,6 +365,7 @@ fn export(t: &Value, legacy_file_urls: bool) -> Answer {
         }
         let mut track = group("Track.1", name(tr, "name"), children);
         track["kind"] = json!(if video { "Video" } else { "Audio" });
+        track["enabled"] = json!(tr["enabled"] != false);
         tracks.push(track)
     }
     let mut stack = group("Stack.1", "tracks", tracks);
@@ -525,9 +534,8 @@ impl Reader {
             kind(tr) == "Track"
                 && matches!(name(tr, "kind"), "Audio" | "Video")
                 && tr["children"].is_array()
-                && tr["source_range"].is_null()
-                && tr["enabled"] != false,
-            "expected enabled untrimmed OTIO Track",
+                && tr["source_range"].is_null(),
+            "expected untrimmed OTIO Track",
         )?;
         for (i, c) in list(tr, "children")?.iter().enumerate() {
             let ty = kind(c);
@@ -617,7 +625,12 @@ impl Reader {
             self.warnings
                 .push(json!({"code":"TRACK_PROPERTIES_NOT_IMPORTED","track":label}))
         }
-        Ok(json!({"kind":if tr["kind"]=="Audio"{"audio"}else{"video"},"name":label,"items":items}))
+        let mut track =
+            json!({"kind":if tr["kind"]=="Audio"{"audio"}else{"video"},"name":label,"items":items});
+        if tr["enabled"] == false {
+            track["enabled"] = json!(false);
+        }
+        Ok(track)
     }
 }
 fn detect_rate(v: &Value) -> Option<&Value> {

@@ -1,5 +1,44 @@
 # Changelog
 
+## 5.6.11
+
+- Keep the file that was there when `cut --cut-params` or `--ripple` with `--overwrite` does not hold.
+- Keep every frame of a 24 fps Matroska file with AAC in `edit` and `make short`: a third was lost.
+- Keep sound between the steps of an audio project in floating point. `MIX` followed by `NORMALIZE`, or a
+  gain up and down again, no longer distorts. Sound that is still over full scale at the end is reported in
+  `notes`, and `AUTOMIX` takes 96 kHz sources.
+- Convert BT.601, BT.2020 and full-range sources to BT.709 in `video-editing/takes`. The film was labelled
+  BT.709 without a conversion, which shifted the colours of SD, 4K and some phone footage.
+  Layers in RGB and coloured captions keep their colour too, and no frame of the film shows between two
+  layers that follow each other.
+- Plan what `suggest` proposes in `video-editing/takes` when the words have no gap between them. The cut
+  lands less than a frame inside the dropped word, under the fade, and the wanted words stay in full.
+- Stay on the speaker during a pause or an overlap shorter than the `minimum` of `edit --speaker-plan`. It
+  went to the wide view, and stayed there for the whole minimum.
+- Put the ranges of `CONDENSE` and `PUNCH_IN` on whole frames once. No picture comes twice, the sound
+  has no hole at the joins, and the timeline is as long as the film.
+- Hold the last picture for as long as the sound goes on, and fail `edit` when the picture stops
+  before the sound.
+- Read the sound before a picture that starts late. `cut`, `edit` and `fit --from-center` lost it when they
+  began before the first picture, up to a second. `cut` of several parts from there no longer brings one
+  picture too many, and the picture starts at 0 with FFmpeg 9 as well.
+- Keep the word times of a project right when the picture starts late, when speech goes on after the last
+  picture, and for Matroska in and out. Words moved by the late start, and some of these projects were
+  refused with "render differs from timeline".
+- Keep the chapters through `PUNCH_IN` and a `CONDENSE` that plays faster, at their new times. A project says in
+  `notes` and `source_carry` which subtitles, chapters or sound tracks a step leaves out.
+- Show words in braces in the captions of `video-editing/takes`; `{note}` vanished. Take a last word that ends up to
+  half a second behind the picture, where the sound is longer, and a source that names no colour primaries.
+- Leave no single frame behind the last word when `transcription/select` removes it.
+- Write `<` in SRT from `subtitle/generate` as it is. Players showed `&lt;`.
+- Refuse a `PUNCH_IN` or a faster part of `CONDENSE` that falls between two frames, with its times.
+- Refuse a clip with `speed` or `reverse` in `nle-bridge/otio`, and carry a disabled track. They were lost
+  without a word.
+- Keep file dates and empty folders in `ingest/copy`, and the level through the crossfade of `sound-design/loop-bed`,
+  which dipped by 3 dB on wind, rain and other noise.
+- Say the right number of frames for a Matroska clip in `join`, and play the silence before a late sound at the
+  new speed in `fit --method speed`.
+
 ## 5.6.10
 
 - MCP: refuse the whole `edit` when one input is not a file name (#1010), list every range field of

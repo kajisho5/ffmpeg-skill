@@ -441,11 +441,18 @@ pub fn hdr_to_sdr_chain(v: &Value, tonemap: &str, peak: f64, desat: f64) -> Stri
 
 /// bt2020_sdr_to_bt709_chain(meta): the gamut conversion only.
 pub fn bt2020_sdr_to_bt709_chain(v: &Value) -> String {
-    [
+    let space = tag(v, "color_space", "bt2020nc");
+    // zscale finds no way from a picture that does not say its primaries, whatever `pin` says.
+    let said = if truthy(&v["color_primaries"]) && truthy(&v["color_space"]) {
+        String::new()
+    } else {
+        format!("setparams=color_primaries=bt2020:colorspace={space},")
+    };
+    let chain = [
         format!(
             "zscale=tin={}:pin=bt2020:min={}:rin={}:t=linear",
             tag(v, "color_transfer", "bt709"),
-            tag(v, "color_space", "bt2020nc"),
+            space,
             tag(v, "color_range", "tv")
         ),
         "format=gbrpf32le".into(),
@@ -453,7 +460,8 @@ pub fn bt2020_sdr_to_bt709_chain(v: &Value) -> String {
         "zscale=t=bt709:m=bt709:r=tv".into(),
         "format=yuv420p".into(),
     ]
-    .join(",")
+    .join(",");
+    said + &chain
 }
 
 /// mix_color_chains(metas, line_meta, draws_colour): each mixed input's matrix and range chain on

@@ -1,4 +1,4 @@
-//! Bounded streaming arithmetic on private, conformed signed 16-bit PCM.
+//! Bounded streaming arithmetic on private WAV files: float between steps, or signed 16-bit PCM.
 //! Source files are always decoded by the existing audio tool first.
 use super::*;
 use std::fs::File;
@@ -7,44 +7,68 @@ struct Input {
     file: BufReader<File>,
     rate: u32,
     channels: u16,
-    left: u32,
+    float: bool,
+    left: u64,
 }
 fn invalid(msg: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, msg)
 }
 impl Input {
+    /// For the mixer, which places sound between two speakers.
     fn open(path: &str) -> io::Result<Self> {
+        let all = Self::open_any(path)?;
+        if all.channels > 2 {
+            return Err(invalid("expected mono/stereo PCM16 or float"));
+        }
+        Ok(all)
+    }
+    fn open_any(path: &str) -> io::Result<Self> {
         let mut file = BufReader::new(File::open(path)?);
         let mut head = [0; 12];
         file.read_exact(&mut head)?;
-        if &head[..4] != b"RIFF" || &head[8..] != b"WAVE" {
+        if !matches!(&head[..4], b"RIFF" | b"RF64") || &head[8..] != b"WAVE" {
             return Err(invalid("expected RIFF/WAVE"));
         }
         let mut channels = 0;
         let mut rate = 0;
+        let mut float = false;
+        let mut long = 0;
         loop {
             let mut h = [0; 8];
             file.read_exact(&mut h)?;
             let size = u32::from_le_bytes(h[4..].try_into().unwrap());
             match &h[..4] {
-                b"fmt " if size >= 16 => {
-                    let mut f = [0; 16];
+                // RF64 keeps the length of the sound here, and 0xffffffff in its place.
+                b"ds64" if size >= 24 => {
+                    let mut f = [0; 24];
                     file.read_exact(&mut f)?;
+                    long = u64::from_le_bytes(f[8..16].try_into().unwrap());
+                    file.seek(SeekFrom::Current(
+                        i64::from(size) + i64::from(size % 2) - 24,
+                    ))?;
+                }
+                b"fmt " if size >= 16 => {
+                    let mut f = [0; 40];
+                    let known = size.min(40);
+                    file.read_exact(&mut f[..known as usize])?;
                     channels = u16::from_le_bytes([f[2], f[3]]);
                     rate = u32::from_le_bytes(f[4..8].try_into().unwrap());
-                    if f[..2] != [1, 0]
-                        || f[14..] != [16, 0]
-                        || !(1..=2).contains(&channels)
+                    // The extensible form names the same codes 24 bytes in.
+                    let code = if f[..2] == [0xfe, 0xff] { f[24] } else { f[0] };
+                    float = code == 3;
+                    if !matches!((code, f[14]), (1, 16) | (3, 32))
+                        || channels == 0
                         || !(1..=768000).contains(&rate)
                     {
-                        return Err(invalid("expected mono/stereo PCM16"));
+                        return Err(invalid("expected PCM16 or float"));
                     }
                     file.seek(SeekFrom::Current(
-                        i64::from(size) + i64::from(size % 2) - 16,
+                        i64::from(size) + i64::from(size % 2) - i64::from(known),
                     ))?;
                 }
                 b"data" if channels != 0 => {
-                    let stride = 2 * u32::from(channels);
+                    let size = if size == u32::MAX { long } else { size.into() };
+                    let stride = if float { 4 } else { 2 } * u64::from(channels);
                     if size == 0 || size % stride != 0 {
                         return Err(invalid("invalid PCM data length"));
                     }
@@ -52,6 +76,7 @@ impl Input {
                         file,
                         rate,
                         channels,
+                        float,
                         left: size / stride,
                     });
                 }
@@ -61,35 +86,64 @@ impl Input {
             }
         }
     }
+    /// The next `n` frames, silence after the end; full scale is 1.
     fn read(&mut self, n: usize) -> io::Result<Vec<f64>> {
-        let count = n.min(self.left as usize);
-        let mut bytes = vec![0; 2 * n * self.channels as usize];
-        self.file
-            .read_exact(&mut bytes[..2 * count * self.channels as usize])?;
-        self.left -= count as u32;
-        Ok(bytes
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|s| i16::from_le_bytes([s[0], s[1]]) as f64)
-            .collect())
+        let count = self.left.min(n as u64) as usize;
+        let ch = self.channels as usize;
+        let wide = if self.float { 4 } else { 2 };
+        let mut bytes = vec![0; wide * n * ch];
+        self.file.read_exact(&mut bytes[..wide * count * ch])?;
+        self.left -= count as u64;
+        Ok(if self.float {
+            let (samples, _) = bytes.as_chunks::<4>();
+            samples
+                .iter()
+                .map(|s| f32::from_le_bytes(*s) as f64)
+                .collect()
+        } else {
+            let (samples, _) = bytes.as_chunks::<2>();
+            samples
+                .iter()
+                .map(|s| i16::from_le_bytes(*s) as f64 / 32768.)
+                .collect()
+        })
     }
+}
+/// How far the sound goes; full scale is 1.
+pub(in super::super) fn peak(path: &str) -> io::Result<f64> {
+    let mut r = Input::open_any(path)?;
+    let mut top = 0f64;
+    while r.left > 0 {
+        for x in r.read(r.left.min(8192) as usize)? {
+            top = top.max(x.abs());
+        }
+    }
+    Ok(top)
 }
 fn writer(path: &str, rate: u32, ch: u16, len: u64) -> io::Result<BufWriter<File>> {
     let bytes = len
-        .checked_mul(2 * u64::from(ch))
-        .filter(|s| *s <= u64::from(u32::MAX - 36))
-        .ok_or_else(|| invalid("PCM length outside RIFF range"))? as u32;
+        .checked_mul(4 * u64::from(ch))
+        .ok_or_else(|| invalid("invalid PCM length"))?;
+    let long = bytes > u64::from(u32::MAX - 100);
+    let short = |n: u64| if long { u32::MAX } else { n as u32 }.to_le_bytes();
     let mut out = BufWriter::new(files::own_file(path)?);
-    out.write_all(b"RIFF")?;
-    out.write_all(&(bytes + 36).to_le_bytes())?;
-    out.write_all(b"WAVEfmt \x10\0\0\0\x01\0")?;
+    out.write_all(if long { b"RF64" } else { b"RIFF" })?;
+    out.write_all(&short(bytes + 36))?;
+    out.write_all(b"WAVE")?;
+    if long {
+        out.write_all(b"ds64\x1c\0\0\0")?;
+        for n in [bytes + 72, bytes, len] {
+            out.write_all(&n.to_le_bytes())?;
+        }
+        out.write_all(&[0; 4])?;
+    }
+    out.write_all(b"fmt \x10\0\0\0\x03\0")?;
     out.write_all(&ch.to_le_bytes())?;
     out.write_all(&rate.to_le_bytes())?;
-    out.write_all(&(rate * 2 * u32::from(ch)).to_le_bytes())?;
-    out.write_all(&(2 * ch).to_le_bytes())?;
-    out.write_all(b"\x10\0data")?;
-    out.write_all(&bytes.to_le_bytes())?;
+    out.write_all(&(rate * 4 * u32::from(ch)).to_le_bytes())?;
+    out.write_all(&(4 * ch).to_le_bytes())?;
+    out.write_all(b"\x20\0data")?;
+    out.write_all(&short(bytes))?;
     Ok(out)
 }
 pub(super) fn place(src: &str, out: &str, start: f64, pan: Option<f64>) -> io::Result<()> {
@@ -104,12 +158,12 @@ pub(super) fn place(src: &str, out: &str, start: f64, pan: Option<f64>) -> io::R
         None => vec![1.],
     };
     let ch = r.channels * gains.len() as u16;
-    let mut w = writer(out, r.rate, ch, u64::from(r.left) + lead)?;
-    io::copy(&mut io::repeat(0).take(lead * 2 * u64::from(ch)), &mut w)?;
+    let mut w = writer(out, r.rate, ch, r.left + lead)?;
+    io::copy(&mut io::repeat(0).take(lead * 4 * u64::from(ch)), &mut w)?;
     while r.left > 0 {
         for sample in r.read(r.left.min(8192) as usize)? {
             for gain in &gains {
-                w.write_all(&((sample * gain).round_ties_even() as i16).to_le_bytes())?;
+                w.write_all(&((sample * gain) as f32).to_le_bytes())?;
             }
         }
     }
@@ -163,7 +217,7 @@ pub(super) fn automix(paths: &[String], out: &str, p: &Value) -> Answer {
     }
     let total = files[0].left;
     let hop = ((rate as f64 * 0.005).round_ties_even() as u32).max(1);
-    let mut w = writer(out, rate, 1, total.into()).map_err(|e| e.to_string())?;
+    let mut w = writer(out, rate, 1, total).map_err(|e| e.to_string())?;
     let shared: Vec<_> = (0..count).filter(|&i| !channels[i].pinned).collect();
     let weights: Vec<_> = channels
         .iter()
@@ -177,7 +231,7 @@ pub(super) fn automix(paths: &[String], out: &str, p: &Value) -> Answer {
         (vec![0.; count], vec![0.; count], vec![0.; count]);
     let (mut held, mut clipped, mut hops) = (0u64, 0u64, 0u64);
     while files[0].left > 0 {
-        let n = hop.min(files[0].left) as usize;
+        let n = files[0].left.min(hop.into()) as usize;
         let seconds = n as f64 / rate as f64;
         let alpha = 1. - (-seconds / (settings.window_ms / 1000.)).exp();
         let step = settings.max_gain_rate_db_per_s / 2. * seconds;
@@ -187,8 +241,7 @@ pub(super) fn automix(paths: &[String], out: &str, p: &Value) -> Answer {
             .collect::<io::Result<Vec<_>>>()
             .map_err(|e| e.to_string())?;
         for &k in &shared {
-            let power = blocks[k].iter().map(|x| x * x).sum::<f64>() / (n as f64 * 32768. * 32768.)
-                * weights[k];
+            let power = blocks[k].iter().map(|x| x * x).sum::<f64>() / n as f64 * weights[k];
             history[k] = if hops == 0 {
                 power
             } else {
@@ -238,11 +291,11 @@ pub(super) fn automix(paths: &[String], out: &str, p: &Value) -> Answer {
             previous[k] = gain;
         }
         for x in mix {
-            let v = x.round_ties_even();
+            let v = (x * 32768.).round_ties_even();
             if !(-32768.0..=32767.).contains(&v) {
                 clipped += 1;
             }
-            w.write_all(&(v as i16).to_le_bytes())
+            w.write_all(&(x as f32).to_le_bytes())
                 .map_err(|e| e.to_string())?;
         }
         hops += 1;

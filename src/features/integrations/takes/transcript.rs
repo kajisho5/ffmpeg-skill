@@ -49,6 +49,10 @@ pub(super) fn validate(words: &mut [Word], path: &str, duration: f64) -> Result<
     let mut last = 0.;
     for w in words {
         w.text = w.text.split_whitespace().collect::<Vec<_>>().join(" ");
+        // The sound is often a little longer than the picture, and the last word ends in it.
+        if w.start < duration && w.end <= duration + 0.5 {
+            w.end = w.end.min(duration);
+        }
         if !matches!(w.kind.as_str(), "word" | "audio_event")
             || !w.start.is_finite()
             || !w.end.is_finite()
@@ -324,7 +328,14 @@ mod tests {
     }
     #[test]
     fn no_unreadable_listener_results() {
+        // a last word that runs a little past the picture ends with it
         let mut w = [token("late", 0.9)];
+        assert!(validate(&mut w, "voice", 0.95).is_ok());
+        assert_eq!((w[0].start, w[0].end), (0.9, 0.95));
+        // one that runs far past it, or begins after it, was not heard in this file
+        w[0].end = 1.46;
+        assert!(validate(&mut w, "voice", 0.95).is_err());
+        let mut w = [token("late", 0.96)];
         assert!(validate(&mut w, "voice", 0.95).is_err());
         w[0].end = w[0].start;
         assert!(validate(&mut w, "voice", 2.).is_err());
