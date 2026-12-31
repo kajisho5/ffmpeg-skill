@@ -1991,6 +1991,13 @@ def a_project_keeps_chapters_and_says_what_it_leaves_out(run):
             assert len(got) == 2 and all(abs(g[0] - s / part) < .05 for g, s in zip(got, starts)), (kind, got)
             assert got[1][1] == "B" and out["notes"] == ["z (%s) leaves out subtitles of its input" % kind], (got, out.get("notes"))
         assert doc["operations"][0]["source_carry"]["dropped"] == [dict(item="subtitles", reason="not_carried")]
+    # of two clips the second one's chapters go, whatever becomes of the first one's
+    two = [dict(id="a", path="carried.mp4"), dict(id="b", path="carried.mp4")]
+    doc = run(["video-editing/run", "-", "--no-overwrite"], stdin=json.dumps(dict(schema="video-editing/request@1", project=dict(
+        id="p", sources=two, operations=[dict(id="j", type="CONCAT", inputs=["a", "b"], params={})],
+        outputs=[dict(id="one", operation="j", path="both.mp4")]))))["result"]
+    left = [d["item"] for d in doc["operations"][0]["source_carry"]["dropped"]]
+    assert len(doc["outputs"][0]["probe"]["chapters"]) < 4 and "chapters" in left, (left, doc["outputs"][0]["probe"]["chapters"])
 
 
 @case
