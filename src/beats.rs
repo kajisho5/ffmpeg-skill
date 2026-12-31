@@ -4,7 +4,7 @@
 //! grid with nothing in the sound beside it is counted as such.
 
 use crate::round_to;
-use crate::tempo;
+use crate::tempo::{self, Sample};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 
@@ -190,7 +190,7 @@ impl Onsets {
 /// refine_onset_times(): each onset at the sample where its sound starts. An envelope knows it to one
 /// step only; the rise from the step before a moment to the step after it is largest where a sound
 /// starts, and out of silence the latest of the moments that are about as good is the right one.
-fn sharpen(times: &[f64], step: f64, pcm: &[f64], rate: i64) -> Vec<f64> {
+fn sharpen<S: Sample>(times: &[f64], step: f64, pcm: &[S], rate: i64) -> Vec<f64> {
     let w = whole(step * rate as f64).max(1);
     let hop = whole(rate as f64 * 0.00025).max(1);
     let one = |t: &f64| {
@@ -202,7 +202,7 @@ fn sharpen(times: &[f64], step: f64, pcm: &[f64], rate: i64) -> Vec<f64> {
         let mut energy = vec![0.0];
         let mut so_far = 0.0;
         for x in &pcm[base..pcm.len().min(hi + w + 1)] {
-            so_far += x * x;
+            so_far += x.value() * x.value();
             energy.push(so_far);
         }
         let scored: Vec<(f64, usize)> = (lo..=hi)
@@ -222,7 +222,7 @@ fn sharpen(times: &[f64], step: f64, pcm: &[f64], rate: i64) -> Vec<f64> {
 }
 
 /// What to measure in, and what counts.
-pub struct Ask<'a> {
+pub struct Ask<'a, S> {
     /// The envelope's real step in seconds.
     pub step: f64,
     /// The tempos looked for, in beats a minute.
@@ -230,14 +230,14 @@ pub struct Ask<'a> {
     pub min_confidence: f64,
     pub seconds: f64,
     /// The samples the envelope was made of, and how many a second.
-    pub pcm: &'a [f64],
+    pub pcm: &'a [S],
     pub rate: i64,
     /// Whether the other tempos in it are told as well.
     pub alternatives: bool,
 }
 
 /// beat_grid(): the grid as a result carries it.
-pub fn grid(envelope: &[f64], ask: &Ask) -> Map<String, Value> {
+pub fn grid<S: Sample>(envelope: &[f64], ask: &Ask<S>) -> Map<String, Value> {
     let step = ask.step;
     let (slow, fast) = (ask.range.0.min(ask.range.1), ask.range.0.max(ask.range.1));
     let range = (slow, fast);

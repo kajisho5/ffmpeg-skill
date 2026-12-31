@@ -5,6 +5,7 @@ docs/changes-5.0.md lists them for a reader.
     python3 tests/changed.py --program target/release/ffmpeg-skill [--only WORD]
 """
 import argparse
+import itertools
 import json
 import os
 import re
@@ -2342,6 +2343,39 @@ def every_shot_of_a_film_has_its_place_and_its_camera(run):
              f"-filter_complex [0:v][1:v]concat=n=2[v] -map [v] -map 2:a {coded}", "shots_turns.mp4")
     doc, shown = film("shots_turns.mp4", "6-7:1", "--fps 1")
     assert shown == "r" * 4 + "b" * 6, shown
+
+
+@case
+def a_camera_that_began_late_is_shown_from_there(run):
+    coded = "-c:v libx264 -preset ultrafast -crf 5 -c:a aac"
+    run.make("-f lavfi -i anoisesrc=d=10:c=pink:a=0.4:seed=7:r=48000 -af tremolo=f=0.6:d=0.8", "late_said.wav")
+    run.make(f"-f lavfi -i color=red:s=160x90:r=25:d=10 -i late_said.wav {coded}", "late_red.mp4")
+    def film(late, switch, sound_first=False, more="", lasts=10):
+        # a camera that began that late, or only its picture, and what is shown: b, or r for camera 0
+        clip = f"-f lavfi -i color=blue:s=160x90:r=25:d={lasts - late} -ss {0 if sound_first else late} -i late_said.wav"
+        run.make(f"-itsoffset {late} {clip} -t 10 -fps_mode passthrough {coded}" if sound_first else f"{clip} -t {10 - late} {coded}", "late_blue.mp4")
+        doc = run(f"multicam late_red.mp4 late_blue.mp4 -o late_film.mp4 --overwrite {switch} {more}")
+        text = subprocess.run(["ffmpeg", "-v", "error", "-i", "late_film.mp4", "-vf", "signalstats,metadata=print:key=lavfi.signalstats.UAVG:file=-",
+                               "-f", "null", "-"], cwd=run.at, capture_output=True, text=True, check=True).stdout
+        shown = "".join("b" if float(u) > 150 else "r" for u in re.findall(r"UAVG=([\d.]+)", text))
+        told = [(x["start"], x["end"], x["camera"]) for x in doc.get("diagnostics", {}).get("fallbacks", []) if x["code"] == "camera_not_started"]
+        return [(k, len(list(g))) for k, g in itertools.groupby(shown)], told
+
+    # less than a picture late: it is there from the start. 2 s late: from 2 s, and not never
+    def in_project():
+        return sum(c["out"] - c["in"] for c in json.loads((run.at / "late.json").read_text())["clips"])
+
+    assert film(0.01, "--switch 0-7:1", more="--write-project late.json") == ([("b", 175), ("r", 75)], [])
+    assert abs(in_project() - 10) < 0.002, in_project()
+    assert film(2, "--switch 0-7:1") == ([("r", 50), ("b", 125), ("r", 75)], [(0.0, 2.0, 0)])
+    # no flash of camera 0 before it, and none of the late camera at the end of its shot
+    assert film(0.1, "--switch 0-7:1", more="--write-project late.json") == ([("b", 175), ("r", 75)], [(0.0, 0.12, 1)])
+    assert abs(in_project() - 10) < 0.002, in_project()
+    assert film(7.5, "--auto 4") == ([("r", 250)], [(4.0, 8.0, 0)])
+    # nor when its picture is over right after it began
+    assert film(2, "--switch 0-7:1", lasts=2.2) == ([("r", 250)], [(0.0, 7.0, 0)])
+    # the picture alone is late: it does not stand still until it begins
+    assert film(3, "--switch 0-7:1", sound_first=True) == ([("r", 75), ("b", 100), ("r", 75)], [(0.0, 3.0, 0)])
 
 
 @case

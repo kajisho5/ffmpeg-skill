@@ -1,5 +1,16 @@
 # Changelog
 
+## 5.6.13
+
+- Say to agents that your own recordings, and files you trust, are edited right here without a sandbox. The advice on
+  untrusted media did not say what is trusted, and agents refused to open people's own clips. For uploads from
+  strangers and downloads of unknown origin it stays as it was.
+- Show a camera in `multicam` from where its picture began. One that began 0.01 s after the shot was left out of the
+  whole shot, and one whose picture came later than its sound stood still until then. There is no flash of another
+  camera before it or after it.
+- Find the beat with `scenes --beats` in a fifth of the memory: an hour of sound took 1,067 MB and takes 204.
+- Say in `SKILL.md` that a copy keeps every sound track of a video; of a file that is sound alone it keeps the first.
+
 ## 5.6.12
 
 - Keep `multicam` in time to the end. A camera that lost frames near a cut made every later picture late or early, one

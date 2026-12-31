@@ -30,6 +30,9 @@ Only the newest version is supported.
 
 ## Untrusted uploads
 
+This is about files from strangers and of unknown origin. Your own recordings, and files you trust, can be edited
+right on your machine. If an agent asks for a sandbox for one of those, tell it that the file is yours.
+
 Even `ffprobe`, previews and dry runs can parse media. The Rust program invokes native
 tools. Its input checks and protocol restrictions do not isolate those tools from the host.
 The skill gives instructions for isolation. It does not provision or verify a sandbox.

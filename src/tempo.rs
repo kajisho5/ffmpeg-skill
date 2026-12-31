@@ -22,6 +22,22 @@ const SAME: f64 = 0.03;
 const TOLD_FROM: f64 = 0.15;
 const TOLD_MAX: usize = 5;
 
+/// One sample of a sound, as a number in [-1, 1).
+pub trait Sample: Copy {
+    fn value(self) -> f64;
+}
+impl Sample for f64 {
+    fn value(self) -> f64 {
+        self
+    }
+}
+/// As it is decoded: a long piece of music takes a quarter of the memory.
+impl Sample for i16 {
+    fn value(self) -> f64 {
+        self as f64 / 32768.0
+    }
+}
+
 pub struct Tempo {
     /// From beat to beat, and the first, in seconds.
     pub interval: f64,
@@ -48,14 +64,14 @@ fn spread(v: &[f64]) -> f64 {
 }
 
 /// How loud each band is at every step.
-fn bands(pcm: &[f64], rate: f64, step: usize) -> Vec<Vec<f64>> {
+fn bands<S: Sample>(pcm: &[S], rate: f64, step: usize) -> Vec<Vec<f64>> {
     let count = pcm.len() / step + 1;
     let window: Vec<f64> = (0..LOOK)
         .map(|i| 0.5 - 0.5 * (2.0 * PI * i as f64 / (LOOK - 1) as f64).cos())
         .collect();
     let sample = |look: usize, i: usize| {
         let k = (look * step + i).checked_sub(LOOK / 2);
-        k.and_then(|k| pcm.get(k)).copied().unwrap_or(0.0) * window[i]
+        k.and_then(|k| pcm.get(k)).map_or(0.0, |s| s.value()) * window[i]
     };
     let bin = |hz: f64| ((hz * LOOK as f64 / rate).ceil() as usize).min(LOOK / 2);
     let mut out = vec![vec![0.0; count]; EDGES.len() - 1];
@@ -86,7 +102,7 @@ fn bands(pcm: &[f64], rate: f64, step: usize) -> Vec<Vec<f64>> {
 }
 
 /// What starts at every step: over all bands, and in the two lowest, where the drum and the bass are.
-fn starts(pcm: &[f64], rate: f64, step: usize) -> (Vec<f64>, Vec<f64>) {
+fn starts<S: Sample>(pcm: &[S], rate: f64, step: usize) -> (Vec<f64>, Vec<f64>) {
     let (mut all, mut low) = (vec![], vec![]);
     for (b, band) in bands(pcm, rate, step).iter().enumerate() {
         let quiet = band.iter().sum::<f64>() / band.len() as f64 * 1e-3 + 1e-12;
@@ -170,7 +186,7 @@ fn spectrum(c: &[f64], piece: usize) -> (Vec<f64>, usize) {
 }
 
 /// `rate`: samples a second of `pcm`; `step`: samples from one look to the next; `range`: beats a minute.
-pub fn of(pcm: &[f64], rate: f64, step: usize, (slow, fast): (f64, f64)) -> Option<Tempo> {
+pub fn of<S: Sample>(pcm: &[S], rate: f64, step: usize, (slow, fast): (f64, f64)) -> Option<Tempo> {
     let dt = step as f64 / rate;
     let (e, low) = starts(pcm, rate, step);
     let n = e.len();

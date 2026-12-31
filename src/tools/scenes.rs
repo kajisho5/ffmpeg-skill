@@ -8,9 +8,9 @@
 //! runs both on the same inputs.
 
 use crate::analysis::{
-    PROBED_VIDEO, Reader, decode_gray_frames, decode_pcm_mono_checked, default_font_file,
-    detect_scenes, dry_run_input_pending, guard_sidecar, input_length, read_pcm_mono, rms,
-    rms_envelope, seek_args, square_pixels, write_sidecar,
+    PROBED_VIDEO, Reader, decode_gray_frames, decode_whole, default_font_file, detect_scenes,
+    dry_run_input_pending, guard_sidecar, input_length, read_pcm_mono, rms, seek_args,
+    square_pixels, write_sidecar,
 };
 use crate::args::{
     Opt, Parsed, Ty, Val, apply_common, choice, common_plain, opt, parse, refuse_unread,
@@ -24,6 +24,7 @@ use crate::py::{g, py_str, repr};
 use crate::round_to;
 use crate::runner::{ffmpeg_base, ffmpeg_filters, run_ffmpeg};
 use crate::state::{DieOpts, die, die_with, info, note, parse_py_float, record_fallback, st};
+use crate::tempo::Sample;
 use crate::words;
 use serde_json::{Value, json};
 
@@ -402,6 +403,10 @@ fn f(v: &Value) -> f64 {
     v.as_f64().unwrap_or(0.0)
 }
 
+fn numbers(part: &[i16]) -> Vec<f64> {
+    part.iter().map(|s| s.value()).collect()
+}
+
 /// `LO-HI` in beats a minute.
 fn beat_range(text: &str) -> (f64, f64) {
     let plain = text.replace(' ', "");
@@ -609,8 +614,7 @@ pub fn main() {
     let peaks_db = a.flag("audio_peaks");
     let speech = a.flag("speech");
     // Only the beats look at the whole sound at once. Everything else is a number for each window of it.
-    let fine: Option<Vec<f64>> =
-        (beats && has_audio).then(|| decode_pcm_mono_checked(&input, BEAT_RATE, None, 0.0));
+    let fine: Option<Vec<i16>> = (beats && has_audio).then(|| decode_whole(&input, BEAT_RATE));
     let (mut env, mut peak_env, mut zcrs) = (vec![], vec![], vec![]);
     if has_audio {
         let rate = if peaks_db || speech || beats {
@@ -637,7 +641,7 @@ pub fn main() {
         let read = match &fine {
             Some(all) => {
                 for (step, each) in &mut readers {
-                    all.chunks(*step).for_each(each);
+                    all.chunks(*step).for_each(|part| each(&numbers(part)));
                 }
                 true
             }
@@ -773,8 +777,9 @@ pub fn main() {
         let block = ((BEAT_RATE as f64 * beat_step).round_ties_even() as usize).max(1);
         let pcm = fine.as_deref().unwrap_or(&[]);
         let least = a.float("min_confidence").unwrap_or(beats::MIN_CONFIDENCE);
+        let loud: Vec<f64> = pcm.chunks(block).map(|part| rms(&numbers(part))).collect();
         let mut grid = beats::grid(
-            &rms_envelope(pcm, block),
+            &loud,
             &beats::Ask {
                 step: block as f64 / BEAT_RATE as f64,
                 range,

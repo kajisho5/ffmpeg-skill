@@ -325,7 +325,7 @@ pub fn help() -> String {
     t.push_str(&format!("\nOUTPUT is one of: {}\n", super::out::known()));
     t.push_str(
         "Of several sound tracks a change that keeps the source's sound keeps only the first, and `notes` says so: `probe` shows them.\n\
-         A copy, as for another container or for tags, keeps them all.\n\
+         A copy of a video, as for another container or for tags, keeps them all.\n\
          Subtitles stay where the output can hold them and nothing is cut or sped up; `notes` says which do not.\n",
     );
     t

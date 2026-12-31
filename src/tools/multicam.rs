@@ -119,6 +119,8 @@ pub fn options() -> Vec<Opt> {
     o
 }
 
+/// Seconds. A picture that is there for less is a flash.
+const BRIEF: f64 = 0.25;
 type Cut = (f64, f64, usize);
 
 fn parse_switch(spec: &str, n: usize) -> Vec<Cut> {
@@ -422,6 +424,12 @@ pub fn main() {
     } else {
         die("give --switch or --auto (or --offsets-only)");
     };
+    // a camera that begins inside its shot is shown for no less than this
+    let least = match auto.filter(|a| *a != 0.0) {
+        _ if energy_mode => min_shot,
+        Some(step) if switch.as_deref().is_none_or(str::is_empty) => py_min(min_shot, step / 2.0),
+        _ => BRIEF,
+    };
     let mut filled: Vec<Cut> = vec![];
     let mut cursor = 0.0f64;
     for (s, e, c) in cuts {
@@ -564,8 +572,55 @@ pub fn main() {
         }
     }
     let frame = 1.0 / rate;
+    // where each picture begins on the reference's clock, which is after its sound in some files
+    let begins: Vec<f64> = (0..n).map(|c| offsets[c] + firsts[c] / ratios[c]).collect();
+    let late = |s: f64, e: f64, c: usize, shown: usize| {
+        let instead = if shown == c {
+            "its first picture stands in".to_string()
+        } else {
+            format!("using camera {shown}")
+        };
+        record_fallback(
+            &format!(
+                "camera {c} has not started at reference {s:.2}s; {instead} for that range ({s:.3}-{e:.3}s)"
+            ),
+            "camera_not_started",
+            vec![
+                ("start", json!(round_to(s, 3))),
+                ("end", json!(round_to(e, 3))),
+                ("requested_camera", json!(c)),
+                ("camera", json!(shown)),
+                ("starts_at", json!(round_to(begins[c], 3))),
+            ],
+        );
+    };
     let mut shots: Vec<Cut> = vec![];
-    for &(s, e, c) in &filled {
+    for &(mut s, e, c) in &filled {
+        // A camera that began late is shown from where it began, on a frame of the film. Until then it is camera 0,
+        // but not for a flash: the shot before goes on for that long, and at the start the first picture stands in.
+        if c != 0 && begins[c] - s >= frame {
+            let from = (begins[c] * rate - 1e-6).ceil() / rate;
+            if py_min(e, ends[c]) - from < py_max(least, frame) {
+                late(s, e, c, 0);
+                shots.push((s, e, 0));
+                continue;
+            }
+            match shots.last_mut() {
+                None if from - s < BRIEF => late(s, from, c, c),
+                Some(before)
+                    if from - s < BRIEF && (before.2 == 0 || from <= ends[before.2] + frame) =>
+                {
+                    late(s, from, c, before.2);
+                    before.1 = from;
+                    s = from;
+                }
+                _ => {
+                    late(s, from, c, 0);
+                    shots.push((s, from, 0));
+                    s = from;
+                }
+            }
+        }
         if c == 0 || e <= ends[c] + frame {
             shots.push((s, e, c));
             continue;
@@ -608,20 +663,8 @@ pub fn main() {
         let mut c = c0;
         let mut src_s = (s - offsets[c]) * ratios[c];
         let mut src_e = (e - offsets[c]) * ratios[c];
-        if src_s < 0.0 || src_e <= firsts[c] {
-            record_fallback(
-                &format!(
-                    "camera {c} has not started at reference {s:.2}s; using camera 0 for that range ({s:.3}-{e:.3}s)"
-                ),
-                "camera_not_started",
-                vec![
-                    ("start", json!(round_to(s, 3))),
-                    ("end", json!(round_to(e, 3))),
-                    ("requested_camera", json!(c)),
-                    ("camera", json!(0)),
-                    ("starts_at", json!(round_to(offsets[c], 3))),
-                ],
-            );
+        if src_e <= firsts[c] {
+            late(s, e, c, 0);
             c = 0;
             src_s = s;
             src_e = e;
@@ -666,10 +709,20 @@ pub fn main() {
             frames(s, e).max(1)
         ));
         labels.push(format!("[v{i}]"));
+        // a project has no picture that stands: camera 0 keeps the place there, or less than a frame more at the end
+        let waits = src_s <= -frame * ratios[c];
+        if waits {
+            project_clips.push(json!({
+                "src": inputs[0],
+                "in": round_to(s, 3),
+                "out": round_to(s - src_s / ratios[c], 3),
+            }));
+        }
         let mut clip = Map::new();
         clip.insert("src".into(), json!(inputs[c]));
-        clip.insert("in".into(), json!(round_to(src_s, 3)));
-        clip.insert("out".into(), json!(round_to(src_e, 3)));
+        clip.insert("in".into(), json!(round_to(src_s.max(0.0), 3)));
+        let more = if waits { 0.0 } else { py_max(0.0, -src_s) };
+        clip.insert("out".into(), json!(round_to(src_e + more, 3)));
         if (ratios[c] - 1.0).abs() > 1e-7 {
             clip.insert("speed".into(), json!(round_to(ratios[c], 9)));
         }

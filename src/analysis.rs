@@ -267,18 +267,30 @@ pub fn decode_pcm_mono_checked(
     seconds: Option<f64>,
     start: f64,
 ) -> Vec<f64> {
-    decoded(path, rate, seconds, start).unwrap_or_else(|stderr| {
-        let err = stderr.trim();
-        let mut opts = DieOpts::default();
-        if let Some((reason, hint, details)) = crate::runner::classify_ffmpeg_failure(err) {
-            (opts.reason, opts.hint, opts.details) = (Some(reason), Some(hint), Some(details));
-        }
-        die_with(
-            "ffmpeg",
-            format!("could not decode audio from {path}:\n{err}"),
-            opts,
-        )
-    })
+    decoded(path, rate, seconds, start).unwrap_or_else(|stderr| undecoded(path, &stderr))
+}
+
+fn undecoded(path: &str, stderr: &str) -> ! {
+    let err = stderr.trim();
+    let mut opts = DieOpts::default();
+    if let Some((reason, hint, details)) = crate::runner::classify_ffmpeg_failure(err) {
+        (opts.reason, opts.hint, opts.details) = (Some(reason), Some(hint), Some(details));
+    }
+    die_with(
+        "ffmpeg",
+        format!("could not decode audio from {path}:\n{err}"),
+        opts,
+    )
+}
+
+/// The whole sound as it is decoded, two bytes a sample; a file that cannot be decoded ends the run.
+pub fn decode_whole(path: &str, rate: i64) -> Vec<i16> {
+    let mut all = vec![];
+    let ran = stream_pcm(path, rate, |piece| all.extend_from_slice(piece));
+    match ran {
+        Ok(()) => all,
+        Err(stderr) => undecoded(path, &stderr),
+    }
 }
 
 /// decode_pcm_mono(path, rate, seconds=, start=, check=False)
@@ -315,34 +327,45 @@ pub type Reader<'a> = (usize, &'a mut dyn FnMut(&[f64]));
 /// of `readers` is a block length in samples and what is done with every block; the last may be shorter.
 /// False when the file cannot be decoded: what was handed over is then no measurement.
 pub fn read_pcm_mono(path: &str, rate: i64, readers: &mut [Reader]) -> bool {
-    let cmd = guard_input_names(pcm_call(path, rate, None, 0.0, None));
-    refuse_url_media(&cmd);
-    let limit = limit_for(&cmd);
     let mut held: Vec<Vec<f64>> = readers.iter().map(|_| vec![]).collect();
-    let mut any = false;
-    let ran = crate::runner::stream_whole(&cmd, 1 << 16, limit, |piece| {
-        any = true;
-        let samples = piece.as_chunks::<2>().0.iter();
-        let samples: Vec<f64> = samples
-            .map(|b| i16::from_le_bytes(*b) as f64 / 32768.0)
-            .collect();
+    let ran = stream_pcm(path, rate, |piece| {
+        let samples: Vec<f64> = piece.iter().map(|s| *s as f64 / 32768.0).collect();
         for ((step, each), held) in readers.iter_mut().zip(&mut held) {
             held.extend_from_slice(&samples);
             let whole = held.len() / *step * *step;
             held[..whole].chunks(*step).for_each(&mut **each);
             held.drain(..whole);
         }
-        true
     });
-    let Some(out) = ran else {
-        timed_out(&cmd, limit.unwrap_or(0.0))
-    };
     for ((_, each), held) in readers.iter_mut().zip(&held) {
         if !held.is_empty() {
             each(held);
         }
     }
-    out.code == 0 && any
+    ran.is_ok()
+}
+
+/// The first audio track as mono samples, a piece at a time, or what ffmpeg says when there are none.
+fn stream_pcm(path: &str, rate: i64, mut each: impl FnMut(&[i16])) -> Result<(), String> {
+    let cmd = guard_input_names(pcm_call(path, rate, None, 0.0, None));
+    refuse_url_media(&cmd);
+    let limit = limit_for(&cmd);
+    let mut any = false;
+    let ran = crate::runner::stream_whole(&cmd, 1 << 16, limit, |piece| {
+        any = true;
+        let samples = piece.as_chunks::<2>().0.iter();
+        let samples: Vec<i16> = samples.map(|b| i16::from_le_bytes(*b)).collect();
+        each(&samples);
+        true
+    });
+    let Some(out) = ran else {
+        timed_out(&cmd, limit.unwrap_or(0.0))
+    };
+    if out.code == 0 && any {
+        Ok(())
+    } else {
+        Err(out.stderr)
+    }
 }
 
 /// The call that decodes the first audio track to mono samples on the clock of the file.
