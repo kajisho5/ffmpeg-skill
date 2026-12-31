@@ -2323,8 +2323,8 @@ def every_shot_of_a_film_has_its_place_and_its_camera(run):
     run.make(f"-f lavfi -i color=red:s=160x90:r=25:d=5 -i shots_said.wav {coded}", "shots_short.mp4")
     run.make(f"-f lavfi -i color=blue:s=160x90:r=25:d=9.9 -ss 0.01 -i shots_said.wav -t 9.9 {coded}", "shots_blue.mp4")
 
-    def film(first, switch):
-        doc = run(f"multicam {first} shots_blue.mp4 -o shots_film.mp4 --switch {switch}")
+    def film(first, switch, more=""):
+        doc = run(f"multicam {first} shots_blue.mp4 -o shots_film.mp4 --switch {switch} {more}")
         text = subprocess.run(["ffmpeg", "-v", "error", "-i", "shots_film.mp4", "-vf", "signalstats,metadata=print:key=lavfi.signalstats.UAVG:file=-",
                                "-f", "null", "-"], cwd=run.at, capture_output=True, text=True, check=True).stdout
         return doc, "".join("b" if float(u) > 150 else "r" for u in re.findall(r"UAVG=([\d.]+)", text))
@@ -2335,7 +2335,13 @@ def every_shot_of_a_film_has_its_place_and_its_camera(run):
     # camera 0 has no picture after 5 s: its last one stays, and the shot after it is where it belongs
     doc, shown = film("shots_short.mp4", "2-3:1,6-7:1")
     assert shown == "r" * 50 + "b" * 25 + "r" * 75 + "b" * 25 + "r" * 75, (len(shown), shown)
-    assert "its last picture stays from 7.00 to 10.00s" in " ".join(doc["notes"]), doc["notes"]
+    stays = re.findall(r"its last picture stays from ([\d.]+) to ([\d.]+)s", " ".join(doc["notes"]))
+    assert stays == [("5.00", "6.00"), ("7.00", "10.00")], doc["notes"]
+    # and it is the last one too in a film of fewer pictures: this camera is blue for its last second only
+    run.make(f"-f lavfi -i color=red:s=160x90:r=25:d=4 -f lavfi -i color=blue:s=160x90:r=25:d=1 -i shots_said.wav "
+             f"-filter_complex [0:v][1:v]concat=n=2[v] -map [v] -map 2:a {coded}", "shots_turns.mp4")
+    doc, shown = film("shots_turns.mp4", "6-7:1", "--fps 1")
+    assert shown == "r" * 4 + "b" * 6, shown
 
 
 @case

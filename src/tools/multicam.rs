@@ -627,16 +627,22 @@ pub fn main() {
             src_e = e;
         }
         rendered.push((s, e, c));
-        // where the picture of camera 0 is over there is no other to take: its last one stays
+        // Where the picture of camera 0 is over there is no other to take: its last one stays. It is repeated before
+        // `fps`, which otherwise lets go of it when it takes fewer pictures than the camera has.
         let own = metas[c]["video"]["fps"].as_f64().filter(|f| *f > 0.0);
         let own = own.map_or(frame, |f| frame.max(1.0 / f));
-        let mut show = src_s;
-        if c == 0 && s > ends[c] - 0.5 * own {
-            show = (ends[c] - 1.5 * own).max(0.0);
-            if e > ends[c] + frame {
+        let (mut show, mut stay) = (src_s, String::new());
+        let (begins_after, goes_past) = (s > ends[c] - 0.5 * own, e > ends[c] + frame);
+        if c == 0 && (begins_after || goes_past) {
+            stay = format!("tpad=stop_mode=clone:stop_duration={:.4},", 2.0 * own);
+            if begins_after {
+                show = ends[c];
+            }
+            if goes_past {
                 note(format!(
-                    "the picture of camera 0 ends at {:.2}s: its last picture stays from {s:.2} to {e:.2}s",
-                    ends[c]
+                    "the picture of camera 0 ends at {:.2}s: its last picture stays from {:.2} to {e:.2}s",
+                    ends[c],
+                    s.max(ends[c])
                 ));
             }
         }
@@ -655,7 +661,7 @@ pub fn main() {
             format!("PTS-{show:.4}/TB")
         };
         parts.push(format!(
-            "[{c}:v]trim=end={src_e:.4},setpts={retime},fps={fps_text}:start_time=0,{}{sq}{geo},tpad=stop_mode=clone:stop=-1,trim=end_frame={}[v{i}]",
+            "[{c}:v]trim=end={src_e:.4},{stay}setpts={retime},fps={fps_text}:start_time=0,{}{sq}{geo},tpad=stop_mode=clone:stop=-1,trim=end_frame={}[v{i}]",
             convert[c],
             frames(s, e).max(1)
         ));

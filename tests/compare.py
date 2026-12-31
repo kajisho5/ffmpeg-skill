@@ -4000,7 +4000,7 @@ def what_varied(a, b):
     said = []
     a, b = json.loads(json.dumps(a)), json.loads(json.dumps(b))
     da, db = (x.pop("decoded", None) or {} for x in (a, b))
-    rows = []
+    rows, heads = [], []
     for d in (da, db):
         text, names, seen = d.pop("av", None) or "", {}, []
         for stream, kind in re.findall(r"^#media_type (\d+): (\w+)", text, re.M):
@@ -4009,6 +4009,8 @@ def what_varied(a, b):
             names[stream] = kind if seen.count(kind) == 1 else f"{kind} {seen.count(kind)}"
         lines = [[f.strip() for f in line.split(",")] for line in text.splitlines() if line and line[0] != "#"]
         rows.append([[names.get(r[0], f"stream {r[0]}"), *r[1:]] for r in lines])
+        about = re.findall(r"^#(\w+) (\d+): (.*)", text, re.M)
+        heads.append({(what, names.get(stream, f"stream {stream}")): value for what, stream, value in about if what != "media_type"})
     for what in sorted({r[0] for part in rows for r in part}):
         one, two = ([r for r in part if r[0] == what] for part in rows)
         if len(one) != len(two):
@@ -4018,6 +4020,9 @@ def what_varied(a, b):
         other = sum(x[-1] != y[-1] for x, y in zip(one, two))
         if other:
             said.append(f"samples of the {what} in {other} of {len(one)}")
+    for what, stream in sorted(set(heads[0]) & set(heads[1])):
+        if heads[0][what, stream] != heads[1][what, stream]:
+            said.append(f"{'TIME BASE' if what == 'tb' else what} of the {stream}")
     if da != db:
         said.append("what is said of the streams")
     said += [f"the answer's {k}" for k in sorted(set(a) | set(b)) if a.get(k) != b.get(k)]
