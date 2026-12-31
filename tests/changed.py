@@ -3272,11 +3272,17 @@ def review_asks_the_person_and_brings_back_an_edit(run):
     answer(fails=1)
 
     # it returns at once, with a picture where no page is open; the page shows what would be made
+    (run.at / "film_question.png").write_bytes(b"somebody else's")
     first = ask(question)
+    assert first["picture"] == "film_question-2.png" and (run.at / "film_question.png").read_bytes() == b"somebody else's", first
+    assert [o["begins"] for o in first["openings"]] == ["Wait one minute.", "Hello and welcome."], first
+    assert first["unsure"] == [{"cut": 7, "words": "So", "before": "", "after": "grind it fresh."}], first
+    assert first["next"].endswith("""--answer '{"cut":[7],"opening":2}'""") or first["next"].endswith("""--answer '{"opening":2,"cut":[7]}'"""), first
     assert first["status"] == "asked" and not first["opened"] and first["address"].startswith("http://127.0.0.1:"), first
     assert (run.at / first["picture"]).read_bytes()[:4] == b"\x89PNG", first
     assert answer(" --wait 0")["status"] == "waiting"
-    assert ask(question, " --no-overwrite")["why"].startswith("this is on the screen already")
+    again = ask(question, " --no-overwrite")
+    assert again["status"] == "waiting" and all(again[k] == first[k] for k in ("picture", "openings", "next", "address")), again
     assert ask({"unsure": [7]}, " --no-overwrite")["why"].startswith("another question")
     plans = post(first["address"], "plans", {"cut": [0]})["plans"]
     assert len(plans) == 2 and plans[0]["seconds"] < plans[1]["seconds"] and plans[0]["title"]["lines"], plans
@@ -3304,10 +3310,31 @@ def review_asks_the_person_and_brings_back_an_edit(run):
     else:
         raise AssertionError("the page of an answered question is still there")
 
+    # only about words: the call it names is one that is taken, and what they wish goes along
+    only = ask({"unsure": [7]})
+    assert run(shlex.split(only["next"])[1:], env=env)["cut"] == [7], only
+    assert answer("""='{"cut":[],"wish":"slower"}'""")["wish"] == "slower"
+
+    # a browser that starts and shows nothing is none; one that asks for the page has it
+    if os.name == "posix" and sys.platform != "darwin":
+        there = run.at / "bin"
+        there.mkdir()
+        def browser(does):
+            (there / "xdg-open").write_text(f"#!{sys.executable}\n{does}\n")
+            (there / "xdg-open").chmod(0o755)
+            run_env = dict(env, DISPLAY=":9", PATH=f"{there}{os.pathsep}{os.environ['PATH']}")
+            return run(["review", "film.mp4", "--ask", json.dumps(question), *shlex.split(said)], env=run_env)
+        assert not browser("raise SystemExit(3)")["opened"]
+        doc = browser("import sys, urllib.request\nurllib.request.urlopen(sys.argv[1]).read()")
+        assert doc["opened"] and "picture" not in doc and doc["next"].endswith("--answer"), doc
+
     # an answer about a film that is another one now is not used
     ask(question)
     run.make("-i made.mp4 -c copy", "film.mp4")
     assert "changed after the question" in answer(" 1", fails=1)["error"]["message"]
+    ask({"unsure": [7]}, """ --edit '{"keep":"1"}'""", fails=1)
+    # it may take a minute; with the doubtful word left in it is longer than that
+    ask({"unsure": [1]}, """ --edit '{"max_seconds":1}'""", fails=1)
     for wrong in ({"opening": [{"from": 1}]}, {"opening": [{"from": 1}, {"from": 99}]}, {"unsure": ["so"]}, {}):
         ask(wrong, fails=1)
 

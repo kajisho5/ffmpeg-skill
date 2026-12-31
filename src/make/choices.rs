@@ -91,14 +91,13 @@ fn frame(src: &Source, c: &Candidate, w: u32, h: u32, letters: &mut Letters) -> 
     rounded(on, 16.0)
 }
 
-/// Draw them and write a PNG. None when a frame could not be read.
+/// Draw them as a PNG. None when a frame could not be read.
 pub fn draw(
     src: &Source,
     all: &[Candidate],
     language: &str,
     letters: &mut Letters,
-    out: &str,
-) -> Option<()> {
+) -> Option<Vec<u8>> {
     let size = &all.first()?.plan.frame;
     let k = (CARD.0 / size.width as f32).min(CARD.1 / size.height as f32);
     let (w, h) = (
@@ -151,6 +150,5 @@ pub fn draw(
             write(l, x, y + 80.0 + n as f32 * step, &quiet);
         }
     }
-    let png = on.encode_png().ok()?;
-    ffskill::files::whole_bytes(out, &png).ok()
+    on.encode_png().ok()
 }

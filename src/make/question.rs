@@ -18,8 +18,9 @@ use ffskill::py::shell_quote;
 use ffskill::state::{die, die_hint, st};
 use senses::letters::Letters;
 use serde_json::{Map, Value, json};
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Command, Stdio};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -53,6 +54,20 @@ pub struct Question {
 pub struct Pick {
     pub opening: usize,
     pub cut: Vec<usize>,
+    pub wish: String,
+    /// `you`, or `ai` where it was left to the agent.
+    pub by: String,
+}
+
+impl Pick {
+    fn of(opening: usize, cut: &[usize]) -> Pick {
+        Pick {
+            opening,
+            cut: cut.to_vec(),
+            wish: String::new(),
+            by: "you".into(),
+        }
+    }
 }
 
 fn whole(v: &Value) -> Option<usize> {
@@ -130,7 +145,13 @@ impl Question {
                 return Err(format!("word {} is not in the edit it starts from", o.from));
             }
         }
-        self.unsure.iter().try_for_each(|u| last(u.1))
+        self.unsure.iter().try_for_each(|&(a, b)| {
+            last(b)?;
+            match stays[a - 1..b].contains(&true) {
+                true => Ok(()),
+                false => Err(format!("word {a} is not in the edit it starts from")),
+            }
+        })
     }
 
     /// The edit a choice stands for.
@@ -185,7 +206,7 @@ impl Question {
             .keys()
             .find(|k| !["opening", "cut", "wish", "by"].contains(&k.as_str()))
         {
-            return Err(format!("{k} is not one of opening, cut"));
+            return Err(format!("{k} is not one of opening, cut, wish, by"));
         }
         let opening = match (&v["opening"], self.openings.len()) {
             (Value::Null, 0) => 0,
@@ -206,17 +227,34 @@ impl Question {
                 .collect::<Result<_, _>>()?,
             _ => return Err("cut is a list".into()),
         };
-        Ok(Pick { opening, cut })
+        let wish = match &v["wish"] {
+            Value::Null => String::new(),
+            Value::String(s) => s.trim().chars().take(2000).collect(),
+            _ => return Err("wish is a text".into()),
+        };
+        let by = match v["by"].as_str() {
+            None if v["by"].is_null() => "you",
+            Some(by @ ("you" | "ai")) => by,
+            _ => return Err("by is you or ai".into()),
+        };
+        Ok(Pick {
+            opening,
+            cut,
+            wish,
+            by: by.into(),
+        })
     }
 
-    fn told(&self, pick: &Pick, wish: &str, by: &str, e: &Edit) -> Value {
-        json!({
-            "opening": (!self.openings.is_empty()).then_some(pick.opening + 1),
-            "cut": pick.cut.iter().map(|i| self.unsure_json(*i)).collect::<Vec<_>>(),
-            "wish": wish,
-            "by": by,
-            "edit": e.to_json(),
-        })
+    /// How a person's words are handed in: the second opening, and what goes.
+    fn example(&self) -> String {
+        let cut: Vec<Value> = (0..self.unsure.len())
+            .map(|i| self.unsure_json(i))
+            .collect();
+        match (self.openings.is_empty(), cut.is_empty()) {
+            (_, true) => "2".into(),
+            (true, _) => shell_quote(&json!({ "cut": cut }).to_string()),
+            _ => shell_quote(&json!({"opening": 2, "cut": cut}).to_string()),
+        }
     }
 }
 
@@ -266,13 +304,19 @@ fn state_of(src: &str, ask: &Ask) -> Value {
     json!([identity(src), ask.file.as_deref().and_then(identity)])
 }
 
-/// Is somebody still answering at this address? The page of a machine that was off is gone.
-fn alive(address: &str) -> bool {
-    let at = address
-        .strip_prefix("http://")
-        .and_then(|a| a.split('/').next())
-        .and_then(|a| a.parse().ok());
-    at.is_some_and(|a| std::net::TcpStream::connect_timeout(&a, Duration::from_secs(1)).is_ok())
+/// Does the page with this question still answer, and did a browser ask for it? The page of a machine that was
+/// off is gone, and its port may be another program's by now.
+fn alive(address: &str) -> Option<bool> {
+    let (host, secret) = address.strip_prefix("http://")?.split_once('/')?;
+    let limit = Some(Duration::from_secs(2));
+    let mut c =
+        std::net::TcpStream::connect_timeout(&host.parse().ok()?, Duration::from_secs(1)).ok()?;
+    c.set_read_timeout(limit).ok()?;
+    write!(c, "GET /{secret}alive HTTP/1.1\r\nHost: {host}\r\n\r\n").ok()?;
+    let mut said = String::new();
+    c.take(4096).read_to_string(&mut said).ok()?;
+    let v: Value = serde_json::from_str(said.split_once("\r\n\r\n")?.1).ok()?;
+    v["seen"].as_bool()
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -336,13 +380,35 @@ impl Film {
 
     fn plans(&self, cut: &[usize]) -> Result<Vec<(Edit, Plan)>, String> {
         (0..self.question.openings.len().max(1))
-            .map(|opening| {
-                self.plan(&Pick {
-                    opening,
-                    cut: cut.to_vec(),
-                })
-            })
+            .map(|opening| self.plan(&Pick::of(opening, cut)))
             .collect()
+    }
+
+    /// The choice as it is kept and handed on: it can be made, or it is no answer.
+    fn told(&self, pick: &Pick) -> Result<Value, String> {
+        let (q, (e, _)) = (&self.question, self.plan(pick)?);
+        Ok(json!({
+            "opening": (!q.openings.is_empty()).then_some(pick.opening + 1),
+            "cut": pick.cut.iter().map(|i| q.unsure_json(*i)).collect::<Vec<_>>(),
+            "wish": pick.wish,
+            "by": pick.by,
+            "edit": e.to_json(),
+        }))
+    }
+
+    /// The question in words, for the chat.
+    fn in_words(&self, plans: &[(Edit, Plan)]) -> (Value, Value) {
+        let d = self.data();
+        let list = |k: &str| d[k].as_array().cloned().unwrap_or_default();
+        let openings = list("openings").into_iter().zip(plans).enumerate();
+        let openings = openings.map(|(i, (o, (_, p)))| {
+            json!({"number": i + 1, "title": o["title"], "begins": o["words"], "why": o["why"], "seconds": super::cache::short(p.seconds())})
+        });
+        let unsure = list("unsure").into_iter().enumerate();
+        let unsure = unsure.map(|(i, u)| {
+            json!({"cut": self.question.unsure_json(i), "words": u[1], "before": u[0], "after": u[2]})
+        });
+        (openings.collect(), unsure.collect())
     }
 
     fn all_doubts(&self) -> Vec<usize> {
@@ -397,6 +463,7 @@ struct Screen {
     work: String,
     /// Since when no page is open.
     alone: Mutex<Option<Instant>>,
+    seen: std::sync::atomic::AtomicBool,
     answered: Mutex<Option<Instant>>,
 }
 
@@ -429,7 +496,7 @@ impl Screen {
             .map(|i| q.unsure_json(i))
             .collect();
         let opening = (!q.openings.is_empty()).then(|| v["opening"].as_u64().unwrap_or(1));
-        json!({"opening": opening, "cut": cut}).to_string()
+        json!({"opening": opening, "cut": cut, "wish": v["wish"], "by": v["by"]}).to_string()
     }
 
     /// `/letters/PLANS/CANDIDATE/PAGE/UNIT.png` and `/letters/PLANS/CANDIDATE/title.png`.
@@ -450,18 +517,7 @@ impl Screen {
     fn take(&self, body: &[u8]) -> Result<Value, String> {
         let v: Value = serde_json::from_slice(body).map_err(|e| e.to_string())?;
         let pick = self.film.question.picked(&self.asked(&v))?;
-        let wish: String = v["wish"]
-            .as_str()
-            .unwrap_or("")
-            .trim()
-            .chars()
-            .take(2000)
-            .collect();
-        let by = if v["by"] == "ai" { "ai" } else { "you" };
-        let told = self
-            .film
-            .question
-            .told(&pick, &wish, by, &self.film.edit(&pick));
+        let told = self.film.told(&pick)?;
         if !self.kept.change(&self.address, |k| {
             k["state"] = json!("answered");
             k["answer"] = told;
@@ -496,6 +552,12 @@ impl Screen {
         let or_error = |r: Result<Value, String>| {
             Answer::Json(r.unwrap_or_else(|e| json!({"error": e})).to_string())
         };
+        if asked.path == "/alive" {
+            // asked by the program, not by a page
+            let seen = self.seen.load(Ordering::Relaxed);
+            return Answer::Json(json!({ "seen": seen }).to_string());
+        }
+        self.seen.store(true, Ordering::Relaxed);
         *held(&self.alone) = (asked.path == "/bye").then(Instant::now);
         match (asked.method.as_str(), asked.path.as_str()) {
             ("GET", "/") => {
@@ -541,9 +603,9 @@ impl Screen {
 }
 
 /// The program that stays: it says its address in one line, and nothing after that.
-fn hold(film: Film, kept: Kept) -> ! {
+fn hold(film: Film, kept: Kept, port: u16) -> ! {
     let server =
-        Server::open(0).unwrap_or_else(|e| die(format!("cannot answer on this machine: {e}")));
+        Server::open(port).unwrap_or_else(|e| die(format!("cannot answer on port {port}: {e}")));
     let address = server.address();
     let screen = Arc::new(Screen {
         film,
@@ -553,6 +615,7 @@ fn hold(film: Film, kept: Kept) -> ! {
         copy: Mutex::new(None),
         work: ffskill::runner::make_temp_dir("question-"),
         alone: Mutex::new(None),
+        seen: false.into(),
         answered: Mutex::new(None),
     });
     screen.kept.put(&json!({"address": address}));
@@ -587,9 +650,13 @@ fn say(doc: &Value) -> ! {
     if st().json {
         println!("{doc}");
     } else {
-        for k in ["why", "address", "picture", "next"] {
-            if let Some(t) = doc[k].as_str() {
-                println!("{t}");
+        for k in [
+            "why", "wish", "address", "picture", "openings", "unsure", "next",
+        ] {
+            match &doc[k] {
+                Value::String(t) if !t.is_empty() => println!("{t}"),
+                Value::Array(l) => l.iter().for_each(|v| println!("{v}")),
+                _ => {}
             }
         }
     }
@@ -641,6 +708,13 @@ pub fn ask(a: &Parsed, src: Source, mut ask: Ask, base: Edit) -> ! {
     {
         *f = p.to_string_lossy().into_owned();
     }
+    if let Some(m) = &mut ask.model
+        && std::path::Path::new(&*m).is_dir()
+        && super::listen::installed_model(m).is_none()
+        && let Ok(p) = std::path::absolute(&*m)
+    {
+        *m = p.to_string_lossy().into_owned();
+    }
     let kept = Kept::of(&src.path);
     let path = src.path.clone();
     let state = state_of(&path, &ask);
@@ -651,7 +725,11 @@ pub fn ask(a: &Parsed, src: Source, mut ask: Ask, base: Edit) -> ! {
         )
     });
     if std::env::var_os(HOLDS).is_some() {
-        hold(film, kept);
+        hold(
+            film,
+            kept,
+            a.int("port").unwrap_or(0).clamp(0, 65535) as u16,
+        );
     }
     let whole = json!({
         "ask": v, "edit": base.to_json(), "of": state,
@@ -659,27 +737,23 @@ pub fn ask(a: &Parsed, src: Source, mut ask: Ask, base: Edit) -> ! {
     });
     if let Some(old) = kept.get()
         && old["state"] == "waiting"
-        && old["address"].as_str().is_some_and(alive)
+        && old["address"].as_str().and_then(alive).is_some()
         && !st().overwrite
     {
         let same = whole
             .as_object()
             .is_some_and(|w| w.iter().all(|(k, v)| old[k] == *v));
-        say(&json!({
-            "status": "waiting",
-            "why": if same {
-                "this is on the screen already, and nobody has answered yet"
-            } else {
-                "another question about this film is still on the screen: take its answer first, or ask anew with --overwrite"
-            },
-            "address": old["address"],
-            "next": next(&a.input),
-        }));
+        let mut told = waiting(&old, &a.input);
+        if !same {
+            told["why"] = json!(
+                "another question about this film is still waiting: take its answer first, or ask anew with --overwrite"
+            );
+        }
+        say(&told);
     }
-    // what cannot be shown is said now, and not on a page
-    let plans = film
-        .plans(&film.all_doubts())
-        .unwrap_or_else(|e| die(e.to_string()));
+    // What cannot be made is said now, and not on a page: with every doubtful word left in it is longest.
+    let _ = film.plans(&[]).unwrap_or_else(|e| die(e));
+    let plans = film.plans(&film.all_doubts()).unwrap_or_else(|e| die(e));
     let address = start(a, &whole).unwrap_or_else(|e| {
         die(format!(
             "the page with the question could not be opened: {e}"
@@ -694,29 +768,65 @@ pub fn ask(a: &Parsed, src: Source, mut ask: Ask, base: Edit) -> ! {
             "FFMPEG_SKILL_CACHE names a folder that can be written to",
         );
     }
-    let opened = !a.flag("no_open") && page::show(&address);
+    let opened = !a.flag("no_open") && opens(&address);
     let mut told = json!({"status": "asked", "opened": opened, "address": address});
-    if !opened {
-        let name = format!("{}_question.png", ffskill::captions::splitext_root(&path));
-        told["picture"] = json!(picture(&film, &plans, &name));
-        told["why"] = json!(
-            "no browser opened here: show the person the picture, ask for a number, and hand it in"
-        );
-        told["next"] = json!(format!("{} 2", next(&a.input)));
-    } else {
+    if opened {
         told["next"] = json!(next(&a.input));
+    } else {
+        let shown = picture(&film, &plans, &path);
+        told["why"] = json!(match shown {
+            Some(_) =>
+                "no browser is known to show it: show the person the picture, ask for a number and about the words, and hand the answer in",
+            None =>
+                "no browser is known to show it, and no picture could be made: ask in words, and hand the answer in",
+        });
+        told["picture"] = json!(shown);
+        (told["openings"], told["unsure"]) = film.in_words(&plans);
+        told["next"] = json!(format!("{} {}", next(&a.input), film.question.example()));
     }
+    // asked again, the same is said again
+    kept.change(&address, |k| {
+        if k["state"] == "waiting" {
+            k["told"] = told.clone();
+        }
+    });
     say(&told);
 }
 
-/// The candidates side by side, numbered, where no page can be opened.
-fn picture(film: &Film, plans: &[(Edit, Plan)], name: &str) -> Option<String> {
-    // one of an earlier question is replaced, a picture of somebody else's is not
-    let ours = Cache::about(name, true).get("question picture", &Value::Null);
-    if ours.is_none() {
-        ffskill::runner::refuse_existing_outputs(std::slice::from_ref(&name.to_string()));
+/// What is said while nobody has answered.
+fn waiting(k: &Value, input: &str) -> Value {
+    let mut told = match k["told"].is_object() {
+        true => k["told"].clone(),
+        false => json!({"address": k["address"], "next": next(input)}),
+    };
+    told["status"] = json!("waiting");
+    told["why"] = json!(match told["why"].as_str() {
+        Some(why) => format!("nobody has answered yet; {why}"),
+        None => "nobody has answered yet: the question is on the screen".into(),
+    });
+    told
+}
+
+/// Open the page here, and see that a browser asks for it: that one could be called says little.
+fn opens(address: &str) -> bool {
+    let Some(mut called) = page::show(address) else {
+        return false;
+    };
+    let until = Instant::now() + Duration::from_secs(8);
+    while Instant::now() < until {
+        if alive(address) == Some(true) {
+            return true;
+        }
+        if matches!(called.try_wait(), Ok(Some(s)) if !s.success()) {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(100));
     }
-    ffskill::bounds::refuse_output_outside(name);
+    false
+}
+
+/// The candidates side by side, numbered, where no page is seen. None where none can be made.
+fn picture(film: &Film, plans: &[(Edit, Plan)], path: &str) -> Option<String> {
     let candidates: Vec<super::choices::Candidate> = plans
         .iter()
         .enumerate()
@@ -730,15 +840,31 @@ fn picture(film: &Film, plans: &[(Edit, Plan)], name: &str) -> Option<String> {
                 .map_or(String::new(), |o| o.why.clone()),
         })
         .collect();
-    super::choices::draw(
+    let png = super::choices::draw(
         &film.src,
         &candidates,
         &film.h.language,
         &mut held(&film.letters),
-        name,
     )?;
-    Cache::about(name, true).put("question picture", &Value::Null, &json!(true));
-    Some(name.to_string())
+    let mark = |name: &str| Cache::about(name, true);
+    // beside the film: one of an earlier question is replaced, a picture of somebody else's is not
+    let stem = format!("{}_question", ffskill::captions::splitext_root(path));
+    let beside = std::iter::once(format!("{stem}.png"))
+        .chain((2..100).map(|n| format!("{stem}-{n}.png")))
+        .find(|n| {
+            !std::path::Path::new(n).exists()
+                || mark(n).get("question picture", &Value::Null).is_some()
+        });
+    // where the film's folder takes nothing, with what is kept about it
+    let kept = film.cache.place("question picture", &Value::Null);
+    let kept = kept.map(|p| p.with_extension("png").to_string_lossy().into_owned());
+    let name = beside
+        .into_iter()
+        .filter(|n| ffskill::bounds::allowed(n))
+        .chain(kept)
+        .find(|n| ffskill::files::whole_bytes(n, &png).is_ok())?;
+    mark(&name).put("question picture", &Value::Null, &json!(true));
+    Some(name)
 }
 
 /// Start the program that holds the page; it goes on when this one has returned.
@@ -751,6 +877,9 @@ fn start(a: &Parsed, whole: &Value) -> Result<String, String> {
         if let Some(v) = whole[k].as_str() {
             c.args([format!("--{k}"), v.to_string()]);
         }
+    }
+    if let Some(port) = a.int("port") {
+        c.args(["--port", &port.to_string()]);
     }
     c.env(HOLDS, "1")
         .stdin(Stdio::null())
@@ -798,7 +927,7 @@ pub fn answer(a: &Parsed, path: &str) -> ! {
         let made = Question::from_json(&k["ask"]).and_then(|q| {
             let pick = q.picked(&said)?;
             let film = Film::new(Source::open(path), &ask, Edit::from_json(&k["edit"])?, q)?;
-            Ok(film.question.told(&pick, "", "you", &film.edit(&pick)))
+            film.told(&pick)
         });
         k["answer"] = made.unwrap_or_else(|e| die(format!("--answer {said}: {e}")));
         k["state"] = json!("answered");
@@ -808,25 +937,26 @@ pub fn answer(a: &Parsed, path: &str) -> ! {
     }
     let until =
         Instant::now() + Duration::from_secs_f64(a.float("wait").unwrap_or(0.0).clamp(0.0, 3600.0));
+    let mut look = 0;
     loop {
         match k["state"].as_str() {
             Some("answered") => break,
             Some("closed") => say(&json!({
                 "status": "closed",
                 "why": "the page was closed without an answer: ask in the chat, or take your own recommendation",
-                "next": format!("{} 1", next(&a.input)),
+                "next": format!(
+                    "{} {}",
+                    next(&a.input),
+                    Question::from_json(&k["ask"]).map_or("1".into(), |q| q.example())
+                ),
             })),
-            _ if !k["address"].as_str().is_some_and(alive) => {
+            _ if look % 10 == 0 && k["address"].as_str().and_then(alive).is_none() => {
                 again("the page with the question is gone, and nobody had answered")
             }
-            _ if Instant::now() >= until => say(&json!({
-                "status": "waiting",
-                "why": "nobody has answered yet",
-                "address": k["address"],
-                "next": next(&a.input),
-            })),
+            _ if Instant::now() >= until => say(&waiting(&k, &a.input)),
             _ => std::thread::sleep(Duration::from_millis(300)),
         }
+        look += 1;
         match kept.get() {
             Some(now) if now["address"] == k["address"] => k = now,
             _ => again("another question took the place of this one"),
@@ -845,12 +975,6 @@ pub fn answer(a: &Parsed, path: &str) -> ! {
         shell_quote(&a.input),
         shell_quote(&told["edit"].to_string())
     ));
-    if !st().json {
-        let wish = told["wish"].as_str().filter(|w| !w.is_empty());
-        if let Some(w) = wish {
-            println!("wish: {w}");
-        }
-    }
     say(&told);
 }
 
@@ -918,6 +1042,12 @@ mod tests {
         }
         let q = question(json!({"unsure": [[5, 7]]})).unwrap();
         assert!(q.fits(&Edit::default(), &heard()).is_err());
+        let first = Edit {
+            keep: Some(vec![1]),
+            ..Edit::default()
+        };
+        let q = question(json!({"unsure": [5]})).unwrap();
+        assert!(q.fits(&first, &heard()).is_err() && q.picked(r#"{"cut": []}"#).is_ok());
         let q = question(json!({"opening": [{"from": 1}, {"from": 2}], "unsure": [5]})).unwrap();
         for said in ["3", "0", "so", r#"{"opening": 1, "cut": [4]}"#, "[1]"] {
             assert!(q.picked(said).is_err(), "{said}");

@@ -874,7 +874,7 @@ fn options() -> Vec<Opt> {
 }
 
 /// Open the address in this machine's browser, where there is one to open.
-pub(super) fn show(address: &str) -> bool {
+pub(super) fn show(address: &str) -> Option<std::process::Child> {
     use std::process::{Command, Stdio};
     let mut c = if cfg!(windows) {
         let mut c = Command::new("rundll32");
@@ -886,7 +886,7 @@ pub(super) fn show(address: &str) -> bool {
         c
     } else {
         if std::env::var_os("DISPLAY").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_none() {
-            return false;
+            return None;
         }
         let mut c = Command::new("xdg-open");
         c.arg(address);
@@ -896,7 +896,7 @@ pub(super) fn show(address: &str) -> bool {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .is_ok()
+        .ok()
 }
 
 /// `ffmpeg-skill review FILE`.
@@ -983,7 +983,7 @@ pub fn main() {
         alone: Mutex::new(None),
     });
     let address = server.address();
-    let opened = !a.flag("no_open") && show(&address);
+    let opened = !a.flag("no_open") && show(&address).is_some();
     if st().json {
         println!(
             "{}",
