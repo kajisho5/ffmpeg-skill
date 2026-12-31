@@ -201,6 +201,15 @@ fn options() -> Vec<Opt> {
     o
 }
 
+/// Every place takes an upright picture as it is.
+pub fn upright(e: &mut Edit, src: &Source) {
+    let wide =
+        editing::places::place(&e.place).is_some_and(|p| !["9:16", "4:5"].contains(&p.frame));
+    if e.frame.is_none() && wide && src.shown.0 < src.shown.1 {
+        e.frame = Some("9:16".into());
+    }
+}
+
 /// The edit file, with what is on the command line laid over it.
 fn wanted(a: &Parsed) -> Edit {
     let text = |k: &str| a.str(k).filter(|v| !v.is_empty());
@@ -491,12 +500,7 @@ pub fn main() {
     let mut e = wanted(&a);
     let src = Source::open(&a.input);
     src.first_track_only();
-    let wide =
-        editing::places::place(&e.place).is_some_and(|p| !["9:16", "4:5"].contains(&p.frame));
-    if e.frame.is_none() && wide && src.shown.0 < src.shown.1 {
-        // every place takes an upright picture as it is
-        e.frame = Some("9:16".into());
-    }
+    upright(&mut e, &src);
     let output = text("output").unwrap_or_else(|| super::output_for(&a.input, &e));
     let part = text("part").map(|p| part_of(&p));
     if part.is_some() && !a.flag("sentences") {

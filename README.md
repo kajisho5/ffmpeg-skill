@@ -174,6 +174,10 @@ For originals over 300 seconds or a failed preview, the page needs the original 
 `page_media.required_source`. Keep the same relative layout. An absolute file link works only where
 that path exists. The finished export always stays separate. [What the page can reveal](PRIVACY.md).
 
+Your agent can use the browser to ask you. When it cannot decide how the clip should begin, it puts two or three openings
+on one screen (`review --ask`). You play them, pick one, and it goes on from your answer. Nothing is rendered before that,
+and "You decide" is always an answer.
+
 Click **Source** under a transcript row to hear it in the original recording. **Copy cut times** lists each
 source and clip range in elapsed time. Use **Individual pauses** to restore one automatic cut. The timeline’s **Only this** action
 keeps the selected interval and clears previous manual cuts. Chinese text can occupy several rows with

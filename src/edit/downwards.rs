@@ -11,6 +11,7 @@ use editing::places::Safe;
 use editing::style::Style;
 use senses::column::Down;
 use senses::letters::Letters;
+use std::collections::HashSet;
 
 /// A part of the frame, in parts of it: left, top, right, bottom.
 type Area = (f64, f64, f64, f64);
@@ -31,28 +32,30 @@ fn free(
     span: (u64, u64),
     taken: &[Area],
 ) -> Option<(f64, f64)> {
-    let near: Vec<Area> = faces
+    let near: Vec<(u64, Area)> = faces
         .iter()
         .filter(|(n, _)| span.0 <= *n && *n < span.1)
-        .map(|(_, f)| {
+        .map(|(n, f)| {
             let (x, y, w, h) = (f.x as f64, f.y as f64, f.w as f64, f.h as f64);
             // hair just touched is no harm; a beard is below what is found
-            (x, y + 0.05 * h, x + w, y + 1.1 * h)
+            (*n, (x, y + 0.05 * h, x + w, y + 1.1 * h))
         })
         .collect();
+    let moments = |of: &mut dyn Iterator<Item = u64>| of.collect::<HashSet<_>>().len();
+    let all = moments(&mut near.iter().map(|f| f.0));
     let covers = |x: f64, y: f64| {
         let own = (x, y, x + size.0, y + size.1);
         if taken.iter().any(|t| shared(own, *t) > 0.0) {
             return f64::INFINITY;
         }
-        let over: Vec<f64> = near
+        let over: Vec<(u64, f64)> = near
             .iter()
-            .map(|f| shared(own, *f))
-            .filter(|s| *s > 0.0)
+            .map(|f| (f.0, shared(own, f.1)))
+            .filter(|s| s.1 > 0.0)
             .collect();
-        // a face that passes by for a moment is none
-        if 10 * over.len() > near.len() {
-            over.iter().sum()
+        // a face that passes by for a moment is none, however many others are there
+        if 10 * moments(&mut over.iter().map(|s| s.0)) > all {
+            over.iter().map(|s| s.1).sum()
         } else {
             0.0
         }
@@ -243,10 +246,7 @@ pub fn over(
         let (block, at) = match w.letters_at {
             None => put(&l.text, &how, edges, work, span, &own(&taken, span)),
             Some(at) => {
-                let room = (
-                    (1.0 - edges.left - edges.right) * fw,
-                    (1.0 - edges.top - edges.bottom) * fh,
-                );
+                let room = at.room((fw, fh), edges, 1.4 * how.size as f64);
                 let mut letters = Letters::new(language_of(&l.text), &[]);
                 let (block, _) = laid(&l.text, &how, how.size, room, &mut letters);
                 let own = (block.width as f64, block.height as f64);
@@ -271,18 +271,24 @@ mod tests {
 
     #[test]
     fn columns_stand_at_the_right_unless_somebody_does() {
-        let at = |x: f32| {
-            let face = Face {
-                score: 1.0,
-                x,
-                y: 0.1,
-                w: 0.3,
-                h: 0.3,
-                marks: [(0.0, 0.0); 5],
-            };
-            free((0.2, 0.6), ALL, &[(5, face)], (0, 10), &[]).unwrap()
+        let face = |x: f32| Face {
+            score: 1.0,
+            x,
+            y: 0.1,
+            w: 0.3,
+            h: 0.3,
+            marks: [(0.0, 0.0); 5],
         };
+        let at = |x: f32| free((0.2, 0.6), ALL, &[(5, face(x))], (0, 10), &[]).unwrap();
         assert!(at(0.1).0 > 0.79 && at(0.6).0 < 0.01);
+        // one of many who is there all the time; and one who is there for a moment
+        let many = |last: u64| -> Vec<(u64, Face)> {
+            let others = (0..40).flat_map(|n| (0..12).map(move |_| (n, 0.35)));
+            let one = (0..last).map(|n| (n, 0.65));
+            others.chain(one).map(|(n, x)| (n, face(x))).collect()
+        };
+        let beside = |last| free((0.2, 0.6), ALL, &many(last), (0, 40), &[]).unwrap();
+        assert!(beside(40).0 < 0.01 && beside(2).0 > 0.79);
         // one that stands there already
         let next = free((0.2, 0.6), ALL, &[], (0, 10), &[(0.8, 0.0, 1.0, 0.6)]).unwrap();
         assert!(next.0 < 0.01 && next.1 < 0.01, "{next:?}");

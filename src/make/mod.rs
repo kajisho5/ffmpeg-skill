@@ -3,6 +3,7 @@
 
 pub(crate) mod captions;
 pub(crate) mod checks;
+mod choices;
 pub(crate) mod clean;
 pub(crate) mod facts;
 pub(crate) mod graph;
@@ -10,6 +11,7 @@ pub(crate) mod level;
 pub mod page;
 mod picture;
 mod pieces;
+mod question;
 pub(crate) mod render;
 mod server;
 mod short;

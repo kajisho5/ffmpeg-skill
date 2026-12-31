@@ -165,7 +165,28 @@ fn timed(src: &Clip, h: &Heard, e: &Edit, pauses: bool) -> Spans {
     }
     let ums: &[(f64, f64)] = if e.ums { &[] } else { &h.ums };
     let speech = pace::without(&h.speech, ums);
-    let said = if !chosen.contains(&false) {
+    let said = if h.speech.is_empty() {
+        // no voice says where a sentence begins and ends: its written times do. What `cut` and `only` name is
+        // taken out below, at the seconds they name.
+        let by_number = Edit {
+            only: vec![],
+            cut: vec![],
+            ..e.clone()
+        };
+        let spans: Spans = match e.keep.is_some() && !h.words.is_empty() {
+            true => parts(&self::chosen(h, &by_number), &h.words, src.seconds)
+                .iter()
+                .fold(vec![], |mut all: Spans, p| {
+                    match all.last_mut() {
+                        Some(o) if p.start <= o.1 => o.1 = o.1.max(p.end),
+                        _ => all.push((p.start, p.end)),
+                    }
+                    all
+                }),
+            false => vec![(0.0, src.seconds)],
+        };
+        pace::without(&spans, ums)
+    } else if !chosen.contains(&false) {
         if speech.is_empty() || pauses {
             pace::without(&[(0.0, src.seconds)], ums)
         } else {
@@ -293,15 +314,16 @@ fn parts(stays: &[bool], words: &[Word], seconds: f64) -> Vec<Part> {
         let (first, last) = (&words[from], &words[i - 1]);
         let before = if from > 0 { words[from - 1].end } else { 0.0 };
         let after = words.get(i).map_or(seconds, |w| w.start);
-        // a word's own edges are known to a few hundredths: the middle of the gap is safe
+        // a word's own edges are known to a few hundredths: the middle of the gap is safe. Captions may
+        // overlap: a word that stays is whole all the same
         out.push(Part {
             start: if from > 0 {
-                ((before + first.start) / 2.0).max(first.start - 0.1)
+                ((before + first.start) / 2.0).clamp(first.start - 0.1, first.start)
             } else {
                 0.0
             },
             end: if i < words.len() {
-                ((last.end + after) / 2.0).min(last.end + 0.25)
+                ((last.end + after) / 2.0).clamp(last.end, last.end + 0.25)
             } else {
                 seconds
             },
@@ -730,6 +752,56 @@ mod tests {
         let (k, g) = with_pauses(&c, &h, &e);
         assert_eq!(gap_times(&c, g[0]), (2., 3.84));
         assert_eq!(k.len(), 3);
+    }
+
+    #[test]
+    fn sentences_are_taken_out_where_no_voice_was_found() {
+        let (c, mut h) = talk(10.0);
+        for i in [4, 9] {
+            h.words[i].text = "end.".into();
+        }
+        h = Heard::new(h.words, vec![], "en".into(), String::new(), true);
+        let of = |keep: Option<Vec<usize>>, cut: &[(f64, f64)]| {
+            let cut = cut.to_vec();
+            kept(
+                &c,
+                &h,
+                &Edit {
+                    keep,
+                    cut,
+                    ..Edit::default()
+                },
+            )
+        };
+        assert_eq!(of(None, &[]), [(0.0, 10.0)]);
+        assert_eq!(of(None, &[(2.0, 3.0)]), [(0.0, 2.0), (3.0, 10.0)]);
+        let first = of(Some(vec![1]), &[]);
+        assert!(near(&first, &[(0.0, 2.45)]), "{first:?}");
+        let two = of(Some(vec![1, 3]), &[(0.0, 1.0)]);
+        assert!(near(&two, &[(1.0, 2.45), (4.95, 10.0)]), "{two:?}");
+
+        // captions that overlap: what stays is not cut short by what goes
+        let one = |text: &str, start, end| Word {
+            text: text.into(),
+            start,
+            end,
+            sure: 1.0,
+        };
+        let words = vec![one("One.", 0.0, 2.0), one("Two.", 1.0, 3.0)];
+        let h = Heard::new(words, vec![], "en".into(), String::new(), true);
+        let of = |n| {
+            let keep = Some(vec![n]);
+            kept(
+                &c,
+                &h,
+                &Edit {
+                    keep,
+                    ..Edit::default()
+                },
+            )
+        };
+        assert_eq!(of(1), [(0.0, 2.0)]);
+        assert_eq!(of(2), [(1.0, 10.0)]);
     }
 
     #[test]

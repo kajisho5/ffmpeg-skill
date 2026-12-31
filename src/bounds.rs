@@ -152,6 +152,11 @@ pub fn refuse_input_outside(path: &str) {
     crate::cache::noticed(path);
 }
 
+/// May this be written? For one of several places where the next will do as well.
+pub fn allowed(path: &str) -> bool {
+    outside_refusal(path, true).is_none()
+}
+
 pub fn refuse_output_outside(path: &str) {
     refuse_outside(path, true)
 }

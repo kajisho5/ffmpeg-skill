@@ -1,5 +1,19 @@
 # Changelog
 
+## 5.7.0
+
+- An agent can ask the person instead of guessing. `review talk.mp4 --ask '{"opening":[...],"unsure":[17]}'` opens one
+  screen with two or three ways to begin and the words it is not sure about, and returns at once. The candidates play
+  from the original, cut and captioned as they would be made, before anything is rendered. `review talk.mp4 --answer`
+  brings the choice back as an edit for `make short`. "You decide" is always there, and the agent's own choice is
+  marked first. Where no browser can open, the candidates are one numbered picture, and the answer is a number in the
+  chat: `--answer 2`. `--words` lists what is said with the number of every word. The question stays on this machine.
+- `review --json`, and `review --words`, `--ask` and `--answer` through MCP.
+- `make short --keep` and `--drop` cut by the times of `--captions` where no voice is found in the sound. They took only the
+  captions out, left the picture as long as it was, and said the sentences were gone.
+- `edit --text-vertical`: a column at a point low in the picture (`--text-at 50%,80%`) is no longer cut off at its edge,
+  numbers with a space between them stay upright, and a column keeps off one face among many.
+
 ## 5.6.16
 
 - Write from top to bottom: `edit --text-vertical` turns `--title` and `--text` into columns, the first one at the

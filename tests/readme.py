@@ -18,7 +18,7 @@ from urllib.parse import unquote, urlsplit
 ROOT = Path(__file__).resolve().parent.parent
 READMES = sorted(ROOT.glob("README*.md"))
 # what the program sets for its own steps, and the clock its makers read
-NOT_SETTINGS = {"FFMPEG_SKILL_STAGE", "FFMPEG_SKILL_STEPS", "FFMPEG_SKILL_REPLAY_SEQUENCE_FRAMES", "FFMPEG_SKILL_TIMES", "FFMPEG_SKILL_HW_EXPLICIT", "FFMPEG_SKILL_PACING_PLAN_SHA"}
+NOT_SETTINGS = {"FFMPEG_SKILL_STAGE", "FFMPEG_SKILL_STEPS", "FFMPEG_SKILL_REPLAY_SEQUENCE_FRAMES", "FFMPEG_SKILL_TIMES", "FFMPEG_SKILL_HW_EXPLICIT", "FFMPEG_SKILL_PACING_PLAN_SHA", "FFMPEG_SKILL_HOLDS_QUESTION"}
 
 
 def rows_of(name):

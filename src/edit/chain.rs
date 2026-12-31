@@ -264,6 +264,11 @@ impl Call {
         if both(written) || both(looks) {
             return None;
         }
+        // columns make room for a logo of the same call only
+        let beside = |a: &Call, b: &Call| a.has(&["downwards"]) && b.has(&["logo"]);
+        if beside(self, next) || beside(next, self) {
+            return None;
+        }
         let same = |w: &(&str, _)| next.has(&[w.0]) && w.0 != "tags";
         if self.wishes.iter().any(same) {
             return None;
@@ -467,6 +472,8 @@ mod tests {
         for (one, other) in [
             ("--title Hi", "--frame 9:16"),
             ("--title Hi", "--gray"),
+            ("--text 12 --text-vertical", "--logo in.mp4"),
+            ("--logo in.mp4", "--text 12 --text-vertical"),
             ("--fade 1", "--title Hi"),
             ("--fade 1", "--cut 1-2"),
             ("--cut 1-2", "--from 3"),

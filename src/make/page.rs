@@ -26,13 +26,13 @@ use std::time::{Duration, Instant};
 
 const PAGE: &str = include_str!("page.html");
 
-fn held<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(super) fn held<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// A saved fix is anchored to the word clock. Reuse the transcript inputs
 /// when copying the command. The dictionary is unnecessary for replay.
-fn replay(ask: &Ask, folder: Option<&Path>) -> Vec<String> {
+pub(super) fn replay(ask: &Ask, folder: Option<&Path>) -> Vec<String> {
     let mut args = vec![];
     for (flag, v) in [
         ("--captions", &ask.file),
@@ -90,7 +90,7 @@ fn levels(pcm: &[f32]) -> Vec<u8> {
 }
 
 /// JSON inside a script element: nothing in it may end the element.
-fn inline(v: &Value) -> String {
+pub(super) fn inline(v: &Value) -> String {
     v.to_string()
         .replace("</", "<\\/")
         .replace("<!--", "<\\!--")
@@ -343,6 +343,75 @@ struct Session {
     alone: Mutex<Option<Instant>>,
 }
 
+/// A small copy of `of` for a browser that cannot play it as it is.
+pub(super) fn playable(of: &str, kind: &str, out: &str) -> Result<(), String> {
+    let film: &[&str] = if kind == "webm" {
+        &[
+            "-c:v",
+            "libvpx",
+            "-deadline",
+            "realtime",
+            "-cpu-used",
+            "8",
+            "-b:v",
+            "3M",
+            "-c:a",
+            "libopus",
+            "-ac",
+            "2",
+        ]
+    } else {
+        &[
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-crf",
+            "24",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "128k",
+            "-ac",
+            "2",
+            "-movflags",
+            "+faststart",
+        ]
+    };
+    let small = "scale=w='min(iw,960)':h=-2:flags=fast_bilinear,format=yuv420p";
+    let args = [
+        "-v", "error", "-nostdin", "-y", "-i", of, "-map", "0:V:0", "-map", "0:a:0?", "-vf", small,
+        "-g", "24",
+    ];
+    let args = [&args[..], film, &[out]].concat();
+    match ffskill::runner::ffmpeg_command(&args).output() {
+        Ok(o) if o.status.success() => Ok(()),
+        Ok(o) => Err(String::from_utf8_lossy(&o.stderr).trim().to_string()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// The letters of a plan: `PAGE/UNIT.png`, or `title.png`.
+pub(super) fn letters_png(
+    plan: &Plan,
+    room: f64,
+    which: &str,
+    letters: &mut Letters,
+) -> Option<Vec<u8>> {
+    let picture = match which.trim_end_matches(".png").split_once('/') {
+        None => captions::title_picture(
+            plan.title.as_ref().filter(|_| which.starts_with("title"))?,
+            letters,
+        ),
+        Some((page, unit)) => {
+            let page = plan.pages.get(page.parse::<usize>().ok()?)?;
+            let set = captions::set(page, &plan.frame, &plan.look, room, letters);
+            captions::picture(&set, &plan.look, unit.parse().ok(), letters)
+        }
+    };
+    picture.encode_png().ok()
+}
+
 impl Session {
     /// Listen and look, the ears first: the words are what the page is made of.
     fn find_out(&self) {
@@ -459,20 +528,10 @@ impl Session {
 
     /// `/letters/PLAN/PAGE/UNIT.png` and `/letters/PLAN/title.png`.
     fn letters(&self, path: &str) -> Option<Vec<u8>> {
-        let parts: Vec<&str> = path.trim_end_matches(".png").split('/').collect();
-        let id: u64 = parts.first()?.parse().ok()?;
+        let (id, which) = path.split_once('/')?;
+        let id: u64 = id.parse().ok()?;
         let p = Arc::clone(held(&self.plans).iter().find(|p| p.id == id)?);
-        let (plan, room) = (&p.plan, p.room);
-        let mut letters = held(&self.letters);
-        let letters = letters.as_mut()?;
-        let picture = if parts.get(1) == Some(&"title") {
-            captions::title_picture(plan.title.as_ref()?, letters)
-        } else {
-            let page = plan.pages.get(parts.get(1)?.parse::<usize>().ok()?)?;
-            let set = captions::set(page, &plan.frame, &plan.look, room, letters);
-            captions::picture(&set, &plan.look, parts.get(2)?.parse().ok(), letters)
-        };
-        picture.encode_png().ok()
+        letters_png(&p.plan, p.room, which, held(&self.letters).as_mut()?)
     }
 
     /// Where the next clip goes: the usual name, or a numbered one where that is somebody else's.
@@ -637,50 +696,7 @@ impl Session {
         let me = Arc::clone(self);
         std::thread::spawn(move || {
             let out = format!("{}/copy{i}.{kind}", me.work);
-            let film: &[&str] = if kind == "webm" {
-                &[
-                    "-c:v",
-                    "libvpx",
-                    "-deadline",
-                    "realtime",
-                    "-cpu-used",
-                    "8",
-                    "-b:v",
-                    "3M",
-                    "-c:a",
-                    "libopus",
-                    "-ac",
-                    "2",
-                ]
-            } else {
-                &[
-                    "-c:v",
-                    "libx264",
-                    "-preset",
-                    "ultrafast",
-                    "-crf",
-                    "24",
-                    "-c:a",
-                    "aac",
-                    "-b:a",
-                    "128k",
-                    "-ac",
-                    "2",
-                    "-movflags",
-                    "+faststart",
-                ]
-            };
-            let small = "scale=w='min(iw,960)':h=-2:flags=fast_bilinear,format=yuv420p";
-            let args = [
-                "-v", "error", "-nostdin", "-y", "-i", &of, "-map", "0:V:0", "-map", "0:a:0?",
-                "-vf", small, "-g", "24",
-            ];
-            let args = [&args[..], film, &[&out]].concat();
-            let made = match ffskill::runner::ffmpeg_command(&args).output() {
-                Ok(o) if o.status.success() => Ok(out),
-                Ok(o) => Err(String::from_utf8_lossy(&o.stderr).trim().to_string()),
-                Err(e) => Err(e.to_string()),
-            };
+            let made = playable(&of, kind, &out).map(|()| out);
             held(&me.copies)[i].file = Some(made);
         });
         Ok(json!({}))
@@ -813,6 +829,32 @@ fn options() -> Vec<Opt> {
             "the speech model: base, small, or a folder",
         ),
         opt(
+            &["--words"],
+            "words",
+            Ty::Flag,
+            "only list what is said, with the number of every word, for --ask",
+            Val::Bool(false),
+        ),
+        text(
+            "--ask",
+            "ask",
+            "put a question to the person on one screen, and return at once: 2 or 3 openings and words that may go, by their numbers, what you recommend first. JSON, or a file: {\"opening\":[{\"title\":\"...\",\"from\":7,\"why\":\"...\"},{\"from\":1}],\"unsure\":[17]}",
+        ),
+        opt(
+            &["--answer"],
+            "answer",
+            Ty::Optional("wait"),
+            "what they chose, as an edit make short takes. With a value: what they said in the chat, 2 or {\"opening\":2,\"cut\":[17]}",
+            Val::None,
+        ),
+        opt(
+            &["--wait"],
+            "wait",
+            Ty::Float,
+            "with --answer: the seconds to wait for it (0 to 3600)",
+            Val::Float(45.0),
+        ),
+        opt(
             &["--port"],
             "port",
             Ty::Int,
@@ -827,12 +869,12 @@ fn options() -> Vec<Opt> {
             Val::Bool(false),
         ),
     ];
-    o.extend(common_of(&["overwrite", "timeout"], 18));
+    o.extend(common_of(&["overwrite", "json", "timeout"], 18));
     o
 }
 
 /// Open the address in this machine's browser, where there is one to open.
-fn show(address: &str) -> bool {
+pub(super) fn show(address: &str) -> Option<std::process::Child> {
     use std::process::{Command, Stdio};
     let mut c = if cfg!(windows) {
         let mut c = Command::new("rundll32");
@@ -844,7 +886,7 @@ fn show(address: &str) -> bool {
         c
     } else {
         if std::env::var_os("DISPLAY").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_none() {
-            return false;
+            return None;
         }
         let mut c = Command::new("xdg-open");
         c.arg(address);
@@ -854,7 +896,7 @@ fn show(address: &str) -> bool {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .is_ok()
+        .ok()
 }
 
 /// `ffmpeg-skill review FILE`.
@@ -863,6 +905,30 @@ pub fn main() {
     let mut a = parse(TOOL, &opts);
     apply_common(TOOL, &opts, &mut a);
     let text = |k: &str| a.str(k).filter(|v| !v.is_empty());
+    let said = ["words", "ask", "answer", "wait"].map(|k| a.given.contains(&k));
+    match said {
+        [_, _, true, _] if said[0] || said[1] => {
+            die("--answer goes alone: --words, then --ask, then --answer")
+        }
+        [true, true, ..] => die("--words lists the numbers, --ask uses them: two calls"),
+        [_, _, false, true] => die("--wait is for --answer"),
+        [_, _, true, _] => super::question::answer(&a, &a.input),
+        [false, false, ..] => {}
+        [words, ..] => {
+            let ask = Ask {
+                file: text("captions"),
+                language: text("language"),
+                model: text("model"),
+                within: vec![],
+            };
+            let base = text("edit").map_or(Edit::default(), |f| super::edit_in(&f));
+            let src = Source::open(&a.input);
+            if words {
+                super::question::words(src, &ask, &base);
+            }
+            super::question::ask(&a, src, ask, base);
+        }
+    }
     // a clip this program made opens as the source and the edit it was made from
     let from = Cache::about(&a.input, true).get("made", &Value::Null);
     let (input, mut e) = match from {
@@ -917,7 +983,7 @@ pub fn main() {
         alone: Mutex::new(None),
     });
     let address = server.address();
-    let opened = !a.flag("no_open") && show(&address);
+    let opened = !a.flag("no_open") && show(&address).is_some();
     if st().json {
         println!(
             "{}",

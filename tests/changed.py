@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 CASES = []
@@ -3233,19 +3234,149 @@ def letters_go_from_top_to_bottom(run):
         assert d - b > 4 * (c - a) and (a > 380 if side else c < 100), (name, a, b, c, d)
     # one that is too long goes on in the next column, above the captions; a word is turned
     (run.at / "low.srt").write_text("1\n00:00:00,000 --> 00:00:02,000\nbelow\n")
-    run(["edit", "left.mp4", "--text", "1 2 3 " * 8, *shlex.split(ink), "--text-size", "8%", "-o", "long.mp4"])
-    a, b, c, d = written("long.mp4")
-    assert c - a > 30 and d < 257, (a, b, c, d)
+    # (white captions; what they alone look like says where they begin)
+    white = ["--captions", "low.srt", "--text-size", "8%"]
+    run(["edit", "left.mp4", *white, "-o", "low.mp4"])
+    seen = [subprocess.check_output(["ffmpeg", "-v", "error", "-ss", "1", "-i", n, "-frames:v", "1", "-vf", "scale=480:270",
+                                     "-pix_fmt", "gray", "-f", "rawvideo", "-"], cwd=run.at) for n in ("left.mp4", "low.mp4")]
+    band = min(i for i, (x, y) in enumerate(zip(*seen)) if i > 480 * 135 and abs(x - y) > 90) // 480
+    many = ["--text", "1 2 3 " * 8, "--text-vertical", "--text-size", "8%"]
+    run(["edit", "left.mp4", *many, "--captions", "low.srt", "--text-color", "#FF00FF", "-o", "long.mp4"])
+    magenta = subprocess.check_output(["ffmpeg", "-v", "error", "-ss", "1", "-i", "long.mp4", "-frames:v", "1", "-vf",
+                                       "scale=480:270", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], cwd=run.at)
+    rows_ = [sum(magenta[3*i] > 190 and magenta[3*i+1] < 90 and magenta[3*i+2] > 190 for i in range(480*y, 480*(y+1)))
+             for y in range(270)]
+    # the columns end, then nothing, then the captions where they are without them
+    assert band > 180 and sum(rows_[:band-3]) > 200 and not any(rows_[band-3:band-1]), (band, rows_[band-20:])
+    low = [i % 480 for i in range(480 * (band - 3)) if magenta[3*i] > 190 and magenta[3*i+1] < 90 and magenta[3*i+2] > 190]
+    assert max(low) - min(low) > 30, (min(low), max(low))
+    # at a point low in the picture nothing is cut off: it goes on in the next column
+    run(["edit", "left.mp4", "--text", "123456789", *shlex.split(ink), "--text-size", "96", "--text-at", "50%,80%", "-o", "point.mp4"])
+    a, b, c, d = written("point.mp4")
+    assert d < 268 and c - a > 30, (a, b, c, d)
     run(["edit", "left.mp4", "--text", "Coffee", *shlex.split(ink), "--text-at", "center", "-o", "word.mp4"])
     a, b, c, d = written("word.mp4")
     assert d - b > 2 * (c - a) and abs(a + c - 480) < 12 and abs(b + d - 270) < 12, (a, b, c, d)
+    # the title's plate and the text apart: the text is where it is without the title, or beside it
     assert run(f"edit left.mp4 --title 12345 --text 678{ink}-o both.mp4")["passed"]
+    a, b, c, d = written("both.mp4")
+    run(f"edit left.mp4 --title 12345 --text-vertical -o title.mp4")
+    pixels = [subprocess.check_output(["ffmpeg", "-v", "error", "-ss", "1", "-i", n, "-frames:v", "1", "-vf", "scale=480:270",
+                                       "-pix_fmt", "gray", "-f", "rawvideo", "-"], cwd=run.at) for n in ("left.mp4", "title.mp4")]
+    under = [i for i, (x, y) in enumerate(zip(*pixels)) if abs(x - y) > 60 and a < i % 480 < c and b < i // 480 < d]
+    assert len(under) < 5, (a, b, c, d, len(under))
     # the logo stands at the upper right, where columns begin: they make room for it
     run.make("-f lavfi -i color=orange:s=400x200 -frames:v 1", "logo.png")
     run(f"edit left.mp4 --text 1234567890 --text-size 12% --logo logo.png{ink}-o logo.mp4")
     a, b, c, d = written("logo.mp4")
     assert c < 480 - 77 or b > 34, (a, b, c, d)
     assert "there is neither" in run("edit left.mp4 --text-vertical -o none.mp4", fails=1)["error"]["message"]
+
+
+@case
+def review_asks_the_person_and_brings_back_an_edit(run):
+    from urllib.error import URLError
+    from urllib.request import Request, urlopen
+    portrait(run, "[1:v]crop=240:280:840:112[p];[0:v][p]overlay=x=80:y=120[v]", 12, name="film.mp4")
+    (run.at / "film.srt").write_text("".join(
+        f"{i+1}\n00:00:{3*i:02},100 --> 00:00:{3*i+2:02},000\n{text}\n\n"
+        for i, text in enumerate(["Hello and welcome.", "Wait one minute.", "So grind it fresh.", "Goodbye now."])))
+    env = {"FFMPEG_SKILL_CACHE": str(run.at / "asked"), "DISPLAY": "", "WAYLAND_DISPLAY": ""}
+    said = " --captions film.srt --language en"
+    words = run("review film.mp4 --words" + said, env=env)["words"]
+    assert words[1] == "4:Wait 5:one 6:minute." and words[2].startswith("7:So "), words
+    question = {"opening": [{"title": "One minute", "from": 4, "why": "the point first"}, {"from": 1}], "unsure": [7]}
+    def ask(q, more="", **o):
+        return run(["review", "film.mp4", "--ask", json.dumps(q), "--no-open", *shlex.split(said + more)], env=env, **o)
+    def answer(more="", **o):
+        return run("review film.mp4 --answer" + more, env=env, **o)
+    def post(address, path, body):
+        origin = "/".join(address.split("/")[:3])
+        with urlopen(Request(address + path, json.dumps(body).encode(), {"Origin": origin}), timeout=60) as r:
+            return json.loads(r.read())
+    answer(fails=1)
+
+    # it returns at once, with a picture where no page is open; the page shows what would be made
+    (run.at / "film_question.png").write_bytes(b"somebody else's")
+    first = ask(question)
+    assert first["picture"] == "film_question-2.png" and (run.at / "film_question.png").read_bytes() == b"somebody else's", first
+    assert [o["begins"] for o in first["openings"]] == ["Wait one minute.", "Hello and welcome."], first
+    assert first["unsure"] == [{"cut": 7, "words": "So", "before": "", "after": "grind it fresh."}], first
+    # nobody has said which one: the call it names is refused until somebody has
+    assert first["next"].endswith("""--answer '{"opening":N,"cut":[7]}'"""), first
+    run(shlex.split(first["next"])[1:], env=env, fails=1)
+    assert first["status"] == "asked" and not first["opened"] and first["address"].startswith("http://127.0.0.1:"), first
+    assert (run.at / first["picture"]).read_bytes()[:4] == b"\x89PNG", first
+    assert answer(" --wait 0")["status"] == "waiting"
+    again = ask(question, " --no-overwrite")
+    assert again["status"] == "waiting" and all(again[k] == first[k] for k in ("picture", "openings", "next", "address")), again
+    assert ask({"unsure": [7]}, " --no-overwrite")["why"].startswith("another question")
+    plans = post(first["address"], "plans", {"cut": [0]})["plans"]
+    assert len(plans) == 2 and plans[0]["seconds"] < plans[1]["seconds"] and plans[0]["title"]["lines"], plans
+    assert post(first["address"], "answer", {"opening": 1, "cut": [0], "wish": " larger captions ", "by": "you"}) == {}
+    got = answer()
+    assert [got[k] for k in ("status", "opening", "cut", "wish", "by")] == ["answered", 1, [7], "larger captions", "you"], got
+    # what was played is what is made
+    call = shlex.split(got["next"])[1:]
+    made = run([*call, "-o", "made.mp4", "--details", "--no-picture"], env=env)
+    assert made["kept"] == plans[0]["kept"] and "So" not in " ".join(c[2] for c in made["captions"]), (made["kept"], plans[0]["kept"])
+    assert not any("Hello" in c[2] for c in made["captions"]), made["captions"]
+
+    # a number said in the chat is an answer too, and the page is given up
+    second = ask(question)
+    got = answer(" 2")
+    assert got["opening"] == 2 and "title" not in got["edit"] and got["cut"] == [7], got
+    assert answer("='{\"opening\":2,\"cut\":[]}'")["edit"] == {}
+    for _ in range(50):
+        try:
+            post(second["address"], "here", {})
+        except (URLError, OSError):
+            break
+        time.sleep(.1)
+    else:
+        raise AssertionError("the page of an answered question is still there")
+
+    # only about words: the call it names is one that is taken, and what they wish goes along
+    only = ask({"unsure": [7]})
+    assert run(shlex.split(only["next"])[1:], env=env)["cut"] == [7], only
+    assert answer("""='{"cut":[],"wish":"slower"}'""")["wish"] == "slower"
+
+    # a browser that starts and shows nothing is none; one that asks for the page has it
+    if os.name == "posix" and sys.platform != "darwin":
+        there = run.at / "bin"
+        there.mkdir()
+        def browser(does):
+            (there / "xdg-open").write_text(f"#!{sys.executable}\n{does}\n")
+            (there / "xdg-open").chmod(0o755)
+            run_env = dict(env, DISPLAY=":9", PATH=f"{there}{os.pathsep}{os.environ['PATH']}")
+            return run(["review", "film.mp4", "--ask", json.dumps(question), *shlex.split(said)], env=run_env)
+        assert not browser("raise SystemExit(3)")["opened"]
+        doc = browser("import sys, urllib.request\nurllib.request.urlopen(sys.argv[1]).read()")
+        assert doc["opened"] and "picture" not in doc and doc["next"].endswith("--answer"), doc
+
+    # nor is one about words whose times are others now, though they changed while the answer was waited for
+    late = ask(question)
+    (run.at / "film.words.json").write_text(json.dumps({"words": [{"word": "Hello", "start": 1, "end": 2}]}))
+    assert "changed after the question" in answer(" 1", fails=1)["error"]["message"]
+    (run.at / "film.words.json").unlink()
+    waits = subprocess.Popen([run.program, "review", "film.mp4", "--answer", "--wait", "30", "--json"], cwd=run.at,
+                             env=dict(os.environ, **env), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    time.sleep(1)
+    (run.at / "film.words.json").write_text("{}")
+    post(late["address"], "answer", {"opening": 1, "cut": []})
+    out = waits.communicate(timeout=60)[0]
+    assert waits.returncode and "changed after the question" in out, out
+    (run.at / "film.words.json").unlink()
+
+    # an answer about a film that is another one now is not used
+    ask(question)
+    run.make("-i made.mp4 -c copy", "film.mp4")
+    assert "changed after the question" in answer(" 1", fails=1)["error"]["message"]
+    ask({"unsure": [7]}, """ --edit '{"keep":"1"}'""", fails=1)
+    # it may take a minute; with the doubtful word left in it is longer than that
+    ask({"unsure": [1]}, """ --edit '{"max_seconds":1}'""", fails=1)
+    for wrong in ({"opening": [{"from": 1}]}, {"opening": [{"from": 1}, {"from": 99}]}, {"unsure": ["so"]}, {}):
+        ask(wrong, fails=1)
 
 
 def main() -> int:

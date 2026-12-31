@@ -43,6 +43,20 @@ pub enum At {
 }
 
 impl At {
+    /// How wide and high a block may be to stay in the picture where it is wanted, in pixels; `least` where next to
+    /// nothing is left.
+    pub fn room(self, (fw, fh): (f64, f64), edges: &Safe, least: f64) -> (f64, f64) {
+        let free = (
+            (1.0 - edges.left - edges.right) * fw,
+            (1.0 - edges.top - edges.bottom) * fh,
+        );
+        let (wide, high) = match self {
+            At::Side(..) => free,
+            At::Point(a, b) => (2.0 * a.min(1.0 - a) * fw, 2.0 * b.min(1.0 - b) * fh),
+            At::Corner(a, b) => (fw - a, fh - b),
+        };
+        (wide.max(least).min(free.0), high.max(least).min(free.1))
+    }
     /// The upper left corner of a block, in pixels: its size and the frame's, and what the frame's edges keep free.
     pub fn corner(
         self,

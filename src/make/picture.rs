@@ -13,11 +13,11 @@ const WIDE: u32 = 1600;
 const TALL: u32 = 1000;
 const EDGE: f32 = 56.0;
 // the look of the review page: ink, and one yellow for what was seen and kept
-const PAPER: Ink = Ink(16, 16, 19, 1.0);
-const TEXT: Ink = Ink(244, 244, 245, 1.0);
-const QUIET: Ink = Ink(168, 168, 179, 1.0);
+pub(super) const PAPER: Ink = Ink(16, 16, 19, 1.0);
+pub(super) const TEXT: Ink = Ink(244, 244, 245, 1.0);
+pub(super) const QUIET: Ink = Ink(168, 168, 179, 1.0);
 const TAKEN: Ink = Ink(44, 44, 53, 1.0);
-const KEPT: Ink = Ink(255, 214, 10, 1.0);
+pub(super) const KEPT: Ink = Ink(255, 214, 10, 1.0);
 
 pub struct Shown<'a> {
     pub source: &'a str,
@@ -42,7 +42,7 @@ pub struct Shown<'a> {
 }
 
 /// One frame of `path` at `t`, `w` x `h` pixels. `meta`: what is known of the file.
-fn still(path: &str, meta: &Value, t: f64, w: u32, h: u32) -> Option<Pixmap> {
+pub(super) fn still(path: &str, meta: &Value, t: f64, w: u32, h: u32) -> Option<Pixmap> {
     let mut cmd: Vec<String> = [
         &require_tool("ffmpeg"),
         "-hide_banner",
@@ -87,7 +87,7 @@ fn still(path: &str, meta: &Value, t: f64, w: u32, h: u32) -> Option<Pixmap> {
 }
 
 /// The picture with its corners cut round.
-fn rounded(mut p: Pixmap, r: f32) -> Option<Pixmap> {
+pub(super) fn rounded(mut p: Pixmap, r: f32) -> Option<Pixmap> {
     let (w, h) = (p.width() as f32, p.height() as f32);
     let mut shape = Pixmap::new(p.width(), p.height())?;
     plate(&mut shape, 0.0, 0.0, w, h, r, Ink::WHITE);
