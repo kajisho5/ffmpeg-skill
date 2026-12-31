@@ -93,7 +93,7 @@ fn tools() -> Value {
         },
         {
             "name": "tool",
-            "description": format!("CLI. For edit/make only [\"--help\"] or make [\"short\",\"--help\"] for help. contract --names --json lists more, contract NAME --json tells one. {}", names.join(" ")),
+            "description": format!("CLI. For edit/make only [\"--help\"] or make [\"short\",\"--help\"] for help. contract --names --json lists more, contract NAME --json tells one. review --help: ask the person which opening to take. {}", names.join(" ")),
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -293,11 +293,20 @@ fn command(name: &str, a: &Value) -> Result<Vec<String>, String> {
                 }
             } else if find(&n).is_none()
                 && !crate::features::built_in(&n)
-                && !["prove", "doctor", "setup", "tools"].contains(&n.as_str())
+                && !["prove", "doctor", "setup", "tools", "review"].contains(&n.as_str())
             {
                 return Err(format!(
                     "there is no tool {n:?}; the description of `tool` lists them"
                 ));
+            }
+            // the page for editing by hand answers when it is closed: a client would wait for that
+            let asks = |a: &String| {
+                ["--words", "--ask", "--answer", "--help"]
+                    .iter()
+                    .any(|o| a == o || a.starts_with(&format!("{o}=")))
+            };
+            if n == "review" && !args.iter().any(asks) {
+                return Err("review needs --words, --ask or --answer here".into());
             }
             [vec![n], args].concat()
         }

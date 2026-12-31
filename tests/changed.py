@@ -3248,6 +3248,70 @@ def letters_go_from_top_to_bottom(run):
     assert "there is neither" in run("edit left.mp4 --text-vertical -o none.mp4", fails=1)["error"]["message"]
 
 
+@case
+def review_asks_the_person_and_brings_back_an_edit(run):
+    from urllib.error import URLError
+    from urllib.request import Request, urlopen
+    portrait(run, "[1:v]crop=240:280:840:112[p];[0:v][p]overlay=x=80:y=120[v]", 12, name="film.mp4")
+    (run.at / "film.srt").write_text("".join(
+        f"{i+1}\n00:00:{3*i:02},100 --> 00:00:{3*i+2:02},000\n{text}\n\n"
+        for i, text in enumerate(["Hello and welcome.", "Wait one minute.", "So grind it fresh.", "Goodbye now."])))
+    env = {"FFMPEG_SKILL_CACHE": str(run.at / "asked"), "DISPLAY": "", "WAYLAND_DISPLAY": ""}
+    said = " --captions film.srt --language en"
+    words = run("review film.mp4 --words" + said, env=env)["words"]
+    assert words[1] == "4:Wait 5:one 6:minute." and words[2].startswith("7:So "), words
+    question = {"opening": [{"title": "One minute", "from": 4, "why": "the point first"}, {"from": 1}], "unsure": [7]}
+    def ask(q, more="", **o):
+        return run(["review", "film.mp4", "--ask", json.dumps(q), "--no-open", *shlex.split(said + more)], env=env, **o)
+    def answer(more="", **o):
+        return run("review film.mp4 --answer" + more, env=env, **o)
+    def post(address, path, body):
+        origin = "/".join(address.split("/")[:3])
+        with urlopen(Request(address + path, json.dumps(body).encode(), {"Origin": origin}), timeout=60) as r:
+            return json.loads(r.read())
+    answer(fails=1)
+
+    # it returns at once, with a picture where no page is open; the page shows what would be made
+    first = ask(question)
+    assert first["status"] == "asked" and not first["opened"] and first["address"].startswith("http://127.0.0.1:"), first
+    assert (run.at / first["picture"]).read_bytes()[:4] == b"\x89PNG", first
+    assert answer(" --wait 0")["status"] == "waiting"
+    assert ask(question, " --no-overwrite")["why"].startswith("this is on the screen already")
+    assert ask({"unsure": [7]}, " --no-overwrite")["why"].startswith("another question")
+    plans = post(first["address"], "plans", {"cut": [0]})["plans"]
+    assert len(plans) == 2 and plans[0]["seconds"] < plans[1]["seconds"] and plans[0]["title"]["lines"], plans
+    assert post(first["address"], "answer", {"opening": 1, "cut": [0], "wish": " larger captions ", "by": "you"}) == {}
+    got = answer()
+    assert [got[k] for k in ("status", "opening", "cut", "wish", "by")] == ["answered", 1, [7], "larger captions", "you"], got
+    # what was played is what is made
+    call = shlex.split(got["next"])[1:]
+    made = run([*call, "-o", "made.mp4", "--details", "--no-picture"], env=env)
+    assert made["kept"] == plans[0]["kept"] and "So" not in " ".join(c[2] for c in made["captions"]), (made["kept"], plans[0]["kept"])
+    assert not any("Hello" in c[2] for c in made["captions"]), made["captions"]
+
+    # a number said in the chat is an answer too, and the page is given up
+    second = ask(question)
+    got = answer(" 2")
+    assert got["opening"] == 2 and "title" not in got["edit"] and got["cut"] == [7], got
+    assert answer("='{\"opening\":2,\"cut\":[]}'")["edit"] == {}
+    for _ in range(50):
+        try:
+            post(second["address"], "here", {})
+        except (URLError, OSError):
+            break
+        import time
+        time.sleep(.1)
+    else:
+        raise AssertionError("the page of an answered question is still there")
+
+    # an answer about a film that is another one now is not used
+    ask(question)
+    run.make("-i made.mp4 -c copy", "film.mp4")
+    assert "changed after the question" in answer(" 1", fails=1)["error"]["message"]
+    for wrong in ({"opening": [{"from": 1}]}, {"opening": [{"from": 1}, {"from": 99}]}, {"unsure": ["so"]}, {}):
+        ask(wrong, fails=1)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--program", type=Path, required=True)

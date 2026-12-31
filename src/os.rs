@@ -555,6 +555,33 @@ mod win {
     #[link(name = "kernel32")]
     unsafe extern "system" {
         pub fn GetFileInformationByHandle(file: *mut c_void, info: *mut FileInformation) -> i32;
+        pub fn SetHandleInformation(object: *mut c_void, mask: u32, flags: u32) -> i32;
+    }
+}
+
+/// The program goes on when this one has ended, and nobody who reads what this one says has to wait for it:
+/// it gets no Ctrl-C that is meant for this one, no window, and none of this one's own ends of pipes.
+pub fn stays_behind(c: &mut std::process::Command) {
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(c, 0);
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        const HANDLE_FLAG_INHERIT: u32 = 1;
+        std::os::windows::process::CommandExt::creation_flags(
+            c,
+            CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW,
+        );
+        for h in [
+            std::io::stdin().as_raw_handle(),
+            std::io::stdout().as_raw_handle(),
+            std::io::stderr().as_raw_handle(),
+        ] {
+            // one that is not there cannot be handed on either
+            unsafe { win::SetHandleInformation(h, HANDLE_FLAG_INHERIT, 0) };
+        }
     }
 }
 
