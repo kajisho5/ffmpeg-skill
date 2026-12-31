@@ -69,11 +69,12 @@ impl Clip {
         } else {
             let p = media::tool("probe", &[path.to_string()])?;
             start = lead(&p);
-            start
-                + ffskill::analysis::own_length(&p["video"])
-                    .or_else(|| p["duration"].as_f64())
-                    .filter(|n| *n > 0.)
-                    .ok_or_else(|| format!("{id}: missing duration"))?
+            // the length of the file counts from its beginning, the picture's own from where it starts
+            ffskill::analysis::own_length(&p["video"])
+                .map(|n| start + n)
+                .or_else(|| p["duration"].as_f64())
+                .filter(|n| *n > 0.)
+                .ok_or_else(|| format!("{id}: missing duration"))?
         };
         Ok(Self {
             duration,

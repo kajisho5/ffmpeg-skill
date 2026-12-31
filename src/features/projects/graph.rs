@@ -501,8 +501,10 @@ impl Plan {
                     }
                 }
                 let mut told: Vec<String> = vec![];
-                for r in &s.refs {
-                    told.extend(lost.get(r).cloned().unwrap_or_default());
+                for note in s.refs.iter().filter_map(|r| lost.get(r)).flatten() {
+                    if !told.contains(note) {
+                        told.push(note.clone());
+                    }
                 }
                 told.extend(dropped.iter().map(|d| {
                     let what = d["item"].as_str().unwrap_or("");

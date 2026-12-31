@@ -1,7 +1,7 @@
 mod reference;
 mod stages;
 use super::*;
-use ffskill::decision::BETWEEN_STEPS;
+use ffskill::decision::{BETWEEN_STEPS, between_steps};
 pub(super) fn render(k: &str, inputs: &[String], out: &str, p: &mut Value) -> Answer {
     match k {
         "MATCH_REFERENCE" => return reference::apply(inputs, out, p),
@@ -121,7 +121,7 @@ struct Mix {
 /// loudnorm takes no sound above 0 LUFS, which a mix between two steps can be: turn it down first.
 fn normalize(input: &str, out: &str, p: Value) -> Answer {
     const PEAK_DB: f64 = -12.;
-    let peak = if input.ends_with(BETWEEN_STEPS) {
+    let peak = if between_steps(input) {
         peak(input).map_err(|e| e.to_string())?
     } else {
         0.

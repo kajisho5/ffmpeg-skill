@@ -534,9 +534,8 @@ impl Reader {
             kind(tr) == "Track"
                 && matches!(name(tr, "kind"), "Audio" | "Video")
                 && tr["children"].is_array()
-                && tr["source_range"].is_null()
-                && tr["enabled"] != false,
-            "expected enabled untrimmed OTIO Track",
+                && tr["source_range"].is_null(),
+            "expected untrimmed OTIO Track",
         )?;
         for (i, c) in list(tr, "children")?.iter().enumerate() {
             let ty = kind(c);
@@ -626,7 +625,12 @@ impl Reader {
             self.warnings
                 .push(json!({"code":"TRACK_PROPERTIES_NOT_IMPORTED","track":label}))
         }
-        Ok(json!({"kind":if tr["kind"]=="Audio"{"audio"}else{"video"},"name":label,"items":items}))
+        let mut track =
+            json!({"kind":if tr["kind"]=="Audio"{"audio"}else{"video"},"name":label,"items":items});
+        if tr["enabled"] == false {
+            track["enabled"] = json!(false);
+        }
+        Ok(track)
     }
 }
 fn detect_rate(v: &Value) -> Option<&Value> {

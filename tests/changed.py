@@ -2174,12 +2174,14 @@ def sound_between_project_steps_is_not_cut_off(run):
         made = samples(path)
         scale = max(made) / max(sound)
         assert len(made) == len(sound) and "notes" not in out, out
+        assert abs(scale - 1) < 0.01, (path, scale)
         assert max(abs(x - y * scale) for x, y in zip(made, sound)) < 3, (path, scale)
         assert out["probe"]["audio"]["codec"] == "pcm_s16le", out
     # Twenty times as loud is above 0 LUFS, more than FFmpeg's loudness filter takes.
     ask("levelled.wav", ("GAIN", ["track:a"], dict(gain_db=26)), ("NORMALIZE", ["op:o0"], dict(target_lufs=-23, true_peak_db=-2)))
     made = samples("levelled.wav")
     scale = max(made) / max(sound)
+    assert len(made) == len(sound) and scale > 0.05, (len(made), scale)
     # The filter's change of sample rate reaches the last few samples of the file.
     assert max(abs(x - y * scale) for x, y in zip(made[:-100], sound)) < 3, scale
     # Six channels go through the same steps.
@@ -2218,9 +2220,12 @@ def recursive_ingest_rechecks_existing_files(run):
     assert (out / "a & b" / "empty.txt").read_bytes() == b""
     assert not (out / "z.txt").exists()
     (out / "clip").write_bytes(b"test")
+    os.utime(src / "clip", (1_500_000_000, 1_500_000_000))
     copy(False, 2)
     report = copy(True)["result"]
     assert report["verified"] and report["files"] == 3 and report["resumed"] == 2, report
+    # a file that was there already has the day it was shot as well
+    assert int((out / "clip").stat().st_mtime) == 1_500_000_000
     assert (out / "z.txt").read_bytes() == b"last"
     assert (out / "a & b" / "empty.txt").read_bytes() == b""
     ET.parse(out / "ascmhl" / "ascmhl_chain.xml")
@@ -2334,7 +2339,9 @@ def advanced_color_text_and_interchange(run):
         for k in wrong:
             del item[k]
     timeline["tracks"][0]["enabled"] = False
-    assert not ask("nle-bridge/otio", doc)["result"]["otio"]["tracks"]["children"][0]["enabled"]
+    off = ask("nle-bridge/otio", doc)["result"]["otio"]
+    assert not off["tracks"]["children"][0]["enabled"]
+    assert ask("nle-bridge/otio", {"otio": off})["result"]["timeline"]["tracks"][0]["enabled"] is False
     item["source_out"] += 1
     ask("nle-bridge/otio", doc, 2)
 
@@ -2355,9 +2362,9 @@ def advanced_color_text_and_interchange(run):
     srt = ask("subtitle/generate", escaped)["result"]["text"]
     assert "<\u2060i>&東京" in srt and "&lt;" not in srt and "&amp;" not in srt, srt
     (run.at / "signs.srt").write_text(ask("subtitle/generate", dict(sub, format="srt", cues=[
-        dict(id="b", start=0, end=1, text="a<b and c>d, 1 < 2 <3")]))["result"]["text"], encoding="utf-8")
+        dict(id="b", start=0, end=1, text="a<b and c>d, 1 < 2 <3 < b >")]))["result"]["text"], encoding="utf-8")
     shown = subprocess.check_output(["ffmpeg", "-v", "error", "-i", "signs.srt", "-f", "ass", "-"], cwd=run.at).decode()
-    assert "a<b and c>d, 1 < 2 <3" in shown.replace("\u2060", ""), shown
+    assert "a<b and c>d, 1 < 2 <3 < b >" in shown.replace("\u2060", ""), shown
     cue["ruby"][0]["base"] = "不在"
     ask("subtitle/generate", sub, 2)
     del cue["ruby"]
