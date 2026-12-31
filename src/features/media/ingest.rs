@@ -268,7 +268,8 @@ pub(super) fn tree(src: &str, out: &str, p: &Map<String, Value>) -> Answer {
         let path = parts
             .iter()
             .fold(out.to_owned(), |p, part| os::path_join(&p, part));
-        let there = fs::canonicalize(&path).map_err(|e| format!("{path}: {e}"))?;
+        let there =
+            os::file_id(&path).ok_or_else(|| format!("{path}: the copied folder is not there"))?;
         if !made.insert(there) {
             return Err(format!(
                 "the destination cannot hold the folder {} beside another of nearly the same name",

@@ -12,7 +12,7 @@ use crate::analysis::{
 };
 use crate::args::{Opt, Ty, Val, apply_common, choice, common, opt, parse_many};
 use crate::color::mix_color_chains_line;
-use crate::cutting::{own_end, video_end};
+use crate::cutting::{file_origin, own_end, video_end};
 use crate::decision::source_rate;
 use crate::decision::{
     KEEP_TOP_BAND, X264_PRESETS, aac_args, av_trim, conform_output_t, conform_to_length,
@@ -507,13 +507,18 @@ pub fn main() {
             .unwrap_or_else(|| source_rate(&metas[0], 1))
             .text
     };
+    // the rate that is written, which a measured 29.985 is not: frames counted by that one run ahead of the sound
+    let rate = match fps_text.split_once('/') {
+        Some((n, d)) => n.parse::<f64>().unwrap_or(fps_val) / d.parse::<f64>().unwrap_or(1.0),
+        None => fps_text.parse().unwrap_or(fps_val),
+    };
     let pixfmt = if truthy(&v0["bt2020_or_hdr"]) {
         "yuv420p10le"
     } else {
         "yuv420p"
     };
     let geo = format!(
-        "scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={fps_text}:start_time=0,format={pixfmt}"
+        "scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,format={pixfmt}"
     );
     for (path, m) in inputs.iter().zip(&metas) {
         if !square_pixels(&m["video"]).is_empty()
@@ -539,6 +544,15 @@ pub fn main() {
                 .map_or(f64::INFINITY, |end| end / ratios[c] + offsets[c])
         })
         .collect();
+    let firsts: Vec<f64> = inputs
+        .iter()
+        .zip(&metas)
+        .map(|(p, m)| {
+            m["video"]["start_time"]
+                .as_f64()
+                .map_or(0.0, |t| t - file_origin(p))
+        })
+        .collect();
     for (path, m) in inputs.iter().zip(&metas) {
         if let (Some(v), Some(a)) = (own_end(&m["video"]), own_end(&m["audio"]))
             && a - v > 0.1
@@ -549,7 +563,7 @@ pub fn main() {
             ));
         }
     }
-    let frame = 1.0 / fps_val;
+    let frame = 1.0 / rate;
     let mut shots: Vec<Cut> = vec![];
     for &(s, e, c) in &filled {
         if c == 0 || e <= ends[c] + frame {
@@ -557,7 +571,7 @@ pub fn main() {
             continue;
         }
         // on a frame of the film, and not for less than one
-        let end = (ends[c] * fps_val + 1e-6).floor() / fps_val;
+        let end = (ends[c] * rate + 1e-6).floor() / rate;
         let from = if end - s < frame { s } else { end };
         record_fallback(
             &format!(
@@ -582,7 +596,7 @@ pub fn main() {
         let mut c = c0;
         let mut src_s = (s - offsets[c]) * ratios[c];
         let mut src_e = (e - offsets[c]) * ratios[c];
-        if src_s < 0.0 {
+        if src_s < 0.0 || src_e <= firsts[c] {
             record_fallback(
                 &format!(
                     "camera {c} has not started at reference {s:.2}s; using camera 0 for that range ({s:.3}-{e:.3}s)"
@@ -608,15 +622,16 @@ pub fn main() {
             format!("{sqp},")
         };
         // Each shot fills its own frames and no others, whatever its camera left out: one that began or ended in a
-        // gap was shorter or longer than its place, and every shot after it was off.
+        // gap was shorter or longer than its place, and every shot after it was off. What came before the shot goes
+        // to `fps` too, which keeps the last picture of it for a shot that begins, or lies, in a gap.
         let retime = if (ratios[c] - 1.0).abs() > 1e-7 {
             format!("(PTS-{src_s:.4}/TB)/{:.9}", ratios[c])
         } else {
             format!("PTS-{src_s:.4}/TB")
         };
-        let frames = (round_int(e * fps_val) - round_int(s * fps_val)).max(1);
+        let frames = (round_int(e * rate) - round_int(s * rate)).max(1);
         parts.push(format!(
-            "[{c}:v]trim=start={src_s:.4}:end={src_e:.4},setpts={retime},{}{sq}{geo},tpad=stop_mode=clone:stop=-1,trim=end_frame={frames}[v{i}]",
+            "[{c}:v]trim=end={src_e:.4},setpts={retime},fps={fps_text}:start_time=0,{}{sq}{geo},tpad=stop_mode=clone:stop=-1,trim=end_frame={frames}[v{i}]",
             convert[c]
         ));
         labels.push(format!("[v{i}]"));

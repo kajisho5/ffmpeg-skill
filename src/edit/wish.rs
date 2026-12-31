@@ -770,13 +770,19 @@ pub fn read() -> Wish {
         output = words.pop();
     }
     // a verb alone, and nothing else that changes the file: a copy would pass for the work
-    let written = |w: &String| super::out::kind(w) == Some(super::Kind::Words);
+    // a file of text is what was heard
+    let written = |w: &str| super::out::kind(w) == Some(super::Kind::Words);
+    let heard = output.as_deref().is_some_and(written)
+        || a.str("ext")
+            .is_some_and(|e| written(&format!("x.{}", e.trim_start_matches('.'))));
     if let Some(verb) = super::VERB.get()
         && let Some((_, like)) = super::OPEN.iter().find(|o| o.0.contains(&verb.as_str()))
-        && a.given.iter().all(|k| super::HOW.contains(k))
+        && a.given
+            .iter()
+            .all(|k| super::HOW.contains(k) || SHARED.contains(k))
         && words.len() < 2
         && words.iter().all(|w| input(w).only.is_empty())
-        && !output.as_ref().is_some_and(written)
+        && !heard
     {
         misread(
             format!("{verb} does not say how: nothing would change"),

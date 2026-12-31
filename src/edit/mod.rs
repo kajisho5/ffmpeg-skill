@@ -67,18 +67,8 @@ const OPEN: &[(&[&str], &str)] = &[
     (&["concat", "merge"], "B.mp4"),
 ];
 
-/// What changes neither the picture nor the sound by itself.
-const HOW: [&str; 9] = [
-    "output",
-    "ext",
-    "at",
-    "crf",
-    "preset",
-    "bars",
-    "overwrite",
-    "dry_run",
-    "json",
-];
+/// What changes neither the picture nor the sound by itself, beside what every tool takes.
+const HOW: [&str; 6] = ["output", "ext", "at", "crf", "preset", "bars"];
 
 static VERB: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 

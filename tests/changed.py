@@ -1072,8 +1072,12 @@ def a_verb_that_does_not_say_how_is_refused(run):
     # another wish, a second name for one, or what is heard as text: something is made
     for call in ("letterbox verb.mp4 --width 160 --height 160","rotate verb.mp4 --flip h","trim verb.mp4 --speed 2","volume verb.mp4 --clean"):
         assert run(call+" -o verbed.mp4")["passed"],call
-    heard=run("subtitle verb.mp4 -o verbed.srt",fails=1)["error"]
-    assert "does not say how" not in heard["message"],heard
+    for call in ("-o verbed.srt","--as srt"):
+        heard=run("subtitle verb.mp4 "+call,fails=1)["error"]
+        assert "does not say how" not in heard["message"],heard
+    # how the answer is told, or how long it may take, is no wish
+    for more in ("--json-brief","--timeout 60"):
+        assert "does not say how" in run("resize verb.mp4 -o verbed.mp4 "+more,fails=2)["error"]["message"],more
     assert "speed 8" in run("timelapse verb.mp4 -o verbed.mp4",fails=2)["error"]["hint"]
 
 
@@ -2278,7 +2282,7 @@ def a_camera_that_loses_frames_or_stops_keeps_the_others_in_time(run):
         return doc, [b - a for a, b in zip(times, shown)]
 
     # the shot of the camera ends in its gap, begins in it, or holds it
-    for switch in ("0-3:1,3-10:0", "0-3.2:0,3.2-6:1,6-10:0", "3", "0.7"):
+    for switch in ("0-3:1,3-10:0", "0-3.2:0,3.2-6:1,6-10:0", "0-3.1:0,3.1-3.3:1,3.3-10:0", "3", "0.7"):
         _, off = film("gap.mp4", switch)
         assert max(map(abs, off[90:])) < 0.09 and sum(abs(v) > 0.09 for v in off) <= 10, (switch, max(off), min(off))
     for switch in ("0.7", "1.234"):
@@ -2287,6 +2291,14 @@ def a_camera_that_loses_frames_or_stops_keeps_the_others_in_time(run):
     doc, off = film("stops.mp4", "2")
     assert max(map(abs, off)) < 0.09 and [c for *_, c in doc["cuts"]] == [0, 1, 0, 0, 0], (doc["cuts"], max(off))
     assert [f["code"] for f in doc["diagnostics"]["fallbacks"]] == ["camera_ended"], doc["diagnostics"]
+    # a rate that is measured a little beside the one that is written: as many frames as the written one has
+    run.make('-f lavfi -i anoisesrc=d=200:c=pink:a=0.4:seed=6:r=48000 -af tremolo=f=0.7:d=0.8', "long.wav")
+    run.make(f"-f lavfi -i testsrc2=s=64x36:r=25:d=200 -i long.wav {coded}", "even.mp4")
+    run.make("-itsscale 1.0007 -i even.mp4 -i long.wav -map 0:v -map 1:a -c:v copy -c:a aac -shortest", "near.mp4")
+    run("multicam near.mp4 even.mp4 -o film.mp4 --switch 20")
+    streams = json.loads(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "stream=duration", "-of", "json", "film.mp4"], cwd=run.at))["streams"]
+    lengths = [float(s["duration"]) for s in streams]
+    assert abs(lengths[0] - lengths[1]) < 0.05, lengths
     # frames that are gone without a trace in the times cannot be put right, but it is said
     doc, _ = film("shorter.mp4", "2")
     assert "shorter.mp4 ends 0.40 s before its sound" in " ".join(doc["notes"]), doc["notes"]
@@ -2829,8 +2841,10 @@ def spoken_takes_keep_the_colour_of_every_source(run):
     covered = [near(raw[i + 320 * 20 * 3:][:3]) for i in range(0, len(raw), size)]
     assert covered == [6 <= n < 54 for n in range(60)], [n for n, c in enumerate(covered) if c != (6 <= n < 54)]
     letters = raw[size * 57 + 320 * 95 * 3:size * 58]
-    drawn = sum(near(letters[i:i + 3]) for i in range(0, len(letters), 3))
-    assert drawn > 400, drawn
+    # the colour in the middle of the strokes. How many pixels of an edge come near it differs between processors
+    core = [p for p in (tuple(letters[i:i + 3]) for i in range(0, len(letters), 3)) if p[0] - p[2] > 130]
+    middle = [sorted(p[c] for p in core)[len(core) // 2] for c in range(3)] if len(core) > 200 else core
+    assert len(middle) == 3 and all(abs(x - y) <= 6 for x, y in zip(middle, wanted)), (len(core), middle)
 
     # A word in braces is burned in, and the last word ends in the sound behind the picture.
     widths = []
