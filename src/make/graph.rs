@@ -230,7 +230,7 @@ pub fn chosen(
             .map(|(x, y)| format!("between(n,{},{})", x - first, y - 1 - first)));
         heads.push(format!(
             "[{input}:V:0]{}{}{turn}fps={}/{}:start_time=0,select='{choose}',{own}",
-            begin_at(opened.at),
+            begin_at(opened.at + off_the_edge(src)),
             squared(src),
             src.rate.0,
             src.rate.1,
@@ -245,6 +245,19 @@ pub fn chosen(
         names += &format!("[{name}_{k}]");
     }
     format!("{graph}{names}concat=n={}:v=1:a=0,{own}", heads.len())
+}
+
+/// How far a picture that starts half a frame into its file is put forward, in seconds. AAC's 21 ms before
+/// the picture are that at 24 fps, where Matroska's whole milliseconds fall on either side of the edge
+/// between two pictures in turn, and a third of the pictures was lost.
+fn off_the_edge(src: &Source) -> f64 {
+    let rate = src.rate.0 as f64 / src.rate.1 as f64;
+    let late = ffskill::decision::stream_starts(&src.meta).0.max(0.) * rate;
+    if (0.4..=0.6).contains(&late.fract()) {
+        late.fract() / rate
+    } else {
+        0.
+    }
 }
 
 /// The head of a picture's chain that makes the moment `at` its beginning.

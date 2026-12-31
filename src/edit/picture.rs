@@ -112,8 +112,13 @@ fn part(w: &Wish, work: &Work, i: usize, p: &Part, g: &mut Graph) {
     };
     // `pass`: the last picture is kept, however short it is. Also where nothing changes: FFmpeg 7.1 forgets the rate at `setpts`, and `tpad` then holds no picture
     let pace = format!("fps={}:start_time=0:eof_action=pass,", rate(f.rate));
+    // the last picture stays for as long as the sound goes on after it
+    let shown = src.meta["video"]["duration"].as_f64();
+    let held = shown
+        .map_or(2., |d| (src.clip.seconds - d) / w.speed + 2.)
+        .max(2.);
     let head = format!(
-        "{head}{slower},{pace}tpad=stop_mode=clone:stop_duration=2,trim=end_frame={},",
+        "{head}{slower},{pace}tpad=stop_mode=clone:stop_duration={held:.3},trim=end_frame={},",
         p.frames
     );
     let (fw, fh) = (f.width, f.height);

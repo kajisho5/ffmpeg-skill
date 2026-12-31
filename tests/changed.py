@@ -177,6 +177,44 @@ def preserve_every_frame_behind_the_aac_lead(run):
 
 
 @case
+def a_cut_that_fails_leaves_the_file_that_was_there(run):
+    run.make("-f lavfi -i testsrc2=s=160x90:r=25:d=4 -f lavfi -i sine=d=4 -c:v libx264 -c:a aac","plain.mp4")
+    (run.at/"one.srt").write_text("1\n00:00:01,000 --> 00:00:02,000\nhi\n")
+    run.make("-i plain.mp4 -i one.srt -map 0 -map 1 -c copy -c:s mov_text","titled.mp4")
+    delivery=run.at/"delivery.mp4"
+    delivery.write_bytes((run.at/"plain.mp4").read_bytes())
+    before=delivery.read_bytes()
+    cut=["-o","delivery.mp4","--overwrite","--cut-params",json.dumps({"keep":[{"start":1,"end":3}]})]
+    failed=run(["cut","titled.mp4",*cut],fails=1)
+    assert failed["error"]["kind"]=="verification" and "notes" not in failed,failed
+    assert delivery.read_bytes()==before,"the file that was there is gone"
+    done=run(["cut","plain.mp4",*cut])
+    assert done["output"]=="delivery.mp4" and done["probe"]["duration"]==2 and delivery.read_bytes()!=before,done
+    assert not list(run.at.glob(".delivery*")),"a file was left beside it"
+
+
+@case
+def the_picture_lasts_as_long_as_the_sound(run):
+    run.make("-f lavfi -i testsrc2=s=160x90:r=25:d=2 -f lavfi -i sine=d=5 -c:v libx264 -c:a aac","tail.mp4")
+    assert run("edit tail.mp4 --title Hi -o tail_out.mp4")["passed"]
+    lasts=subprocess.check_output(["ffprobe","-v","error","-select_streams","v","-show_entries","stream=duration",
+                                   "-of","csv=p=0","tail_out.mp4"],cwd=run.at,text=True)
+    assert abs(float(lasts)-5)<.1,lasts
+
+
+@case
+def an_edit_keeps_every_frame_behind_the_aac_lead(run):
+    # half a frame at 24 fps, as in every Matroska file with AAC: 80 of 120 pictures were left
+    run.make("-f lavfi -i testsrc2=s=160x90:r=24:d=5 -f lavfi -i sine=r=48000:d=5 "
+             "-c:v libx264 -crf 10 -c:a aac","lead24.mkv")
+    run("edit lead24.mkv --frame 1:1 -o lead24.mp4")
+    said=subprocess.run(["ffmpeg","-i","lead24.mp4","-vf","mpdecimate=hi=192:lo=128:frac=0.05","-an","-f","null","-"],
+                        cwd=run.at,capture_output=True,text=True,check=True).stderr
+    kept=int(re.findall(r"frame=\s*(\d+)",said)[-1])
+    assert kept>=119,kept
+
+
+@case
 def preserve_user_files_on_reinstall(run):
     home = run.at/"isolated-install"
     home.mkdir()

@@ -1,5 +1,12 @@
 # Changelog
 
+## 5.6.11
+
+- Keep the file that was there when `cut --cut-params` or `--ripple` with `--overwrite` does not hold.
+- Keep every frame of a 24 fps Matroska file with AAC in `edit` and `make short`: a third was lost.
+- Hold the last picture for as long as the sound goes on, and fail `edit` when the picture stops
+  before the sound.
+
 ## 5.6.10
 
 - MCP: refuse the whole `edit` when one input is not a file name (#1010), list every range field of
