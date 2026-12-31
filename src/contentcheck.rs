@@ -8,7 +8,7 @@ use crate::checkrows::Rows;
 use crate::decision::truthy;
 use crate::py::g;
 use crate::round_to;
-use crate::runner::{classify_ffmpeg_failure, require_tool, run_quiet};
+use crate::runner::{classify_ffmpeg_failure, incomplete_input, require_tool, run_quiet};
 use crate::state::{DieOpts, die_with, warn};
 use serde_json::{Value, json};
 
@@ -361,6 +361,67 @@ fn frame_timing(path: &str, v: &Value, origin: f64, row: &mut Rows) {
     row.measured(odd.len(), json!({"max": 0}), "gaps");
 }
 
+/// A row for a file that is not whole, judged by what its decode said in `log`; none for one that is.
+fn damage(path: &str, has_v: bool, dur: f64, log: &str, row: &mut Rows) {
+    const LOST: [&str; 5] = [
+        "Invalid data found when processing input",
+        "no frame!",
+        "error while decoding",
+        "corrupt decoded frame",
+        "concealing",
+    ];
+    let said: Vec<&str> = log.split(['\r', '\n']).collect();
+    // what a decoder says begins with its name; a title or a file's name does not
+    let decoder = || {
+        said.iter()
+            .filter(|l| l.starts_with('[') || l.starts_with("Error "))
+    };
+    let last = |name: &str| {
+        let line = said
+            .iter()
+            .rfind(|l| l.contains("time=") && l.contains(name))?;
+        line.split(name).nth(1)?.split_whitespace().next()
+    };
+    let (want, name) = ("every picture and all of the sound decodes", "whole file");
+    let why =
+        "a player stops, jumps or shows a broken picture there, whatever length the file states";
+    if decoder().any(|l| incomplete_input(l).is_some()) {
+        let to = last("time=").unwrap_or("?");
+        return row.add(
+            name,
+            "FAIL",
+            json!(format!("cut short: {dur:.2}s stated, there is something up to {to}")),
+            want,
+            "copy or download it again from its source; ffmpeg-skill export --preset copy --repair writes the part that is there",
+            why,
+        );
+    }
+    let bad = decoder()
+        .filter(|l| LOST.iter().any(|b| l.contains(b)))
+        .count();
+    if bad == 0 {
+        return;
+    }
+    let shown = last("frame=").and_then(|n| n.parse::<usize>().ok());
+    let all = if has_v {
+        presentation_times(path, 0.0).len()
+    } else {
+        0
+    };
+    let lost = shown.map_or(0, |n| all.saturating_sub(n));
+    row.add(
+        name,
+        if lost * 100 > all { "FAIL" } else { "WARN" },
+        json!(match lost {
+            0 => format!("damaged: {bad} errors while decoding"),
+            _ => format!("damaged: {lost} of {all} frames do not decode"),
+        }),
+        want,
+        "copy or download it again from its source; a recording that was joined in the middle loses only its first moment: ffmpeg-skill cut it away",
+        why,
+    );
+}
+
 /// The --content rows of `path`, `dur` its length (0 when it states none).
 pub fn rows(path: &str, meta: &Value, dur: f64, row: &mut Rows) {
     let v = &meta["video"];
@@ -392,6 +453,7 @@ pub fn rows(path: &str, meta: &Value, dur: f64, row: &mut Rows) {
         failed("content", &o.stderr);
     }
     let end = dur.max(0.0);
+    damage(path, has_v, end, &o.stderr, row);
     let close = |x: f64| if end != 0.0 { x.min(end) } else { x };
     let black = black_spans(&o.stderr, &close);
     let frozen = spans(&o.stderr, "lavfi.freezedetect.freeze", &|x| x, Some(end));

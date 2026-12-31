@@ -344,6 +344,7 @@ fn retry(
 ) -> Outcome {
     let mut r = reasons.to_vec();
     r.push(why.into());
+    crate::runner::make_again(dst);
     cut_one(cf, start, end, dst, true, &r, el, None)
 }
 

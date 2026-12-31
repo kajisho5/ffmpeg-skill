@@ -43,6 +43,8 @@ pub struct State {
     pub written: HashSet<String>,
     /// the output of a pass that is running, where an earlier pass of this run has written it already
     pub earlier_pass: Option<String>,
+    /// an output that took the place of a file, and the hidden name that file is kept under until the run ends well
+    pub kept_old: Vec<(String, String)>,
     /// real path -> (size, mtime_ns) of a file that was at an output before the run
     pub preexisting: HashMap<String, (u64, i128)>,
     pub first_input: Option<FirstInput>,
@@ -118,6 +120,7 @@ impl Default for State {
             fallbacks: vec![],
             skipped: vec![],
             earlier_pass: None,
+            kept_old: vec![],
             written: HashSet::new(),
             preexisting: HashMap::new(),
             first_input: None,
@@ -327,6 +330,7 @@ pub fn merge_collector(doc: &mut Map<String, Value>) {
 /// document on stdout, exit code 1 unless `opts.code` says otherwise.
 pub fn die_with(kind: &str, msg: impl Into<String>, opts: DieOpts) -> ! {
     let (reason, msg) = (opts.reason.clone(), msg.into());
+    crate::runner::drop_earlier_pass();
     if kind != "interrupted" {
         for file in left_behind().iter().filter(|f| !msg.contains(f.as_str())) {
             note(format!("{file} was written before this went wrong"));
@@ -713,6 +717,10 @@ fn drop_stub_readings(text: &str) -> String {
 
 /// Remove the run's private temp directory (Python removes it at exit).
 pub fn remove_temp_dirs() {
+    let old = std::mem::take(&mut st().kept_old);
+    for (_, hidden) in old {
+        let _ = std::fs::remove_file(hidden);
+    }
     let dir = st().text_tmpdir.take();
     if let Some(d) = dir {
         let _ = std::fs::remove_dir_all(d);

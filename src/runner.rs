@@ -820,7 +820,7 @@ fn execute(cmd: &[String]) -> Output {
 }
 
 /// "File ended prematurely..." / "... partial file": the run read an incomplete input.
-fn incomplete_input(line: &str) -> Option<String> {
+pub fn incomplete_input(line: &str) -> Option<String> {
     if let Some(i) = line.find("File ended prematurely") {
         let rest = &line[i..];
         let end = if rest["File ended prematurely".len()..].starts_with(" at pos.") {
@@ -2197,11 +2197,53 @@ fn cleanup_partial_output(cmd: &[String]) {
 
 /// What an earlier pass of this run wrote under the name this one writes over: once this one goes wrong or is
 /// stopped, it is not what was asked for, and does not stay there.
-fn drop_earlier_pass() {
+pub fn drop_earlier_pass() {
     let earlier = st().earlier_pass.take();
     if let Some(earlier) = earlier {
-        let _ = std::fs::remove_file(earlier);
+        let key = realpath(&earlier);
+        let _ = std::fs::remove_file(&earlier);
+        st().written.remove(&key);
+        put_back(&earlier);
     }
+}
+
+/// The file `output` is about to take the place of stays under a hidden name until the run has ended well: another
+/// pass may be needed, and that one can fail or be stopped.
+fn keep_old(output: &str) {
+    let ours = st().written.contains(&realpath(output));
+    if ours || !Path::new(output).is_file() || st().kept_old.iter().any(|(o, _)| o == output) {
+        return;
+    }
+    let Ok(hidden) = crate::files::reserve(output, Some("old")) else {
+        return;
+    };
+    let _ = std::fs::remove_file(&hidden);
+    // a second name for it, so that there is a file at `output` at every moment; not every disk can
+    if std::fs::hard_link(output, &hidden)
+        .or_else(|_| std::fs::rename(output, &hidden))
+        .is_ok()
+    {
+        st().kept_old.push((output.to_string(), hidden));
+    }
+}
+
+/// What stands at `output` is a pass that was not good enough, and it is made again: whatever ends the run before
+/// that is done takes this pass away, and the file that was there before comes back.
+pub fn make_again(output: &str) {
+    if st().written.contains(&realpath(output)) {
+        st().earlier_pass = Some(output.to_string());
+    }
+}
+
+/// The file this run took the place of is where it was.
+fn put_back(output: &str) {
+    let mut s = st();
+    let Some(i) = s.kept_old.iter().position(|(o, _)| o == output) else {
+        return;
+    };
+    let (_, hidden) = s.kept_old.remove(i);
+    drop(s);
+    let _ = std::fs::rename(hidden, output);
 }
 
 fn remember_output(cmd: &[String]) {
@@ -2561,7 +2603,8 @@ pub use crate::lock::{Held, Lock, release_locks};
 /// playlist with its pieces. It is written under a hidden name and takes its own when it is whole, so that a
 /// run that is killed leaves no half of one behind.
 fn one_file(output: &str) -> bool {
-    !output.contains('%') && can_stage(output)
+    let pictures = IMAGE2_EXT.contains(&ext_of(output).to_lowercase().as_str());
+    !(pictures && output.contains('%')) && can_stage(output)
 }
 
 fn can_stage(output: &str) -> bool {
@@ -2585,10 +2628,18 @@ fn sweep_siblings(d: &str, stem: &str, ext: &str) {
         let Some(rest) = name.to_str().and_then(|n| n.strip_prefix(&front)) else {
             continue;
         };
+        let old = rest.starts_with("old-");
         let pid = rest.strip_suffix(ext).unwrap_or("").split('-');
         let pid = pid.filter_map(|p| p.parse::<i32>().ok()).next();
         if pid.is_some_and(|p| p > 0 && !crate::signals::alive(p)) {
-            let _ = std::fs::remove_file(e.path());
+            // the file such a run was to take the place of comes back where nothing stands in its place
+            let place = path_join(d, &format!("{stem}{ext}"));
+            if !old
+                || std::fs::symlink_metadata(&place).is_ok()
+                || std::fs::rename(e.path(), &place).is_err()
+            {
+                let _ = std::fs::remove_file(e.path());
+            }
         }
     }
 }
@@ -2902,6 +2953,7 @@ fn run_told(
             let _ = std::fs::remove_file(&tmp);
         } else if proc.code == 0 {
             refuse_changed_output(&output, Some(&tmp));
+            keep_old(&output);
             if let Err(e) = crate::files::put(&tmp, &output) {
                 cleanup_partial_output(&exec_cmd);
                 die_with(

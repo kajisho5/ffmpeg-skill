@@ -446,6 +446,7 @@ fn normalize(
                 g(tp_max)
             ));
         }
+        crate::runner::make_again(output);
         encode(ceiling, &bitrate.clone());
         after = measure(output, lufs, tp_max, lra);
     }

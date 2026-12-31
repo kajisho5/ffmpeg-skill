@@ -44,7 +44,7 @@ use crate::stage::{
     guidance_warns, option_args, py_text, run_check, shortened, stderr_records,
 };
 use crate::stagecache::{AUDIT_LOG, Cache, STAGE_ORDER, audit, owned_identity};
-use crate::state::{DieOpts, die, die_with, info, record_skip, refuse, st};
+use crate::state::{DieOpts, die, die_hint, die_with, info, record_skip, refuse, st};
 use crate::timeline;
 use crate::{compact, round_to};
 use serde_json::{Map, Value, json};
@@ -1964,7 +1964,17 @@ fn load_project(a: &Parsed) -> (Value, String) {
             if a.flag("preview") {
                 die("--preview renders a project; a saved plan runs its own commands as written");
             }
+            if let Some(o) = val(a, "output") {
+                die_hint(
+                    format!("-o {o}: a saved plan writes where it was made to write"),
+                    "leave -o away, or make the plan again with this -o",
+                );
+            }
             planrun::execute(&proj, &abspath(&a.input));
+        }
+        let mut proj = proj;
+        if let Some(o) = val(a, "output") {
+            proj["output"] = json!(abspath(&o));
         }
         return (proj, dirname(&realpath(&a.input)));
     };
