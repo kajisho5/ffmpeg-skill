@@ -55,6 +55,7 @@ struct Plan<'a> {
 }
 fn edges(r: &Range, t: &Take, pad: f64, hz: f64) -> Result<(f64, u64), String> {
     let (mut a, mut b) = (r.start, r.end);
+    let (mut from, mut to) = (a, b);
     if a < 0. || b <= a || b > t.meta.duration + 0.001 {
         return Err(format!("range outside {}", r.source));
     }
@@ -68,26 +69,29 @@ fn edges(r: &Range, t: &Take, pad: f64, hz: f64) -> Result<(f64, u64), String> {
             hi = hi.min(w.start)
         } else {
             a = a.min(w.start - pad);
-            b = b.max(w.end + pad)
+            b = b.max(w.end + pad);
+            from = from.min(w.start);
+            to = to.max(w.end);
         }
     }
     a = a.max(lo);
     b = b.min(hi);
-    let frames = ((b - a) * hz).round().max(1.) as u64;
-    let length = frames as f64 / hz;
-    if length < 0.06 || length > hi - lo + 0.001 {
-        return Err(format!(
-            "{}: need a longer gap for a frame-safe cut and 30ms fades",
-            r.source
-        ));
+    let mut frames = ((b - a) * hz).round().max(1.) as u64;
+    let mut length = frames as f64 / hz;
+    let mut start = a.min(hi - length).max(lo);
+    let splits = |start: f64, end: f64| start > from + 1e-7 || end < to - 1e-7;
+    if length > hi - lo + 0.001 || splits(start, start + length) {
+        // Neighbours that leave no room for whole frames: the wanted words stay in full, and the cut
+        // lands less than a frame inside the neighbour, under the fade.
+        frames = ((to - from) * hz - 1e-6).ceil().max(1.) as u64;
+        length = frames as f64 / hz;
+        start = (from - (length - (to - from)) / 2.)
+            .min(t.meta.duration - length)
+            .max(0.);
     }
-    let start = a.min(hi - length).max(lo);
-    let end = start + length;
-    if t.words.iter().filter(|w| w.kind == "word").any(|w| {
-        w.start < r.end && w.end > r.start && (w.start < start - 1e-7 || w.end > end + 1e-7)
-    }) {
+    if length < 0.06 || splits(start, start + length) {
         return Err(format!(
-            "{}: cut would split a word, widen the range",
+            "{}: need a longer range for whole frames and 30ms fades",
             r.source
         ));
     }

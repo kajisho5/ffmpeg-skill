@@ -2297,6 +2297,19 @@ def spoken_takes_suggestions_keep_the_source_words_and_timed_overlays(run):
     edl = json.loads(path.read_text(encoding="utf-8"))
     assert [(r["start"], r["end"]) for r in edl["ranges"]] == [(.4, .8), (1.4, 1.8)], edl
     assert "um" in Path(job["packed"]).read_text(encoding="utf-8")
+    # Words with no gap at all, as a listener places them: what is proposed can be planned, with every
+    # wanted word in full and less than a frame of the filler beside it.
+    close = [{"text": w, "start": a, "end": b} for w, a, b in
+             [("one", .1, .313), ("um", .313, .55), ("two", .55, .771), ("uh", .771, 1.03), ("three", 1.03, 1.3)]]
+    (run.at / "close.json").write_text(json.dumps({"words": close}), encoding="utf-8")
+    tight = ask("prepare", sources={"A": "talk.mp4"}, transcripts={"A": "close.json"}, suggest=True)
+    got = ask("plan", edl=tight["edl"])["ranges"]
+    assert len(got) == 3, got
+    for r, w in zip(got, close[::2]):
+        a, b = r["start"], r["start"] + r["frames"] / 25
+        assert a <= w["start"] + 1e-6 and b >= w["end"] - 1e-6, (r, w)
+        assert w is close[0] or w["start"] - a < .04, (r, w)
+        assert w is close[4] or b - w["end"] < .04, (r, w)
     assert "audio track" in ask("prepare", 2, sources=source, audio_track=5)["message"]
     edl.update(subtitles="auto", overlays=[{"file": str(run.at / "plate.mp4"), "start_in_output": .56, "duration": .56}])
     path.write_text(json.dumps(edl), encoding="utf-8")

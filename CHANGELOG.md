@@ -11,6 +11,8 @@
   BT.709 without a conversion, which shifted the colours of SD, 4K and some phone footage.
   Layers in RGB and coloured captions keep their colour too, and no frame of the film shows between two
   layers that follow each other.
+- Plan what `suggest` proposes in `video-editing/takes` when the words have no gap between them. The cut
+  lands less than a frame inside the dropped word, under the fade, and the wanted words stay in full.
 - Stay on the speaker during a pause or an overlap shorter than the `minimum` of `edit --speaker-plan`. It
   went to the wide view, and stayed there for the whole minimum.
 - Put the ranges of `CONDENSE` and `PUNCH_IN` on whole frames once. No picture comes twice, the sound
