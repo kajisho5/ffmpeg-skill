@@ -165,8 +165,8 @@ def preserve_early_and_late_audio_across_freeze_and_reverse(run):
 @case
 def preserve_every_frame_behind_the_aac_lead(run):
     # AAC's 21 ms are half a frame at 24 fps, and Matroska writes whole milliseconds.
-    for rate in ("24","24000/1001"):
-        run.make(f"-f lavfi -i testsrc2=s=160x90:r={rate}:d=4 -f lavfi -i sine=r=48000:d=4 "
+    for rate,delay in (("24",0),("24000/1001",0),("24",.5)):
+        run.make(f"-itsoffset {delay} -f lavfi -i testsrc2=s=160x90:r={rate}:d=4 -f lavfi -i sine=r=48000:d=4 "
                  "-c:v libx264 -crf 10 -c:a aac","lead.mkv")
         for op in ("reverse lead.mkv","freeze lead.mkv --at 2 --hold 0.5"):
             run(op+" -o lead.mp4")
@@ -174,6 +174,35 @@ def preserve_every_frame_behind_the_aac_lead(run):
                                  "-f","null","-"],cwd=run.at,capture_output=True,text=True,check=True).stderr
             kept=int(re.findall(r"frame=\s*(\d+)",said)[-1])
             assert kept>=95,(rate,op,kept)
+
+
+@case
+def preserve_the_sync_of_an_ordinary_file(run):
+    # A flash and a beep each second. AAC's 21 ms before the picture are silence, no gap to fill.
+    import array
+    for name,delay in (("sync.mkv",0),("sync.ts",0),("late.mkv",.5)):
+        run.make(f"-itsoffset {delay} -f lavfi -i \"color=black:s=160x90:r=25:d=4,"
+                 "geq=lum='if(gte(T,.96)*lt(mod(T+.001,1),.04),235,16)':cb=128:cr=128\" "
+                 "-f lavfi -i \"aevalsrc=exprs='if(gte(t,.9)*lt(mod(t,1),.05),.7*sin(2*PI*1000*t),0)':s=48000:d=4\" "
+                 "-c:v libx264 -crf 12 -c:a aac",name)
+
+        def apart(path):
+            said=subprocess.check_output(["ffmpeg","-v","error","-copyts","-i",path,"-map","0:v","-vf",
+                "signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-","-f","null","-"],cwd=run.at,text=True)
+            lit=[float(t) for t,y in re.findall(r"pts_time:(\S+)\n.*YAVG=(\S+)",said) if float(y)>120]
+            data=array.array("f",subprocess.check_output(["ffmpeg","-v","error","-copyts","-i",path,"-map","0:a","-af",
+                "aresample=48000:async=1:first_pts=0","-ac","1","-f","f32le","-"],cwd=run.at))
+            if sys.byteorder=="big":
+                data.byteswap()
+            loud=[i/48000 for i,v in enumerate(data) if abs(v)>.2]
+            beeps=[t for i,t in enumerate(loud) if not i or t-loud[i-1]>.1]
+            return min((b-lit[0] for b in beeps),key=abs),len(lit)
+
+        before,flashes=apart(name)
+        out="synced"+Path(name).suffix
+        run(f"freeze {name} -o {out} --at 2.5 --hold 1")
+        after,kept=apart(out)
+        assert abs(after-before)<.006 and kept==flashes,(name,before,after,flashes,kept)
 
 
 @case

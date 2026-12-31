@@ -1260,10 +1260,13 @@ pub fn av_trim(start: f64, end: Option<f64>, rate: f64) -> (String, String) {
 
 /// Freeze and reverse operate on the file clock. When the tracks start
 /// apart, fill the missing picture with the nearest frame and missing sound
-/// with silence *before* splitting or reversing either stream.
+/// with silence *before* splitting or reversing either stream. Less than a
+/// frame is no such gap: the 21 ms of AAC priming in every ordinary Matroska
+/// or TS file are silence, and what is seen and heard is already in step.
 pub fn offset_span(meta: &Value) -> Option<f64> {
     let (v, a) = stream_starts(meta);
-    if !truthy(&meta["audio"]) || (v - a).abs() < 1e-6 {
+    let rate = delivered_rate(meta).unwrap_or_else(|| frame_rate(meta));
+    if !truthy(&meta["audio"]) || (v - a).abs() * rate < 1. {
         return None;
     }
     // FFmpeg's Matroska muxer includes a positive start in the end
@@ -1292,7 +1295,13 @@ pub fn offset_span(meta: &Value) -> Option<f64> {
                 crate::state::die(format!("cannot measure the end of offset {track}"))
             })
     };
-    Some(end("video", v).max(end("audio", a)))
+    Some(end("video", v).max(end("audio", a)) + (offset_lead(meta, rate) - v.max(0.)).max(0.))
+}
+
+/// Where the picture of such a file starts, on a whole frame. 21 ms are half a frame at 24 fps, where
+/// Matroska's whole milliseconds fell on either side in turn: a third of the frames was lost.
+fn offset_lead(meta: &Value, rate: f64) -> f64 {
+    (stream_starts(meta).0 * rate).round().max(0.) / rate
 }
 
 pub fn offset_frames(span: f64, rate: f64) -> i64 {
@@ -1316,9 +1325,9 @@ pub fn chapter_origin(meta: &Value) -> f64 {
 
 pub fn offset_filters(meta: &Value, span: f64, rate: f64) -> (String, String) {
     let frames = offset_frames(span, rate);
-    // The picture starts on a whole frame. The 21 ms of AAC priming are half a frame at 24 fps, where
-    // Matroska's whole milliseconds fell on either side in turn: a third of the frames was lost.
-    let lead = (stream_starts(meta).0 * rate).round().max(0.) / rate;
+    // The sound moves by what the picture moved to get there.
+    let lead = offset_lead(meta, rate);
+    let moved = lead - stream_starts(meta).0.max(0.);
     let end = frames as f64 / rate;
     let grid = frame_durations(meta, rate);
     (
@@ -1326,7 +1335,7 @@ pub fn offset_filters(meta: &Value, span: f64, rate: f64) -> (String, String) {
             "setpts=PTS-STARTPTS+{lead:.6}/TB,{grid}:start_time=0,tpad=stop_mode=clone:stop={frames},trim=end_frame={frames},setpts=PTS-STARTPTS,"
         ),
         format!(
-            "aresample=async=1:first_pts=0,apad=whole_dur={end:.6},atrim=end={end:.6},asetpts=N/SR/TB,"
+            "asetpts=PTS+{moved:.6}/TB,aresample=async=1:first_pts=0,apad=whole_dur={end:.6},atrim=end={end:.6},asetpts=N/SR/TB,"
         ),
     )
 }

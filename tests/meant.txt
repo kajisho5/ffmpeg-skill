@@ -11,9 +11,3 @@
 5.6.6 | metadata | --title '' | Say "title removed" after verifying deletion so the log distinguishes clearing a tag from writing one.
 5.6.8 | make short | --details | Limit the final caption's display padding to the exported clip duration.
 5.6.9 | check | --levels of a sound | An explicit signal range requirement on a file without video must fail with a reason.
-5.6.9 | freeze | attachments into Matroska | AAC starts before the picture in attach.mkv. Keep both on the file clock through the hold.
-5.6.9 | freeze | attachments into MP4 | The same Matroska input has an audio lead when saving to MP4.
-5.6.9 | freeze | --at 0.5 on an odd-sized clip | Include the AAC lead of odda.mkv before splitting at the requested time.
-5.6.9 | reverse | attachments into Matroska | Reverse the complete offset timeline in attach.mkv, including the audio lead.
-5.6.9 | reverse | attachments into MP4 | Keep the same audio lead through reversal into MP4.
-5.6.9 | reverse | an odd-sized clip with sound | Include the AAC lead of odda.mkv in the reversed timeline.

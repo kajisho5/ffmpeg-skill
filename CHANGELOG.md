@@ -4,8 +4,9 @@
 
 - Preserve early and late audio when `freeze` and `reverse` receive tracks that start
   at different times. Hold the boundary picture and fill missing sound with silence (#1008).
-- Start the picture on a whole frame there, so that a 24 fps Matroska file with AAC keeps every
-  frame, and keep its chapters inside the film.
+  A difference under one frame, as in every ordinary Matroska file with AAC, is left as it was.
+- Start the picture on a whole frame there and move the sound with it, so that a 24 fps file keeps
+  every frame, and keep its chapters inside the film.
 - Count overlapping turns from the same speaker only once in `diarization/assign`.
   Leave a tied word unassigned (#1009).
 - Keep user files and subfolders on `setup` reinstall. Preview the managed files
