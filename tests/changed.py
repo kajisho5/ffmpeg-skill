@@ -2263,18 +2263,18 @@ def recursive_ingest_rechecks_existing_files(run):
 def a_camera_that_loses_frames_or_stops_keeps_the_others_in_time(run):
     """The brightness says what moment is shown: every frame of the film has to show its own."""
     scene = "color=black:s=160x90:r={}:d={},format=yuv420p,geq=lum='16+20*(T+{})':cb=128:cr=128"
-    run.make('-f lavfi -i anoisesrc=d=10:c=pink:a=0.4:seed=5:r=48000 -af tremolo=f=0.7:d=0.8', "said.wav")
+    run.make('-f lavfi -i anoisesrc=d=10:c=pink:a=0.4:seed=5:r=48000 -af tremolo=f=0.7:d=0.8', "cams_said.wav")
     coded = "-c:v libx264 -preset ultrafast -crf 1 -c:a aac"
-    run.make(f'-f lavfi -i "{scene.format(25, 10, 0)}" -i said.wav {coded}', "first.mp4")
+    run.make(f'-f lavfi -i "{scene.format(25, 10, 0)}" -i cams_said.wav {coded}', "cams_first.mp4")
     lost = "select='not(between(n,75,84))'"
-    run.make(f'-f lavfi -i "{scene.format(25, 10, 0)}" -i said.wav -vf "{lost}" -fps_mode vfr {coded}', "gap.mp4")
-    run.make(f'-f lavfi -i "{scene.format(25, 10, 0)},{lost},setpts=N/25/TB" -i said.wav {coded}', "shorter.mp4")
-    run.make("-i first.mp4 -t 5 -c copy", "stops.mp4")
-    run.make(f'-f lavfi -i "{scene.format(30, 9, 0.513)}" -ss 0.513 -i said.wav -t 9 {coded}', "later.mp4")
+    run.make(f'-f lavfi -i "{scene.format(25, 10, 0)}" -i cams_said.wav -vf "{lost}" -fps_mode vfr {coded}', "cams_gap.mp4")
+    run.make(f'-f lavfi -i "{scene.format(25, 10, 0)},{lost},setpts=N/25/TB" -i cams_said.wav {coded}', "cams_shorter.mp4")
+    run.make("-i cams_first.mp4 -t 5 -c copy", "cams_stops.mp4")
+    run.make(f'-f lavfi -i "{scene.format(30, 9, 0.513)}" -ss 0.513 -i cams_said.wav -t 9 {coded}', "cams_later.mp4")
 
     def film(camera, switch):
-        doc = run(f"multicam first.mp4 {camera} -o film.mp4 --switch {switch}")
-        text = subprocess.run(["ffmpeg", "-v", "error", "-i", "film.mp4", "-vf", "signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-",
+        doc = run(f"multicam cams_first.mp4 {camera} -o cams_film.mp4 --switch {switch}")
+        text = subprocess.run(["ffmpeg", "-v", "error", "-i", "cams_film.mp4", "-vf", "signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-",
                                "-fps_mode", "passthrough", "-f", "null", "-"], cwd=run.at, capture_output=True, text=True, check=True).stdout
         times = [float(t) for t in re.findall(r"pts_time:([\d.]+)", text)]
         shown = [(float(y) - 16) / 20 for y in re.findall(r"YAVG=([\d.]+)", text)]
@@ -2283,25 +2283,25 @@ def a_camera_that_loses_frames_or_stops_keeps_the_others_in_time(run):
 
     # the shot of the camera ends in its gap, begins in it, or holds it
     for switch in ("0-3:1,3-10:0", "0-3.2:0,3.2-6:1,6-10:0", "0-3.1:0,3.1-3.3:1,3.3-10:0", "3", "0.7"):
-        _, off = film("gap.mp4", switch)
+        _, off = film("cams_gap.mp4", switch)
         assert max(map(abs, off[90:])) < 0.09 and sum(abs(v) > 0.09 for v in off) <= 10, (switch, max(off), min(off))
     for switch in ("0.7", "1.234"):
-        _, off = film("later.mp4", switch)
+        _, off = film("cams_later.mp4", switch)
         assert max(map(abs, off)) < 0.09, (switch, max(off), min(off))
-    doc, off = film("stops.mp4", "2")
+    doc, off = film("cams_stops.mp4", "2")
     assert max(map(abs, off)) < 0.09 and [c for *_, c in doc["cuts"]] == [0, 1, 0, 0, 0], (doc["cuts"], max(off))
     assert [f["code"] for f in doc["diagnostics"]["fallbacks"]] == ["camera_ended"], doc["diagnostics"]
     # a rate that is measured a little beside the one that is written: as many frames as the written one has
-    run.make('-f lavfi -i anoisesrc=d=200:c=pink:a=0.4:seed=6:r=48000 -af tremolo=f=0.7:d=0.8', "long.wav")
-    run.make(f"-f lavfi -i testsrc2=s=64x36:r=25:d=200 -i long.wav {coded}", "even.mp4")
-    run.make("-itsscale 1.0007 -i even.mp4 -i long.wav -map 0:v -map 1:a -c:v copy -c:a aac -shortest", "near.mp4")
-    run("multicam near.mp4 even.mp4 -o film.mp4 --switch 20")
-    streams = json.loads(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "stream=duration", "-of", "json", "film.mp4"], cwd=run.at))["streams"]
+    run.make('-f lavfi -i anoisesrc=d=200:c=pink:a=0.4:seed=6:r=48000 -af tremolo=f=0.7:d=0.8', "cams_long.wav")
+    run.make(f"-f lavfi -i testsrc2=s=64x36:r=25:d=200 -i cams_long.wav {coded}", "cams_even.mp4")
+    run.make("-itsscale 1.0007 -i cams_even.mp4 -i cams_long.wav -map 0:v -map 1:a -c:v copy -c:a aac -shortest", "cams_near.mp4")
+    run("multicam cams_near.mp4 cams_even.mp4 -o cams_film.mp4 --switch 20")
+    streams = json.loads(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "stream=duration", "-of", "json", "cams_film.mp4"], cwd=run.at))["streams"]
     lengths = [float(s["duration"]) for s in streams]
     assert abs(lengths[0] - lengths[1]) < 0.05, lengths
     # frames that are gone without a trace in the times cannot be put right, but it is said
-    doc, _ = film("shorter.mp4", "2")
-    assert "shorter.mp4 ends 0.40 s before its sound" in " ".join(doc["notes"]), doc["notes"]
+    doc, _ = film("cams_shorter.mp4", "2")
+    assert "cams_shorter.mp4 ends 0.40 s before its sound" in " ".join(doc["notes"]), doc["notes"]
 
 
 @case
@@ -2826,9 +2826,9 @@ def spoken_takes_keep_the_colour_of_every_source(run):
              "-colorspace bt709 -color_primaries bt709 -color_trc bt709 -c:a aac", "grey.mp4")
     run.make("-f lavfi -i color=0xD06030:s=320x90:r=25:d=2,format=rgb24 -c:v qtrle", "layer.mov")
     run.make("-f lavfi -i color=0xD06030:s=320x90,format=rgb24 -frames:v 1", "layer.png")
-    (run.at / "cue.srt").write_text("1\n00:00:00,000 --> 00:00:02,000\nMMMM\n", encoding="utf-8")
+    (run.at / "cue.srt").write_text("1\n00:00:00,000 --> 00:00:02,000\nMM\n", encoding="utf-8")
     doc = dict(version=1, sources={"A": "grey.mp4"}, canvas=[320, 180], grade="none", ranges=[dict(source="A", start=0, end=2)],
-               subtitles="cue.srt", captions=dict(color="D06030", size=60, outline=0, margin=5),
+               subtitles="cue.srt", captions=dict(color="D06030", size=100, outline=0, margin=5),
                overlays=[dict(file="layer.mov", start_in_output=.2, duration=.8), dict(file="layer.mov", start_in_output=1, duration=.5),
                          dict(file="layer.png", start_in_output=1.5, duration=.3, still=True)])
     (run.at / "colour.json").write_text(json.dumps(doc), encoding="utf-8")
@@ -2841,10 +2841,11 @@ def spoken_takes_keep_the_colour_of_every_source(run):
     covered = [near(raw[i + 320 * 20 * 3:][:3]) for i in range(0, len(raw), size)]
     assert covered == [6 <= n < 54 for n in range(60)], [n for n, c in enumerate(covered) if c != (6 <= n < 54)]
     letters = raw[size * 57 + 320 * 95 * 3:size * 58]
-    # the colour in the middle of the strokes. How many pixels of an edge come near it differs between processors
-    core = [p for p in (tuple(letters[i:i + 3]) for i in range(0, len(letters), 3)) if p[0] - p[2] > 130]
-    middle = [sorted(p[c] for p in core)[len(core) // 2] for c in range(3)] if len(core) > 200 else core
-    assert len(middle) == 3 and all(abs(x - y) <= 6 for x, y in zip(middle, wanted)), (len(core), middle)
+    # What stands out from the grey is a letter, whatever its colour, and most of it is not an edge. Which font there is
+    # decides how many pixels that are, so they are not counted.
+    drawn = [p for p in zip(*[iter(letters)] * 3) if sum(abs(c - 128) for c in p) > 150]
+    right = sum(map(near, drawn))
+    assert len(drawn) > 100 and right > len(drawn) / 2, (right, len(drawn))
 
     # A word in braces is burned in, and the last word ends in the sound behind the picture.
     widths = []
