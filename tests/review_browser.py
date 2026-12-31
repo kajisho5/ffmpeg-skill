@@ -183,6 +183,61 @@ def keyboard(browser, at):
     assert js("sel") == [4, 5]
     tree = page.locator("#said").aria_snapshot()
     assert 'listbox "Row 2"' in tree and 'option "Too, changed"' in tree and "[selected]" in tree, tree
+
+    # from a choice made with the pointer the keys go on where it ended
+    def to_word():
+        page.locator("#said .times button").first.focus()
+        for _ in range(12):
+            if js("document.activeElement.classList.contains('w')"):
+                return
+            press("Tab")
+        raise AssertionError("no word got the focus: " + js("document.activeElement.outerHTML.slice(0,200)"))
+
+    page.locator(".w").nth(3).click()
+    to_word()
+    press("Shift+ArrowRight")
+    assert js("sel") == [3, 4], js("sel")
+    page.locator(".w").nth(1).hover()
+    page.mouse.down()
+    page.locator(".w").nth(2).hover()
+    page.mouse.up()
+    assert js("sel") == [1, 2] and js("at") == 2
+    press("Escape")
+
+    # a click on another word while one is corrected: the keys are on the other one
+    page.locator(".w").nth(0).dblclick()
+    assert on() == "INPUT"
+    page.locator(".w").nth(5).click()
+    assert js("[at, sel]") == [5, [5, 5]] and js(stops % 2) == [True] * 3
+    press("Escape")
+
+    # what is refused is not told as done
+    js("document.getElementById('told').textContent=''; true")
+    edit = js("JSON.stringify(edit)")
+    js("sel=[0,5]; words(); true")
+    press("Delete")
+    page.wait_for_function("!asking")
+    assert js("JSON.stringify(edit)") == edit and js("document.getElementById('told').textContent") == ""
+
+    # a stretch of time keeps its own small window while the words scroll
+    to_word()
+    press("ArrowLeft")
+    press("x")
+    assert js("!!range")
+    before = page.locator("#pop").inner_text()
+    js("$('said').dispatchEvent(new Event('scroll')); true")
+    assert page.locator("#pop").is_hidden() or page.locator("#pop").inner_text() == before
+    press("Escape")
+
+    # from right to left, past a number and a Latin word
+    js("""about.words.forEach((w,i)=>w[0]=["\u05e9\u05dc\u05d5\u05dd","\u05db\u05df","2024","\u05d8\u05d5\u05d1","ok","\u05dc\u05d0"][i]);
+          at=0; sel=null; transcript(); words(); true""")
+    js("spans[0].focus(); true")
+    for i in range(1, 6):
+        press("ArrowLeft")
+        assert js("at") == i, (i, js("at"))
+    press("ArrowRight")
+    assert js("at") == 4
     assert not errors, errors
     page.close()
 

@@ -432,7 +432,7 @@ function fixed() {
   }
   return f;
 }
-function take(a, b, away) { const s = stays(); s.fill(!away, a, b + 1); keepOnly(s); }
+function take(a, b, away) { const s = stays(); s.fill(!away, a, b + 1); keepOnly(s); return s.some(Boolean); }
 
 /* ---------- time: `pos` is a moment of the source ---------- */
 const whole = () => [[0, about ? about.seconds : 0]];
@@ -709,7 +709,7 @@ pic.onpointerup = () => {
 
 /* ---------- the words ---------- */
 // `at` is the word the keys are on: the one word that Tab stops at
-let spans = [], rows = [], at = 0;
+let spans = [], rows = [], at = 0, leftward = false;
 function transcript() {
   const box = $('said'); box.textContent = ''; spans = []; rows = [];
   if (!about.words) {
@@ -735,6 +735,7 @@ function transcript() {
     const row = el('div', {class: 'row'}, n, p, t);
     rows.push({row, n, t, a, b}); box.append(row);
   });
+  leftward = about.words.filter(w => /[\u0590-\u08ff]/.test(w[0])).length * 2 > about.words.length;
   stop(clamp(at, 0, spans.length - 1));
 }
 // Tab goes to one word and to the buttons of its row, however many words there are.
@@ -826,12 +827,12 @@ $('said').addEventListener('pointermove', e => {
   if (from === null || e.pointerType === 'touch') return;
   const at = document.elementFromPoint(e.clientX, e.clientY), w = at && at.closest('.w'); if (!w) return;
   const i = +w.dataset.i, s = [Math.min(from, i), Math.max(from, i)];
-  if (s[0] !== sel[0] || s[1] !== sel[1]) { sel = s; words(); }
+  if (s[0] !== sel[0] || s[1] !== sel[1]) { sel = s; stop(i); words(); }
 });
 window.addEventListener('pointerup', () => { if (from === null) return; from = null; if (sel) { go(about.words[sel[0]][1] + 0.01); popup(); } });
 $('said').addEventListener('dblclick', e => { const w = e.target.closest('.w'); if (w) rewrite(+w.dataset.i); });
 $('said').addEventListener('scroll', () => {
-  if (sel && !$('pop').hidden && keyed() && seen(spans[at])) popup(); else $('pop').hidden = true;
+  if (sel && !range && !$('pop').hidden && keyed() && seen(spans[at])) popup(); else $('pop').hidden = true;
 });
 // A word keeps the focus only when the keys brought it there: with the pointer everything is as it was.
 $('said').addEventListener('focusin', e => {
@@ -840,10 +841,10 @@ $('said').addEventListener('focusin', e => {
 });
 const keyed = () => !!spans[at] && document.activeElement === spans[at];
 function seen(w) { const r = w.getBoundingClientRect(), q = $('said').getBoundingClientRect(); return r.bottom > q.top && r.top < q.bottom; }
-let root = 0;
 function walk(key, more) {
+  if (more && sel && at !== sel[0] && at !== sel[1]) stop(sel[1]);
   let to = at;
-  if (key === 'arrowleft' || key === 'arrowright') to += (key === 'arrowright') === !/[\u0590-\u08ff]/.test(spans[at].textContent) ? 1 : -1;
+  if (key === 'arrowleft' || key === 'arrowright') to += (key === 'arrowright') !== leftward ? 1 : -1;
   else {
     // the nearest word of the line above or below
     const d = key === 'arrowdown' ? 1 : -1, middle = r => (r.left + r.right) / 2, here = spans[at].getBoundingClientRect();
@@ -858,7 +859,8 @@ function walk(key, more) {
     }
   }
   to = clamp(to, 0, spans.length - 1);
-  if (!more) root = to; else if (!sel) root = at;
+  // the end of the choice that stays where it is
+  const root = !more ? to : !sel ? at : sel[0] === at ? sel[1] : sel[0];
   if (range) unrange();
   play(false); stop(to);
   sel = [Math.min(root, to), Math.max(root, to)];
@@ -915,7 +917,7 @@ function rewrite(i) {
   let left = false;
   const end = (keep, here) => {
     if (left) return; left = true;
-    const v = box.value.trim(); box.remove(); w.setAttribute('role', 'option'); stop(i);
+    const v = box.value.trim(); box.remove(); w.setAttribute('role', 'option'); stop(at);
     const f = {...fix};
     if (keep && v !== was) { if (v === about.words[i][0].trim()) delete f[i]; else f[i] = v; change({fix: Object.entries(f).map(([k, x]) => [+middle(about.words[k]).toFixed(2), x])}); } else words();
     if (here && back) w.focus();
@@ -1213,8 +1215,8 @@ window.addEventListener('keydown', e => {
   else if (key === 'arrowleft' || key === 'arrowright') { done(); play(false); const d = (key === 'arrowleft' ? -1 : 1) * (e.shiftKey ? 1 : 1 / fps()); if (view === 'done') $('done').currentTime += d; else if (view === 'clip' && plan) go(toSource(clamp(toClip(pos) + d, 0, plan.seconds - 0.5 / fps()))); else go(pos + d); }
   else if ((key === 'backspace' || key === 'delete') && range) { done(); TIMES.out(...range); unrange(); }
   else if ((key === 'backspace' || key === 'delete') && (sel || word)) {
-    done(); const [a, b] = sel || [at, at], on = stays().slice(a, b + 1).some(Boolean); take(a, b, on); unselect();
-    $('told').textContent = `${on ? say('Taken out', '消しました') : say('Put back', '戻しました')}: ${spans.slice(a, b + 1).map(w => w.textContent).join(about.unspaced ? '' : ' ')}`;
+    done(); const [a, b] = sel || [at, at], on = stays().slice(a, b + 1).some(Boolean), did = take(a, b, on); unselect();
+    if (did) $('told').textContent = `${on ? say('Taken out', '消しました') : say('Put back', '戻しました')}: ${spans.slice(a, b + 1).map(w => w.textContent).join(about.unspaced ? '' : ' ')}`;
   }
   else if (e.key === 'Enter' && (sel || word) && !e.target.closest('button')) { done(); rewrite(sel ? sel[0] : at); }
   else if (e.key === 'Escape') { unselect(); unrange(); }
