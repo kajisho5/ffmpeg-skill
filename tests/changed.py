@@ -200,7 +200,8 @@ def preserve_the_sync_of_an_ordinary_file(run):
 
         before,flashes=apart(name)
         out="synced"+Path(name).suffix
-        run(f"freeze {name} -o {out} --at 2.5 --hold 1")
+        # away from the flashes: 2.5 is halfway between two pictures of late.mkv, one of them lit
+        run(f"freeze {name} -o {out} --at 2.25 --hold 1")
         after,kept=apart(out)
         assert abs(after-before)<.006 and kept==flashes,(name,before,after,flashes,kept)
     # a click at the very start of the sound, before a picture that starts between two frames
