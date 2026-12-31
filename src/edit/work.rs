@@ -175,13 +175,13 @@ impl Timing {
             .map(|(x, y)| (self.begins + x / self.speed, self.begins + y / self.speed))
     }
 
-    /// In order, and what touches as one.
-    pub fn joined(mut ranges: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
+    /// In order, and what is less than `gap` seconds apart as one.
+    fn joined(mut ranges: Vec<(f64, f64)>, gap: f64) -> Vec<(f64, f64)> {
         ranges.sort_by(|x, y| x.0.total_cmp(&y.0));
         let mut out: Vec<(f64, f64)> = vec![];
         for one in ranges {
             match out.last_mut() {
-                Some(l) if one.0 - l.1 < 0.02 && one.1 > l.0 => l.1 = l.1.max(one.1),
+                Some(l) if one.0 - l.1 < gap && one.1 > l.0 => l.1 = l.1.max(one.1),
                 _ => out.push(one),
             }
         }
@@ -192,16 +192,17 @@ impl Timing {
     pub fn across(parts: &[Self], a: f64, b: f64) -> Vec<(f64, f64)> {
         // A later input may begin before a cue near the end of the prior
         // input. Merge on the output clock, including reversed touching spans.
-        Self::joined(parts.iter().flat_map(|p| p.went(a, b)).collect())
+        Self::joined(parts.iter().flat_map(|p| p.went(a, b)).collect(), 0.02)
     }
 
-    /// Several ranges through the parts of one call: two that were apart can touch after it.
+    /// Several ranges through the parts of one call: two that were apart can touch after it. A gap
+    /// that is left, however short, stays: the next call may keep nothing but that.
     pub fn step(parts: &[Self], ranges: &[(f64, f64)]) -> Vec<(f64, f64)> {
         let all = ranges
             .iter()
             .flat_map(|&(a, b)| Self::across(parts, a, b))
             .collect();
-        Self::joined(all)
+        Self::joined(all, 1e-6)
     }
 
     /// The same through several calls, one after the other.

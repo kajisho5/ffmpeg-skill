@@ -738,6 +738,16 @@ mod tests {
         assert!(shifted_cues(&[(1.5, 2.5, "One".into())], &steps).is_empty());
         // what stays apart stays two
         assert_eq!(Timing::through(&steps[..1], 1.5, 2.5).len(), 2);
+        // and so does a gap of 10 ms: a third call that keeps only that has nothing of the cue
+        let mut short = steps;
+        short[1] = vec![one(vec![(0.0, 2.0), (3.99, 6.0)], 0.0)];
+        assert_eq!(Timing::through(&short, 1.5, 2.5).len(), 2);
+        short.push(vec![one(vec![(2.0, 2.01)], 0.0)]);
+        assert!(
+            Timing::through(&short, 1.5, 2.5)
+                .iter()
+                .all(|r| r.1 - r.0 < 1e-6)
+        );
     }
 
     #[test]
