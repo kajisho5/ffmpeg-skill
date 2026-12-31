@@ -2221,8 +2221,8 @@ fn keep_old(output: &str) {
     };
     let _ = std::fs::remove_file(&hidden);
     // a second name for it, so that there is a file at `output` at every moment; not every disk can
-    if std::fs::hard_link(output, &hidden)
-        .or_else(|_| std::fs::rename(output, &hidden))
+    if crate::files::put_new(output, &hidden)
+        .or_else(|_| crate::files::put(output, &hidden))
         .is_ok()
     {
         st().kept_old.push((output.to_string(), hidden));
@@ -2259,7 +2259,7 @@ fn put_back(output: &str) {
     };
     let (_, hidden) = s.kept_old.remove(i);
     drop(s);
-    let _ = std::fs::rename(hidden, output);
+    let _ = crate::files::put(&hidden, output);
 }
 
 fn remember_output(cmd: &[String]) {
@@ -2669,11 +2669,10 @@ fn sweep_siblings(d: &str, stem: &str, ext: &str) {
         if pid.is_some_and(|p| p > 0 && !crate::signals::alive(p)) {
             // the file such a run was to take the place of comes back where nothing stands in its place
             let place = path_join(d, &format!("{stem}{ext}"));
-            if !old
-                || std::fs::symlink_metadata(&place).is_ok()
-                || std::fs::rename(e.path(), &place).is_err()
-            {
+            if !old || std::fs::symlink_metadata(&place).is_ok() {
                 let _ = std::fs::remove_file(e.path());
+            } else {
+                let _ = crate::files::put(&e.path().to_string_lossy(), &place);
             }
         }
     }

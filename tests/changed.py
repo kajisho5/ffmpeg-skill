@@ -906,11 +906,9 @@ def a_file_has_its_name_only_when_it_is_whole(run):
     for profile, out in (("sns-short", "o.mkv"), ("podcast-natural", "o.mp4")):  # these have steps of their own that name no -y
         run(f"silence a.mp4 -o {out} --profile {profile}")
         assert run(f"probe {out}")["duration"] > 0.1
-    # a first pass that a second had to put right, which failed: what the first wrote does not stay
-    for f in run.at.glob("o.m4a"):
-        f.unlink()
-    run("loudness a.mp4 -o o.m4a -I -5 --tp -9", fails=1)
-    assert not (run.at / "o.m4a").exists() and not left(), left()
+    # what no pass could bring down to the peak asked for is there to listen to, and is called a failure
+    said = run("loudness a.mp4 -o o.m4a -I -5 --tp -9", fails=1)
+    assert said["output"] == "o.m4a" and "true peak" in said["error"]["message"] and not left(), (said, left())
 
 
 @case
@@ -3419,7 +3417,9 @@ def the_file_that_was_there_is_there_when_a_later_pass_does_not_come_through(run
     (run.at / "kept.mkv").write_bytes(b"what was there")
     run("cut big.mp4 --start 3 --end 38 --timeout 1 --preset veryslow -o kept.mkv", fails=124)
     assert (run.at / "kept.mkv").read_bytes() == b"what was there"
-    left = [p.name for p in run.at.iterdir() if "ffskill" in p.name]
+    # where nothing was before, what the first pass wrote does not stay
+    run("cut big.mp4 --start 3 --end 38 --timeout 1 --preset veryslow -o fresh.mkv", fails=124)
+    left = [p.name for p in run.at.iterdir() if "ffskill" in p.name or p.name == "fresh.mkv"]
     assert not left, left
     run("cut a.mp4 --start 1.02 --end 2 -o kept.mkv")
     assert (run.at / "kept.mkv").stat().st_size > 1000

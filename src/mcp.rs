@@ -650,7 +650,7 @@ mod tests {
         let a = json!({"inputs": ["a.mp4", "b.mp4@5-12"], "output": "o.mp4",
             "wishes": {"max_mb": 10, "mute": true, "title": "Don't go", "bars": false, "only": ["1-2", "3-4"], "lufs": -14}});
         let c = command("edit", &a).unwrap();
-        let want = "edit|a.mp4|b.mp4@5-12|-o|o.mp4|--max-mb|10|--mute|--title|Don't go|--only|1-2|--only|3-4|--lufs|-14";
+        let want = "edit|a.mp4|b.mp4@5-12|-o|o.mp4|--max-mb|10|--mute|--title|Don't go|--only|1-2|--only|3-4|--lufs=-14";
         assert_eq!(c.join("|"), want);
     }
 
@@ -681,7 +681,7 @@ mod tests {
             json!({"captions": ["en.srt", "ja.srt"], "focus": [350, 360], "gain": [3, "-6@1-2"]});
         assert_eq!(
             options(&a, &[]).unwrap().join("|"),
-            "--captions|en.srt|--captions|ja.srt|--focus|350,360|--gain|3|--gain|-6@1-2"
+            "--captions|en.srt|--captions|ja.srt|--focus|350,360|--gain|3|--gain=-6@1-2"
         );
     }
 

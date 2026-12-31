@@ -158,12 +158,13 @@ pub fn main() {
         .map(|s| offset_filters(&meta, s, rate))
         .unwrap_or_default();
     // Chained tpad filters can give the cloned frames duplicate timestamps.
-    // The offset input already uses one tick per frame, so number them again.
+    // So they are numbered again, on a clock with one tick for a frame.
     let pad = |side: &str| {
+        let steady = frame_durations(&meta, rate);
         format!(
-            "{video}tpad={side}_mode=clone:{side}={},setpts=N,{}",
+            "{video}tpad={side}_mode=clone:{side}={},settb=1/({}),setpts=N,{steady}",
             round_int(duration * rate),
-            frame_durations(&meta, rate)
+            steady.trim_start_matches("fps=")
         )
     };
     if span.is_some() && (holds_end || at_start) {

@@ -30,3 +30,7 @@
 5.7.1 | loudness | dynamic mode into M4A | The ceiling stops at loudnorm's own limit, so the true peak is what the failure is about.
 5.7.1 | color | --lut-strength 0.4 | It is as much of the look as it says; it was the rest of it.
 5.7.1 | color | --lut --keep-alpha, strength 0.5 | The two inputs of the blend changed places: half of each, as before.
+5.7.1 | batch | two steps, --fast | A rough result has its own key, so it is not taken for the finished one.
+5.7.1 | render | a clip at speed 0 and 1.0 | A clip cannot be played at speed 0: it is refused, not played at 1.
+5.7.1 | look | =--at 0.5 --at 1.5 ; --at twice -o OUT.png ; --compare twice ; --ink --at twice | Each of several pictures is looked at before the answer says it is there.
+5.7.1 | look | --compare --guides 4:3 on a square clip | Guides wider than the frame are left out of the picture that has no room for them, and the picture is made.

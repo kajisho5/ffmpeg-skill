@@ -303,7 +303,7 @@ impl Letters {
                     own = own.family(Family::Name(face));
                 }
                 // U+FE0F asks for the colours, which a face for text that has the sign does not give
-                let signs = match &colours {
+                match &colours {
                     Some((face, weight)) if w.contains(IN_COLOUR) => {
                         let own = own.clone().family(Family::Name(face)).weight(*weight);
                         runs(w)
@@ -321,8 +321,7 @@ impl Letters {
                             .collect()
                     }
                     _ => vec![(*w, own)],
-                };
-                signs
+                }
             }),
             &attrs,
             Shaping::Advanced,
