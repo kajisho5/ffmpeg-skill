@@ -57,24 +57,26 @@ pub fn main() {
     let v = &meta["video"];
     let vdur = nz(&v["duration"]).or(nz(&meta["duration"])).unwrap_or(0.0);
     let fr = frame_rate(&meta);
-    let frames = nz(&v["nb_frames"]).unwrap_or_else(|| {
-        vdur * (if fr != 0.0 {
-            fr
-        } else {
-            nz(&v["fps"]).unwrap_or(30.0)
-        })
-    });
-    let span = if has_audio {
-        crate::decision::offset_span(&meta)
+    let rate = delivered_rate(&meta)
+        .filter(|r| *r != 0.0)
+        .or(Some(fr).filter(|r| *r != 0.0))
+        .or(nz(&v["fps"]))
+        .unwrap_or(30.0);
+    let span = has_audio
+        .then(|| crate::decision::offset_span(&meta))
+        .flatten();
+    let frames = if let Some(span) = span {
+        crate::decision::offset_frames(span, rate) as f64
     } else {
-        None
+        nz(&v["nb_frames"]).unwrap_or_else(|| {
+            vdur * (if fr != 0.0 {
+                fr
+            } else {
+                nz(&v["fps"]).unwrap_or(30.0)
+            })
+        })
     };
-    let held = held_frames_bytes(
-        v,
-        span.map_or(frames, |d| {
-            frames.max(d * delivered_rate(&meta).unwrap_or(30.))
-        }),
-    );
+    let held = held_frames_bytes(v, frames);
     if held > HELD_FRAMES_WARN_BYTES {
         warn(
             &format!(
@@ -99,11 +101,6 @@ pub fn main() {
         format!("{conform}:round=down,settb=AVTB")
     };
     if has_audio {
-        let rate = delivered_rate(&meta)
-            .filter(|r| *r != 0.0)
-            .or(Some(fr).filter(|r| *r != 0.0))
-            .or(nz(&v["fps"]))
-            .unwrap_or(30.0);
         let graph = if let Some(span) = span {
             let (video, audio) = crate::decision::offset_filters(&meta, span, rate);
             format!(

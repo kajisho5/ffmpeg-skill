@@ -1266,12 +1266,28 @@ pub fn offset_span(meta: &Value) -> Option<f64> {
     if !truthy(&meta["audio"]) || (v - a).abs() < 1e-6 {
         return None;
     }
+    // FFmpeg's Matroska muxer includes a positive start in the end
+    // timestamp. Other formats report elapsed time. Negative AAC priming
+    // is already included in the Matroska duration.
+    let origin = if meta["format"]
+        .as_str()
+        .is_some_and(|f| f.split(',').any(|k| matches!(k, "matroska" | "webm")))
+    {
+        file_origin(meta).max(0.)
+    } else {
+        0.
+    };
     let end = |track: &str, start: f64| {
         meta[track]["duration"]
             .as_f64()
             .filter(|d| *d > 0.)
             .map(|d| start + d)
-            .or_else(|| meta["duration"].as_f64().filter(|d| *d > 0.))
+            .or_else(|| {
+                meta["duration"]
+                    .as_f64()
+                    .map(|d| d - origin)
+                    .filter(|d| *d > 0.)
+            })
             .unwrap_or_else(|| {
                 crate::state::die(format!("cannot measure the end of offset {track}"))
             })
@@ -1279,8 +1295,12 @@ pub fn offset_span(meta: &Value) -> Option<f64> {
     Some(end("video", v).max(end("audio", a)))
 }
 
+pub fn offset_frames(span: f64, rate: f64) -> i64 {
+    (span * rate - 1e-6).ceil().max(1.) as i64
+}
+
 pub fn offset_filters(meta: &Value, span: f64, rate: f64) -> (String, String) {
-    let frames = (span * rate - 1e-6).ceil().max(1.) as i64;
+    let frames = offset_frames(span, rate);
     let end = frames as f64 / rate;
     let grid = frame_durations(meta, rate);
     (

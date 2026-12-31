@@ -201,15 +201,42 @@ fn replace_skill(folder: &Path, stage: &Path, existing: &[&str]) -> io::Result<(
         Ok(())
     })();
     if let Err(e) = change {
+        let mut errors = vec![];
         for name in installed {
-            std::fs::remove_file(folder.join(name))?;
+            if let Err(err) = std::fs::remove_file(folder.join(name)) {
+                errors.push(format!("remove {name}: {err}"));
+            }
         }
         for name in saved {
-            std::fs::rename(backup.join(name), folder.join(name))?;
+            if let Err(err) = std::fs::rename(backup.join(name), folder.join(name)) {
+                errors.push(format!("restore {name}: {err}"));
+            }
+        }
+        if !errors.is_empty() {
+            return Err(io::Error::other(format!(
+                "{e}; rollback failed: {}",
+                errors.join(", ")
+            )));
         }
         return Err(e);
     }
     Ok(())
+}
+
+/// An interrupted update may have moved the ownership marker out of
+/// the live folder. Never guess which backup to restore or delete.
+fn interrupted(folder: &Path) -> Option<PathBuf> {
+    let parent = folder.parent()?;
+    let prefix = format!("{NAME}.tmp-");
+    std::fs::read_dir(parent).ok()?.flatten().find_map(|entry| {
+        let name = entry.file_name();
+        let pid = name.to_str()?.strip_prefix(&prefix)?;
+        if pid.parse::<u32>().is_err() || !entry.file_type().ok()?.is_dir() {
+            return None;
+        }
+        let backup = entry.path().join("original");
+        (backup.is_dir() && !is_empty(&backup)).then_some(backup)
+    })
 }
 
 fn put_skill(folder: &Path, text: &str) -> io::Result<()> {
@@ -473,6 +500,20 @@ pub fn run(a: &Parsed) {
         );
     }
     let all = targets(a);
+    for t in &all {
+        if let Some(backup) = interrupted(&t.folder) {
+            die_hint(
+                format!(
+                    "a previous setup may be unfinished for {}",
+                    t.folder.display()
+                ),
+                format!(
+                    "when no setup is running, check the original files in {}. Restore missing files, move the backup somewhere safe, then retry",
+                    backup.display()
+                ),
+            );
+        }
+    }
     if let Some(t) = all
         .iter()
         .find(|t| t.folder.exists() && !is_ours(&t.folder) && !is_empty(&t.folder))

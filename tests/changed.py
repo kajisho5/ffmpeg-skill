@@ -72,6 +72,7 @@ def replaced(run, words, now):
 def preserve_early_and_late_audio_across_freeze_and_reverse(run):
     # The only sound is a marker outside the picture's time span.
     import array
+    import math
     for early in (True, False):
         inp = "skew.mp4"
         delay = "" if early else "-itsoffset 1 "
@@ -93,6 +94,12 @@ def preserve_early_and_late_audio_across_freeze_and_reverse(run):
             assert peaks, (path,early,"lost the marker")
             return peaks[0]/48000, (peaks[-1]+1)/48000
 
+        # AAC end padding differs between muxers (e.g. 4.008 s in FFmpeg 9.1).
+        # Measure the INPUT before editing: the final partial frame must be kept.
+        source_length = float(subprocess.check_output(["ffprobe","-v","error","-show_entries",
+                              "format=duration","-of","csv=p=0",inp],cwd=run.at))
+        assert abs(source_length-4)<.025,source_length
+        span = math.ceil(source_length*25)/25
         a,b = audible(inp)
         for kind,opts,shift in [("reverse","",None),("freeze","--at 1.5",0 if early else .4),
                                 ("freeze","--at 0",.4),("freeze","--mode extend",0)]:
@@ -100,13 +107,46 @@ def preserve_early_and_late_audio_across_freeze_and_reverse(run):
             doc = run(f"{kind} {inp} {flags} -o marker.mp4")
             assert doc["verified"] is True, doc
             actual = audible("marker.mp4")
-            wanted = (4-b,4-a) if shift is None else (a+shift,b+shift)
+            wanted = (span-b,span-a) if shift is None else (a+shift,b+shift)
             assert all(abs(x-y)<.03 for x,y in zip(actual,wanted)), (early,kind,opts,actual,wanted)
             streams = json.loads(subprocess.check_output(["ffprobe","-v","error","-show_entries",
                 "stream=duration,codec_type","-of","json","marker.mp4"],cwd=run.at))["streams"]
             assert sorted(s["codec_type"] for s in streams)==["audio","video"]
-            length = 4 if shift is None else 4.4
+            length = span if shift is None else span+.4
             assert all(abs(float(s["duration"])-length)<.025 for s in streams), (kind,opts,streams)
+
+        # Exported project time includes the held picture, even while speech
+        # continues on the original clock. Exercise a word crossing that edge.
+        for kind,params in [("REVERSE",{}),("FREEZE",{"hold":.4}),("FREEZE",{"at":1.5,"hold":.4})]:
+            name = f"{kind}-{early}-{len(params)}.mp4"
+            op = dict(id="take",type=kind,input="a",params=params)
+            project = dict(id="demo",sources=[dict(id="a",path=inp)],operations=[op],
+                           outputs=[dict(id="film",path=name,operation="take")])
+            edge=1 if early else 3
+            cue=dict(start=edge-.1,end=edge+.1,text="test")
+            request={"schema":"video-editing/request@1","project":project,
+                     "timing":{"a":{"words":[cue],"subtitles":[cue]}}}
+            output=run(["video-editing/run","-","--no-overwrite"],stdin=json.dumps(request))["result"]["outputs"][0]
+            timeline=output["timeline"]
+            assert float(timeline["duration"]["seconds"]) == round(span if kind=="REVERSE" else span+.4,6),timeline
+            segments=timeline["tracks"][0]["segments"]
+            moving=[v for v in segments if v["speed"]!="0/1"]
+            assert min(float(v["source_range"]["start"]["seconds"]) for v in moving)==(1 if early else 0),timeline
+            assert max(float(v["source_range"]["end"]["seconds"]) for v in moving)==(4 if early else 3),timeline
+            expected=span-edge if kind=="REVERSE" else edge+(.4 if not early and "at" in params else 0)
+            for key in ("words","subtitles"):
+                projected=output["timing"][key]
+                assert len(projected)==1 and abs(projected[0]["start"]-(expected-.1))<1e-6,projected
+                assert abs(projected[0]["end"]-(expected+.1))<1e-6,projected
+
+    # FFmpeg stores an absolute end in Matroska with a positive origin.
+    run.make("-i skew.mp4 -c copy -output_ts_offset 5","positive.mkv")
+    for op,length in [("reverse positive.mkv",4),("freeze positive.mkv --hold 0.4",4.4)]:
+        run(op+" -o relative.mp4")
+        measured=float(subprocess.check_output(["ffprobe","-v","error","-show_entries",
+                         "format=duration","-of","csv=p=0","relative.mp4"],cwd=run.at))
+        assert abs(measured-length)<.06,(op,measured)
+
 
 
 @case
@@ -130,6 +170,14 @@ def preserve_user_files_on_reinstall(run):
     assert notes.is_file() and notes.read_bytes()==b"notes" and extra.read_bytes()==b"project"
     assert (folder/"SKILL.md").read_bytes()==original
     assert set(preview["skills"][0]["replace"])=={"SKILL.md","LICENSE"}
+    backup=folder.parent/"ffmpeg-skill.tmp-123"/"original"
+    backup.mkdir(parents=True)
+    (folder/"SKILL.md").rename(backup/"SKILL.md")
+    blocked=run(cmd,env=env,fails=1)
+    assert "ffmpeg-skill.tmp-123" in json.dumps(blocked) and "restore" in json.dumps(blocked).lower(),blocked
+    assert (backup/"SKILL.md").read_bytes()==original and notes.read_bytes()==b"notes"
+    (backup/"SKILL.md").rename(folder/"SKILL.md")
+    shutil.rmtree(backup.parent)
     # A managed path is now a directory, and must never be removed recursively.
     conflict=folder/"LICENSE"
     conflict.unlink()
