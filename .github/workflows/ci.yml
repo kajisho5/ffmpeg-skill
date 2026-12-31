@@ -25,7 +25,7 @@ env:
 jobs:
   linux:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # argparse words some refusals differently in other versions of Python
@@ -43,7 +43,7 @@ jobs:
           key: passed-linux-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: passed-linux-
       - id: ask
-        run: python3 .github/scripts/once.py ask clippy test changed edit mcp prove stale issues odd bounds npm text words >> "$GITHUB_OUTPUT"
+        run: python3 .github/scripts/once.py ask clippy test changed edit chains mcp prove stale issues graders odd bounds npm text words >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/ffmpeg
         if: ${{ steps.ask.outputs.todo == 'true' }}
       - run: rustup target add wasm32-unknown-unknown # the review page's planner
@@ -54,6 +54,7 @@ jobs:
       - name: what is written from something else is up to date
         run: |
           python3 npm/manifests.py --check
+          python3 npm/notices.py --check
           python3 tests/readme.py --check --program target/release/ffmpeg-skill
       - run: python3 .github/scripts/once.py run clippy
       - run: python3 .github/scripts/once.py run test
@@ -64,6 +65,7 @@ jobs:
       - run: python3 .github/scripts/once.py run prove
       - run: python3 .github/scripts/once.py run stale
       - run: python3 .github/scripts/once.py run issues
+      - run: python3 .github/scripts/once.py run graders
       - run: python3 .github/scripts/once.py run odd
       - run: python3 .github/scripts/once.py run bounds
       - run: python3 .github/scripts/once.py run npm

@@ -41,10 +41,20 @@ def get(url):
             time.sleep(5 * 2 ** again)
 
 
+def asset(tag, system, machine):
+    """The file of a release for this computer. Windows on ARM runs the one for x64, as npm/ffmpeg-skill.js has it."""
+    kind = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "x64", "amd64": "x64"}.get(machine.lower())
+    if not kind:
+        sys.exit(f"no release is built for {machine}")
+    if system == "win32":
+        return f"ffmpeg-skill-{tag[1:]}-win32-x64.zip"
+    return f"ffmpeg-skill-{tag[1:]}-{system}-{kind}.tar.gz"
+
+
 def fetch(into):
     tag = name()
     system = {"Linux": "linux", "Darwin": "darwin", "Windows": "win32"}[platform.system()]
-    file = f"ffmpeg-skill-{tag[1:]}-{system}-{'arm64' if platform.machine().lower() in ('arm64', 'aarch64') else 'x64'}" + (".zip" if system == "win32" else ".tar.gz")
+    file = asset(tag, system, platform.machine())
     held = get(f"{FROM}/releases/download/{tag}/{file}")
     sums = dict(line.split()[::-1] for line in get(f"{FROM}/releases/download/{tag}/SHA256SUMS").decode().splitlines())
     if hashlib.sha256(held).hexdigest() != sums[file]:

@@ -254,20 +254,28 @@ pub(super) fn tree(src: &str, out: &str, p: &Map<String, Value>) -> Answer {
         entries.push(json!({"path":key,"size":size,"sha256":sha,"mtime":mtime}));
     }
     let mut latest = BTreeMap::new();
-    let (mut now_there, mut made) = (vec![], vec![]);
+    let mut now_there = vec![];
     walk(src, &mut vec![], &mut latest, &mut now_there)?;
     folders.sort();
     now_there.sort();
     if latest != inventory || now_there != folders {
         return Err("source inventory changed during copy".into());
     }
-    // Two folders whose names differ in case alone are one on a disk that does not tell them apart.
-    walk(out, &mut vec![], &mut BTreeMap::new(), &mut made)?;
-    if let Some(lost) = folders.iter().find(|f| !made.contains(f)) {
-        return Err(format!(
-            "the destination cannot hold the folder {} beside another of nearly the same name",
-            lost.join("/")
-        ));
+    // Two folders whose names differ in case alone are one on a disk that does not tell them apart. Such a disk may
+    // also write a name in other code points than it was given: the folder is asked for, and not its name.
+    let mut made = std::collections::BTreeSet::new();
+    for parts in &folders {
+        let path = parts
+            .iter()
+            .fold(out.to_owned(), |p, part| os::path_join(&p, part));
+        let there =
+            os::file_id(&path).ok_or_else(|| format!("{path}: the copied folder is not there"))?;
+        if !made.insert(there) {
+            return Err(format!(
+                "the destination cannot hold the folder {} beside another of nearly the same name",
+                parts.join("/")
+            ));
+        }
     }
     let manifest = json!({"schema":"ingest/manifest@1","tool":concat!("ffmpeg-skill ",env!("CARGO_PKG_VERSION")),"source":src,"created_at":now,"hash":"sha256","files":entries});
     check_path(&dir, true)?;

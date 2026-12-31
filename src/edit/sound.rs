@@ -226,6 +226,7 @@ pub fn sound(w: &Wish, work: &Work, dir: &str) -> Option<(Sound, Vec<String>)> {
     if w.clean {
         did.push(cleaner.did());
     }
+    did.extend(told(w));
     if w.delay != 0.0 {
         let by = samples(w.delay.abs()) as usize;
         if w.delay > 0.0 {
@@ -234,11 +235,6 @@ pub fn sound(w: &Wish, work: &Work, dir: &str) -> Option<(Sound, Vec<String>)> {
             all.drain(..by.min(all.len()));
         }
         all.resize(total as usize, [0.0; 2]);
-        let way = if w.delay > 0.0 { "later" } else { "earlier" };
-        did.push(format!(
-            "the sound {} s {way}",
-            ffskill::py::g(w.delay.abs())
-        ));
     }
     if let Some(f) = &w.music {
         let music = other(f, total, true, "--music");
@@ -253,12 +249,6 @@ pub fn sound(w: &Wish, work: &Work, dir: &str) -> Option<(Sound, Vec<String>)> {
     }
     for (by, from, to) in &w.gains {
         louder(&mut all, *by, *from, *to);
-        did.push(format!(
-            "{:+.0} dB from {} to {} s",
-            by,
-            ffskill::py::g(*from),
-            ffskill::py::g(*to)
-        ));
     }
     let loud = 10f64.powf(w.gain / 20.0) as f32;
     let over = w.gain > 0.0 || w.gains.iter().any(|g| g.0 > 0.0) || w.music.is_some();
@@ -332,6 +322,29 @@ impl<'a> StreamPlan<'a> {
     }
 }
 
+/// What is done to the sound, in the words of the answer.
+fn told(w: &Wish) -> Vec<String> {
+    use ffskill::py::g;
+    let mut did = vec![];
+    if let Some(f) = &w.audio {
+        did.push(format!("the sound of {f} instead"));
+    }
+    if w.delay != 0.0 {
+        let way = if w.delay > 0.0 { "later" } else { "earlier" };
+        did.push(format!("the sound {} s {way}", g(w.delay.abs())));
+    }
+    if let Some(f) = &w.music {
+        did.push(format!("{f} under the sound"));
+    }
+    if w.gain != 0.0 {
+        did.push(format!("{:+.1} dB", w.gain).replace(".0 dB", " dB"));
+    }
+    for (by, from, to) in &w.gains {
+        did.push(format!("{by:+.0} dB from {} to {} s", g(*from), g(*to)));
+    }
+    did
+}
+
 /// Prepare a streaming sound pipeline for `edit`. Falls back to in-memory assembly only for
 /// `--clean` and `--music`, while all other edits stream in O(1) memory.
 pub fn prepare<'a>(w: &'a Wish, work: &'a Work, dir: &str) -> Option<StreamPlan<'a>> {
@@ -349,22 +362,7 @@ pub fn prepare<'a>(w: &'a Wish, work: &'a Work, dir: &str) -> Option<StreamPlan<
             cached: Some(s),
         });
     }
-    let mut did = vec![];
-    if w.delay != 0.0 {
-        let way = if w.delay > 0.0 { "later" } else { "earlier" };
-        did.push(format!(
-            "the sound {} s {way}",
-            ffskill::py::g(w.delay.abs())
-        ));
-    }
-    for (by, from, to) in &w.gains {
-        did.push(format!(
-            "{:+.0} dB from {} to {} s",
-            by,
-            ffskill::py::g(*from),
-            ffskill::py::g(*to)
-        ));
-    }
+    let did = told(w);
     let over = w.gain > 0.0 || w.gains.iter().any(|g| g.0 > 0.0) || w.music.is_some();
     let mut limit_gain = false;
     if over && w.lufs.is_none() {
@@ -644,6 +642,7 @@ mod tests {
             frames: 30,
         };
         let work = work::Work {
+            language: None,
             source_seconds: 4.0,
             kind: crate::edit::out::Kind::Video,
             output: format!("{dir}/out.mp4"),
@@ -772,6 +771,7 @@ mod tests {
             w_melt.speed = speed;
             for overlap in [1, 2, 5] {
                 let mut two = work::Work {
+                    language: None,
                     source_seconds: 4.0,
                     kind: crate::edit::out::Kind::Video,
                     output: work.output.clone(),

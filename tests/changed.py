@@ -1059,6 +1059,157 @@ def a_wrong_call_says_what_is_wrong_and_what_to_write(run):
 
 
 @case
+def a_verb_that_does_not_say_how_is_refused(run):
+    run.make("-f lavfi -i testsrc2=s=160x90:r=25:d=2 -f lavfi -i sine=d=2 -c:v libx264 -c:a aac","verb.mp4")
+    for verb in ("trim","clip","resize","scale","rotate","flip","speed","fade","subtitle","watermark","volume",
+                 "letterbox","concat","merge"):
+        said=run(f"{verb} verb.mp4 -o verbed.mp4",fails=2)["error"]
+        assert "does not say how" in said["message"] and verb in said["hint"],said
+        assert not (run.at/"verbed.mp4").exists()
+    for call in ("trim verb.mp4@0-1","rotate verb.mp4 --rotate 90","volume verb.mp4 --gain 2","letterbox verb.mp4 --frame 1:1",
+                 "concat verb.mp4 verb.mp4","merge verb.mp4@0-1,1.5-2","convert verb.mp4","mute verb.mp4"):
+        assert run(call+" -o verbed.mp4")["passed"],call
+    # another wish, a second name for one, or what is heard as text: something is made
+    for call in ("letterbox verb.mp4 --width 160 --height 160","rotate verb.mp4 --flip h","trim verb.mp4 --speed 2","volume verb.mp4 --clean"):
+        assert run(call+" -o verbed.mp4")["passed"],call
+    for call in ("-o verbed.srt","--as srt"):
+        heard=run("subtitle verb.mp4 "+call,fails=1,env={"FFMPEG_SKILL_MODELS":str(run.at/"no models"),"FFMPEG_SKILL_LISTENER":""})["error"]
+        assert "does not say how" not in heard["message"],heard
+    # a picture of a moment is something made
+    for call in ("resize verb.mp4 --at 1 -o verbed.jpg","resize verb.mp4 --at 1 --as png","resize verb.mp4 --at 1"):
+        assert run(call)["passed"],call
+    assert "does not say how" in run("trim verb.mp4 --at 1 -o verbed2.mp4",fails=2)["error"]["message"]
+    # how the answer is told, or how long it may take, is no wish
+    for more in ("--json-brief","--timeout 60"):
+        assert "does not say how" in run("resize verb.mp4 -o verbed.mp4 "+more,fails=2)["error"]["message"],more
+    assert "speed 8" in run("timelapse verb.mp4 -o verbed.mp4",fails=2)["error"]["hint"]
+
+
+@case
+def an_edit_says_everything_it_did(run):
+    run.make("-f lavfi -i testsrc2=s=160x90:r=25:d=2 -f lavfi -i sine=d=2 -c:v libx264 -c:a aac "
+             "-metadata:s:a:0 language=jpn","told.mp4")
+    run.make("-f lavfi -i sine=300:d=2","other.wav")
+    for wish,words in (("--grayscale","black and white"),("--mute","without sound"),("--flip h","left and right"),
+                       ("--flip v","upside down"),("--gain 2","+2 dB"),("--volume 150%","+3.5 dB"),("--lufs -16","-16 LUFS"),
+                       ("--audio other.wav","other.wav instead"),("--music other.wav","other.wav under"),
+                       ("--fps 24","24 pictures a second from 25")):
+        did=run(f"edit told.mp4 {wish} -o told_out.mp4")["did"]
+        assert any(words in d for d in did),(wish,did)
+    did=run("edit told.mp4 --rotate 180 -o told_out.mp4")["did"]
+    assert did==["turned by 180 degrees"],did
+
+    def language(path):
+        return subprocess.check_output(["ffprobe","-v","error","-select_streams","a","-show_entries",
+                                        "stream_tags=language","-of","csv=p=0",path],cwd=run.at,text=True).strip()
+    for wish in ("--gain 2","--cut 0.5-1","--speed 2","--grayscale"):
+        run(f"edit told.mp4 {wish} -o told_out.mp4")
+        assert language("told_out.mp4")=="jpn",wish
+    # another file's sound is not in that language
+    assert "language" in " ".join(run("edit told.mp4 --audio other.wav -o told_out.mp4")["notes"])
+    assert language("told_out.mp4")!="jpn"
+
+
+@case
+def letters_are_placed_inside_the_picture(run):
+    run.make("-f lavfi -i testsrc2=s=160x90:r=25:d=1 -c:v libx264","place.mp4")
+    for where in ("50%,150%","20cm,8cm","400,20","10,90"):
+        code=1 if where in ("400,20","10,90") else 2
+        assert "--text-at" in run(f"edit place.mp4 --text HI --text-at {where} -o placed.mp4",fails=code)["error"]["message"]
+    run.make("-f lavfi -i testsrc2=s=1280x720:r=25:d=0.2 -c:v libx264","aim.mp4")
+    want=None
+    for where in ("640,360","640x360","640x 360","640px 360px"):
+        run(f"edit aim.mp4 --frame 9:16 --focus \"{where}\" -o aimed.mp4")
+        got=subprocess.check_output(["ffmpeg","-v","error","-i","aimed.mp4","-f","md5","-"],cwd=run.at)
+        want=want or got
+        assert got==want,where
+    assert "--focus" in run("edit aim.mp4 --frame 9:16 --focus 350pt,360pt -o aimed.mp4",fails=2)["error"]["message"]
+    for where in ("50%,80%","0.5,0.8","40,20","20px,20px","20px 20px","40x20","40x 20","40 x 20","bottom-left"):
+        assert run(f"edit place.mp4 --text HI --text-at \"{where}\" -o placed.mp4")["passed"],where
+
+
+@case
+def a_shape_is_the_same_however_it_is_written(run):
+    run.make("-f lavfi -i testsrc2=s=160x90:r=25:d=1 -c:v libx264","shape.mp4")
+    run.make("-f lavfi -i testsrc2=s=1920x816:r=25:d=0.2 -c:v libx264","wide.mp4")
+    run.make("-f lavfi -i testsrc2=s=352x200:r=25:d=0.2 -c:v libx264","near.mp4")
+    for shape in ("359:200","1.795:1","16:9"):  # one shape in two ways, and the name of both
+        run(f"check near.mp4 --aspect {shape} --no-loudness")
+    for shape,code in (("2.35:1",0),("2.353:1",0),("21:9",0),("1.85:1",1)):
+        run(f"check wide.mp4 --aspect {shape} --no-loudness",fails=code)
+    for shape,code in (("16:9",0),("1920:1080",0),("32:18",0),("1.78:1",0),("4:3,32:18",0),("4:3",1),("9:16",1),("wide",2),("0:9",2)):
+        run(f"check shape.mp4 --aspect {shape} --no-loudness",fails=code)
+
+
+@case
+def the_contract_knows_what_takes_sound_alone(run):
+    run.make("-f lavfi -i sine=d=2:r=48000","alone.wav")
+    run.make("-f lavfi -i sine=d=2:r=48000","alone2.wav")
+    calls=dict(audio="--gain 1 -o alone_out.wav",check="",cut="--start 0 --end 1 -o alone_out.wav",join="alone2.wav -o alone_out.wav",
+               loudness="",metadata="--title x -o alone_out.wav",probe="",scenes="--audio-peaks",silence="--list",
+               sync="alone2.wav",waveform="-o alone_out.mp4")
+    known={t["name"] for t in run(["contract","--no-overwrite"])["tools"] if t["audio_only"]}
+    assert known==set(calls),known^set(calls)
+    for tool,more in calls.items():
+        run([tool,"alone.wav",*shlex.split(more)])
+
+
+@case
+def setup_finds_claude_where_it_was_moved_to(run):
+    home=run.at/"moved-home"
+    (home/".codex").mkdir(parents=True)
+    own=run.at/"moved-claude"
+    own.mkdir()
+    env=dict(HOME=str(home),USERPROFILE=str(home),CLAUDE_CONFIG_DIR=str(own),XDG_CONFIG_HOME=str(home/"config"),
+             XDG_DATA_HOME=str(home/"data"),APPDATA=str(home/"app"),LOCALAPPDATA=str(home/"local"))
+    found=json.dumps(run("setup --dry-run --no-ffmpeg --no-overwrite",env=env))
+    assert "moved-claude" in found and "Codex" in found,found
+    own.rmdir()
+    assert "moved-claude" not in json.dumps(run("setup --dry-run --no-ffmpeg --no-overwrite",env=env))
+
+
+@case
+def setup_and_doctor_judge_ffmpeg_alike(run):
+    if os.name=="nt":
+        return  # the stand-ins are shell scripts
+    home=run.at/"judged-home"
+    home.mkdir()
+
+    def machine(**said):
+        at=run.at/("judged-"+"-".join(f"{n}{v}" for n,v in said.items()))
+        at.mkdir()
+        for name,version in said.items():
+            if version=="real":
+                (at/name).symlink_to(shutil.which(name))
+            else:
+                (at/name).write_text(f"#!/bin/sh\necho {name} version {version} Copyright\n")
+                (at/name).chmod(0o755)
+        env=dict(PATH=str(at),HOME=str(home),XDG_DATA_HOME=str(home/"data"),XDG_CONFIG_HOME=str(home/"config"))
+        def ask(words,code):
+            return run(words+" --no-overwrite",fails=code,env=env)
+        return ask
+
+    old=machine(ffmpeg="5.1.8",ffprobe="5.1.8")
+    assert old("setup --no-ffmpeg",1)["ffmpeg"]=="unsupported"
+    assert old("doctor",127)["error"]["reason"]=="ffmpeg_unsupported"
+    mixed=machine(ffmpeg="5.1",ffprobe="7.1")
+    assert mixed("setup --no-ffmpeg",1)["ffmpeg"]=="unsupported"
+    assert mixed("doctor",127)["error"]["details"]["version"]=="5.1"
+    lone=machine(ffmpeg="5.1.9")
+    assert lone("setup --no-ffmpeg",1)["ffmpeg"]=="unsupported"
+    assert lone("doctor",127)["error"]["reason"]=="ffmpeg_unsupported"
+    half=machine(ffmpeg="real")
+    assert half("setup --no-ffmpeg",1)["ffmpeg"]=="missing"
+    assert half("doctor",1)["missing"]==["ffprobe"]
+    none=machine()
+    assert none("doctor",1)["missing"]==["ffmpeg","ffprobe"]
+    good=machine(ffmpeg="real",ffprobe="real")
+    assert good("setup --no-ffmpeg",0)["ffmpeg"]=="present"
+    here=good("doctor",0)
+    assert here["ready"] and here["ffmpeg"]==here["ffprobe"],here
+
+
+@case
 def edit_unknown_wishes_report_json_before_parsing(run):
     for words in (
         "edit --json video.mp4 --frme 9:16 -o typo.mp4",
@@ -1854,6 +2005,13 @@ def a_project_keeps_chapters_and_says_what_it_leaves_out(run):
             assert len(got) == 2 and all(abs(g[0] - s / part) < .05 for g, s in zip(got, starts)), (kind, got)
             assert got[1][1] == "B" and out["notes"] == ["z (%s) leaves out subtitles of its input" % kind], (got, out.get("notes"))
         assert doc["operations"][0]["source_carry"]["dropped"] == [dict(item="subtitles", reason="not_carried")]
+    # of two clips the second one's chapters go, whatever becomes of the first one's
+    two = [dict(id="a", path="carried.mp4"), dict(id="b", path="carried.mp4")]
+    doc = run(["video-editing/run", "-", "--no-overwrite"], stdin=json.dumps(dict(schema="video-editing/request@1", project=dict(
+        id="p", sources=two, operations=[dict(id="j", type="CONCAT", inputs=["a", "b"], params={})],
+        outputs=[dict(id="one", operation="j", path="both.mp4")]))))["result"]
+    left = [d["item"] for d in doc["operations"][0]["source_carry"]["dropped"]]
+    assert len(doc["outputs"][0]["probe"]["chapters"]) < 4 and "chapters" in left, (left, doc["outputs"][0]["probe"]["chapters"])
 
 
 @case
@@ -2109,6 +2267,81 @@ def recursive_ingest_rechecks_existing_files(run):
     assert (out / "a & b" / "empty.txt").read_bytes() == b""
     ET.parse(out / "ascmhl" / "ascmhl_chain.xml")
     copy(True, 2)
+
+
+@case
+def a_camera_that_loses_frames_or_stops_keeps_the_others_in_time(run):
+    """The brightness says what moment is shown: every frame of the film has to show its own."""
+    scene = "color=black:s=160x90:r={}:d={},format=yuv420p,geq=lum='16+20*(T+{})':cb=128:cr=128"
+    run.make('-f lavfi -i anoisesrc=d=10:c=pink:a=0.4:seed=5:r=48000 -af tremolo=f=0.7:d=0.8', "cams_said.wav")
+    coded = "-c:v libx264 -preset ultrafast -crf 1 -c:a aac"
+    run.make(f'-f lavfi -i "{scene.format(25, 10, 0)}" -i cams_said.wav {coded}', "cams_first.mp4")
+    lost = "select='not(between(n,75,84))'"
+    run.make(f'-f lavfi -i "{scene.format(25, 10, 0)}" -i cams_said.wav -vf "{lost}" -fps_mode vfr {coded}', "cams_gap.mp4")
+    run.make(f'-f lavfi -i "{scene.format(25, 10, 0)},{lost},setpts=N/25/TB" -i cams_said.wav {coded}', "cams_shorter.mp4")
+    run.make("-i cams_first.mp4 -t 5 -c copy", "cams_stops.mp4")
+    run.make(f'-f lavfi -i "{scene.format(30, 9, 0.513)}" -ss 0.513 -i cams_said.wav -t 9 {coded}', "cams_later.mp4")
+
+    def film(camera, switch):
+        doc = run(f"multicam cams_first.mp4 {camera} -o cams_film.mp4 --switch {switch}")
+        text = subprocess.run(["ffmpeg", "-v", "error", "-i", "cams_film.mp4", "-vf", "signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-",
+                               "-fps_mode", "passthrough", "-f", "null", "-"], cwd=run.at, capture_output=True, text=True, check=True).stdout
+        times = [float(t) for t in re.findall(r"pts_time:([\d.]+)", text)]
+        shown = [(float(y) - 16) / 20 for y in re.findall(r"YAVG=([\d.]+)", text)]
+        assert len(times) == 250, (camera, switch, len(times))
+        return doc, [b - a for a, b in zip(times, shown)]
+
+    # the shot of the camera ends in its gap, begins in it, or holds it
+    for switch in ("0-3:1,3-10:0", "0-3.2:0,3.2-6:1,6-10:0", "0-3.1:0,3.1-3.3:1,3.3-10:0", "3", "0.7"):
+        _, off = film("cams_gap.mp4", switch)
+        assert max(map(abs, off[90:])) < 0.09 and sum(abs(v) > 0.09 for v in off) <= 10, (switch, max(off), min(off))
+    # a shot of less than a frame takes none: the three of them put the rest 0.12 s late
+    for switch in ("0.7", "1.234", "1-1.01:1,2-2.01:1,3-3.01:1", "0-0.01:1,1-1.01:1,2-2.01:1"):
+        _, off = film("cams_later.mp4", switch)
+        assert max(map(abs, off)) < 0.09, (switch, max(off), min(off))
+    doc, off = film("cams_stops.mp4", "2")
+    assert max(map(abs, off)) < 0.09 and [c for *_, c in doc["cuts"]] == [0, 1, 0, 0, 0], (doc["cuts"], max(off))
+    assert [f["code"] for f in doc["diagnostics"]["fallbacks"]] == ["camera_ended"], doc["diagnostics"]
+    # a rate that is measured a little beside the one that is written: as many frames as the written one has
+    run.make('-f lavfi -i anoisesrc=d=200:c=pink:a=0.4:seed=6:r=48000 -af tremolo=f=0.7:d=0.8', "cams_long.wav")
+    run.make(f"-f lavfi -i testsrc2=s=64x36:r=25:d=200 -i cams_long.wav {coded}", "cams_even.mp4")
+    run.make("-itsscale 1.0007 -i cams_even.mp4 -i cams_long.wav -map 0:v -map 1:a -c:v copy -c:a aac -shortest", "cams_near.mp4")
+    run("multicam cams_near.mp4 cams_even.mp4 -o cams_film.mp4 --switch 20")
+    streams = json.loads(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "stream=duration", "-of", "json", "cams_film.mp4"], cwd=run.at))["streams"]
+    lengths = [float(s["duration"]) for s in streams]
+    assert abs(lengths[0] - lengths[1]) < 0.05, lengths
+    # frames that are gone without a trace in the times cannot be put right, but it is said
+    doc, _ = film("cams_shorter.mp4", "2")
+    assert "cams_shorter.mp4 ends 0.40 s before its sound" in " ".join(doc["notes"]), doc["notes"]
+
+
+@case
+def every_shot_of_a_film_has_its_place_and_its_camera(run):
+    coded = "-c:v libx264 -preset ultrafast -crf 5 -c:a aac"
+    run.make("-f lavfi -i anoisesrc=d=10:c=pink:a=0.4:seed=5:r=48000 -af tremolo=f=0.7:d=0.8", "shots_said.wav")
+    run.make(f"-f lavfi -i color=red:s=160x90:r=25:d=10 -i shots_said.wav {coded}", "shots_red.mp4")
+    run.make(f"-f lavfi -i color=red:s=160x90:r=25:d=5 -i shots_said.wav {coded}", "shots_short.mp4")
+    run.make(f"-f lavfi -i color=blue:s=160x90:r=25:d=9.9 -ss 0.01 -i shots_said.wav -t 9.9 {coded}", "shots_blue.mp4")
+
+    def film(first, switch, more=""):
+        doc = run(f"multicam {first} shots_blue.mp4 -o shots_film.mp4 --switch {switch} {more}")
+        text = subprocess.run(["ffmpeg", "-v", "error", "-i", "shots_film.mp4", "-vf", "signalstats,metadata=print:key=lavfi.signalstats.UAVG:file=-",
+                               "-f", "null", "-"], cwd=run.at, capture_output=True, text=True, check=True).stdout
+        return doc, "".join("b" if float(u) > 150 else "r" for u in re.findall(r"UAVG=([\d.]+)", text))
+
+    # less than a frame before the first shot belongs to nobody: its camera begins there, and not at 0
+    doc, shown = film("shots_red.mp4", "0.01-9:1")
+    assert shown == "b" * 225 + "r" * 25 and doc["cuts"][0] == [0.01, 9.0, 1], (shown, doc["cuts"])
+    # camera 0 has no picture after 5 s: its last one stays, and the shot after it is where it belongs
+    doc, shown = film("shots_short.mp4", "2-3:1,6-7:1")
+    assert shown == "r" * 50 + "b" * 25 + "r" * 75 + "b" * 25 + "r" * 75, (len(shown), shown)
+    stays = re.findall(r"its last picture stays from ([\d.]+) to ([\d.]+)s", " ".join(doc["notes"]))
+    assert stays == [("5.00", "6.00"), ("7.00", "10.00")], doc["notes"]
+    # and it is the last one too in a film of fewer pictures: this camera is blue for its last second only
+    run.make(f"-f lavfi -i color=red:s=160x90:r=25:d=4 -f lavfi -i color=blue:s=160x90:r=25:d=1 -i shots_said.wav "
+             f"-filter_complex [0:v][1:v]concat=n=2[v] -map [v] -map 2:a {coded}", "shots_turns.mp4")
+    doc, shown = film("shots_turns.mp4", "6-7:1", "--fps 1")
+    assert shown == "r" * 4 + "b" * 6, shown
 
 
 @case

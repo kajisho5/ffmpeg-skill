@@ -265,7 +265,7 @@ pub(super) fn suggestions(
         .map(|w| json!({"start":w.start,"end":w.end,"text":w.text}))
         .collect();
     let hits = detect(
-        &json!({"duration":duration,"words":raw,"pad":0.,"merge_gap":0.,"lexicon":{"presets":["en","ja"]}}),
+        &json!({"duration":duration,"words":raw,"pad":0.,"merge_gap":0.,"lexicon":{"presets":["en","ja","zh"]}}),
     )?;
     let mut keep = vec![true; words.len()];
     for run in hits["runs"].as_array().unwrap() {
@@ -313,6 +313,15 @@ mod tests {
         }
         let repeated = choices.repeats();
         assert_eq!(repeated[0]["ranges"][1]["end"], 0.96);
+    }
+
+    #[test]
+    fn suggestions_leave_out_what_is_only_a_sound() {
+        let said = ["嗯", "那个", "呃", "um", "えーと", "好"];
+        let words: Vec<_> = (0..).zip(said).map(|(n, s)| token(s, n as f64)).collect();
+        let kept = suggestions("A", &words, 6., 0.5).unwrap();
+        let starts: Vec<_> = kept.iter().map(|r| r["start"].as_f64().unwrap()).collect();
+        assert_eq!(starts, [1., 5.]);
     }
 
     #[test]

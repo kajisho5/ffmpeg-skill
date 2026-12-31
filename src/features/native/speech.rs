@@ -63,6 +63,15 @@ pub(super) fn fillers(doc: &Value) -> Answer {
     let mut lex = BTreeSet::new();
     for preset in lexicon.presets {
         let tokens = match preset.as_str() {
+            // sounds only: 那个 and 就是 are words too, and are asked for by name
+            "zh" => {
+                let (_, sounds) = ffskill::text_tables::FILLER_WORDS
+                    .iter()
+                    .find(|l| l.0 == "zh")
+                    .unwrap();
+                lex.extend(sounds.iter().map(|s| norm(s)));
+                continue;
+            }
             "en" => "um umm uh uhh uhm erm er hmm mm ah",
             "ja" => "えー えーと えーっと えっと えと あー あのー そのー うーん んー ええと",
             _ => return Err(format!("unknown preset {preset}")),

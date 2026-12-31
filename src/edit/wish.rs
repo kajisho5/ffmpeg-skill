@@ -222,7 +222,7 @@ const CORNERS: [&str; 5] = [
 /// Every wish: its names, the key it is kept under, whether a value follows, and what `--help` says.
 #[rustfmt::skip]
 pub const WISHES: &[(&[&str], &str, Takes, &str)] = &[
-    (&["-o", "--output", "--out"], "output", One, "the file to write; its extension says what it is: mp4, mov, mkv, webm, gif, jpg, png, mp3, m4a, wav"),
+    (&["-o", "--output", "--out"], "output", One, "the file to write; its extension says what it is (listed below)"),
     (&["--from", "--start", "--ss", "-ss", "--begin"], "from", One, "where to begin: 12.5, 1:30"),
     (&["--to", "--end", "-to"], "to", One, "where to end"),
     (&["--duration", "--seconds", "--length", "-t"], "long", One, "how long it may be, from the beginning"),
@@ -278,7 +278,7 @@ pub const WISHES: &[(&[&str], &str, Takes, &str)] = &[
     (&["--for", "--platform"], "place", One, "where it goes: reels, shorts, tiktok, x, linkedin, youtube. Sets frame, loudness and the longest it may be"),
     (&["--max-mb", "--max-size", "--under", "--target-size", "--size-limit"], "most_mb", One, "no bigger than this: 10, 900KB"),
     (&["--smaller", "--compress"], "smaller", No, "as small as it gets before it shows: every video is tried at several strengths first"),
-    (&["--as", "--format"], "ext", One, "what to make when there is no -o: mp4, webm, gif, jpg, mp3, ..."),
+    (&["--as", "--format"], "ext", One, "what to make when there is no -o: one of the same extensions"),
     (&["--at", "--time"], "at", One, "for a picture: the moment to take"),
     (&["--chapters"], "chapters", One, "\"0:00 Intro, 0:20 Talk\", or a file with one on each line"),
     (&["--tag", "--metadata", "-metadata"], "tags", Many, "what the file says about itself: \"artist=Anna\". As often as you like"),
@@ -322,6 +322,12 @@ pub fn help() -> String {
         t.push_str(&format!("  {first:18} {help}\n"));
     }
     t.push_str("  --overwrite        replace a file that is there\n  --dry-run          say what would be done\n  --json             the answer as JSON\n");
+    t.push_str(&format!("\nOUTPUT is one of: {}\n", super::out::known()));
+    t.push_str(
+        "Of several sound tracks a change that keeps the source's sound keeps only the first, and `notes` says so: `probe` shows them.\n\
+         A copy, as for another container or for tags, keeps them all.\n\
+         Subtitles stay where the output can hold them and nothing is cut or sped up; `notes` says which do not.\n",
+    );
     t
 }
 
@@ -416,8 +422,22 @@ fn turn(text: &str) -> Option<u32> {
 
 /// Two values written `a,b` or `axb`, each with its unit.
 fn pair(text: &str) -> Option<[(f64, String); 2]> {
-    let (a, b) = text.split_once([',', 'x', ' '])?;
-    Some([measured(a)?, measured(b)?])
+    // the x of 640x360, and not the one of 20px 20px
+    let by = |i: usize| (&text[..i], &text[i + 1..]);
+    let times = || {
+        text.match_indices('x')
+            .find(|(i, _)| !text[..*i].ends_with('p'))
+    };
+    let (a, b) = text
+        .split_once(',')
+        .or_else(|| times().map(|(i, _)| by(i)))
+        .or_else(|| text.split_once(' '))?;
+    let both = [measured(a)?, measured(b)?];
+    both.iter().all(|(_, u)| known(u)).then_some(both)
+}
+
+fn known(unit: &str) -> bool {
+    matches!(unit, "" | "px" | "%")
 }
 
 /// Sides by name, as parts: `left`, `bottom`, `top-right`.
@@ -455,7 +475,7 @@ pub(super) fn focus(text: &str) -> Option<Focus> {
         Some([(x, _), (y, _)]) => Some(Focus::Point(x, y)),
         None => match measured(&t)? {
             (v, u) if u == "%" => Some(Focus::Part(part(v / 100.0)?, part(v / 100.0)?)),
-            (v, _) if v < 0.0 => None,
+            (v, u) if v < 0.0 || !known(&u) => None,
             (v, _) if v <= 1.0 => Some(Focus::Part(Some(v), Some(v))),
             (v, _) => Some(Focus::Point(v, v)),
         },
@@ -471,7 +491,10 @@ fn letters_at(text: &str) -> Option<At> {
         return Some(At::Side(x.unwrap_or(0.5), y.unwrap_or(0.5)));
     }
     match pair(&t)? {
-        [(x, a), (y, b)] if a == "%" && b == "%" => Some(At::Point(x / 100.0, y / 100.0)),
+        [(x, a), (y, b)] if a == "%" && b == "%" => {
+            let inside = |v: f64| (0.0..=100.0).contains(&v);
+            (inside(x) && inside(y)).then_some(At::Point(x / 100.0, y / 100.0))
+        }
         [(x, a), (y, b)] if a == "%" || b == "%" || x < 0.0 || y < 0.0 => None,
         [(x, _), (y, _)] if x <= 1.0 && y <= 1.0 => Some(At::Point(x, y)),
         [(x, _), (y, _)] => Some(At::Corner(x, y)),
@@ -746,6 +769,31 @@ pub fn read() -> Wish {
             );
         }
         output = words.pop();
+    }
+    // a verb alone, and nothing else that changes the file: a copy would pass for the work
+    // a file of text is what was heard, and a picture is the moment that is named
+    let named = output.clone().or_else(|| {
+        a.str("ext")
+            .map(|e| format!("x.{}", e.trim_start_matches('.')))
+    });
+    let made = match named.as_deref().map(super::out::kind) {
+        Some(Some(super::Kind::Words)) => true,
+        Some(Some(super::Kind::Still)) | None => a.given.contains(&"at"),
+        _ => false,
+    };
+    if let Some(verb) = super::VERB.get()
+        && let Some((_, like)) = super::OPEN.iter().find(|o| o.0.contains(&verb.as_str()))
+        && a.given
+            .iter()
+            .all(|k| super::HOW.contains(k) || SHARED.contains(k))
+        && words.len() < 2
+        && words.iter().all(|w| input(w).only.is_empty())
+        && !made
+    {
+        misread(
+            format!("{verb} does not say how: nothing would change"),
+            format!("ffmpeg-skill {verb} IN.mp4 {like} -o OUT.mp4"),
+        );
     }
     let wrong = |k: &str, v: &str, like: &str| -> ! {
         misread(

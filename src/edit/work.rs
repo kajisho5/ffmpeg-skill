@@ -82,6 +82,8 @@ pub struct Work {
     pub keep_sound: bool,
     /// Everything that is heard has one channel, and so has what is made.
     pub mono: bool,
+    /// The language the input says its sound is in, for a track that is written anew.
+    pub language: Option<String>,
     pub did: Vec<String>,
     pub switches: super::speakers::Switches,
     pub caption_reports: Vec<serde_json::Value>,
@@ -625,6 +627,7 @@ pub fn plan(w: &Wish) -> Work {
         cues: None,
         tracks: vec![],
         own_tracks: vec![],
+        language: None,
         switches: Default::default(),
         caption_reports: vec![],
         keep_picture: false,
@@ -686,6 +689,24 @@ fn channels(w: &Wish, work: &mut Work) {
         .map(|s| (s.path.as_str(), s.channels()))
         .collect();
     work.mono = !all.is_empty() && all.iter().all(|s| s.1 == 1);
+    let spoken = work.parts.iter().filter(|p| p.src.sound);
+    let mut languages: Vec<&str> = spoken
+        .map(|p| {
+            let said = p.src.meta["audio_streams"][0]["language"].as_str();
+            said.filter(|l| !l.is_empty()).unwrap_or("und")
+        })
+        .collect();
+    languages.sort_unstable();
+    languages.dedup();
+    match languages[..] {
+        ["und"] | [] => {}
+        [one] if w.audio.is_none() => work.language = Some(one.into()),
+        [_] => note("the sound is another file's now: the file no longer says its language"),
+        _ => note(format!(
+            "the inputs' sound is in several languages ({}): the file does not say one",
+            languages.join(", ")
+        )),
+    }
     if let Some((path, n)) = all.iter().find(|s| s.1 > 2) {
         note(format!(
             "the sound of {path} has {n} channels; what is made has two"
@@ -1129,6 +1150,34 @@ fn say(w: &Wish, work: &mut Work) {
     }
     if w.turn > 0 {
         did.push(format!("turned by {} degrees", w.turn));
+    }
+    let seen = !matches!(work.kind, Kind::Sound | Kind::Words);
+    for (asked, what) in [
+        (w.mirror.0, "left and right changed places"),
+        (w.mirror.1, "upside down"),
+        (w.gray, "black and white"),
+    ] {
+        if asked && seen {
+            did.push(what.into());
+        }
+    }
+    if let Some(src) = work.parts.first().map(|p| &p.src)
+        && w.fps.is_some()
+        && !src.still
+        && src.rate != work.frame.rate
+        && matches!(work.kind, Kind::Video | Kind::Gif)
+    {
+        let (to, from) = (work.frame.rate, src.rate);
+        let said =
+            |r: (u32, u32)| ffskill::py::g((r.0 as f64 / r.1 as f64 * 1000.0).round() / 1000.0);
+        did.push(format!(
+            "{} pictures a second from {}",
+            said(to),
+            said(from)
+        ));
+    }
+    if w.mute && work.kind == Kind::Video && work.parts.iter().any(|p| p.src.sound) {
+        did.push("without sound".into());
     }
     if w.speed != 1.0 {
         did.push(format!("{}x speed", ffskill::py::g(w.speed)));

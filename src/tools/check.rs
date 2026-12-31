@@ -285,20 +285,44 @@ fn aspect_name(w: i64, h: i64) -> String {
     } else {
         (w / d, h / d)
     };
-    let f = n as f64 / m as f64;
-    for (name, tn, td) in [
+    match known_aspect(n as f64 / m as f64) {
+        Some(name) => name.into(),
+        None => format!("{n}:{m}"),
+    }
+}
+
+/// The name of a shape that has one.
+fn known_aspect(f: f64) -> Option<&'static str> {
+    [
         ("16:9", 16, 9),
         ("9:16", 9, 16),
         ("1:1", 1, 1),
         ("4:5", 4, 5),
         ("4:3", 4, 3),
         ("21:9", 7, 3),
-    ] {
-        if (f - tn as f64 / td as f64).abs() < 0.02 {
-            return name.into();
-        }
-    }
-    format!("{n}:{m}")
+    ]
+    .into_iter()
+    .find(|(_, w, h)| (f - f64::from(*w) / f64::from(*h)).abs() < 0.02)
+    .map(|(name, ..)| name)
+}
+
+/// `16:9`, `1920:1080` or `1.91:1`: the two sides.
+fn ratio(text: &str) -> Option<(f64, f64)> {
+    let (w, h) = text.trim().split_once(':')?;
+    let side = |t: &str| t.trim().parse::<f64>().ok();
+    let good = |v: &f64| v.is_finite() && *v > 0.0;
+    Some((side(w).filter(good)?, side(h).filter(good)?))
+}
+
+/// Whether a file of these sides, which [`aspect_name`] calls `has`, is what was asked for, however it is written.
+fn same_aspect(asked: &str, has: &str, sides: (i64, i64)) -> bool {
+    let Some((w, h)) = ratio(asked) else {
+        return asked == has;
+    };
+    let asked = w / h;
+    // two shapes of one name are the same, and any others that are as near as that
+    known_aspect(asked).is_some_and(|name| name == has)
+        || (asked - sides.0 as f64 / sides.1 as f64).abs() < 0.02
 }
 
 const YUV_PREFIXES: [&str; 12] = [
@@ -424,15 +448,16 @@ fn picture_rows(r: &mut Rows, spec: &Spec, place: Option<&str>, meta: &Value) {
         (w, h) = (h, w);
     }
     let shown = display_size(v);
-    let aspect = match shown {
-        (a, b) if a != 0 && b != 0 => aspect_name(a, b),
-        _ => aspect_name(w, h),
+    let sides = match shown {
+        (a, b) if a != 0 && b != 0 => (a, b),
+        _ => (w, h),
     };
+    let aspect = aspect_name(sides.0, sides.1);
     let allowed = spec.aspects.as_ref().filter(|x| !x.is_empty());
     match allowed {
         Some(list) => r.add(
             "aspect",
-            if list.contains(&aspect) { "PASS" } else { "FAIL" },
+            if list.iter().any(|x| same_aspect(x, &aspect, sides)) { "PASS" } else { "FAIL" },
             aspect.clone(),
             &list.join("/"),
             &format!("ffmpeg-skill fit --aspect {} --fit pad (keeps everything, adds bars) or crop (fills the frame, loses the edges: check the subject with ffmpeg-skill look)", list[0]),
@@ -929,6 +954,15 @@ pub fn main() {
         None => {}
     }
     if let Some(list) = &aspect {
+        if let Some(bad) = list.split(',').find(|x| ratio(x).is_none()) {
+            crate::args::usage_error(
+                TOOL,
+                &format!(
+                    "--aspect {:?} is no shape: write 9:16, or 16:9,1:1",
+                    bad.trim()
+                ),
+            );
+        }
         spec.aspects = Some(list.split(',').map(|x| x.trim().to_string()).collect());
     }
     spec.lufs = own("lufs").or(spec.lufs);

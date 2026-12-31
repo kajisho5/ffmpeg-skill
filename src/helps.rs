@@ -213,7 +213,7 @@ pub fn help(tool: &str, option: &str) -> Option<&'static str> {
         ("check", "--aspect") => "the aspect it must have, instead of the place's: 9:16, or any of 16:9,1:1",
         ("check", "--lufs") => "the loudness it must have, instead of the place's, in LUFS (-14 for most places)",
         ("check", "--tp") => "the highest true peak it may have, instead of the place's, in dBTP (-1 for most places)",
-        ("check", "--max-mb") => "your own maximum file size in MB: bigger FAILs (a place's own limit is guidance, WARN)",
+        ("check", "--max-mb") => "your own maximum file size in MB of 1,048,576 bytes (MiB), as export counts them: bigger FAILs (a place's own limit is guidance, WARN). edit --max-mb counts 1,000,000, so what it makes is under both",
         ("check", "--no-loudness") => "skip the loudness measurement (faster)",
         ("check", "--content") => "also check the content (one decode pass, plus an audio-only and a video-only one): black, frozen, silence, dropouts, flashes, first frame and frame timing rows",
         ("check", "--levels") => "also measure the broadcast signal range (one more decode of every frame): a legal levels row with the share of luma and chroma samples outside bt709 (16-235 / 16-240) or ebu-r103 (luma -1..103 %%), and min/max Y/U/V; the JSON levels document has it per clip and per --levels-window",

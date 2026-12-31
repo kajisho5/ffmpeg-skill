@@ -494,9 +494,14 @@ impl Plan {
                     ("chapters", "chapters"),
                     ("sound tracks", "audio_streams"),
                 ] {
-                    if list(key)(&probe) < most(&list(key))
-                        && (key != "chapters" || list(key)(&probe) == 0)
-                    {
+                    // clips one after the other: the chapters of each belong in it
+                    let all = || s.refs.iter().map(|r| list(key)(&probes[r])).sum();
+                    let left = list(key)(&probe);
+                    if match (key, k.as_str()) {
+                        ("chapters", "CONCAT") => left < all(),
+                        ("chapters", _) => left == 0 && most(&list(key)) > 0,
+                        _ => left < most(&list(key)),
+                    } {
                         dropped.push(json!({"item":item,"reason":"not_carried"}));
                     }
                 }

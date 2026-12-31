@@ -37,6 +37,12 @@ const EXTENSIONS: &[(&str, Kind)] = &[
     ("txt", Kind::Words),
 ];
 
+/// Every extension that is taken, for the help.
+pub fn known() -> String {
+    let all: Vec<&str> = EXTENSIONS.iter().map(|(name, _)| *name).collect();
+    all.join(", ")
+}
+
 pub fn ext(path: &str) -> String {
     std::path::Path::new(path)
         .extension()

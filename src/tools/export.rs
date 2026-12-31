@@ -1388,7 +1388,7 @@ fn reserve_tagged(path: &str, tag: &str) -> String {
 }
 
 fn sha256_file(path: &str) -> String {
-    crate::py::sha256_hex(&std::fs::read(path).unwrap_or_default())
+    crate::sha256::of_file(path).unwrap_or_else(|e| die(format!("could not read {path}: {e}")))
 }
 
 /// export._key_fill(): the fill and the key, one decode, both ProRes 422 HQ.

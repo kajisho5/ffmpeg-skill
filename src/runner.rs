@@ -84,38 +84,88 @@ pub fn version_said(doc: &str) {
     }
 }
 
+/// The version a program of FFmpeg says it is, and whether that is a release; (0, 0) when unreadable.
+fn version_of(exe: String, name: &str) -> ((i64, i64), bool) {
+    let nothing = ((0, 0), false);
+    let Some(o) = capture_plain(&[exe, "-version".into()], Some(probe_limit()), false) else {
+        return nothing;
+    };
+    let (text, own) = (o.stdout, format!("{name} version"));
+    if let Some(v) = text
+        .find(&own)
+        .and_then(|i| release(text[i + own.len()..].trim_start()))
+    {
+        return (v, true);
+    }
+    // a build from the source names no release: its libavutil tells which it comes after
+    let digits = |l: &str| -> String {
+        let rest = l["libavutil".len()..].trim_start();
+        rest.chars().take_while(char::is_ascii_digit).collect()
+    };
+    text.lines()
+        .find(|l| l.starts_with("libavutil"))
+        .and_then(|l| digits(l).parse::<i64>().ok())
+        .filter(|n| n - 52 >= 4)
+        .map_or(nothing, |n| ((n - 52, 0), false))
+}
+
+fn too_old((v, release): ((i64, i64), bool)) -> bool {
+    v != (0, 0) && (v.0 < 6 || (release && v < (6, 1)))
+}
+
+/// One of the two programs of FFmpeg, as this machine has it: what `setup` and `doctor` both go by.
+pub struct Part {
+    pub name: &'static str,
+    pub path: Option<String>,
+    /// (0, 0) when it does not say.
+    pub version: (i64, i64),
+    pub too_old: bool,
+}
+
+pub fn parts() -> [Part; 2] {
+    ["ffmpeg", "ffprobe"].map(|name| {
+        let path = which(name);
+        let said = path
+            .clone()
+            .map_or(((0, 0), false), |p| version_of(p, name));
+        Part {
+            name,
+            path,
+            version: said.0,
+            too_old: too_old(said),
+        }
+    })
+}
+
 /// (major, minor) of the build on PATH from `ffprobe -version`, (0, 0) when unreadable; read once.
 pub fn ffmpeg_version() -> (i64, i64) {
     let known = st().ffmpeg_version;
     if let Some((v, _)) = known {
         return v;
     }
-    let mut found = ((0, 0), false);
-    if let Some(exe) = which("ffprobe") {
-        let out = capture_plain(&[exe, "-version".into()], Some(probe_limit()), false);
-        if let Some(o) = out {
-            let text = o.stdout;
-            let re_rel = text
-                .find("ffprobe version")
-                .and_then(|i| release(text[i + "ffprobe version".len()..].trim_start()));
-            if let Some(v) = re_rel {
-                found = (v, true);
-            } else if let Some(line) = text.lines().find(|l| l.starts_with("libavutil")) {
-                let n: String = line["libavutil".len()..]
-                    .trim_start()
-                    .chars()
-                    .take_while(char::is_ascii_digit)
-                    .collect();
-                if let Ok(n) = n.parse::<i64>()
-                    && n - 52 >= 4
-                {
-                    found = ((n - 52, 0), false);
-                }
-            }
-        }
-    }
+    let found = which("ffprobe").map_or(((0, 0), false), |exe| version_of(exe, "ffprobe"));
     st().ffmpeg_version = Some(found);
     found.0
+}
+
+/// The end of a run on a machine whose FFmpeg is older than what is supported.
+pub fn refuse_old(name: &str, v: (i64, i64)) -> ! {
+    die_with(
+        "missing_tool",
+        format!(
+            "FFmpeg {}.{} (read from {name} -version) is not supported since ffmpeg-skill 3.0.0 (5.x was deprecated in 2.14.0): a newer build is needed, FFmpeg 6.1 or later. On {}:\n{}",
+            v.0,
+            v.1,
+            os::SYSTEM,
+            os::UPGRADE_HINT
+        ),
+        DieOpts {
+            code: Some(127),
+            reason: Some("ffmpeg_unsupported".into()),
+            details: Some(json!({"version": format!("{}.{}", v.0, v.1), "required": "6.1"})),
+            ..Default::default()
+        },
+    )
 }
 
 /// The absolute path of ffmpeg/ffprobe, its build checked (refused below 6.1), or a missing_tool exit.
@@ -125,23 +175,8 @@ pub fn require_tool(name: &str) -> String {
     };
     let v = ffmpeg_version();
     let release = st().ffmpeg_version.map(|x| x.1).unwrap_or(false);
-    if v != (0, 0) && (v.0 < 6 || (release && v < (6, 1))) {
-        die_with(
-            "missing_tool",
-            format!(
-                "FFmpeg {}.{} (read from ffprobe -version) is not supported since ffmpeg-skill 3.0.0 (5.x was deprecated in 2.14.0): a newer build is needed, FFmpeg 6.1 or later. On {}:\n{}",
-                v.0,
-                v.1,
-                os::SYSTEM,
-                os::UPGRADE_HINT
-            ),
-            DieOpts {
-                code: Some(127),
-                reason: Some("ffmpeg_unsupported".into()),
-                details: Some(json!({"version": format!("{}.{}", v.0, v.1), "required": "6.1"})),
-                ..Default::default()
-            },
-        );
+    if too_old((v, release)) {
+        refuse_old("ffprobe", v);
     }
     if let Some((build, why)) = untested(v, release) {
         note_untested(v, build, &why);
@@ -434,6 +469,16 @@ pub fn stream_child(
     limit: Option<f64>,
     mut each: impl FnMut(Vec<u8>) -> bool,
 ) -> Option<Output> {
+    stream_whole(cmd, size, limit, |piece| piece.len() < size || each(piece))
+}
+
+/// [`stream_child`] with the incomplete last piece.
+pub fn stream_whole(
+    cmd: &[String],
+    size: usize,
+    limit: Option<f64>,
+    mut each: impl FnMut(Vec<u8>) -> bool,
+) -> Option<Output> {
     use crate::signals;
     use std::sync::mpsc::{RecvTimeoutError, sync_channel};
     if signals::pending() != 0 {
@@ -455,8 +500,10 @@ pub fn stream_child(
     let (tx, rx) = sync_channel::<Vec<u8>>(4);
     let reader = std::thread::spawn(move || {
         loop {
-            let mut buf = vec![0u8; size];
-            if stdout.read_exact(&mut buf).is_err() || tx.send(buf).is_err() {
+            let mut buf = Vec::with_capacity(size);
+            let read = (&mut stdout).take(size as u64).read_to_end(&mut buf);
+            let last = read.is_err() || buf.len() < size;
+            if (!buf.is_empty() && tx.send(buf).is_err()) || last {
                 return;
             }
         }

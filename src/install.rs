@@ -101,6 +101,7 @@ fn targets(a: &Parsed) -> Vec<Target> {
             folder: PathBuf::from(d).join(NAME),
         });
     }
+    let own_claude = var("CLAUDE_CONFIG_DIR").unwrap_or_else(|| home.join(".claude"));
     let named = named(a);
     let there = |n: &str| home.join(n).is_dir();
     let want = |f: &str, found: bool| {
@@ -111,7 +112,7 @@ fn targets(a: &Parsed) -> Vec<Target> {
         }
     };
     let (claude, cursor) = (
-        want("claude", there(".claude")),
+        want("claude", own_claude.is_dir()),
         want("cursor", there(".cursor")),
     );
     let here = sharing_here(&home, &config());
@@ -125,8 +126,7 @@ fn targets(a: &Parsed) -> Vec<Target> {
     }
     let nobody = out.is_empty() && !(claude || cursor) && sharing.is_empty();
     if claude || nobody {
-        let own = var("CLAUDE_CONFIG_DIR").unwrap_or_else(|| home.join(".claude"));
-        out.push(at("Claude Code", own));
+        out.push(at("Claude Code", own_claude));
     }
     if cursor {
         out.push(at("Cursor", home.join(".cursor")));
@@ -468,6 +468,8 @@ enum Ffmpeg {
     /// It was just installed, and new terminals will find it; this one does not.
     NextTerminal,
     Missing(String),
+    /// It is there and older than what is supported: what it says it is.
+    Old(String),
 }
 
 /// A command as somebody would type it.
@@ -485,21 +487,28 @@ fn typed(c: &[OsString]) -> String {
     c.iter().map(name).collect::<Vec<_>>().join(" ")
 }
 
-/// Whether both of its programs are on PATH.
-pub fn ffmpeg_here() -> bool {
-    ["ffmpeg", "ffprobe"]
-        .iter()
-        .all(|n| ffskill::os::which(n).is_some())
-}
-
 /// The command that gets FFmpeg onto this machine, or why there is none.
 pub fn way_to_ffmpeg() -> Result<String, String> {
     ffmpeg_command().map(|c| typed(&c))
 }
 
 fn ffmpeg(a: &Parsed) -> Ffmpeg {
-    if ffmpeg_here() {
-        return Ffmpeg::Here;
+    // an old one is left as it is: it is not ours to replace
+    let here = || {
+        let parts = ffskill::runner::parts();
+        if let Some(p) = parts.iter().find(|p| p.too_old) {
+            return Some(Ffmpeg::Old(format!(
+                "{} {}.{} is too old: 6.1 or newer is needed",
+                p.name, p.version.0, p.version.1
+            )));
+        }
+        parts
+            .iter()
+            .all(|p| p.path.is_some())
+            .then_some(Ffmpeg::Here)
+    };
+    if let Some(found) = here() {
+        return found;
     }
     let cmd = match ffmpeg_command() {
         Ok(c) => c,
@@ -515,8 +524,7 @@ fn ffmpeg(a: &Parsed) -> Ffmpeg {
         .stdout(io::stderr())
         .status();
     match ran {
-        Ok(s) if s.success() && ffmpeg_here() => Ffmpeg::Here,
-        Ok(s) if s.success() => Ffmpeg::NextTerminal,
+        Ok(s) if s.success() => here().unwrap_or(Ffmpeg::NextTerminal),
         Ok(s) => Ffmpeg::Missing(format!("{} ended with {s}", typed(&cmd))),
         Err(e) => Ffmpeg::Missing(format!("{} did not start: {e}", typed(&cmd))),
     }
@@ -710,6 +718,11 @@ pub fn run(a: &Parsed) {
         Ffmpeg::NextTerminal => {
             lines.push("FFmpeg is installed; open a new terminal so that it is found".into())
         }
+        Ffmpeg::Old(why) => lines.push(format!(
+            "! {why}. On {}:\n{}",
+            ffskill::os::SYSTEM,
+            ffskill::os::UPGRADE_HINT
+        )),
         Ffmpeg::Missing(why) => lines.push(format!(
             "! FFmpeg is still missing, and nothing works without it -> {why}"
         )),
@@ -726,13 +739,14 @@ pub fn run(a: &Parsed) {
     let state = match got {
         Ffmpeg::Here => "present",
         Ffmpeg::NextTerminal => "new_terminal",
+        Ffmpeg::Old(_) => "unsupported",
         Ffmpeg::Missing(_) => "missing",
     };
     say(
         &lines,
         json!({"status": "completed", "skills": places(&all), "program": program, "on_path": named, "ffmpeg": state}),
     );
-    if matches!(state, "missing") {
+    if matches!(state, "missing" | "unsupported") {
         std::process::exit(1);
     }
 }

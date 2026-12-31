@@ -51,8 +51,31 @@ const VERBS: &[(&str, &[&str])] = &[
     ("extract-audio", &["--as", "mp3"]),
 ];
 
+/// The verbs that say too little alone, and what is still to be said.
+#[rustfmt::skip]
+const OPEN: &[(&[&str], &str)] = &[
+    (&["trim", "clip"], "--from 0:05 --to 0:12"),
+    (&["resize", "scale"], "--size 720p"),
+    (&["rotate"], "--rotate 90"),
+    (&["flip"], "--flip h"),
+    (&["speed"], "--speed 2"),
+    (&["fade"], "--fade 1"),
+    (&["subtitle", "subtitles"], "--captions words.srt"),
+    (&["watermark"], "--logo logo.png"),
+    (&["volume"], "--volume 150%"),
+    (&["letterbox"], "--frame 16:9"),
+    (&["concat", "merge"], "B.mp4"),
+];
+
+/// What changes neither the picture nor the sound by itself, beside what every tool takes.
+const HOW: [&str; 6] = ["output", "ext", "at", "crf", "preset", "bars"];
+
+static VERB: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
 pub fn verb(name: &str) -> Option<&'static [&'static str]> {
-    VERBS.iter().find(|v| v.0 == name).map(|v| v.1)
+    let more = VERBS.iter().find(|v| v.0 == name).map(|v| v.1)?;
+    let _ = VERB.set(name.into());
+    Some(more)
 }
 
 pub fn main() {
@@ -363,7 +386,9 @@ fn ready(w: &Wish, work: &Work, dir: &str) -> Option<Made> {
         return None;
     }
     let plan = sound::prepare(w, work, dir)?;
-    let did = plan.did().to_vec();
+    let mut did = plan.did().to_vec();
+    let levelled = |lufs: f64| format!("loudness set to {} LUFS", ffskill::py::g(lufs));
+    let quiet = "the sound is too quiet to measure: its loudness was left alone";
     let aac = ["mp4", "m4v", "mov", "mkv", "m4a", "aac"].contains(&out::ext(&work.output).as_str());
     let wanted = w.lufs.or(w.place.map(|_| -14.0));
     if aac && w.most_bytes.is_none() {
@@ -373,7 +398,9 @@ fn ready(w: &Wish, work: &Work, dir: &str) -> Option<Made> {
             if track::deliver_stream(|emit| plan.stream(emit), lufs, -1.0, &file, work.mono)
                 .is_none()
             {
-                note("the sound is too quiet to measure: its loudness was left alone");
+                note(quiet);
+            } else {
+                did.push(levelled(lufs));
             }
         } else {
             // as `out::sound` encodes a track whose loudness is left alone
@@ -392,6 +419,11 @@ fn ready(w: &Wish, work: &Work, dir: &str) -> Option<Made> {
         let before = meter.finish()? - if work.mono { 3.0103 } else { 0.0 };
         Some(t - before)
     });
+    match (wanted, gain) {
+        (Some(lufs), Some(_)) => did.push(levelled(lufs)),
+        (Some(_), None) => note(quiet),
+        _ => {}
+    }
     if let Some(gain) = gain {
         track::wav_stream(&file, work.mono, |emit| {
             let mut lim = level::Limiter::new(gain, -2.0);
@@ -446,6 +478,12 @@ fn finish(mut cmd: Vec<String>, work: &Work) {
             // Apple's players want to be told
             say(&mut cmd, &["-tag:v", "hvc1"]);
         }
+    }
+    if let Some(language) = &work.language {
+        say(
+            &mut cmd,
+            &["-metadata:s:a:0", &format!("language={language}")],
+        );
     }
     for (i, (file, language)) in work.tracks.iter().enumerate() {
         let n = also(&mut cmd, file);

@@ -216,17 +216,20 @@ pub fn setup() {
     }
 }
 
-/// `doctor` on a machine that has no FFmpeg: the one thing that is missing, and what gets it.
-fn without_ffmpeg() -> ! {
+/// `doctor` on a machine that has no FFmpeg, or half of one: what is missing, and what gets it.
+fn without_ffmpeg(missing: &[&str]) -> ! {
     let way = crate::install::way_to_ffmpeg();
     if st().json {
         println!(
             "{}",
-            json!({"status": "completed", "ready": false, "version": env!("CARGO_PKG_VERSION"), "ffmpeg": null, "missing": ["ffmpeg"],
+            json!({"status": "completed", "ready": false, "version": env!("CARGO_PKG_VERSION"), "ffmpeg": null, "missing": missing,
                    "run": way.is_ok().then_some("ffmpeg-skill setup"), "which_runs": way.as_ref().ok(), "why_not": way.as_ref().err()})
         );
     } else {
-        let none = "not ready: there is no ffmpeg on this machine";
+        let none = format!(
+            "not ready: there is no {} on this machine",
+            missing.join(" and no ")
+        );
         match way {
             Ok(command) => println!("{none} -> ffmpeg-skill setup\nit runs: {command}"),
             Err(why) => println!("{none}\n{why}"),
@@ -250,9 +253,22 @@ pub fn doctor() {
     if a.flag("usage") {
         return println!("{:#}", ffskill::record::counted());
     }
-    if !crate::install::ffmpeg_here() {
-        without_ffmpeg();
+    let parts = ffskill::runner::parts();
+    let missing: Vec<&str> = parts
+        .iter()
+        .filter(|p| p.path.is_none())
+        .map(|p| p.name)
+        .collect();
+    // the old one first, as `setup` does: it installs nothing beside it
+    if let Some(p) = parts.iter().find(|p| p.too_old) {
+        ffskill::runner::refuse_old(p.name, p.version);
     }
+    if !missing.is_empty() {
+        without_ffmpeg(&missing);
+    }
+    // two builds on one PATH: each says its own
+    let of = |p: &ffskill::runner::Part| format!("{}.{}", p.version.0, p.version.1);
+    let (own, probe) = (of(&parts[0]), of(&parts[1]));
     let (ffmpeg, _) = (require_tool("ffmpeg"), require_tool("ffprobe"));
     let (major, minor) = ffmpeg_version();
     let release = st().ffmpeg_version.is_some_and(|v| v.1);
@@ -307,7 +323,7 @@ pub fn doctor() {
     if st().json {
         println!(
             "{}",
-            json!({"status": "completed", "ready": needed, "version": version, "skill": skilled, "skill_of_another_version": older, "ffmpeg": format!("{major}.{minor}"), "ffmpeg_path": ffmpeg, "missing": missing, "speech": model, "no_font_for": without})
+            json!({"status": "completed", "ready": needed, "version": version, "skill": skilled, "skill_of_another_version": older, "ffmpeg": own, "ffmpeg_path": ffmpeg, "ffprobe": probe, "missing": missing, "speech": model, "no_font_for": without})
         );
     } else {
         println!(
@@ -319,7 +335,12 @@ pub fn doctor() {
             }
         );
         println!(
-            "ffmpeg {major}.{minor}, {ffmpeg}{}",
+            "ffmpeg {own}, {ffmpeg}{}{}",
+            if own == probe {
+                String::new()
+            } else {
+                format!("; ffprobe is of another build, {probe}")
+            },
             if missing.is_empty() {
                 String::new()
             } else {

@@ -94,7 +94,8 @@ fn end_with_the_reader() {
 #[rustfmt::skip]
 const MEANT: &[(&[&str], &str)] = &[
     (&["blur", "blur-area", "pixelate", "mosaic", "censor", "hide"], "redact IN -o OUT --x 300 --y 400 --width 120 --height 40"),
-    (&["slowmo", "slow-motion", "slowmotion", "slow", "timelapse"], "speedramp IN -o OUT --speed 0.5 --start 4 --end 6"),
+    (&["slowmo", "slow-motion", "slowmotion", "slow"], "speedramp IN -o OUT --speed 0.5 --start 4 --end 6"),
+    (&["timelapse", "time-lapse", "hyperlapse"], "edit IN -o OUT --speed 8 (photos instead of a video: sequence --dir PHOTOS --pattern \"*.jpg\" -o OUT --fps 24)"),
     (&["pip", "picture-in-picture", "facecam"], "overlay MAIN -o OUT --video SMALL --position bottom-right --scale-percent 25"),
     (&["chromakey", "greenscreen", "green-screen", "key"], "edit IN -o OUT --behind PHOTO_OR_VIDEO"),
     (&["repeat"], "loop IN -o OUT --times 3"),

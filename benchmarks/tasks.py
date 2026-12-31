@@ -128,7 +128,8 @@ def mean_volume(path):
 
 def tone_hz(path, at=1.0):
     """The pitch of one second of a pure tone, from its zero crossings."""
-    proc = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{at:.3f}", "-t", "1", "-i", str(path), "-map", "0:a:0",
+    # read from the beginning: an MP3 of a varying rate that is entered in the middle starts with silence
+    proc = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-i", str(path), "-ss", f"{at:.3f}", "-t", "1", "-map", "0:a:0",
                            "-ac", "1", "-ar", "8000", "-f", "s16le", "-"], capture_output=True)
     import array
     pcm = array.array("h", proc.stdout[: len(proc.stdout) // 2 * 2])
@@ -136,6 +137,74 @@ def tone_hz(path, at=1.0):
         return None
     crossings = sum(1 for a, b in zip(pcm, pcm[1:]) if (a < 0) != (b < 0))
     return crossings / 2 / (len(pcm) / 8000)
+
+
+def picture(path, t, vf="null", w=48, h=27):
+    """The frame shown at t, small and grey: a list of w*h levels."""
+    proc = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-ss", f"{t:.3f}", "-i", str(path), "-frames:v", "1",
+                           "-vf", f"{vf},scale={w}:{h}:flags=area,format=gray", "-f", "rawvideo", "-"], capture_output=True)
+    return list(proc.stdout) if len(proc.stdout) == w * h else None
+
+
+def alike(a, b):
+    """How far two pictures rise and fall in the same places: 1 for the same, 0 for a flat one or another."""
+    if not a or not b:
+        return 0.0
+    ma, mb = sum(a) / len(a), sum(b) / len(b)
+    va, vb = sum((x - ma) ** 2 for x in a), sum((y - mb) ** 2 for y in b)
+    if va < 4 * len(a) or vb < 4 * len(b):
+        return 0.0
+    return sum((x - ma) * (y - mb) for x, y in zip(a, b)) / (va * vb) ** 0.5
+
+
+def shows(out, source, at, ways=("null",), of="null"):
+    """Whether `out` has the picture of `source`: for each (time in out, time in source) one of `ways` to crop the
+    source gives what is seen in `of` of the output. The way is one for the whole file."""
+    w, h = (27, 27) if len(ways) > 1 else (48, 27)
+    seen = [(picture(out, t, of, w, h), u) for t, u in at]
+    best = max(min(alike(got, picture(source, u, way, w, h)) for got, u in seen) for way in ways)
+    return best >= 0.85, f"picture {best:.2f} like that of {Path(source).name}"
+
+
+def sounds(out, hz, source=None, at=1.0, more=0.0):
+    """Whether the sound is still the tone it was, and as loud."""
+    got = tone_hz(out, at)
+    ok, msg = near(got, hz, 15), f"pitch {got} Hz (asked {hz})"
+    if source is not None:
+        gain = (mean_volume(out) or -99) - (mean_volume(source) or 0)
+        ok, msg = ok and near(gain, more, 3), msg + f", level {gain:+.1f} dB against the source"
+    return ok, msg
+
+
+def every(first, *others):
+    """The first check, and then the others, each a call: all of them have to hold."""
+    ok, msg = first
+    for other in others:
+        if not ok:
+            return False, msg
+        ok, more = other()
+        msg += "; " + more
+    return ok, msg
+
+
+def levels(path, step=0.1):
+    """How loud each tenth of a second is."""
+    proc = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-i", str(path), "-map", "0:a:0", "-ac", "1", "-ar", "8000", "-f", "s16le", "-"],
+                          capture_output=True)
+    import array
+    pcm = array.array("h", proc.stdout[: len(proc.stdout) // 2 * 2])
+    n = int(8000 * step)
+    return [(sum(x * x for x in pcm[i:i + n]) / n) ** 0.5 for i in range(0, len(pcm) - n + 1, n)]
+
+
+def strokes(path, t, crop):
+    """The most times one row of the picture goes from dark to bright: letters do it often, a bar once."""
+    w, h = 640, 120
+    grey = picture(path, t, f"crop={crop}", w, h)
+    if not grey:
+        return 0
+    rows = ([v >= 190 for v in grey[y * w:(y + 1) * w]] for y in range(h))
+    return max(sum(b and not a for a, b in zip(row, row[1:])) for row in rows)
 
 
 def near(value, target, tol):
@@ -215,9 +284,12 @@ def check_captions(out):
     if not info:
         return False, why
     band = "iw:ih/3:0:ih*2/3"
-    on, off = ((frame_stats(out, t, band) or {}).get("YMAX") for t in (2.5, 6.5))
-    ok = near(duration(info), 8, 0.2) and on is not None and off is not None and on >= 200 and off < 170
-    return bool(ok), f"brightest pixel of the lower third: {on} during a cue, {off} between cues"
+    on, second, off, between = ((frame_stats(out, t, band) or {}).get("YMAX") for t in (2.5, 5.25, 6.5, 4.5))
+    one, two = strokes(out, 2.5, band), strokes(out, 5.25, band)
+    ok = near(duration(info), 8, 0.2) and None not in (on, second, off, between) and min(on, second) >= 200 and max(off, between) < 170
+    # HELLO WORLD and OK: a row through the letters meets a stroke for each upright
+    return bool(ok and one >= 9 and 2 <= two < one), \
+        f"brightest pixel of the lower third: {on} and {second} during the cues, {between} and {off} without; strokes {one} and {two}"
 
 
 def check_lufs(out, target):
@@ -233,7 +305,14 @@ def check_pauses(out):
     if not info:
         return False, why
     d = duration(info)
-    return d is not None and 11.5 <= d <= 15.5 and bool(streams(info, "audio")), f"length {d}s (the 20 s talk has 12 s of tone)"
+    if d is None or not 11.5 <= d <= 15.5 or not streams(info, "audio"):
+        return False, f"length {d}s (the 20 s talk has 12 s of tone)"
+    loud = [v > 3000 for v in levels(out)]
+    kept, run, longest = sum(loud) / 10, 0, 0
+    for v in loud:
+        run = 0 if v else run + 1
+        longest = max(longest, run)
+    return 11.2 <= kept <= 12.6 and longest <= 9, f"length {d}s, {kept:.1f} s of the 12 s of tone, longest pause {longest / 10:.1f} s"
 
 
 def check_speed(out):
@@ -348,69 +427,89 @@ def check_under(out, limit_bytes):
     return size < limit_bytes and near(duration(info), 10, 0.3) and bool(streams(info, "audio")), f"{size} bytes (limit {limit_bytes})"
 
 
+SAME = [(1, 1), (6, 6)]
+
+
+def tall_of(out, source, at, w, h):
+    """An upright picture made of a wide one: a part of it wherever it was taken from, or all of it with room around."""
+    wide = h * 9 // 16 // 2 * 2
+    parts = [f"crop={wide}:{h}:{x}:0" for x in range(0, w - wide + 1, 16)]
+    cropped = shows(out, source, at, parts)
+    # the whole width, in the middle of the height
+    return cropped if cropped[0] else shows(out, source, at, of=f"crop=iw:iw*{h}/{w}")
+
+
+def at_speed(out, source):
+    """What is seen after 3 s is what was there after 6 s, and not what was there after 3."""
+    now = picture(out, 3, w=320, h=180)
+    # a frame or two before or after is the same moment
+    right, wrong = (max(alike(now, picture(source, t + n / 25, w=320, h=180)) for n in range(-3, 4)) for t in (6, 3))
+    return right > wrong + 0.02, f"after 3 s {right:.3f} like the clip after 6 s, {wrong:.3f} like it after 3 s"
+
+
 # --- the set. `reference` is an ffmpeg command (after `ffmpeg -v error -y`, inputs relative to
 # the work folder) that writes a correct output: the checkers' own tests run it and the input
 # unchanged, and expect a pass and a fail.
 TASKS = [
     dict(id="cut", request="Cut ramp.mp4 from 0:02 to 0:06 and save it as out.mp4.", inputs=["ramp.mp4"], output="out.mp4",
-         check=lambda o, w: check_length(o, 4.0, 0.12, first_level=66),
+         check=lambda o, w: every(check_length(o, 4.0, 0.12, first_level=66), lambda: sounds(o, 440)),
          reference=["-ss", "2", "-i", "ramp.mp4", "-t", "4", "-c:v", "libx264", "-c:a", "aac"]),
     dict(id="resize", request="Resize clip.mp4 to 1280x720 and save it as out.mp4.", inputs=["clip.mp4"], output="out.mp4",
-         check=lambda o, w: check_size(o, 1280, 720), reference=["-i", "clip.mp4", "-vf", "scale=1280:720", "-preset", "ultrafast"]),
+         check=lambda o, w: every(check_size(o, 1280, 720), lambda: shows(o, Path(w) / "clip.mp4", SAME), lambda: sounds(o, 440, Path(w) / "clip.mp4")), reference=["-i", "clip.mp4", "-vf", "scale=1280:720", "-preset", "ultrafast"]),
     dict(id="vertical", request="Make clip.mp4 vertical (9:16) for phones and save it as out.mp4.", inputs=["clip.mp4"], output="out.mp4",
-         check=lambda o, w: check_aspect(o, 9 / 16, 8), reference=["-i", "clip.mp4", "-vf", "crop=202:360,scale=1080:1920,setsar=1", "-preset", "ultrafast"]),
+         check=lambda o, w: every(check_aspect(o, 9 / 16, 8), lambda: tall_of(o, Path(w) / "clip.mp4", SAME, 640, 360), lambda: sounds(o, 440, Path(w) / "clip.mp4")), reference=["-i", "clip.mp4", "-vf", "crop=202:360,scale=1080:1920,setsar=1", "-preset", "ultrafast"]),
     dict(id="mute", request="Remove the sound from clip.mp4 and save it as out.mp4.", inputs=["clip.mp4"], output="out.mp4",
-         check=lambda o, w: check_mute(o), reference=["-i", "clip.mp4", "-an", "-c:v", "copy"]),
+         check=lambda o, w: every(check_mute(o), lambda: shows(o, Path(w) / "clip.mp4", SAME)), reference=["-i", "clip.mp4", "-an", "-c:v", "copy"]),
     dict(id="fade", request="Fade clip.mp4 in from black over 1 second and out to black over the last second. Save it as out.mp4.",
-         inputs=["clip.mp4"], output="out.mp4", check=lambda o, w: check_fade(o),
+         inputs=["clip.mp4"], output="out.mp4", check=lambda o, w: every(check_fade(o), lambda: shows(o, Path(w) / "clip.mp4", [(3, 3), (5, 5)]), lambda: sounds(o, 440, at=3)),
          reference=["-i", "clip.mp4", "-vf", "fade=in:d=1,fade=out:st=7:d=1", "-af", "afade=in:d=1,afade=out:st=7:d=1"]),
     dict(id="join", request="Join a.mp4 and b.mp4 one after the other into out.mp4.", inputs=["a.mp4", "b.mp4"], output="out.mp4",
-         check=lambda o, w: check_join(o),
+         check=lambda o, w: every(check_join(o), lambda: sounds(o, 440), lambda: sounds(o, 880, at=4.5)),
          reference=["-i", "a.mp4", "-i", "b.mp4", "-filter_complex", "[0:v][0:a][1:v][1:a]concat=n=2:v=1:a=1[v][a]", "-map", "[v]", "-map", "[a]"]),
     dict(id="captions", request="Burn the captions in subs.srt into flat.mp4 and save it as out.mp4.", inputs=["flat.mp4", "subs.srt"],
-         output="out.mp4", check=lambda o, w: check_captions(o),
+         output="out.mp4", check=lambda o, w: every(check_captions(o), lambda: sounds(o, 440)),
          reference=["-i", "flat.mp4", "-vf", "subtitles=subs.srt:force_style='Fontsize=32,PrimaryColour=&H00FFFFFF'"]),
     dict(id="loudness", request="Normalize the loudness of quiet.mp4 to -14 LUFS and save it as out.mp4.", inputs=["quiet.mp4"],
-         output="out.mp4", check=lambda o, w: check_lufs(o, -14.0),
+         output="out.mp4", check=lambda o, w: every(check_lufs(o, -14.0), lambda: shows(o, Path(w) / "quiet.mp4", SAME), lambda: sounds(o, 440)),
          reference=["-i", "quiet.mp4", "-c:v", "copy", "-af", "loudnorm=I=-14:TP=-1:LRA=11", "-ar", "48000"]),
     dict(id="reel", request="Make an Instagram Reel of the first 15 seconds of long.mp4 and save it as out.mp4.", inputs=["long.mp4"],
-         output="out.mp4", check=lambda o, w: check_aspect(o, 9 / 16, 15, min_width=720),
+         output="out.mp4", check=lambda o, w: every(check_aspect(o, 9 / 16, 15, min_width=720), lambda: tall_of(o, Path(w) / "long.mp4", [(1, 1), (12, 12)], 1280, 720), lambda: sounds(o, 440)),
          reference=["-i", "long.mp4", "-t", "15", "-vf", "crop=404:720,scale=1080:1920,setsar=1", "-preset", "ultrafast"]),
     dict(id="silence", request="Cut out the pauses in talk.mp4 and save it as out.mp4.", inputs=["talk.mp4"], output="out.mp4",
          check=lambda o, w: check_pauses(o),
          # the four 3 s spans of tone, cut and joined by name: select= with setpts kept a 20 s length on FFmpeg 8
          reference=["-i", "talk.mp4", "-filter_complex", "[0:v]trim=0:3,setpts=PTS-STARTPTS[v0];[0:a]atrim=0:3,asetpts=PTS-STARTPTS[a0];[0:v]trim=5:8,setpts=PTS-STARTPTS[v1];[0:a]atrim=5:8,asetpts=PTS-STARTPTS[a1];[0:v]trim=10:13,setpts=PTS-STARTPTS[v2];[0:a]atrim=10:13,asetpts=PTS-STARTPTS[a2];[0:v]trim=15:18,setpts=PTS-STARTPTS[v3];[0:a]atrim=15:18,asetpts=PTS-STARTPTS[a3];[v0][a0][v1][a1][v2][a2][v3][a3]concat=n=4:v=1:a=1[v][a]", "-map", "[v]", "-map", "[a]"]),
     dict(id="speed", request="Make clip.mp4 play twice as fast, sound included, and save it as out.mp4.", inputs=["clip.mp4"],
-         output="out.mp4", check=lambda o, w: check_speed(o),
+         output="out.mp4", check=lambda o, w: every(check_speed(o), lambda: shows(o, Path(w) / "clip.mp4", [(0.5, 1), (3, 6)]), lambda: at_speed(o, Path(w) / "clip.mp4"), lambda: max(sounds(o, hz, Path(w) / "clip.mp4") for hz in (440, 880))),
          reference=["-i", "clip.mp4", "-vf", "setpts=PTS/2", "-af", "atempo=2"]),
     dict(id="rotate", request="Rotate halves.mp4 90 degrees clockwise and save it as out.mp4.", inputs=["halves.mp4"], output="out.mp4",
-         check=lambda o, w: check_rotate(o), reference=["-i", "halves.mp4", "-vf", "transpose=clock"]),
+         check=lambda o, w: every(check_rotate(o), lambda: sounds(o, 440)), reference=["-i", "halves.mp4", "-vf", "transpose=clock"]),
     dict(id="extract_audio", request="Extract the audio of clip.mp4 as out.mp3.", inputs=["clip.mp4"], output="out.mp3",
-         check=lambda o, w: check_mp3(o), reference=["-i", "clip.mp4", "-vn", "-c:a", "libmp3lame"]),
+         check=lambda o, w: every(check_mp3(o), lambda: sounds(o, 440, Path(w) / "clip.mp4")), reference=["-i", "clip.mp4", "-vn", "-c:a", "libmp3lame"]),
     dict(id="gif", request="Make a GIF of the first 3 seconds of clip.mp4, saved as out.gif.", inputs=["clip.mp4"], output="out.gif",
-         check=lambda o, w: check_gif(o), reference=["-t", "3", "-i", "clip.mp4", "-vf", "fps=10,scale=320:-1"]),
+         check=lambda o, w: every(check_gif(o), lambda: shows(o, Path(w) / "clip.mp4", [(0.5, 0.5), (2.5, 2.5)])), reference=["-t", "3", "-i", "clip.mp4", "-vf", "fps=10,scale=320:-1"]),
     dict(id="thumbnail", request="Save the frame at 4 seconds of ramp.mp4 as out.jpg.", inputs=["ramp.mp4"], output="out.jpg",
          check=lambda o, w: check_still(o, 116), reference=["-ss", "4", "-i", "ramp.mp4", "-frames:v", "1"]),
     dict(id="last5", request="Keep only the last 5 seconds of ramp.mp4 and save it as out.mp4.", inputs=["ramp.mp4"], output="out.mp4",
-         check=lambda o, w: check_length(o, 5.0, 0.15, first_level=91), reference=["-ss", "3", "-i", "ramp.mp4"]),
+         check=lambda o, w: every(check_length(o, 5.0, 0.15, first_level=91), lambda: sounds(o, 440)), reference=["-ss", "3", "-i", "ramp.mp4"]),
     dict(id="square", request="Crop clip.mp4 to a centred square and save it as out.mp4.", inputs=["clip.mp4"], output="out.mp4",
-         check=lambda o, w: check_square(o), reference=["-i", "clip.mp4", "-vf", "crop=360:360"]),
+         check=lambda o, w: every(check_square(o), lambda: shows(o, Path(w) / "clip.mp4", SAME, ("crop=360:360", "crop=358:358")), lambda: sounds(o, 440, Path(w) / "clip.mp4")), reference=["-i", "clip.mp4", "-vf", "crop=360:360"]),
     dict(id="louder", request="Make the sound of clip.mp4 6 dB louder and save it as out.mp4.", inputs=["clip.mp4"], output="out.mp4",
-         check=lambda o, w: check_louder(o, Path(w) / "clip.mp4"), reference=["-i", "clip.mp4", "-c:v", "copy", "-af", "volume=6dB"]),
+         check=lambda o, w: every(check_louder(o, Path(w) / "clip.mp4"), lambda: shows(o, Path(w) / "clip.mp4", SAME), lambda: sounds(o, 440)), reference=["-i", "clip.mp4", "-c:v", "copy", "-af", "volume=6dB"]),
     dict(id="grayscale", request="Make clip.mp4 black and white and save it as out.mp4.", inputs=["clip.mp4"], output="out.mp4",
-         check=lambda o, w: check_gray(o), reference=["-i", "clip.mp4", "-vf", "hue=s=0"]),
+         check=lambda o, w: every(check_gray(o), lambda: shows(o, Path(w) / "clip.mp4", SAME), lambda: sounds(o, 440, Path(w) / "clip.mp4")), reference=["-i", "clip.mp4", "-vf", "hue=s=0"]),
     dict(id="replace_audio", request="Replace the sound of clip.mp4 with music.wav and save it as out.mp4.",
-         inputs=["clip.mp4", "music.wav"], output="out.mp4", check=lambda o, w: check_music(o),
+         inputs=["clip.mp4", "music.wav"], output="out.mp4", check=lambda o, w: every(check_music(o), lambda: shows(o, Path(w) / "clip.mp4", SAME)),
          reference=["-i", "clip.mp4", "-i", "music.wav", "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-shortest"]),
     dict(id="webm", request="Convert clip.mp4 to WebM, saved as out.webm.", inputs=["clip.mp4"], output="out.webm",
-         check=lambda o, w: check_webm(o), reference=["-i", "clip.mp4", "-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-c:a", "libopus"]),
+         check=lambda o, w: every(check_webm(o), lambda: shows(o, Path(w) / "clip.mp4", SAME), lambda: sounds(o, 440, Path(w) / "clip.mp4")), reference=["-i", "clip.mp4", "-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-c:a", "libopus"]),
     dict(id="fps24", request="Change clip.mp4 to 24 frames per second and save it as out.mp4.", inputs=["clip.mp4"], output="out.mp4",
-         check=lambda o, w: check_fps(o, 24), reference=["-i", "clip.mp4", "-vf", "fps=24"]),
+         check=lambda o, w: every(check_fps(o, 24), lambda: shows(o, Path(w) / "clip.mp4", SAME), lambda: sounds(o, 440, Path(w) / "clip.mp4")), reference=["-i", "clip.mp4", "-vf", "fps=24"]),
     dict(id="letterbox", request="Put tall.mp4 in a 1920x1080 frame with black bars at the sides and save it as out.mp4.",
-         inputs=["tall.mp4"], output="out.mp4", check=lambda o, w: check_letterbox(o),
+         inputs=["tall.mp4"], output="out.mp4", check=lambda o, w: every(check_letterbox(o), lambda: sounds(o, 440)),
          reference=["-i", "tall.mp4", "-vf", "scale=-2:1080,pad=1920:1080:(ow-iw)/2:0:black,setsar=1", "-preset", "ultrafast"]),
     dict(id="size_limit", request="Make big.mp4 smaller than 2 MB so I can send it, and save it as out.mp4.", inputs=["big.mp4"],
-         output="out.mp4", check=lambda o, w: check_under(o, 2_000_000),
+         output="out.mp4", check=lambda o, w: every(check_under(o, 2_000_000), lambda: shows(o, Path(w) / "big.mp4", SAME), lambda: sounds(o, 440, Path(w) / "big.mp4")),
          reference=["-i", "big.mp4", "-c:v", "libx264", "-preset", "veryfast", "-b:v", "1000k", "-c:a", "aac", "-b:a", "64k"]),
 ]
 BY_ID = {t["id"]: t for t in TASKS}

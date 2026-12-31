@@ -191,6 +191,7 @@ Every file that is written is opened again and measured: its size and shape, its
 sound is there and as loud as it should be, whether it stays under the limit you gave. What did not come out right is
 said first, and what cannot be measured is reported as not measured. A file that is already there is replaced only when
 you say `--overwrite`, and your source is never touched.
+[What happens when a file is too big, a dubbed line too long or a camera drops frames](docs/questions.md).
 
 ## Why not let the agent write FFmpeg itself?
 
@@ -204,7 +205,9 @@ agent said about them was not read.
 | **ffmpeg-skill 5.0** | **72 of 72** | **6,157 tokens** | **2 min 16 s** | **27** |
 
 <sub>Averages for all 24 in one sitting, with a small, inexpensive model, the three ways at the same time on one machine
-(2026-12-23). The requests are older than 5.0 and were known while it was written.
+(2026-12-23). The requests are older than 5.0 and were known while it was written. The files were graded by their shape,
+length, format and streams, and in part by their content; since 5.6.12 the graders look at the picture and the sound
+of every one but the pauses, where they look at the sound and the length. These runs have not been repeated with them.
 [What was asked and how it is graded](benchmarks/three_ways.py) · [every run](benchmarks/results/2026-12-23.json)</sub>
 
 ### And how much quicker than 4.x is it?
@@ -331,7 +334,7 @@ Environment variables. None has to be set.
 |---|---|---|
 | to run it | Python 3.10 and FFmpeg | FFmpeg |
 | a request with five wishes | five tools, or a project file | one `edit`, one encode |
-| what an agent reads first | 15,475 characters | 14,598 characters |
+| what an agent reads first | 15,475 characters | 14,667 characters |
 | the review page | shows a finished file and takes notes | an editor that makes the file |
 | an upright frame | the middle, or a path you give | follows the face |
 | captions from speech | an engine you install | `setup speech` |

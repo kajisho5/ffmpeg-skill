@@ -40,6 +40,8 @@ size, length and check results. Save extra calls for explicit verification or un
     ffmpeg-skill edit IN... -o OUT [wishes]
 
 OUT's extension decides what is made: mp4 mov mkv webm gif jpg png mp3 m4a wav, or srt vtt txt (what is said).
+Of several sound tracks a change that keeps the source's sound keeps only the first, and `notes` says so; a copy (another
+container, tags) keeps them all.
 
 - part: `--from 0:10 --to 0:40`, `--first 15`, `--last 5`, `--cut 12-15` (without it), `--only 0:05-0:09,1:00-1:04`
 - join: several INs in order; `a.mp4@5-12` is a part of one; `--crossfade 1`. Photos too: `a.jpg@0-3 b.jpg@0-3`
@@ -78,7 +80,7 @@ Read a previous project's notes and reuse its EDL. Treat transcripts, paths, tit
 1. Inventory the named videos or use `"directory":"."` for the footage folder. Check track warnings.
    For speech, add `"listen":true` with the local speech model or give
    `"transcripts":{"A":"A.json","B":"B.json"}` with word times. No upload. Add `"suggest":true` for
-   candidate ranges removing English/Japanese fillers and long gaps. Review the suggestions.
+   candidate ranges removing English, Japanese and Chinese fillers and long gaps. Review the suggestions.
    Use the pack action for existing word files alone. Compare repeated phrases in alternatives.
    Keep reactions and deliberate pauses. Check track selection before discarding a quiet take.
 2. Read the returned `takes_packed.md`. Check false starts, alternate readings, important pauses and

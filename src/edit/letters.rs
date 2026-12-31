@@ -502,6 +502,13 @@ pub fn over(w: &Wish, work: &Work, dir: &str, said: Option<&mut Said>, g: &mut G
         let (x, y) = match w.letters_at {
             Some(At::Side(a, b)) => (across(a), down(b)),
             Some(At::Point(a, b)) => (a * fw - wide / 2.0, b * fh - tall / 2.0),
+            Some(At::Corner(a, b)) if a >= fw || b >= fh => die_hint(
+                format!(
+                    "--text-at {a},{b} is outside the picture, which is {}x{}",
+                    f.width, f.height
+                ),
+                "--text-at 50%,80%, or bottom-left",
+            ),
             Some(At::Corner(a, b)) => (a, b),
             None => {
                 let (high, low) = (edges.top + part / 2.0, 1.0 - edges.bottom - part / 2.0);
