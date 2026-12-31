@@ -15,6 +15,8 @@ pub struct FirstInput {
     pub audio_tracks: usize,
     pub hdr10_static: Value,
     pub bit_depth: Option<i64>,
+    /// Its picture has an alpha channel.
+    pub alpha: bool,
     /// "mono, stereo": each audio track's layout, in file order
     pub layouts: String,
 }

@@ -146,6 +146,8 @@ pub fn main() {
 
     let mut vf: Vec<String> = if let Some(z) = &zoom {
         let frames = round_int(target * fps).max(1);
+        // a length that is no whole number of frames takes one more; the zoom would begin again on it
+        let held = frames.max((target * fps - 1e-6).ceil() as _);
         let step = format!("{:.8}", (amount - 1.0) / frames as f64);
         let zexpr = if z == "in" {
             format!("if(eq(on,0),1,min(zoom+{step},{}))", g(amount))
@@ -171,7 +173,7 @@ pub fn main() {
             ),
             format!("crop={}:{}", out_w * upscale, out_h * upscale),
             format!(
-                "zoompan=z='{zexpr}':x='{pan_x}':y='{pan_y}':d={frames}:s={out_w}x{out_h}:fps={rate_s}"
+                "zoompan=z='{zexpr}':x='{pan_x}':y='{pan_y}':d={held}:s={out_w}x{out_h}:fps={rate_s}"
             ),
             "setsar=1".into(),
         ]

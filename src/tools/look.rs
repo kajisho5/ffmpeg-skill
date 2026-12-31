@@ -15,7 +15,6 @@ use crate::color::{
 };
 use crate::decision::{escape_filter_path, time_arg, truthy};
 use crate::emit::emit;
-use crate::emit::emit_none;
 use crate::platforms::{PLATFORM_CHOICES, frame_and_safe, resolve};
 use crate::probe::{Role, probe};
 use crate::py::{
@@ -946,7 +945,10 @@ pub fn main() {
     if outputs.len() == 1 {
         emit(&outputs[0].clone(), extra);
     } else {
-        emit_none(extra);
+        let there = |o: &String| json!({"step": "picture", "file": o, "ok": std::fs::metadata(o).is_ok_and(|m| m.len() > 0)});
+        let steps: Vec<Value> = outputs.iter().map(there).collect();
+        extra.push(("verification".into(), json!(steps)));
+        crate::emit::emit_none_with(extra, &outputs);
         if !st().json {
             for o in &outputs {
                 println!("{o}");

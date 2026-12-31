@@ -190,7 +190,13 @@ fn probe(path: &str, count: bool) -> Result<Meta, String> {
             .ok()
             .filter(|x| x.is_finite() && *x > 0.)
     };
+    // a picture that starts late ends that much later
+    let start = |v: &Value| v["start_time"].as_str().and_then(|s| s.parse::<f64>().ok());
+    let late = start(video)
+        .zip(start(&info["format"]))
+        .map_or(0., |(v, f)| (v - f).max(0.));
     let duration = seconds(&video["duration"])
+        .map(|d| d + late)
         .or_else(|| seconds(&info["format"]["duration"]))
         .ok_or("unknown video duration")?;
     let mut width = video["width"].as_u64().ok_or("unknown width")? as u32;

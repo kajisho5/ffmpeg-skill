@@ -224,6 +224,13 @@ fn answer(folder: &str, printed: &str, language: Option<&str>) -> Option<(Vec<Wo
             return Some(found);
         }
     }
+    // and after it, with braces of its own
+    for (i, _) in printed.match_indices('{') {
+        let mut all = serde_json::Deserializer::from_str(&printed[i..]).into_iter::<Value>();
+        if let Some(found) = all.next()?.ok().and_then(|v| read(&v, language)) {
+            return Some(found);
+        }
+    }
     let cues = parse_srt(&of("srt").or_else(|| of("vtt"))?.to_string_lossy());
     let all: String = cues.iter().map(|c| c.2.as_str()).collect();
     let spoken = language.unwrap_or(match breaks::script_of(&all) {

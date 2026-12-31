@@ -135,12 +135,17 @@ fn conformed_frames(v: &Value, rate: f64, src_dur: f64) -> i64 {
     round_int(own_length(v).unwrap_or(src_dur) * rate)
 }
 
+/// How many frames there are on the way there.
+fn there(v: &Value, rate: f64, src_dur: f64) -> i64 {
+    match truthy(&v["variable_frame_rate_suspected"]) {
+        true => conformed_frames(v, rate, src_dur),
+        false => frame_count(v, rate, src_dur),
+    }
+}
+
 fn boomerang_graph(meta: &Value, src_dur: f64, times: Option<i128>) -> String {
     let v = &meta["video"];
-    let frames = match nz(&v["nb_frames"]) {
-        Some(n) => n as i64,
-        None => round_int(nz(&v["duration"]).unwrap_or(src_dur) * nz(&v["fps"]).unwrap_or(30.0)),
-    };
+    let frames = there(v, nz(&v["fps"]).unwrap_or(30.0), src_dur);
     if frames < 3 {
         die(format!(
             "--boomerang needs a clip of at least 3 frames, got {frames}"
@@ -170,8 +175,13 @@ fn boomerang_graph(meta: &Value, src_dur: f64, times: Option<i128>) -> String {
         Some(t) => t - 1,
     };
     let rate = nominal_rate(v);
+    // on one rate before it is turned round, or every picture would be shown equally long
+    let steady = match truthy(&v["variable_frame_rate_suspected"]) {
+        true => format!("fps={rate},"),
+        false => String::new(),
+    };
     format!(
-        "[0:v]split[f][r];[f]setpts=PTS-STARTPTS[fw];\
+        "[0:v]{steady}split[f][r];[f]setpts=PTS-STARTPTS[fw];\
          [r]trim=start_frame=1,reverse,trim=start_frame=1,setpts=PTS-STARTPTS[bw];\
          [fw][bw]concat=n=2:v=1:a=0,loop=loop={repeats}:size={LOOP_FILTER_MAX_FRAMES},\
          setpts=N/(({rate})*TB),fps={rate}[v]"
@@ -613,7 +623,7 @@ pub fn main() {
         None => {
             let t = times.unwrap_or(0) as f64;
             if boomerang {
-                t * (2 * frame_count(v, fps, src_dur) - 2) as f64 / fps
+                t * (2 * there(v, fps, src_dur) - 2) as f64 / fps
             } else {
                 t * unit
             }

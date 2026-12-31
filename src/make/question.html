@@ -291,8 +291,11 @@ if (DATA) {
   build();
   load('source');
   replan();
-  addEventListener('pagehide', () => navigator.sendBeacon('bye'));
-  addEventListener('pageshow', e => { if (e.persisted) ask('here', {}).catch(() => {}); });
+  // closing it is no answer while another tab still has it
+  const tabs = new BroadcastChannel(location.pathname), still = () => { if (!over) ask('here', {}).catch(() => {}); };
+  tabs.onmessage = () => setTimeout(still, 800);
+  addEventListener('pagehide', () => { tabs.postMessage(1); navigator.sendBeacon('bye'); });
+  addEventListener('pageshow', e => { if (e.persisted) still(); });
 }
 </script>
 </body>

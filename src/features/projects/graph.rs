@@ -91,7 +91,10 @@ impl Plan {
             plan.source("video".into(), text(&d["video"], "path")?, false)?;
             let mut last = String::from("video");
             for el in array(d, "elements")? {
-                fields(el, "type id start end parameters")?;
+                fields(el, "type id start end parameters fit")?;
+                if el.get("fit").is_some() {
+                    ffskill::state::note(NO_FIT);
+                }
                 let id = text(el, "id")?.to_string();
                 let mut params = el.get("parameters").cloned().unwrap_or(json!({}));
                 let o = params.as_object_mut().ok_or("expected parameters")?;

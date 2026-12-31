@@ -60,6 +60,15 @@ pub(super) fn tool_with_kind(name: &str, argv: &[String]) -> Result<Value, (Stri
     })?;
     if status != 0 || doc["status"] == "failed" {
         let kind = doc["error"]["kind"].as_str().unwrap_or("execution");
+        // a request has no --overwrite and no -o
+        if doc["error"]["reason"] == "output_exists" {
+            let what = doc["error"]["message"].as_str().unwrap_or_default();
+            let what = what.split(": pass --overwrite").next().unwrap_or(what);
+            return Err((
+                kind.to_owned(),
+                format!("{name}: {what}: give another output"),
+            ));
+        }
         return Err((
             kind.to_owned(),
             format!(

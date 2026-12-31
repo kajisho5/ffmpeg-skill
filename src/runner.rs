@@ -647,6 +647,7 @@ fn interrupted(cmd: &[String]) -> ! {
     if !cmd.is_empty() {
         cleanup_partial_output(cmd);
     }
+    give_back();
     let signum = crate::signals::pending();
     let (kept, clause) = kept_clause();
     die_with(
@@ -743,6 +744,7 @@ pub fn limit_for(cmd: &[String]) -> Option<f64> {
 
 pub fn timed_out(cmd: &[String], seconds: f64) -> ! {
     cleanup_partial_output(cmd);
+    give_back();
     let advice = if is_ffmpeg(cmd) || seconds < PROBE_TIMEOUT {
         "Raise --timeout (or FFMPEG_SKILL_TIMEOUT) if the job is genuinely that long, or check the input for a stall".to_string()
     } else {
@@ -2232,6 +2234,20 @@ fn keep_old(output: &str) {
 pub fn make_again(output: &str) {
     if st().written.contains(&realpath(output)) {
         st().earlier_pass = Some(output.to_string());
+    }
+}
+
+/// The run was stopped before it could say that what it wrote is good: the files it took the place of are back.
+fn give_back() {
+    let old: Vec<String> = {
+        let s = st();
+        let done = |o: &String| s.delivered.iter().any(|(d, _)| realpath(d) == realpath(o));
+        let all = s.kept_old.iter().map(|(o, _)| o.clone());
+        all.filter(|o| !done(o)).collect()
+    };
+    for output in old {
+        st().written.remove(&realpath(&output));
+        put_back(&output);
     }
 }
 

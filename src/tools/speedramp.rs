@@ -220,7 +220,12 @@ pub fn main() {
         let mut achain = if factor == 1.0 {
             format!("[0:a]{atrim}")
         } else {
-            format!("[0:a]{atrim},{}", atempo_chain(factor, srate))
+            // the times after a change of tempo do not always rise where the clock of the file is a rough one
+            let steady = match crate::decision::seek_margin(&meta, 20.0) > 1.0 {
+                true => ",asetpts=N/SR/TB",
+                false => "",
+            };
+            format!("[0:a]{atrim},{}{steady}", atempo_chain(factor, srate))
         };
         if out_rate != 0.0 {
             let first = round_int(retimed * out_rate);

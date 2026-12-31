@@ -389,6 +389,21 @@ pub fn pages(
         b = a;
     }
     out.reverse();
+    // two who speak at the same time are read together, one above the other
+    let mut i = 1;
+    while i < out.len() {
+        let (a, b) = (&out[i - 1], &out[i]);
+        let both = a.end.min(b.end) - a.start.max(b.start);
+        let least = (a.end - a.start).min(b.end - b.start);
+        if both > 0.3 && both > least * 0.5 && a.lines.len() + b.lines.len() <= shape.lines {
+            let b = out.remove(i);
+            let a = &mut out[i - 1];
+            (a.start, a.end) = (a.start.min(b.start), a.end.max(b.end));
+            a.lines.extend(b.lines);
+        } else {
+            i += 1;
+        }
+    }
     // a page stays until the next one when that is near, and is never gone in a blink
     for i in 0..out.len() {
         let next = out.get(i + 1).map_or(f64::INFINITY, |p| p.start);

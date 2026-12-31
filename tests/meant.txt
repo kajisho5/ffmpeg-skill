@@ -28,3 +28,5 @@
 5.7.1 | loudness | --audio-bitrate into MP3 | An .mp3 states up to three frames more than its sound: a right one is no longer called too long.
 5.7.1 | loudness | a WAV into Opus | 44.1 kHz is written at 48 kHz instead of failing in FFmpeg.
 5.7.1 | loudness | dynamic mode into M4A | The ceiling stops at loudnorm's own limit, so the true peak is what the failure is about.
+5.7.1 | color | --lut-strength 0.4 | It is as much of the look as it says; it was the rest of it.
+5.7.1 | color | --lut --keep-alpha, strength 0.5 | The two inputs of the blend changed places: half of each, as before.

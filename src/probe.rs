@@ -1035,6 +1035,9 @@ pub fn probe_stream(path: &str, role: Role, audio_stream: i64) -> Value {
                 audio_tracks: out["audio_streams"].as_array().map(Vec::len).unwrap_or(0),
                 hdr10_static: out["video"]["hdr10_static"].clone(),
                 bit_depth: out["video"]["bit_depth"].as_i64(),
+                // FFmpeg reads every GIF as if it had one
+                alpha: out["video"]["codec"] != "gif"
+                    && crate::alpha::in_pixels(out["video"]["pix_fmt"].as_str().unwrap_or("")),
                 layouts: track_layouts(&out["audio_streams"]),
             });
         }

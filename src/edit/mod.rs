@@ -368,7 +368,9 @@ fn make(
     }
     let crf = Quality::Crf(crf);
     let Some(most) = w.most_bytes else {
-        return finish(encode(&crf, &preset, &track), work);
+        let done = finish(encode(&crf, &preset, &track), work);
+        smaller::compare(w.smaller && w.crf.is_none(), work);
+        return done;
     };
     small(
         w,

@@ -31,6 +31,33 @@ A check of the whole program, area by area. What it found and what is put right:
 - `review --ask`: an answer given while a new question comes does not replace that question, and a question can be asked
   again on the same port.
 
+A second look at what the first had not read, and at these repairs themselves:
+
+- Pictures: `sequence` shows every picture of a row in which one has another size (all after it were frozen). `look`
+  shows what stands on the screen at that time where pictures are far apart, not the one that comes next. `export
+  --duration` is as long as asked with `gif`, `key-fill` and `png-sequence`, and compares the transparency of the same
+  stretch. A frame sequence from a phone's uneven clip has the rate it says. `insert --zoom` does not jump back on its
+  last frame. `loop --boomerang` plays an uneven clip at its own speed there and back.
+- Sound: `edit --trim` and `make short` hear a sound that starts late, or lies in MPEG-TS, when it is there, and cut
+  it in the right places. `sync` loses no sound to a picture that comes late. `speedramp` reads MPEG-TS whose sound
+  starts with silence. `loudness` turns down first what is above 0 LUFS.
+- Captions: words timed by a listener belong to the caption they were said in, none is lost at a pause, and two who
+  speak at the same time are both read. A line break in a title is one. ❤️, ☀️ and other signs that ask for
+  colour get it, and the flags of England, Scotland and Wales are flags. `--fix` on overlapping captions changes the one
+  that was meant. `--only` on a stretch without a caption makes that stretch.
+- `edit --smaller` says so where what it made is no smaller than its source.
+- A run that is stopped while it still checks what it wrote puts back the file that was there.
+- The page saves its edit beside one that was there before, as `NAME.edit-2.json`. Closing one of two tabs of a question
+  is no answer.
+- `prove` keeps logos apart, hears the sound of a list with `inpoint` and `outpoint`, and does not take one more
+  picture for a drift.
+- The document `motion-graphics/lower_thirds` writes is one `motion-graphics/run` takes, with the second line. How wide a
+  name may be is still not carried out, and that is said.
+- A source with an alpha channel whose output has none: `source_carry` and a note say so. `verify`, and `look` with
+  several times, are `verified` when all of it was written. A late picture is no unreadable sound.
+- A listener of your own (`FFMPEG_SKILL_LISTENER`) may print braces before its answer. Offered commands quote the
+  names of files. `MATCH_CAMERA` says which clip is too small for it.
+
 ## 5.7.0
 
 - An agent can ask the person instead of guessing. `review talk.mp4 --ask '{"opening":[...],"unsure":[17]}'` opens one

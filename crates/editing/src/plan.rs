@@ -159,9 +159,13 @@ fn timed(src: &Clip, h: &Heard, e: &Edit, pauses: bool) -> Spans {
     } else {
         plain
     };
-    let chosen = chosen(h, e);
+    let mut chosen = chosen(h, e);
     if !h.words.is_empty() && !chosen.contains(&true) {
-        return vec![];
+        if e.keep.is_some() {
+            return vec![];
+        }
+        // no caption lies in the stretch that is asked for: what is said there stays all the same
+        chosen.fill(true);
     }
     let ums: &[(f64, f64)] = if e.ums { &[] } else { &h.ums };
     let speech = pace::without(&h.speech, ums);
@@ -297,7 +301,14 @@ pub fn chosen(h: &Heard, e: &Edit) -> Vec<bool> {
 /// The word an edit's correction is for: the one said at that moment, or right beside it.
 fn at(words: &[Word], t: f64) -> Option<usize> {
     let far = |w: &Word| (w.start - t).max(t - w.end).max(0.0);
-    let near = (0..words.len()).min_by(|a, b| far(&words[*a]).total_cmp(&far(&words[*b])))?;
+    // of two that are said at the same time, the one it was the middle of
+    let middle = |w: &Word| ((w.start + w.end) / 2.0 - t).abs();
+    let near = (0..words.len()).min_by(|a, b| {
+        let (a, b) = (&words[*a], &words[*b]);
+        far(a)
+            .total_cmp(&far(b))
+            .then(middle(a).total_cmp(&middle(b)))
+    })?;
     (far(&words[near]) < 0.3).then_some(near)
 }
 

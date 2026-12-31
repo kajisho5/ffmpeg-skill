@@ -2,7 +2,7 @@
 //! pictures at the same moments, its key pictures at the same places and as many sounds.
 
 use super::command::File;
-use ffskill::runner::{ffprobe_quiet, run_quiet};
+use ffskill::runner::{ffmpeg_base, ffprobe_quiet, run_quiet};
 use senses::double::{Colours, MOST_MAPS, Picture, Screen, Sound, Track, VOICES, Voice, write};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -241,6 +241,26 @@ fn still(path: &str, colour: [u8; 3], to: &str) -> Option<()> {
 }
 
 impl Stands {
+    /// Picture and sound of its double side by side in the file, as they are in a real one: FFmpeg leaves a part of
+    /// a list at the first packet behind its end, and with one after the other that is before its sound is read.
+    pub fn weave(&mut self, path: &str) {
+        let Some(i) = self.by_path.get(path) else {
+            return;
+        };
+        let s = &mut self.all[*i];
+        if s.itself || s.sounds.is_empty() || s.pictures.is_none() || s.file.ends_with(".woven.mov")
+        {
+            return;
+        }
+        let to = format!("{}.woven.mov", s.file);
+        let mut cmd = ffmpeg_base();
+        let words = ["-i", &s.file, "-map", "0", "-c", "copy", &to];
+        cmd.extend(words.map(String::from));
+        if run_quiet(cmd).code == 0 {
+            s.file = to;
+        }
+    }
+
     /// Doubles for all these files; what `-f lavfi` and the like make up stays what it is. `tagged`: they say
     /// which colours they are in, as nearly every film does.
     pub fn new(files: &[&File], dir: &str, tagged: bool) -> Result<Stands, String> {
@@ -295,6 +315,7 @@ impl Stands {
             colours,
         };
         let (mut first, mut sung, mut nth, mut maps) = (0, [0.0f64; VOICES], 0, 0);
+        let mut stood = 0;
         for (i, s) in seen.iter().enumerate() {
             let path = paths[&i];
             let mut stand = Stand {
@@ -312,7 +333,8 @@ impl Stands {
                 stand.size = (whole(&v["width"]), whole(&v["height"]));
             }
             if ffskill::probe::is_still(&s.doc["format"]) {
-                let number = out.colours.count() - 1 - i.min(stills);
+                let number = out.colours.count() - 1 - stood.min(stills);
+                stood += 1;
                 let to = format!("{dir}/double{i}.png");
                 if still(path, out.colours.of(number), &to).is_some() {
                     (stand.file, stand.still, stand.itself) = (to, Some(number), false);

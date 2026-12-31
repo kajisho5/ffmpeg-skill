@@ -339,6 +339,8 @@ struct Session {
     copies: Mutex<Vec<Copy>>,
     work: String,
     made: Mutex<Vec<String>>,
+    /// Where this page has saved its edit.
+    saved: Mutex<Option<String>>,
     /// Since when no page is open: a closed tab says so, and one that is only loaded again is back at once.
     alone: Mutex<Option<Instant>>,
 }
@@ -743,12 +745,18 @@ impl Session {
     fn save(&self, body: &[u8]) -> Result<Value, String> {
         let v: Value = serde_json::from_slice(body).map_err(|e| e.to_string())?;
         let e = Edit::from_json(&v)?;
-        let name = format!(
-            "{}.edit.json",
-            ffskill::captions::splitext_root(&self.src.path)
-        );
+        let stem = ffskill::captions::splitext_root(&self.src.path);
+        let mut saved = held(&self.saved);
+        // one that was there before is somebody's edit, too
+        let name = saved.clone().unwrap_or_else(|| {
+            std::iter::once(format!("{stem}.edit.json"))
+                .chain((2..).map(|n| format!("{stem}.edit-{n}.json")))
+                .find(|p| !Path::new(p).exists())
+                .unwrap_or_default()
+        });
         let text = serde_json::to_string_pretty(&e.to_json()).map_err(|e| e.to_string())?;
         ffskill::files::whole_bytes(&name, (text + "\n").as_bytes()).map_err(|e| e.to_string())?;
+        *saved = Some(name.clone());
         Ok(json!({"saved": name}))
     }
 
@@ -984,6 +992,7 @@ pub fn main() {
         copies: Mutex::new(vec![]),
         work: ffskill::runner::make_temp_dir("review-"),
         made: Mutex::new(vec![]),
+        saved: Mutex::new(None),
         alone: Mutex::new(None),
     });
     let address = server.address();

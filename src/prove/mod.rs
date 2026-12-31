@@ -169,7 +169,15 @@ fn prove(runs: &[Command], dir: &str) -> Result<Proven, String> {
     }
     let read: Vec<&File> = files.iter().collect();
     let ours = runs.iter().any(|r| !r.own.is_empty());
-    let stands = Stands::new(&read, dir, ours)?;
+    let mut stands = Stands::new(&read, dir, ours)?;
+    for f in runs.iter().flat_map(|r| &r.inputs) {
+        if f.get("f") == Some("concat")
+            && let Ok(parts) = run::listed(f)
+        {
+            let cut = parts.iter().filter(|p| p.1.contains("point"));
+            cut.for_each(|(path, _)| stands.weave(path));
+        }
+    }
     let mut left_out: Vec<String> = stands
         .all
         .iter()

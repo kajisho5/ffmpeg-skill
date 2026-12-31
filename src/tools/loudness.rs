@@ -348,16 +348,27 @@ fn normalize(
     let lra = args.lra;
     let mut encode = |tp: f64, bitrate: &str| {
         let s = |k: &str| py_str(get(stats, k));
+        // loudnorm takes no reading above 0 LUFS: such a sound is turned down first
+        let hot = s("input_i").parse::<f64>().unwrap_or(0.0);
+        let down = if hot > 0.0 { hot.ceil() + 1.0 } else { 0.0 };
+        let first = match down > 0.0 {
+            true => format!("volume=-{down}dB,"),
+            false => String::new(),
+        };
+        let less = |k: &str| match down > 0.0 {
+            true => format!("{:.2}", s(k).parse::<f64>().unwrap_or(0.0) - down),
+            false => s(k),
+        };
         let mut af = format!(
-            "aresample=192000:async=1:min_hard_comp=0.01:{KEEP_TOP_BAND},loudnorm=I={}:TP={}:LRA={}\
+            "{first}aresample=192000:async=1:min_hard_comp=0.01:{KEEP_TOP_BAND},loudnorm=I={}:TP={}:LRA={}\
              :measured_I={}:measured_TP={}:measured_LRA={}:measured_thresh={}:offset={}:linear=true:print_format=summary",
             py_float(lufs),
             py_float(tp),
             py_float(lra),
-            s("input_i"),
-            s("input_tp"),
+            less("input_i"),
+            less("input_tp"),
             s("input_lra"),
-            s("input_thresh"),
+            less("input_thresh"),
             s("target_offset")
         );
         if loudnorm_mode(stats, lufs, tp, lra) == "dynamic" {

@@ -10,7 +10,6 @@
 use crate::analysis::guard_sidecar;
 use crate::args::{Opt, Ty, Val, apply_common, common_plain, opt, parse_many};
 use crate::decision::truthy;
-use crate::emit::emit_none;
 use crate::os::path_child;
 use crate::probe::{Role, probe};
 use crate::py::{path_str, path_with_suffix, py_str, repr};
@@ -832,7 +831,7 @@ pub fn main() {
     let files_v: Vec<Value> = results.into_iter().map(Value::Object).collect();
     let mut extra: Vec<(String, Value)> = vec![
         ("report".into(), json!(report)),
-        ("files".into(), json!(files_v)),
+        ("files".into(), json!(&files_v)),
         ("failed".into(), json!(failed)),
         ("total".into(), json!(total)),
         ("out_dir".into(), json!(kept_dir)),
@@ -859,6 +858,15 @@ pub fn main() {
         );
     }
     if as_json {
-        emit_none(extra);
+        let steps: Vec<Value> = files_v
+            .iter()
+            .flat_map(|f| f["steps"].as_array().cloned().unwrap_or_default())
+            .collect();
+        extra.push(("verification".into(), json!(steps)));
+        let read: Vec<String> = files_v
+            .iter()
+            .filter_map(|f| f["file"].as_str().map(String::from))
+            .collect();
+        crate::emit::emit_none_with(extra, &read);
     }
 }
