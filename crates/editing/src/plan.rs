@@ -174,15 +174,18 @@ fn timed(src: &Clip, h: &Heard, e: &Edit, pauses: bool) -> Spans {
             ..e.clone()
         };
         let spans: Spans = match e.keep.is_some() && !h.words.is_empty() {
-            true => parts(&self::chosen(h, &by_number), &h.words, src.seconds)
-                .iter()
-                .fold(vec![], |mut all: Spans, p| {
+            true => {
+                let mut found = parts(&self::chosen(h, &by_number), &h.words, src.seconds);
+                // the words of captions that overlap are not in the order of their times
+                found.sort_by(|a, b| a.start.total_cmp(&b.start));
+                found.iter().fold(vec![], |mut all: Spans, p| {
                     match all.last_mut() {
                         Some(o) if p.start <= o.1 => o.1 = o.1.max(p.end),
                         _ => all.push((p.start, p.end)),
                     }
                     all
-                }),
+                })
+            }
             false => vec![(0.0, src.seconds)],
         };
         pace::without(&spans, ums)
@@ -311,19 +314,21 @@ fn parts(stays: &[bool], words: &[Word], seconds: f64) -> Vec<Part> {
         while i < words.len() && stays[i] {
             i += 1;
         }
-        let (first, last) = (&words[from], &words[i - 1]);
+        let run = &words[from..i];
+        let first = run.iter().map(|w| w.start).fold(f64::MAX, f64::min);
+        let last = run.iter().map(|w| w.end).fold(0.0, f64::max);
         let before = if from > 0 { words[from - 1].end } else { 0.0 };
         let after = words.get(i).map_or(seconds, |w| w.start);
         // a word's own edges are known to a few hundredths: the middle of the gap is safe. Captions may
         // overlap: a word that stays is whole all the same
         out.push(Part {
             start: if from > 0 {
-                ((before + first.start) / 2.0).clamp(first.start - 0.1, first.start)
+                ((before + first) / 2.0).clamp(first - 0.1, first)
             } else {
                 0.0
             },
             end: if i < words.len() {
-                ((last.end + after) / 2.0).clamp(last.end, last.end + 0.25)
+                ((last + after) / 2.0).clamp(last, last + 0.25)
             } else {
                 seconds
             },
@@ -787,21 +792,29 @@ mod tests {
             end,
             sure: 1.0,
         };
-        let words = vec![one("One.", 0.0, 2.0), one("Two.", 1.0, 3.0)];
-        let h = Heard::new(words, vec![], "en".into(), String::new(), true);
-        let of = |n| {
-            let keep = Some(vec![n]);
+        let of = |words: &[(f64, f64)], keep: &[usize]| {
+            let words = words.iter().map(|(a, b)| one("Word.", *a, *b)).collect();
+            let keep = Some(keep.to_vec());
             kept(
                 &c,
-                &h,
+                &Heard::new(words, vec![], "en".into(), String::new(), true),
                 &Edit {
                     keep,
                     ..Edit::default()
                 },
             )
         };
-        assert_eq!(of(1), [(0.0, 2.0)]);
-        assert_eq!(of(2), [(1.0, 10.0)]);
+        let two = [(0.0, 2.0), (1.0, 3.0)];
+        assert_eq!(of(&two, &[1]), [(0.0, 2.0)]);
+        assert_eq!(of(&two, &[2]), [(1.0, 10.0)]);
+        // the first of them ends last
+        assert_eq!(
+            of(&[(0.0, 5.0), (1.0, 2.0), (3.0, 4.0)], &[1, 2]),
+            [(0.0, 5.0)]
+        );
+        // the later sentence is said earlier
+        let mixed = [(0.0, 5.0), (5.0, 10.0), (1.0, 2.0), (3.0, 4.0)];
+        assert_eq!(of(&mixed, &[2, 4]), [(2.9, 10.0)]);
     }
 
     #[test]
