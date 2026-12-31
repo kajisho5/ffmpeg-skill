@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::io::Read;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 #[derive(Default)]
@@ -499,6 +499,100 @@ pub fn stream_child(
         stderr,
         raw: vec![],
     })
+}
+
+/// A child whose pipes this run reads or writes itself while the child is watched beside it: past
+/// --timeout, or when this run is interrupted, it is stopped and the run ends as for any other child,
+/// even while the other side of a pipe stands still.
+pub struct Piped {
+    pub stdin: Option<ChildStdin>,
+    pub stdout: Option<ChildStdout>,
+    stderr: std::thread::JoinHandle<Vec<u8>>,
+    ended: std::thread::JoinHandle<ExitStatus>,
+}
+
+impl Piped {
+    /// `feed`: its stdin is a pipe; `heard`: its stdout is.
+    pub fn start(cmd: &[String], feed: bool, heard: bool) -> Piped {
+        use crate::signals;
+        if signals::pending() != 0 {
+            interrupted(&[]);
+        }
+        let pipe = |wanted: bool| {
+            if wanted {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            }
+        };
+        let cmd = if feed {
+            // what is fed comes from this run itself: nothing but the pipe is read
+            let mut cmd = cmd.to_vec();
+            let at = cmd.iter().position(|x| x == "-i").unwrap_or(cmd.len());
+            cmd.splice(
+                at..at,
+                ["-protocol_whitelist".to_string(), "pipe".to_string()],
+            );
+            cmd
+        } else {
+            guard_input_names(cmd.to_vec())
+        };
+        let mut child = match Command::new(&cmd[0])
+            .args(&cmd[1..])
+            .stdin(pipe(feed))
+            .stdout(pipe(heard))
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(c) => c,
+            Err(_) => missing_tool(&basename(&cmd[0])),
+        };
+        let stderr = read_all(child.stderr.take().unwrap());
+        let (stdin, stdout) = (child.stdin.take(), child.stdout.take());
+        let limit = limit_for(&cmd);
+        let t0 = Instant::now();
+        let ended = std::thread::spawn(move || {
+            loop {
+                match child.try_wait() {
+                    Ok(Some(status)) => return status,
+                    Ok(None) => {}
+                    Err(_) => return child.wait().unwrap(),
+                }
+                if signals::pending() != 0 {
+                    signals::stop_child(&mut child, false);
+                    if !signals::reports() {
+                        interrupted(&cmd);
+                    }
+                    return child.wait().unwrap();
+                }
+                if let Some(l) = limit
+                    && t0.elapsed().as_secs_f64() > l
+                {
+                    os::kill(&mut child);
+                    let _ = child.wait();
+                    timed_out(&cmd, l);
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        });
+        Piped {
+            stdin,
+            stdout,
+            stderr,
+            ended,
+        }
+    }
+
+    /// Its exit code and what it said, once its pipes are done with.
+    pub fn end(self) -> (i64, String) {
+        drop((self.stdin, self.stdout));
+        let status = self.ended.join().unwrap();
+        let said = self.stderr.join().unwrap_or_default();
+        (
+            os::exit_code(status),
+            String::from_utf8_lossy(&said).into_owned(),
+        )
+    }
 }
 
 /// runner._on_signal(): the stopped command's partial output removed, and what is kept said.

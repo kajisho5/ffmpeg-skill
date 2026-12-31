@@ -41,7 +41,7 @@ pub struct Sight {
 #[derive(Clone)]
 pub struct Part {
     pub src: Source,
-    source_offset: f64,
+    pub(super) source_offset: f64,
     /// First and last-plus-one frame of each stretch used, on the source's own grid.
     pub pieces: Vec<(u64, u64)>,
     /// How many frames of the output it fills.
