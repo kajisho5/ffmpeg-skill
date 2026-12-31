@@ -2345,6 +2345,23 @@ def every_shot_of_a_film_has_its_place_and_its_camera(run):
 
 
 @case
+def a_camera_that_began_late_is_shown_from_there(run):
+    coded = "-c:v libx264 -preset ultrafast -crf 5 -c:a aac"
+    run.make("-f lavfi -i anoisesrc=d=10:c=pink:a=0.4:seed=7:r=48000 -af tremolo=f=0.6:d=0.8", "late_said.wav")
+    run.make(f"-f lavfi -i color=red:s=160x90:r=25:d=10 -i late_said.wav {coded}", "late_red.mp4")
+    # 0.01 s late is less than a picture: the camera is there from the start. 2 s late: from 2 s, and not never
+    for late, red in ((0.01, 0), (2, 50)):
+        run.make(f"-f lavfi -i color=blue:s=160x90:r=25:d={10 - late} -ss {late} -i late_said.wav -t {10 - late} {coded}", "late_blue.mp4")
+        doc = run("multicam late_red.mp4 late_blue.mp4 -o late_film.mp4 --switch 0-7:1")
+        text = subprocess.run(["ffmpeg", "-v", "error", "-i", "late_film.mp4", "-vf", "signalstats,metadata=print:key=lavfi.signalstats.UAVG:file=-",
+                               "-f", "null", "-"], cwd=run.at, capture_output=True, text=True, check=True).stdout
+        shown = "".join("b" if float(u) > 150 else "r" for u in re.findall(r"UAVG=([\d.]+)", text))
+        assert shown == "r" * red + "b" * (175 - red) + "r" * 75, (late, shown, doc["cuts"])
+        told = [(x["start"], x["end"]) for x in doc.get("diagnostics", {}).get("fallbacks", []) if x["code"] == "camera_not_started"]
+        assert told == ([(0.0, 2.0)] if red else []), told
+
+
+@case
 def match_reference_remeasures_output(run):
     run.make("-f lavfi -i anoisesrc=d=5:c=pink:r=48000:a=0.2:s=221 -ac 2", "reference.wav")
     run.make("-i reference.wav -af lowshelf=f=250:g=-4,highshelf=f=4000:g=4,volume=-6dB", "target.wav")

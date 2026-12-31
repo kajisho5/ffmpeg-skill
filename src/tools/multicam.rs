@@ -564,8 +564,35 @@ pub fn main() {
         }
     }
     let frame = 1.0 / rate;
+    let late = |s: f64, e: f64, c: usize| {
+        record_fallback(
+            &format!(
+                "camera {c} has not started at reference {s:.2}s; using camera 0 for that range ({s:.3}-{e:.3}s)"
+            ),
+            "camera_not_started",
+            vec![
+                ("start", json!(round_to(s, 3))),
+                ("end", json!(round_to(e, 3))),
+                ("requested_camera", json!(c)),
+                ("camera", json!(0)),
+                ("starts_at", json!(round_to(offsets[c], 3))),
+            ],
+        );
+    };
     let mut shots: Vec<Cut> = vec![];
-    for &(s, e, c) in &filled {
+    for &(mut s, e, c) in &filled {
+        // a camera that began late is shown from where it began, on a frame of the film; its first picture stands in
+        // for less than one
+        if c != 0 && offsets[c] - s >= frame {
+            let from = (offsets[c] * rate - 1e-6).ceil() / rate;
+            let until = if e - from < frame { e } else { from };
+            late(s, until, c);
+            shots.push((s, until, 0));
+            if until == e {
+                continue;
+            }
+            s = until;
+        }
         if c == 0 || e <= ends[c] + frame {
             shots.push((s, e, c));
             continue;
@@ -608,20 +635,8 @@ pub fn main() {
         let mut c = c0;
         let mut src_s = (s - offsets[c]) * ratios[c];
         let mut src_e = (e - offsets[c]) * ratios[c];
-        if src_s < 0.0 || src_e <= firsts[c] {
-            record_fallback(
-                &format!(
-                    "camera {c} has not started at reference {s:.2}s; using camera 0 for that range ({s:.3}-{e:.3}s)"
-                ),
-                "camera_not_started",
-                vec![
-                    ("start", json!(round_to(s, 3))),
-                    ("end", json!(round_to(e, 3))),
-                    ("requested_camera", json!(c)),
-                    ("camera", json!(0)),
-                    ("starts_at", json!(round_to(offsets[c], 3))),
-                ],
-            );
+        if src_e <= firsts[c] {
+            late(s, e, c);
             c = 0;
             src_s = s;
             src_e = e;
@@ -668,7 +683,7 @@ pub fn main() {
         labels.push(format!("[v{i}]"));
         let mut clip = Map::new();
         clip.insert("src".into(), json!(inputs[c]));
-        clip.insert("in".into(), json!(round_to(src_s, 3)));
+        clip.insert("in".into(), json!(round_to(src_s.max(0.0), 3)));
         clip.insert("out".into(), json!(round_to(src_e, 3)));
         if (ratios[c] - 1.0).abs() > 1e-7 {
             clip.insert("speed".into(), json!(round_to(ratios[c], 9)));

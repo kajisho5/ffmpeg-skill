@@ -14,7 +14,7 @@
 
 `npx` 需要 Node.js 18 或更高版本。独立程序的基础编辑无需 Node.js。
 **打开来源不明的媒体前，请先[隔离运行环境](SECURITY.md#untrusted-uploads)，包括只读取媒体信息时。**
-本工具不会自动创建沙箱。使用外部引擎、渲染项目或云端代理前，请阅读[隐私说明](PRIVACY.md)。
+自己拍摄或信任的素材无需隔离。本工具不会自动创建沙箱。使用外部引擎、渲染项目或云端代理前，请阅读[隐私说明](PRIVACY.md)。
 
 ```bash
 npx ffmpeg-skill setup

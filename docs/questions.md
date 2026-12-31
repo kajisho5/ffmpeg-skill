@@ -34,6 +34,7 @@ comes from an engine you set up.
 `multicam` lines the cameras up by their sound.
 
 - Missing frames that left a gap in the times: every shot still starts and ends in its place.
+- A camera that began late: the first camera is shown until there, and the answer says where.
 - A camera that stopped early: the first camera is shown from there, and the answer says where.
 - The first camera stopped early: its last picture stays wherever it is chosen after that, and the answer says where.
 - Frames that are gone while the times go on as if nothing happened: this cannot be put right from outside. The picture

@@ -26,7 +26,7 @@
 
 Use Node.js 18 or later for `npx`. The standalone program needs no Node.js for basic edits.
 **Before opening untrusted media**, even with `ffprobe`, [isolate the job](SECURITY.md#untrusted-uploads).
-The skill does not start a sandbox. Review the [privacy notes](PRIVACY.md) before using
+Your own recordings need no isolation. The skill does not start a sandbox. Review the [privacy notes](PRIVACY.md) before using
 external workers, renderer projects or a hosted agent.
 
 ```bash

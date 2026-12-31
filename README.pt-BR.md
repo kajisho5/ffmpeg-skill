@@ -14,7 +14,7 @@
 
 O `npx` requer Node.js 18 ou superior. O executável independente edita sem Node.js.
 **[Isole o ambiente](SECURITY.md#untrusted-uploads) antes de abrir mídia de origem desconhecida**, até para consultar os metadados.
-A ferramenta não cria um sandbox. Consulte a [política de privacidade](PRIVACY.md) antes de usar agentes na nuvem, projetos de renderização ou mecanismos externos.
+As suas próprias gravações não precisam de isolamento. A ferramenta não cria um sandbox. Consulte a [política de privacidade](PRIVACY.md) antes de usar agentes na nuvem, projetos de renderização ou mecanismos externos.
 
 ```bash
 npx ffmpeg-skill setup
