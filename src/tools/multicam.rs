@@ -600,21 +600,25 @@ pub fn main() {
         // but not for a flash: the shot before goes on for that long, and at the start the first picture stands in.
         if c != 0 && begins[c] - s >= frame {
             let from = (begins[c] * rate - 1e-6).ceil() / rate;
-            if e - from < py_max(least, frame) {
+            if py_min(e, ends[c]) - from < py_max(least, frame) {
                 late(s, e, c, 0);
                 shots.push((s, e, 0));
                 continue;
             }
-            if from - s >= BRIEF {
-                late(s, from, c, 0);
-                shots.push((s, from, 0));
-                s = from;
-            } else if let Some(before) = shots.last_mut() {
-                late(s, from, c, before.2);
-                before.1 = from;
-                s = from;
-            } else {
-                late(s, from, c, c);
+            match shots.last_mut() {
+                None if from - s < BRIEF => late(s, from, c, c),
+                Some(before)
+                    if from - s < BRIEF && (before.2 == 0 || from <= ends[before.2] + frame) =>
+                {
+                    late(s, from, c, before.2);
+                    before.1 = from;
+                    s = from;
+                }
+                _ => {
+                    late(s, from, c, 0);
+                    shots.push((s, from, 0));
+                    s = from;
+                }
             }
         }
         if c == 0 || e <= ends[c] + frame {
@@ -705,8 +709,9 @@ pub fn main() {
             frames(s, e).max(1)
         ));
         labels.push(format!("[v{i}]"));
-        // a project has no picture that stands: camera 0 keeps the place there
-        if src_s <= -frame * ratios[c] {
+        // a project has no picture that stands: camera 0 keeps the place there, or less than a frame more at the end
+        let waits = src_s <= -frame * ratios[c];
+        if waits {
             project_clips.push(json!({
                 "src": inputs[0],
                 "in": round_to(s, 3),
@@ -716,7 +721,8 @@ pub fn main() {
         let mut clip = Map::new();
         clip.insert("src".into(), json!(inputs[c]));
         clip.insert("in".into(), json!(round_to(src_s.max(0.0), 3)));
-        clip.insert("out".into(), json!(round_to(src_e, 3)));
+        let more = if waits { 0.0 } else { py_max(0.0, -src_s) };
+        clip.insert("out".into(), json!(round_to(src_e + more, 3)));
         if (ratios[c] - 1.0).abs() > 1e-7 {
             clip.insert("speed".into(), json!(round_to(ratios[c], 9)));
         }
