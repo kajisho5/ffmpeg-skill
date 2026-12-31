@@ -7,6 +7,7 @@ docs/changes-5.0.md lists them for a reader.
 import argparse
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -147,6 +148,32 @@ def preserve_early_and_late_audio_across_freeze_and_reverse(run):
                          "format=duration","-of","csv=p=0","relative.mp4"],cwd=run.at))
         assert abs(measured-length)<.06,(op,measured)
 
+    # Chapters stay in the film, whether they count from the file's clock or from its first moment.
+    for name,base in [("clock.mkv",5),("moment.mkv",0)]:
+        (run.at/"marks.txt").write_text(";FFMETADATA1\n"+"".join(
+            f"[CHAPTER]\nTIMEBASE=1/1\nSTART={base+x}\nEND={base+x+2}\ntitle={t}\n" for x,t in [(0,"A"),(2,"B")]))
+        run.make("-i positive.mkv -copyts -i marks.txt -map 0 -map_metadata 1 -map_chapters 1 -c copy",name)
+        for op,wanted in [("reverse",[(0,2),(2,4)]),("freeze --at 1 --hold 0.4",[(0,2.4),(2.4,4.4)])]:
+            tool,*more=op.split()
+            run([tool,name,*more,"-o","marks.mp4"])
+            got=json.loads(subprocess.check_output(["ffprobe","-v","error","-show_chapters","-of","json",
+                "marks.mp4"],cwd=run.at))["chapters"]
+            got=[(float(c["start_time"]),float(c["end_time"])) for c in got]
+            assert len(got)==2 and all(abs(x-y)<.06 for g,w in zip(got,wanted) for x,y in zip(g,w)),(name,op,got)
+
+
+@case
+def preserve_every_frame_behind_the_aac_lead(run):
+    # AAC's 21 ms are half a frame at 24 fps, and Matroska writes whole milliseconds.
+    for rate in ("24","24000/1001"):
+        run.make(f"-f lavfi -i testsrc2=s=160x90:r={rate}:d=4 -f lavfi -i sine=r=48000:d=4 "
+                 "-c:v libx264 -crf 10 -c:a aac","lead.mkv")
+        for op in ("reverse lead.mkv","freeze lead.mkv --at 2 --hold 0.5"):
+            run(op+" -o lead.mp4")
+            said=subprocess.run(["ffmpeg","-i","lead.mp4","-vf","mpdecimate=hi=192:lo=128:frac=0.05","-an",
+                                 "-f","null","-"],cwd=run.at,capture_output=True,text=True,check=True).stderr
+            kept=int(re.findall(r"frame=\s*(\d+)",said)[-1])
+            assert kept>=95,(rate,op,kept)
 
 
 @case
@@ -186,6 +213,26 @@ def preserve_user_files_on_reinstall(run):
     run(cmd,env=env,fails=1)
     assert (conflict/"file").read_bytes()==b"keep" and notes.read_bytes()==b"notes"
     assert (folder/"SKILL.md").read_bytes()==original
+    # What version 4 left is named and stays.
+    shutil.rmtree(conflict)
+    (folder/"package.json").write_text('{"name":"ffmpeg-skill","version":"4.40.44"}')
+    (folder/"scripts").mkdir()
+    (folder/"scripts"/"cut.py").write_text("old")
+    doc=run(cmd,env=env)
+    assert set(doc["skills"][0]["left_from_version_4"])=={"scripts","package.json"},doc
+    assert (folder/"scripts"/"cut.py").is_file()
+    # A link gives way to a folder, and what it points to is not touched.
+    kept=home/"kept"
+    folder.rename(kept)
+    try:
+        folder.symlink_to(kept,target_is_directory=True)
+    except OSError:
+        return # Windows without the right to make links
+    (kept/"SKILL.md").write_bytes(b"---\nname: ffmpeg-skill\n---\nold")
+    assert run(cmd+" --dry-run",env=env)["skills"][0]["replaces_link"] is True and folder.is_symlink()
+    run(cmd,env=env)
+    assert not folder.is_symlink() and (folder/"SKILL.md").read_bytes()==original
+    assert (kept/"SKILL.md").read_bytes().endswith(b"old") and (kept/"studio-notes.md").read_bytes()==b"notes"
 
 
 @case

@@ -165,12 +165,11 @@ const MANAGED: [&str; 2] = ["SKILL.md", "LICENSE"];
 /// Only these two regular files belong to the distributor. Never follow
 /// a link into a different project or replace a directory of user data.
 fn replacements(folder: &Path) -> io::Result<Vec<&'static str>> {
-    if folder.is_symlink() {
-        return Err(io::Error::other(
-            "the skill folder is a link; use its real location",
-        ));
-    }
     let mut found = vec![];
+    // the link goes, and nothing in the folder it points to is touched
+    if folder.is_symlink() {
+        return Ok(found);
+    }
     for name in MANAGED {
         match folder.join(name).symlink_metadata() {
             Ok(m) if m.is_file() => found.push(name),
@@ -223,6 +222,21 @@ fn replace_skill(folder: &Path, stage: &Path, existing: &[&str]) -> io::Result<(
     Ok(())
 }
 
+/// What version 4 put beside its SKILL.md and nothing uses any more. It stays, since it may have been
+/// changed by hand, and is named.
+fn of_version_4(folder: &Path) -> Vec<&'static str> {
+    let package = std::fs::read_to_string(folder.join("package.json")).unwrap_or_default();
+    let package = serde_json::from_str::<Value>(&package).unwrap_or_default();
+    if folder.is_symlink() || package["name"] != NAME {
+        return vec![];
+    }
+    let old = ["scripts", "templates", "references", "docs", "mcp"];
+    old.into_iter()
+        .chain(["package.json"])
+        .filter(|n| folder.join(n).exists())
+        .collect()
+}
+
 /// An interrupted update may have moved the ownership marker out of
 /// the live folder. Never guess which backup to restore or delete.
 fn interrupted(folder: &Path) -> Option<PathBuf> {
@@ -260,7 +274,13 @@ fn put_skill(folder: &Path, text: &str) -> io::Result<()> {
     let written = std::fs::write(stage.join("SKILL.md"), text)
         .and_then(|()| std::fs::write(stage.join("LICENSE"), LICENSE))
         .and_then(|()| {
-            if folder.exists() {
+            if folder.is_symlink() {
+                let to = std::fs::read_link(folder)?;
+                remove(folder)?;
+                std::fs::rename(&stage, folder).map_err(|e| {
+                    io::Error::other(format!("{e}; it was a link to {}", to.display()))
+                })
+            } else if folder.exists() {
                 replace_skill(folder, &stage, &existing)
             } else {
                 std::fs::rename(&stage, folder)
@@ -547,6 +567,8 @@ pub fn run(a: &Parsed) {
             replacements(&t.folder).unwrap_or_else(|e| die(format!("{}: {e}", t.folder.display())))
         })
         .collect();
+    let links: Vec<bool> = all.iter().map(|t| t.folder.is_symlink()).collect();
+    let old: Vec<_> = all.iter().map(|t| of_version_4(&t.folder)).collect();
     let program = own_place();
     let say = |lines: &[String], doc: Value| {
         if st().json {
@@ -562,6 +584,12 @@ pub fn run(a: &Parsed) {
                 let mut doc = json!({"agent":t.agent,"folder":t.folder});
                 if st().dry_run && !replace[i].is_empty() {
                     doc["replace"] = json!(replace[i]);
+                }
+                if links[i] {
+                    doc["replaces_link"] = json!(true);
+                }
+                if !old[i].is_empty() {
+                    doc["left_from_version_4"] = json!(old[i]);
                 }
                 doc
             })
@@ -586,6 +614,12 @@ pub fn run(a: &Parsed) {
                     t.folder.display()
                 ));
             }
+        }
+        for t in all.iter().zip(&links).filter(|(_, link)| **link) {
+            lines.push(format!(
+                "would put a folder in place of the link {}; what it points to stays",
+                t.0.folder.display()
+            ));
         }
         lines.push(format!("would put the program in {}", program.display()));
         let missing = ["ffmpeg", "ffprobe"]
@@ -629,6 +663,13 @@ pub fn run(a: &Parsed) {
             "{}: the skill is in {}",
             t.agent,
             t.folder.display()
+        ));
+    }
+    for (t, files) in all.iter().zip(&old).filter(|(_, f)| !f.is_empty()) {
+        lines.push(format!(
+            "! left from version 4 in {} and used no more: {}; delete them unless you changed them",
+            t.folder.display(),
+            files.join(", ")
         ));
     }
     lines.push(match &named {

@@ -4,10 +4,14 @@
 
 - Preserve early and late audio when `freeze` and `reverse` receive tracks that start
   at different times. Hold the boundary picture and fill missing sound with silence (#1008).
+- Start the picture on a whole frame there, so that a 24 fps Matroska file with AAC keeps every
+  frame, and keep its chapters inside the film.
 - Count overlapping turns from the same speaker only once in `diarization/assign`.
   Leave a tied word unassigned (#1009).
 - Keep user files and subfolders on `setup` reinstall. Preview the managed files
   that will be replaced with `--dry-run` (#1014).
+- Put a folder in place of a linked skill folder without touching what the link points to, and
+  name what version 4 left beside the skill.
 - Fail `check` with a reason when an explicit `--aspect`, `--levels`, `--lufs` or
   `--tp` requirement cannot be measured, including with `--no-loudness` (#1024).
 
