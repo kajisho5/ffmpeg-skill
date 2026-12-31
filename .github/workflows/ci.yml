@@ -43,7 +43,7 @@ jobs:
           key: passed-linux-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: passed-linux-
       - id: ask
-        run: python3 .github/scripts/once.py ask clippy test changed edit chains mcp prove stale issues odd bounds npm text words >> "$GITHUB_OUTPUT"
+        run: python3 .github/scripts/once.py ask clippy test changed edit chains mcp prove stale issues graders odd bounds npm text words >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/ffmpeg
         if: ${{ steps.ask.outputs.todo == 'true' }}
       - run: rustup target add wasm32-unknown-unknown # the review page's planner
@@ -65,6 +65,7 @@ jobs:
       - run: python3 .github/scripts/once.py run prove
       - run: python3 .github/scripts/once.py run stale
       - run: python3 .github/scripts/once.py run issues
+      - run: python3 .github/scripts/once.py run graders
       - run: python3 .github/scripts/once.py run odd
       - run: python3 .github/scripts/once.py run bounds
       - run: python3 .github/scripts/once.py run npm

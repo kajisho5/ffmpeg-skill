@@ -55,6 +55,8 @@ CHECKS = {
     # the same call once more, after one of the files it reads was changed
     "stale": (PROGRAM, (), [f"python tests/stale.py --program {P} --jobs 4"]),
     "issues": (PROGRAM, PAGES, [f"python tests/issues.py --program {P}"]),
+    # the benchmark's graders let through what is right, and nothing that only looks like it from outside
+    "graders": ((".github/actions", "benchmarks/tasks.py"), (), ["python tests/graders.py --jobs 4"]),
     "odd": (PROGRAM, (), [f"python tests/odd.py --program {P} --count 1500 --jobs 4"]),
     "bounds": (PROGRAM, (), [f"python tests/bounds.py --program {P} --jobs 4"]),
     "npm": (PROGRAM, ("npm", "THIRD_PARTY_NOTICES.txt", *PAGES), [f"python npm/build.py --try {P}"]),
@@ -232,7 +234,7 @@ def check():
     assert asked == done, asked ^ done
     assert told("chains", "1")[0].endswith("--part 1/1")
     of = {n: files(n) for n in CHECKS}
-    for f, all_of, none_of in (("src/make/server.rs", {"test", "edit", "mcp"}, {"compare", "text", "words"}), ("src/tools/cut.rs", set(CHECKS), set()),
+    for f, all_of, none_of in (("src/make/server.rs", {"test", "edit", "mcp"}, {"compare", "text", "words"}), ("src/tools/cut.rs", set(CHECKS) - {"graders"}, {"graders"}),
                                ("tests/compare_batch.py", {"compare", "compare-sample"}, {"edit", "test"}), ("README.md", {"npm", "issues"}, {"compare", "test"})):
         assert all(f in of[n] for n in all_of) and not any(f in of[n] for n in none_of), f
     assert all(any(f.startswith(".github/actions/") for f in had) for had in of.values())

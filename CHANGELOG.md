@@ -18,6 +18,8 @@
 - Put the licences of everything built into the program beside it, in every package: `THIRD_PARTY_NOTICES.txt`.
 - List every format in `edit --help`, and what happens to further sound tracks. Lead from `timelapse` to
   `edit --speed`, and say which megabyte `check --max-mb` counts.
+- Grade the benchmark by what is seen and heard. A black picture or silence of the right size and length passed in 13 of
+  the 24 requests. The published runs were graded before this and have not been repeated.
 
 ## 5.6.11
 
