@@ -10,3 +10,4 @@
 5.6.6 | cut | fractional SMPTE seconds | Reject fractional SMPTE fields instead of silently treating them as zero.
 5.6.6 | metadata | --title '' | Say "title removed" after verifying deletion so the log distinguishes clearing a tag from writing one.
 5.6.8 | make short | --details | Limit the final caption's display padding to the exported clip duration.
+5.6.9 | check | --levels of a sound | An explicit signal range requirement on a file without video must fail with a reason.

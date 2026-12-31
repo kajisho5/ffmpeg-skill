@@ -7,6 +7,7 @@ docs/changes-5.0.md lists them for a reader.
 import argparse
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -66,6 +67,256 @@ def replaced(run, words, now):
     line = error["hint"].split("try: ffmpeg-skill ")[1]
     assert now in line, line
     run(line)
+
+
+@case
+def preserve_early_and_late_audio_across_freeze_and_reverse(run):
+    # The only sound is a marker outside the picture's time span.
+    import array
+    import math
+    for early in (True, False):
+        inp = "skew.mp4"
+        delay = "" if early else "-itsoffset 1 "
+        video = "-itsoffset 1 " if early else ""
+        at = 0 if early else 2.5
+        run.make("-f lavfi -i testsrc2=s=128x72:r=25:d=3 -c:v libx264","picture.mp4")
+        run.make("-f lavfi -i sine=r=48000:f=440:d=3 "
+                 f"-af volume=eval=frame:volume=between(t\\\\,{at}\\\\,{at+.5}) "
+                 "-c:a pcm_s16le", "marker.wav")
+        run.make(f"{video}-i picture.mp4 {delay}-i marker.wav -map 0:v -map 1:a -c:v copy -c:a aac",inp)
+
+        def audible(path):
+            data = subprocess.check_output(["ffmpeg","-v","error","-i",path,"-map","0:a:0",
+                "-af","aresample=async=1:first_pts=0","-ar","48000","-ac","1","-f","f32le","-"],cwd=run.at)
+            values = array.array("f",data)
+            if sys.byteorder == "big":
+                values.byteswap()
+            peaks = [i for i,v in enumerate(values) if abs(v)>.04]
+            assert peaks, (path,early,"lost the marker")
+            return peaks[0]/48000, (peaks[-1]+1)/48000
+
+        # AAC end padding differs between muxers (e.g. 4.008 s in FFmpeg 9.1).
+        # Measure the INPUT before editing: the final partial frame must be kept.
+        source_length = float(subprocess.check_output(["ffprobe","-v","error","-show_entries",
+                              "format=duration","-of","csv=p=0",inp],cwd=run.at))
+        assert abs(source_length-4)<.025,source_length
+        span = math.ceil(source_length*25)/25
+        a,b = audible(inp)
+        for kind,opts,shift in [("reverse","",None),("freeze","--at 1.5",0 if early else .4),
+                                ("freeze","--at 0",.4),("freeze","--mode extend",0)]:
+            flags = opts+" --hold 0.4" if kind=="freeze" else ""
+            doc = run(f"{kind} {inp} {flags} -o marker.mp4")
+            assert doc["verified"] is True, doc
+            actual = audible("marker.mp4")
+            wanted = (span-b,span-a) if shift is None else (a+shift,b+shift)
+            assert all(abs(x-y)<.03 for x,y in zip(actual,wanted)), (early,kind,opts,actual,wanted)
+            streams = json.loads(subprocess.check_output(["ffprobe","-v","error","-show_entries",
+                "stream=duration,codec_type","-of","json","marker.mp4"],cwd=run.at))["streams"]
+            assert sorted(s["codec_type"] for s in streams)==["audio","video"]
+            length = span if shift is None else span+.4
+            assert all(abs(float(s["duration"])-length)<.025 for s in streams), (kind,opts,streams)
+
+        # Exported project time includes the held picture, even while speech
+        # continues on the original clock. Exercise a word crossing that edge.
+        for kind,params in [("REVERSE",{}),("FREEZE",{"hold":.4}),("FREEZE",{"at":1.5,"hold":.4})]:
+            name = f"{kind}-{early}-{len(params)}.mp4"
+            op = dict(id="take",type=kind,input="a",params=params)
+            project = dict(id="demo",sources=[dict(id="a",path=inp)],operations=[op],
+                           outputs=[dict(id="film",path=name,operation="take")])
+            edge=1 if early else 3
+            cue=dict(start=edge-.1,end=edge+.1,text="test")
+            request={"schema":"video-editing/request@1","project":project,
+                     "timing":{"a":{"words":[cue],"subtitles":[cue]}}}
+            output=run(["video-editing/run","-","--no-overwrite"],stdin=json.dumps(request))["result"]["outputs"][0]
+            timeline=output["timeline"]
+            assert float(timeline["duration"]["seconds"]) == round(span if kind=="REVERSE" else span+.4,6),timeline
+            segments=timeline["tracks"][0]["segments"]
+            moving=[v for v in segments if v["speed"]!="0/1"]
+            assert min(float(v["source_range"]["start"]["seconds"]) for v in moving)==(1 if early else 0),timeline
+            assert max(float(v["source_range"]["end"]["seconds"]) for v in moving)==(4 if early else 3),timeline
+            expected=span-edge if kind=="REVERSE" else edge+(.4 if not early and "at" in params else 0)
+            for key in ("words","subtitles"):
+                projected=output["timing"][key]
+                assert len(projected)==1 and abs(projected[0]["start"]-(expected-.1))<1e-6,projected
+                assert abs(projected[0]["end"]-(expected+.1))<1e-6,projected
+
+    # FFmpeg stores an absolute end in Matroska with a positive origin.
+    run.make("-i skew.mp4 -c copy -output_ts_offset 5","positive.mkv")
+    for op,length in [("reverse positive.mkv",4),("freeze positive.mkv --hold 0.4",4.4)]:
+        run(op+" -o relative.mp4")
+        measured=float(subprocess.check_output(["ffprobe","-v","error","-show_entries",
+                         "format=duration","-of","csv=p=0","relative.mp4"],cwd=run.at))
+        assert abs(measured-length)<.06,(op,measured)
+
+    # Chapters stay in the film, whether they count from the file's clock or from its first moment.
+    for name,base in [("clock.mkv",5),("moment.mkv",0)]:
+        (run.at/"marks.txt").write_text(";FFMETADATA1\n"+"".join(
+            f"[CHAPTER]\nTIMEBASE=1/1\nSTART={base+x}\nEND={base+x+2}\ntitle={t}\n" for x,t in [(0,"A"),(2,"B")]))
+        run.make("-i positive.mkv -copyts -i marks.txt -map 0 -map_metadata 1 -map_chapters 1 -c copy",name)
+        for op,wanted in [("reverse",[(0,2),(2,4)]),("freeze --at 1 --hold 0.4",[(0,2.4),(2.4,4.4)])]:
+            tool,*more=op.split()
+            run([tool,name,*more,"-o","marks.mp4"])
+            got=json.loads(subprocess.check_output(["ffprobe","-v","error","-show_chapters","-of","json",
+                "marks.mp4"],cwd=run.at))["chapters"]
+            got=[(float(c["start_time"]),float(c["end_time"])) for c in got]
+            assert len(got)==2 and all(abs(x-y)<.06 for g,w in zip(got,wanted) for x,y in zip(g,w)),(name,op,got)
+
+
+@case
+def preserve_every_frame_behind_the_aac_lead(run):
+    # AAC's 21 ms are half a frame at 24 fps, and Matroska writes whole milliseconds.
+    for rate,delay in (("24",0),("24000/1001",0),("24",.5)):
+        run.make(f"-itsoffset {delay} -f lavfi -i testsrc2=s=160x90:r={rate}:d=4 -f lavfi -i sine=r=48000:d=4 "
+                 "-c:v libx264 -crf 10 -c:a aac","lead.mkv")
+        for op in ("reverse lead.mkv","freeze lead.mkv --at 2 --hold 0.5"):
+            run(op+" -o lead.mp4")
+            said=subprocess.run(["ffmpeg","-i","lead.mp4","-vf","mpdecimate=hi=192:lo=128:frac=0.05","-an",
+                                 "-f","null","-"],cwd=run.at,capture_output=True,text=True,check=True).stderr
+            kept=int(re.findall(r"frame=\s*(\d+)",said)[-1])
+            assert kept>=95,(rate,op,kept)
+
+
+@case
+def preserve_the_sync_of_an_ordinary_file(run):
+    # A flash and a beep each second. AAC's 21 ms before the picture are silence, no gap to fill.
+    import array
+    for name,delay in (("sync.mkv",0),("sync.ts",0),("late.mkv",.5)):
+        run.make(f"-itsoffset {delay} -f lavfi -i \"color=black:s=160x90:r=25:d=4,"
+                 "geq=lum='if(gte(T,.96)*lt(mod(T+.001,1),.04),235,16)':cb=128:cr=128\" "
+                 "-f lavfi -i \"aevalsrc=exprs='if(gte(t,.9)*lt(mod(t,1),.05),.7*sin(2*PI*1000*t),0)':s=48000:d=4\" "
+                 "-c:v libx264 -crf 12 -c:a aac",name)
+
+        def apart(path):
+            said=subprocess.check_output(["ffmpeg","-v","error","-copyts","-i",path,"-map","0:v","-vf",
+                "signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-","-f","null","-"],cwd=run.at,text=True)
+            lit=[float(t) for t,y in re.findall(r"pts_time:(\S+)\n.*YAVG=(\S+)",said) if float(y)>120]
+            data=array.array("f",subprocess.check_output(["ffmpeg","-v","error","-copyts","-i",path,"-map","0:a","-af",
+                "aresample=48000:async=1:first_pts=0","-ac","1","-f","f32le","-"],cwd=run.at))
+            if sys.byteorder=="big":
+                data.byteswap()
+            loud=[i/48000 for i,v in enumerate(data) if abs(v)>.2]
+            beeps=[t for i,t in enumerate(loud) if not i or t-loud[i-1]>.1]
+            return min((b-lit[0] for b in beeps),key=abs),len(lit)
+
+        before,flashes=apart(name)
+        out="synced"+Path(name).suffix
+        # away from the flashes: 2.5 is halfway between two pictures of late.mkv, one of them lit
+        run(f"freeze {name} -o {out} --at 2.25 --hold 1")
+        after,kept=apart(out)
+        assert abs(after-before)<.006 and kept==flashes,(name,before,after,flashes,kept)
+    # a click at the very start of the sound, before a picture that starts between two frames
+    run.make("-f lavfi -i testsrc2=s=160x90:r=25:d=2 -c:v libx264 -bf 0","silent.mp4")
+    run.make("-f lavfi -i \"aevalsrc=exprs='if(lt(t,.01),.7*sin(2*PI*1000*t),0)':s=48000:d=3\" "
+             "-itsoffset 0.53 -i silent.mp4 -map 1:v -map 0:a -c:v copy -c:a pcm_s16le","click.mkv")
+    for op in ("freeze click.mkv --at 1.5 --hold 1","freeze click.mkv --at 0 --hold 1","reverse click.mkv"):
+        run(op+" -o clicked.mkv --overwrite")
+        heard=array.array("f",subprocess.check_output(["ffmpeg","-v","error","-i","clicked.mkv","-map","0:a","-ac","1",
+                          "-ar","48000","-f","f32le","-"],cwd=run.at))
+        if sys.byteorder=="big":
+            heard.byteswap()
+        long=sum(abs(v)>.05 for v in heard)/48
+        assert long>8,(op,long)
+
+
+@case
+def preserve_user_files_on_reinstall(run):
+    home = run.at/"isolated-install"
+    home.mkdir()
+    env = {key:str(home) for key in ("USERPROFILE","HOME","APPDATA","LOCALAPPDATA","XDG_CONFIG_HOME",
+                                      "XDG_DATA_HOME","CLAUDE_CONFIG_DIR","CODEX_HOME")}
+    cmd = "setup --dir isolated-install/skills --no-ffmpeg --no-overwrite"
+    assert run(cmd,env=env)["status"] == "completed"
+    folder=home/"skills"/"ffmpeg-skill"
+    original=(folder/"SKILL.md").read_bytes()
+    notes=folder/"studio-notes.md"
+    notes.write_bytes(b"notes")
+    other=folder/"other"
+    other.mkdir()
+    extra=other/"record"
+    extra.write_bytes(b"project")
+    preview=run(cmd+" --dry-run",env=env)
+    run(cmd,env=env)
+    assert notes.is_file() and notes.read_bytes()==b"notes" and extra.read_bytes()==b"project"
+    assert (folder/"SKILL.md").read_bytes()==original
+    assert set(preview["skills"][0]["replace"])=={"SKILL.md","LICENSE"}
+    backup=folder.parent/"ffmpeg-skill.tmp-123"/"original"
+    backup.mkdir(parents=True)
+    (folder/"SKILL.md").rename(backup/"SKILL.md")
+    blocked=run(cmd,env=env,fails=1)
+    assert "ffmpeg-skill.tmp-123" in json.dumps(blocked) and "restore" in json.dumps(blocked).lower(),blocked
+    assert (backup/"SKILL.md").read_bytes()==original and notes.read_bytes()==b"notes"
+    (backup/"SKILL.md").rename(folder/"SKILL.md")
+    shutil.rmtree(backup.parent)
+    # A managed path is now a directory, and must never be removed recursively.
+    conflict=folder/"LICENSE"
+    conflict.unlink()
+    conflict.mkdir()
+    (conflict/"file").write_bytes(b"keep")
+    run(cmd,env=env,fails=1)
+    assert (conflict/"file").read_bytes()==b"keep" and notes.read_bytes()==b"notes"
+    assert (folder/"SKILL.md").read_bytes()==original
+    # Stopped after both files were in place: the next setup goes on.
+    shutil.rmtree(conflict)
+    run(cmd,env=env)
+    done=folder.parent/"ffmpeg-skill.tmp-124"/"original"
+    done.mkdir(parents=True)
+    (done/"SKILL.md").write_bytes(b"older")
+    run(cmd,env=env)
+    assert (done/"SKILL.md").read_bytes()==b"older"
+    shutil.rmtree(done.parent)
+    # What version 4 left is named and stays.
+    (folder/"package.json").write_text('{"name":"ffmpeg-skill","version":"4.40.44"}')
+    (folder/"scripts").mkdir()
+    (folder/"scripts"/"cut.py").write_text("old")
+    doc=run(cmd,env=env)
+    assert set(doc["skills"][0]["left_from_version_4"])=={"scripts","package.json"},doc
+    assert (folder/"scripts"/"cut.py").is_file()
+    # A link gives way to a folder, and what it points to is not touched.
+    kept=home/"kept"
+    folder.rename(kept)
+    try:
+        folder.symlink_to(kept,target_is_directory=True)
+    except OSError:
+        return # Windows without the right to make links
+    (kept/"SKILL.md").write_bytes(b"---\nname: ffmpeg-skill\n---\nold")
+    assert run(cmd+" --dry-run",env=env)["skills"][0]["replaces_link"] is True and folder.is_symlink()
+    run(cmd,env=env)
+    assert not folder.is_symlink() and (folder/"SKILL.md").read_bytes()==original
+    assert (kept/"SKILL.md").read_bytes().endswith(b"old") and (kept/"studio-notes.md").read_bytes()==b"notes"
+    # So does a linked file in it, as a dotfiles manager keeps one.
+    (folder/"SKILL.md").unlink()
+    (folder/"SKILL.md").symlink_to(kept/"SKILL.md")
+    run(cmd,env=env)
+    assert not (folder/"SKILL.md").is_symlink() and (folder/"SKILL.md").read_bytes()==original
+    assert (kept/"SKILL.md").read_bytes().endswith(b"old")
+    assert [p.name for p in folder.parent.iterdir()]==["ffmpeg-skill"]
+
+
+@case
+def preserve_explicit_check_requirements(run):
+    for args, missing in [("mute.mp4 --lufs -24 --tp -2",["loudness","true_peak"]),
+                          ("one.wav --aspect 16:9 --levels bt709",["aspect","legal_levels"]),
+                          ("a.mp4 --lufs -24 --tp -2 --no-loudness",["loudness","true_peak"])]:
+        doc=run("check "+args,fails=1)
+        assert doc["ok"] is False and doc["failed"]>=len(missing),doc
+        for key in missing:
+            row=rows(doc)[key]
+            assert row["status"]=="FAIL" and row["measured"] is None and row["reason"],row
+    assert run("check mute.mp4")["ok"] and run("check a.mp4 --no-loudness")["ok"]
+    assert rows(run("check a.mp4 --tp 0 --aspect 16:9"))["true_peak"]["status"]=="PASS"
+
+
+@case
+def preserve_distinct_speaker_coverage(run):
+    def who(turns):
+        request={"words":[{"start":0,"end":1}],"turns":[
+            {"start":a,"end":b,"speaker_id":s} for a,b,s in turns]}
+        return run(["diarization/assign",json.dumps(request),"--no-overwrite"])["result"]["words"][0]["speaker_id"]
+    a,b=(0,.4,"A"),(.25,.99,"B")
+    assert who([b,a,(.1,.5,"A")])=="B"
+    assert who([a,a,b])=="B"
+    assert who([a,(.4,.9,"A"),b])=="A"
+    assert who([a,(.1,.5,"A"),(.5,1,"B")]) is None
 
 
 @case

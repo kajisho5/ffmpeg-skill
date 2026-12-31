@@ -104,6 +104,57 @@ impl Clip {
         self.duration = at + (to - from) / speed;
         Ok(())
     }
+    // A leading or trailing held picture is still live time for words
+    // and captions. Keep source coordinates on the file clock throughout.
+    fn padded(&self, input: &Value, span: f64, rate: f64) -> Result<Self, String> {
+        use ffskill::decision::{offset_frames, offset_lead};
+        let duration = offset_frames(span, rate) as f64 / rate;
+        let (lead, moved) = offset_lead(input, rate);
+        let start = lead.min(duration);
+        let own = start - moved;
+        let length = ffskill::analysis::own_length(&input["video"]).unwrap_or(self.duration);
+        let end = (start + length).min(duration);
+        let mut out = Self::default();
+        let first = self
+            .segments
+            .iter()
+            .find(|s| !s.image)
+            .ok_or("no first frame")?;
+        if start > 0. {
+            out.segments.push(Segment {
+                start: 0.,
+                end: start,
+                offset: first.offset - moved * first.rate,
+                held_frame: Some(first.held_frame.unwrap_or_else(|| first.at(own))),
+                ..first.clone()
+            });
+        }
+        out.append(self, 0., end - start, start, 1.)?;
+        for s in &mut out.segments {
+            if s.start >= start {
+                s.offset += own * s.rate;
+            }
+        }
+        if end < duration {
+            let last = out
+                .segments
+                .iter()
+                .rfind(|s| !s.image)
+                .ok_or("no last frame")?;
+            out.segments.push(Segment {
+                start: end,
+                end: duration,
+                offset: last.at(end),
+                held_frame: Some(
+                    last.held_frame
+                        .unwrap_or_else(|| last.at((end - 1. / rate).max(start))),
+                ),
+                ..last.clone()
+            });
+        }
+        out.duration = duration;
+        Ok(out)
+    }
     pub(super) fn apply(
         kind: &str,
         inputs: &[&Self],
@@ -113,6 +164,20 @@ impl Clip {
         probe: &Value,
     ) -> Result<Self, String> {
         let c = inputs[0];
+        let input = if matches!(kind, "FREEZE" | "REVERSE") {
+            media::tool("probe", &[source.into()])?
+        } else {
+            Value::Null
+        };
+        let span = ffskill::decision::offset_span(&input);
+        let padded;
+        let c = if let Some(span) = span {
+            let rate = ffskill::tools::freeze::placement(&input, span, span, 1., "extend").rate;
+            padded = c.padded(&input, span, rate)?;
+            &padded
+        } else {
+            c
+        };
         let mut new = Self::default();
         match kind {
             "CONCAT" => {
@@ -260,9 +325,12 @@ impl Clip {
                 }
             }
             "FREEZE" => {
-                let at = p.get("at").map(seconds).transpose()?.unwrap_or(c.duration);
+                let at = p
+                    .get("at")
+                    .map(seconds)
+                    .transpose()?
+                    .unwrap_or(span.unwrap_or(c.duration));
                 let hold = seconds(&p["hold"])?;
-                let input = media::tool("probe", &[source.into()])?;
                 let grid = ffskill::tools::freeze::placement(
                     &input,
                     c.duration,

@@ -11,7 +11,8 @@ use crate::args::{Opt, Ty, Val, apply_common, choice, common, opt, parse_opts};
 use crate::decision::{
     X264_PRESETS, aac_args, av_trim, cfr_args, cfr_at_input, cfr_filter, default_output,
     delivered_rate, fmt_secs, frame_durations, frame_rate, grid_at_or_after, grid_fraction,
-    on_frame, silence_filter, stream_starts, time_arg, tpad_length, truthy, video_args, with_cfr,
+    offset_filters, offset_span, on_frame, silence_filter, stream_starts, time_arg, tpad_length,
+    truthy, video_args, with_cfr,
 };
 use crate::emit::{emit, result_video};
 use crate::probe::{Role, probe, size_said};
@@ -36,22 +37,30 @@ pub fn placement(meta: &serde_json::Value, dur: f64, at: f64, hold: f64, mode: &
         .as_f64()
         .filter(|f| *f != 0.)
         .unwrap_or(30.);
-    let v0 = stream_starts(meta).0;
+    let span = offset_span(meta);
+    let v0 = if span.is_some() {
+        0.
+    } else {
+        stream_starts(meta).0
+    };
     let mut rate = Some(frame_rate(meta)).filter(|r| *r != 0.0).unwrap_or(fps);
     let conform = cfr_filter(meta, None);
     if !conform.is_empty() {
         rate = delivered_rate(meta).filter(|r| *r != 0.0).unwrap_or(rate);
     }
     let cut_at = grid_at_or_after(on_frame(at, v0, rate), v0, rate);
-    let vend = v0
-        + meta["video"]["duration"]
+    let vend = span.unwrap_or_else(|| {
+        v0 + meta["video"]["duration"]
             .as_f64()
             .filter(|d| *d != 0.0)
-            .unwrap_or(dur - v0);
+            .unwrap_or(dur - v0)
+    });
     let holds_end = mode == "extend" || cut_at >= vend - 0.5 / rate;
     let at_start = at == 0.0 || cut_at <= v0 + 1e-6;
 
-    let duration = if holds_end || (at_start && conform.is_empty()) {
+    let duration = if span.is_some() {
+        round_int(hold * rate).max(1) as f64 / rate
+    } else if holds_end || (at_start && conform.is_empty()) {
         tpad_length(hold, meta)
     } else {
         round_int(hold * rate).max(1) as f64 / rate
@@ -104,7 +113,8 @@ pub fn main() {
         die("input has no video stream");
     }
     let file = meta["file"].as_str().unwrap_or("the input").to_string();
-    let dur = input_length(&meta, &file);
+    let span = offset_span(&meta);
+    let dur = span.unwrap_or_else(|| input_length(&meta, &file));
     let vfps = meta["video"]["fps"].as_f64();
 
     let at = match a.str("at") {
@@ -139,12 +149,43 @@ pub fn main() {
         cut_at,
         holds_end,
         at_start,
-        ..
+        duration,
     } = placement(&meta, dur, at, hold, &mode);
     let mut lead = 0.0;
     let mut actual_hold = 0.0;
     let mut cmd = ffmpeg_base();
-    if holds_end {
+    let (video, audio) = span
+        .map(|s| offset_filters(&meta, s, rate))
+        .unwrap_or_default();
+    // Chained tpad filters can give the cloned frames duplicate timestamps.
+    // The offset input already uses one tick per frame, so number them again.
+    let pad = |side: &str| {
+        format!(
+            "{video}tpad={side}_mode=clone:{side}={},setpts=N,{}",
+            round_int(duration * rate),
+            frame_durations(&meta, rate)
+        )
+    };
+    if span.is_some() && (holds_end || at_start) {
+        // Independent -vf and -af graphs can stall each other on FFmpeg 8.0
+        // when one stream is padded. Schedule both on one graph instead.
+        let (side, sound) = if holds_end {
+            ("stop", silence_filter(sample_rate, None, Some(duration)))
+        } else {
+            lead = duration;
+            ("start", silence_filter(sample_rate, Some(lead), None))
+        };
+        cmd.extend([
+            "-i".into(),
+            a.input.clone(),
+            "-filter_complex".into(),
+            format!("[0:v:0]{}[v];[0:a:0]{audio}{sound}[a]", pad(side)),
+            "-map".into(),
+            "[v]".into(),
+            "-map".into(),
+            "[a]".into(),
+        ]);
+    } else if holds_end {
         let vf = with_cfr(
             &format!("tpad=stop_mode=clone:stop_duration={hold:.3}"),
             &meta,
@@ -208,14 +249,18 @@ pub fn main() {
         let grid = frame_durations(&meta, grid_rate);
         let q = grid_fraction(&grid, grid_rate);
         let vf = format!(
-            "[0:v]split=3[a][b][c];[a]{head_v}[head];[b]{hold_v}[hold];[c]{tail_v}[tail];\
+            "[0:v]{video}split=3[a][b][c];[a]{head_v}[head];[b]{hold_v}[hold];[c]{tail_v}[tail];\
              [head][hold][tail]concat=n=3:v=1:a=0,setpts=N*{}/({}*TB),{grid}[outv]",
             q.1, q.0
         );
-        let vf = cfr_at_input(&vf, &meta, None, "[0:v]", Some(v0));
+        let vf = if span.is_some() {
+            vf
+        } else {
+            cfr_at_input(&vf, &meta, None, "[0:v]", Some(v0))
+        };
         if has_audio {
             let af = format!(
-                "[0:a]asplit[aa][ab];[aa]{head_a}[ahead];[ab]{tail_a}[atail];\
+                "[0:a]{audio}asplit[aa][ab];[aa]{head_a}[ahead];[ab]{tail_a}[atail];\
                  [ahead]apad=pad_dur={actual_hold:.6}[afrozen];[afrozen][atail]concat=n=2:v=0:a=1[outa]"
             );
             cmd.extend([
@@ -248,10 +293,14 @@ pub fn main() {
     }
     let dropped = if !holds_end {
         let moved = if at_start { lead } else { actual_hold };
+        let origin = span.map_or(0., |_| crate::decision::chapter_origin(&meta, rate));
         let mut cmd = with_mapped_chapters(
             cmd,
             &meta,
-            |t| if t >= cut_at - 1e-6 { t + moved } else { t },
+            |t| {
+                let t = t - origin;
+                if t >= cut_at - 1e-6 { t + moved } else { t }
+            },
             None,
         );
         cmd.push(output.clone());

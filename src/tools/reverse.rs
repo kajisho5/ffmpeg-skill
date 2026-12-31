@@ -57,13 +57,25 @@ pub fn main() {
     let v = &meta["video"];
     let vdur = nz(&v["duration"]).or(nz(&meta["duration"])).unwrap_or(0.0);
     let fr = frame_rate(&meta);
-    let frames = nz(&v["nb_frames"]).unwrap_or_else(|| {
-        vdur * (if fr != 0.0 {
-            fr
-        } else {
-            nz(&v["fps"]).unwrap_or(30.0)
+    let rate = delivered_rate(&meta)
+        .filter(|r| *r != 0.0)
+        .or(Some(fr).filter(|r| *r != 0.0))
+        .or(nz(&v["fps"]))
+        .unwrap_or(30.0);
+    let span = has_audio
+        .then(|| crate::decision::offset_span(&meta))
+        .flatten();
+    let frames = if let Some(span) = span {
+        crate::decision::offset_frames(span, rate) as f64
+    } else {
+        nz(&v["nb_frames"]).unwrap_or_else(|| {
+            vdur * (if fr != 0.0 {
+                fr
+            } else {
+                nz(&v["fps"]).unwrap_or(30.0)
+            })
         })
-    });
+    };
     let held = held_frames_bytes(v, frames);
     if held > HELD_FRAMES_WARN_BYTES {
         warn(
@@ -89,30 +101,34 @@ pub fn main() {
         format!("{conform}:round=down,settb=AVTB")
     };
     if has_audio {
-        let rate = delivered_rate(&meta)
-            .filter(|r| *r != 0.0)
-            .or(Some(fr).filter(|r| *r != 0.0))
-            .or(nz(&v["fps"]))
-            .unwrap_or(30.0);
-        let length = av_clip_length(&meta, rate);
-        let vlen = nz(&v["duration"]).unwrap_or(length);
-        let end = (length * rate - 1e-6).ceil() / rate;
-        let (vtrim, atrim) = av_trim(stream_starts(&meta).0, None, 0.0);
-        let conform = if reversed_conform.is_empty() {
-            String::new()
+        let graph = if let Some(span) = span {
+            let (video, audio) = crate::decision::offset_filters(&meta, span, rate);
+            format!(
+                "[0:v:0]{video}reverse,{}[v];[0:a:0]{audio}areverse,asetpts=N/SR/TB[a]",
+                frame_durations(&meta, rate)
+            )
         } else {
-            format!("{reversed_conform},")
-        };
-        let grid = rate.max(if fr != 0.0 { fr } else { rate });
-        cmd.extend([
-            "-filter_complex".into(),
+            let length = av_clip_length(&meta, rate);
+            let vlen = nz(&v["duration"]).unwrap_or(length);
+            let end = (length * rate - 1e-6).ceil() / rate;
+            let (vtrim, atrim) = av_trim(stream_starts(&meta).0, None, 0.0);
+            let conform = if reversed_conform.is_empty() {
+                String::new()
+            } else {
+                format!("{reversed_conform},")
+            };
+            let grid = rate.max(if fr != 0.0 { fr } else { rate });
             format!(
                 "[0:v:0]tpad=stop_mode=clone:stop_duration={:.6},{vtrim},{conform}trim=end={:.6},reverse,{}[v];\
                  [0:a:0]{atrim},apad=whole_dur={end:.6},atrim=end={end:.6},areverse,asetpts=N/SR/TB[a]",
                 (end - vlen).max(0.0) + 2.0 / rate,
                 end - 0.5 / grid,
                 frame_durations(&meta, rate)
-            ),
+            )
+        };
+        cmd.extend([
+            "-filter_complex".into(),
+            graph,
             "-map".into(),
             "[v]".into(),
             "-map".into(),
@@ -139,8 +155,12 @@ pub fn main() {
     } else {
         cmd.push("-an".into());
     }
-    let span = nz(&meta["duration"]).unwrap_or(vdur);
-    let mut cmd = with_mapped_chapters(cmd, &meta, |t| span - t, Some(span));
+    let (length, origin) = if span.is_some() {
+        (frames / rate, crate::decision::chapter_origin(&meta, rate))
+    } else {
+        (nz(&meta["duration"]).unwrap_or(vdur), 0.)
+    };
+    let mut cmd = with_mapped_chapters(cmd, &meta, |t| length - (t - origin), Some(length));
     cmd.push(output.clone());
     run_ffmpeg(cmd, true);
 

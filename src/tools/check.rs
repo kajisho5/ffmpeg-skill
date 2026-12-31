@@ -913,6 +913,7 @@ pub fn main() {
     let aspect = a.str("aspect").filter(|s| !s.is_empty());
     let own = |d: &str| a.float(d);
     let stated = aspect.is_some()
+        || a.str("levels").is_some()
         || ["max_duration", "lufs", "tp", "max_mb"]
             .iter()
             .any(|d| own(d).is_some());
@@ -996,6 +997,40 @@ pub fn main() {
     if let Some(standard) = a.str("levels").filter(|_| !dry_run_input_pending(&input)) {
         let ask = (standard.as_str(), window, tolerance);
         levels = levels_row(&input, &meta["video"], ask, &mut notes, &mut r);
+    }
+    // Platform defaults can be advisory. An explicit requirement must
+    // have its own measured result or fail with the reason it is missing.
+    for (name, expected, audio) in [
+        ("aspect", aspect.clone(), false),
+        ("legal levels", a.str("levels"), false),
+        (
+            "loudness",
+            own("lufs").map(|v| format!("{} LUFS", g(v))),
+            true,
+        ),
+        (
+            "true peak",
+            own("tp").map(|v| format!("<= {} dBTP", g(v))),
+            true,
+        ),
+    ] {
+        let Some(expected) = expected else { continue };
+        if let Some(row) = r.find(name) {
+            if row["status"] == "WARN" && row["measured"].is_null() {
+                row["status"] = json!("FAIL");
+            }
+            continue;
+        }
+        let reason = if audio && !truthy(&meta["audio"]) {
+            "the input has no audio stream"
+        } else if audio && a.flag("no_loudness") {
+            "--no-loudness disables the requested measurement"
+        } else if !audio && !truthy(&meta["video"]) {
+            "the input has no video stream"
+        } else {
+            "the requested measurement is unavailable"
+        };
+        r.add(name, "FAIL", "not measured", &expected, "", reason);
     }
     // each asks for itself, so a dry run's skipped measurement is said once a row
     let there = |asked: bool| asked && !dry_run_input_pending(&ask.reference);
