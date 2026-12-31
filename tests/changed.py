@@ -70,6 +70,22 @@ def replaced(run, words, now):
 
 
 @case
+def chapters_go_with_the_sound_of_a_file_whose_picture_starts_late(run):
+    # The sound moves by a part of a frame there. A hold at the end left the chapters behind.
+    (run.at / "chapters.txt").write_text(";FFMETADATA1\n" + "".join(
+        f"[CHAPTER]\nTIMEBASE=1/1000\nSTART={a}\nEND={b}\ntitle={a}\n" for a, b in ((0, 1000), (1000, 3500))))
+    run.make("-f lavfi -i testsrc2=s=128x72:r=25:d=3 -c:v libx264", "picture.mp4")
+    run.make("-f lavfi -i sine=r=48000:d=3.5 -c:a pcm_s16le", "tone.wav")
+    run.make("-itsoffset 0.53 -i picture.mp4 -i tone.wav -i chapters.txt -map 0:v -map 1:a -map_chapters 2 "
+             "-c:v copy -c:a aac", "chaptered.mp4")
+    for where in ("", "--mode extend", "--at 2"):
+        run(f"freeze chaptered.mp4 {where} --hold 1 -o held.mp4")
+        found = json.loads(subprocess.check_output(
+            ["ffprobe", "-v", "error", "-show_chapters", "-of", "json", "held.mp4"], cwd=run.at))["chapters"]
+        assert len(found) == 2 and abs(float(found[1]["start_time"]) - 1.03) < .002, (where, found)
+
+
+@case
 def preserve_early_and_late_audio_across_freeze_and_reverse(run):
     # The only sound is a marker outside the picture's time span.
     import array
@@ -165,8 +181,8 @@ def preserve_early_and_late_audio_across_freeze_and_reverse(run):
 @case
 def preserve_every_frame_behind_the_aac_lead(run):
     # AAC's 21 ms are half a frame at 24 fps, and Matroska writes whole milliseconds.
-    for rate in ("24","24000/1001"):
-        run.make(f"-f lavfi -i testsrc2=s=160x90:r={rate}:d=4 -f lavfi -i sine=r=48000:d=4 "
+    for rate,delay in (("24",0),("24000/1001",0),("24",.5)):
+        run.make(f"-itsoffset {delay} -f lavfi -i testsrc2=s=160x90:r={rate}:d=4 -f lavfi -i sine=r=48000:d=4 "
                  "-c:v libx264 -crf 10 -c:a aac","lead.mkv")
         for op in ("reverse lead.mkv","freeze lead.mkv --at 2 --hold 0.5"):
             run(op+" -o lead.mp4")
@@ -233,6 +249,48 @@ def condensed_ranges_lie_on_the_frames(run):
         assert abs(long-len(shown)/25)<.001,(rule,long,len(shown)/25)
         if rule=="cut":
             assert len(set(shown))==len(shown),("a picture comes twice",shown)
+
+
+@case
+def preserve_the_sync_of_an_ordinary_file(run):
+    # A flash and a beep each second. AAC's 21 ms before the picture are silence, no gap to fill.
+    import array
+    for name,delay in (("sync.mkv",0),("sync.ts",0),("late.mkv",.5)):
+        run.make(f"-itsoffset {delay} -f lavfi -i \"color=black:s=160x90:r=25:d=4,"
+                 "geq=lum='if(gte(T,.96)*lt(mod(T+.001,1),.04),235,16)':cb=128:cr=128\" "
+                 "-f lavfi -i \"aevalsrc=exprs='if(gte(t,.9)*lt(mod(t,1),.05),.7*sin(2*PI*1000*t),0)':s=48000:d=4\" "
+                 "-c:v libx264 -crf 12 -c:a aac",name)
+
+        def apart(path):
+            said=subprocess.check_output(["ffmpeg","-v","error","-copyts","-i",path,"-map","0:v","-vf",
+                "signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-","-f","null","-"],cwd=run.at,text=True)
+            lit=[float(t) for t,y in re.findall(r"pts_time:(\S+)\n.*YAVG=(\S+)",said) if float(y)>120]
+            data=array.array("f",subprocess.check_output(["ffmpeg","-v","error","-copyts","-i",path,"-map","0:a","-af",
+                "aresample=48000:async=1:first_pts=0","-ac","1","-f","f32le","-"],cwd=run.at))
+            if sys.byteorder=="big":
+                data.byteswap()
+            loud=[i/48000 for i,v in enumerate(data) if abs(v)>.2]
+            beeps=[t for i,t in enumerate(loud) if not i or t-loud[i-1]>.1]
+            return min((b-lit[0] for b in beeps),key=abs),len(lit)
+
+        before,flashes=apart(name)
+        out="synced"+Path(name).suffix
+        # away from the flashes: 2.5 is halfway between two pictures of late.mkv, one of them lit
+        run(f"freeze {name} -o {out} --at 2.25 --hold 1")
+        after,kept=apart(out)
+        assert abs(after-before)<.006 and kept==flashes,(name,before,after,flashes,kept)
+    # a click at the very start of the sound, before a picture that starts between two frames
+    run.make("-f lavfi -i testsrc2=s=160x90:r=25:d=2 -c:v libx264 -bf 0","silent.mp4")
+    run.make("-f lavfi -i \"aevalsrc=exprs='if(lt(t,.01),.7*sin(2*PI*1000*t),0)':s=48000:d=3\" "
+             "-itsoffset 0.53 -i silent.mp4 -map 1:v -map 0:a -c:v copy -c:a pcm_s16le","click.mkv")
+    for op in ("freeze click.mkv --at 1.5 --hold 1","freeze click.mkv --at 0 --hold 1","reverse click.mkv"):
+        run(op+" -o clicked.mkv --overwrite")
+        heard=array.array("f",subprocess.check_output(["ffmpeg","-v","error","-i","clicked.mkv","-map","0:a","-ac","1",
+                          "-ar","48000","-f","f32le","-"],cwd=run.at))
+        if sys.byteorder=="big":
+            heard.byteswap()
+        long=sum(abs(v)>.05 for v in heard)/48
+        assert long>8,(op,long)
 
 
 @case

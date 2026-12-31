@@ -185,7 +185,7 @@ impl Clip {
             };
             let mut on_tool = c.clone();
             if span.is_some() && matches!(kind, "FREEZE" | "REVERSE") {
-                on_tool.later(offset_lead(&input, rate) - lead(&input));
+                on_tool.later(offset_lead(&input, rate).0 - lead(&input));
             }
             held = on_tool.held(end, rate)?;
             &held
