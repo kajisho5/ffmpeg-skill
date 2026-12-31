@@ -166,16 +166,31 @@ pub fn main() {
             frame_durations(&meta, rate)
         )
     };
-    if holds_end {
-        let vf = if span.is_some() {
-            pad("stop")
+    if span.is_some() && (holds_end || at_start) {
+        // Independent -vf and -af graphs can stall each other on FFmpeg 8.0
+        // when one stream is padded. Schedule both on one graph instead.
+        let (side, sound) = if holds_end {
+            ("stop", silence_filter(sample_rate, None, Some(duration)))
         } else {
-            with_cfr(
-                &format!("tpad=stop_mode=clone:stop_duration={hold:.3}"),
-                &meta,
-                None,
-            )
+            lead = duration;
+            ("start", silence_filter(sample_rate, Some(lead), None))
         };
+        cmd.extend([
+            "-i".into(),
+            a.input.clone(),
+            "-filter_complex".into(),
+            format!("[0:v:0]{}[v];[0:a:0]{audio}{sound}[a]", pad(side)),
+            "-map".into(),
+            "[v]".into(),
+            "-map".into(),
+            "[a]".into(),
+        ]);
+    } else if holds_end {
+        let vf = with_cfr(
+            &format!("tpad=stop_mode=clone:stop_duration={hold:.3}"),
+            &meta,
+            None,
+        );
         cmd.extend([
             "-i".into(),
             a.input.clone(),
@@ -189,23 +204,13 @@ pub fn main() {
                 "-map".into(),
                 "0:a:0?".into(),
                 "-af".into(),
-                format!(
-                    "{audio}{}",
-                    silence_filter(
-                        sample_rate,
-                        None,
-                        Some(if span.is_some() { duration } else { hold })
-                    )
-                ),
+                silence_filter(sample_rate, None, Some(hold)),
             ]);
         }
     } else if at_start {
         let mut vf = format!("tpad=start_mode=clone:start_duration={hold:.3}");
         lead = tpad_length(hold, &meta);
-        if span.is_some() {
-            vf = pad("start");
-            lead = duration;
-        } else if !conform.is_empty() {
+        if !conform.is_empty() {
             let n = round_int(hold * rate).max(1);
             vf = format!("{conform},tpad=start_mode=clone:start={n}");
             lead = n as f64 / rate;
@@ -223,7 +228,7 @@ pub fn main() {
                 "-map".into(),
                 "0:a:0?".into(),
                 "-af".into(),
-                format!("{audio}{}", silence_filter(sample_rate, Some(lead), None)),
+                silence_filter(sample_rate, Some(lead), None),
             ]);
         }
     } else {
