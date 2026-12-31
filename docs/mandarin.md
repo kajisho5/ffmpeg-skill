@@ -18,8 +18,8 @@ Without one, install a local speech model first. Check **Source** to hear the or
 then **Apply** only if that spelling fits. For example, 素菜 can mean a vegetable dish.
 Undo reverses the change. Save the edit and reuse the same recording, transcript or
 model, language and listening range on reopening. The saved corrections use source
-time and no longer need the vocabulary file. A shared page marks a caption file
-or model folder outside its directory as `<PATH_TO:name>`. Replace each marker
+time and no longer need the vocabulary file. Run the copied command from the
+HTML directory. The page marks external sources, captions or model folders as `<PATH_TO:name>`. Replace each marker
 in the copied command with its actual local path before running it.
 
 ## What gets suggested

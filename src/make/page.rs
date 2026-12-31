@@ -47,15 +47,7 @@ fn replay(ask: &Ask, folder: Option<&Path>) -> Vec<String> {
             if let Some(dir) = folder
                 && file
             {
-                let near = std::fs::canonicalize(dir)
-                    .ok()
-                    .zip(std::fs::canonicalize(path).ok())
-                    .and_then(|(home, full)| full.strip_prefix(home).ok().map(Path::to_owned));
-                let name = path.file_name().unwrap_or_default().to_string_lossy();
-                args.push(near.map_or_else(
-                    || format!("<PATH_TO:{name}>"),
-                    |p| p.to_string_lossy().into_owned(),
-                ));
+                args.push(seen_from(dir, v));
             } else {
                 args.push(v.clone());
             }
@@ -157,20 +149,24 @@ fn link(path: &str, folder: &Path) -> String {
 const FILM_SECONDS: f64 = 300.0;
 const FILM_BYTES: f64 = 10e6;
 
-/// What a page that may be sent to somebody says of a file: its path as it was typed or as seen from
-/// the page, and only its name when that would tell where on this machine it lies.
+/// Every path in the replay command is relative to the page directory.
+/// Never expose the original location of a file outside that directory.
 fn seen_from(folder: &Path, path: &str) -> String {
-    let typed = Path::new(path);
-    if typed.is_relative() {
-        return path.into();
+    let path = Path::new(path);
+    if let Ok(home) = std::fs::canonicalize(folder)
+        && let Ok(full) = std::fs::canonicalize(path)
+        && let Ok(near) = full.strip_prefix(home)
+    {
+        if near.as_os_str().is_empty() {
+            return ".".into();
+        }
+        if near.to_string_lossy().starts_with('-') {
+            return Path::new(".").join(near).to_string_lossy().into_owned();
+        }
+        return near.to_string_lossy().into_owned();
     }
-    let home = std::fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
-    let full = std::fs::canonicalize(path).unwrap_or_else(|_| typed.to_path_buf());
-    let near = full
-        .strip_prefix(&home)
-        .ok()
-        .or(full.file_name().map(Path::new));
-    near.map_or(path.into(), |p| p.to_string_lossy().into())
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    format!("<PATH_TO:{name}>")
 }
 
 /// A small copy of the full source for the editor, including material outside the cut.
@@ -939,4 +935,34 @@ pub fn main() {
         me.end();
     });
     server.run(move |asked| session.answer(asked));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replay_uses_one_base_and_marks_external_files() {
+        let dir = Path::new("src").join("make");
+        let text = |name: &Path| name.to_string_lossy().into_owned();
+        let ask = Ask {
+            file: Some(text(&dir.join("page.html"))),
+            model: Some(text(&dir)),
+            ..Default::default()
+        };
+        assert_eq!(
+            replay(&ask, Some(&dir)),
+            ["--captions", "page.html", "--model", "."]
+        );
+        assert_eq!(seen_from(&dir, "Cargo.toml"), "<PATH_TO:Cargo.toml>");
+        let external = Ask {
+            model: Some("crates".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            replay(&external, Some(&dir)),
+            ["--model", "<PATH_TO:crates>"]
+        );
+        assert_eq!(replay(&external, None), ["--model", "crates"]);
+    }
 }

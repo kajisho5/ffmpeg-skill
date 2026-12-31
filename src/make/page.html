@@ -1051,8 +1051,9 @@ function checks() {
 }
 const quote = s => /^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, "'\\''")}'`;
 function requiredInputs() {
-  const missing = (about.replay || []).filter(s => s.startsWith('<PATH_TO:'));
-  return missing.length ? say('Supply these local paths before running the command', '実行前にローカルのパスを指定してください') + ' — ' + missing.join(', ') : '';
+  if (DATA.live) return '';
+  const missing = [about.path, ...(about.replay || [])].filter(s => s.startsWith('<PATH_TO:'));
+  return missing.length ? say('Replace these paths and run from the HTML folder', '次のパスを指定し、HTMLのあるフォルダーから実行してください') + ' — ' + missing.join(', ') : '';
 }
 const command = () => `ffmpeg-skill make short ${quote(about.path)}${(about.replay || []).map(v => " " + quote(v)).join("")} --edit ${quote(JSON.stringify(edit))}`;
 async function copy(text, done) {

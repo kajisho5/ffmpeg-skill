@@ -193,6 +193,8 @@ def mandarin(browser, app, at):
     page.set_content((at/"share"/"corrected.html").read_text(encoding="utf-8"))
     page.wait_for_function("!!plan && !asking")
     assert page.evaluate("edit") == edit and page.evaluate("about.words") == words
+    assert "<PATH_TO:talk.mp4>" in page.locator("#external").inner_text()
+    assert "<PATH_TO:talk.mp4>" in page.evaluate("command()")
     assert "<PATH_TO:draft.srt>" in page.locator("#external").inner_text()
     assert "<PATH_TO:draft.srt>" in page.evaluate("command()")
     assert "".join(page.locator(".row p").all_text_contents()) == "口播素材改到滿意"
