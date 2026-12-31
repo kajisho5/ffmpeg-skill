@@ -846,16 +846,19 @@ function walk(key, more) {
   let to = at;
   if (key === 'arrowleft' || key === 'arrowright') to += (key === 'arrowright') !== leftward ? 1 : -1;
   else {
-    // the nearest word of the line above or below
-    const d = key === 'arrowdown' ? 1 : -1, middle = r => (r.left + r.right) / 2, here = spans[at].getBoundingClientRect();
-    let line = null, best = Infinity;
-    for (let i = at + d; spans[i]; i += d) {
-      const r = spans[i].getBoundingClientRect();
-      if (line === null && Math.abs(r.top - here.top) > here.height / 2) line = r.top;
-      if (line === null) continue;
-      if (Math.abs(r.top - line) > here.height / 2) break;
-      const far = Math.abs(middle(r) - middle(here));
-      if (far < best) { best = far; to = i; }
+    // the nearest word of the line above or below; a word can go on in the next line, so it is asked line by line
+    const d = key === 'arrowdown' ? 1 : -1, middle = r => (r.left + r.right) / 2;
+    const parts = w => { const all = [...w.getClientRects()]; return d > 0 ? all : all.reverse(); };
+    const here = parts(spans[at]).at(-1), half = here.height / 2;
+    let line = null, best = Infinity, past = false;
+    for (let i = at + d; spans[i] && !past; i += d) {
+      for (const r of parts(spans[i])) {
+        if (d * (r.top - here.top) <= half) continue;
+        if (line === null) line = r.top;
+        if (d * (r.top - line) > half) { past = true; break; }
+        const far = Math.abs(middle(r) - middle(here));
+        if (far < best) { best = far; to = i; }
+      }
     }
   }
   to = clamp(to, 0, spans.length - 1);

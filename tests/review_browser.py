@@ -229,6 +229,26 @@ def keyboard(browser, at):
     assert page.locator("#pop").is_hidden() or page.locator("#pop").inner_text() == before
     press("Escape")
 
+    # a word that goes on in the next line leaves no line out
+    js('''about.rows=[[0,6,1]]; about.unspaced=true; at=0; sel=null;
+          about.words.forEach((w,i)=>w[0]="\u6e2f\u306e\u53e4\u3044\u8239\u3092\u5857\u308b\u4eba\u305f\u3061".repeat(i===3?3:1)); transcript(); words(); true''')
+    lines = js("[...new Set(spans.flatMap(w=>[...w.getClientRects()].map(r=>Math.round(r.top))))].length")
+    assert js("spans[3].getClientRects().length") > 1 and lines > 3, (lines, js("spans.map(w=>w.textContent)"))
+    has = "[...spans[at].getClientRects()].map(r=>Math.round(r.top + document.getElementById('said').scrollTop))"
+    js("spans[0].focus(); true")
+    for key in ("ArrowDown", "ArrowUp"):
+        for _ in range(lines):
+            old, was = js(has), js("at")
+            press(key)
+            new = js(has)
+            if js("at") == was:
+                break
+            step = min(new) - max(old) if key == "ArrowDown" else min(old) - max(new)
+            assert step <= 30, (key, was, old, new)
+        ends = js("(all=>[Math.min(...all),Math.max(...all)])(spans.flatMap(w=>[...w.getClientRects()].map(r=>Math.round(r.top + document.getElementById('said').scrollTop))))")
+        assert ends[key == "ArrowDown"] in js(has), (key, ends, js(has))
+    js("about.rows=undefined; about.unspaced=false; true")
+
     # from right to left, past a number and a Latin word
     js("""about.words.forEach((w,i)=>w[0]=["\u05e9\u05dc\u05d5\u05dd","\u05db\u05df","2024","\u05d8\u05d5\u05d1","ok","\u05dc\u05d0"][i]);
           at=0; sel=null; transcript(); words(); true""")
