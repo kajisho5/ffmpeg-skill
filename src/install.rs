@@ -239,13 +239,24 @@ fn interrupted(folder: &Path) -> Option<PathBuf> {
     })
 }
 
+/// A new, empty stage beside the skill. A process id comes back, so an interrupted setup can have left
+/// the name this one would take: that folder is left alone and the next free number is used.
+fn new_stage(parent: &Path) -> io::Result<PathBuf> {
+    let mut id = std::process::id();
+    loop {
+        let stage = parent.join(format!("{NAME}.tmp-{id}"));
+        match std::fs::create_dir(&stage) {
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => id = id.wrapping_add(1),
+            made => return made.map(|()| stage),
+        }
+    }
+}
+
 fn put_skill(folder: &Path, text: &str) -> io::Result<()> {
     let existing = replacements(folder)?;
     let parent = folder.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(parent)?;
-    let stage = parent.join(format!("{NAME}.tmp-{}", std::process::id()));
-    // A previous interrupted installation may still hold the originals.
-    std::fs::create_dir(&stage)?;
+    let stage = new_stage(parent)?;
     let written = std::fs::write(stage.join("SKILL.md"), text)
         .and_then(|()| std::fs::write(stage.join("LICENSE"), LICENSE))
         .and_then(|()| {
@@ -798,6 +809,21 @@ mod tests {
             1,
             "nothing stays beside it"
         );
+        // A setup stopped while it staged leaves the name this process would take.
+        let stopped = d.join(format!("{NAME}.tmp-{}", std::process::id()));
+        std::fs::create_dir(&stopped).unwrap();
+        std::fs::write(stopped.join("SKILL.md"), "stopped").unwrap();
+        assert!(interrupted(&folder).is_none());
+        put_skill(&folder, "newer").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(folder.join("SKILL.md")).unwrap(),
+            "newer"
+        );
+        assert_eq!(
+            std::fs::read_to_string(stopped.join("SKILL.md")).unwrap(),
+            "stopped"
+        );
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 2);
         std::fs::remove_dir_all(d).unwrap();
     }
 }
