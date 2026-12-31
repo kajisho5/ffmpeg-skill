@@ -18,9 +18,11 @@ Without one, install a local speech model first. Check **Source** to hear the or
 then **Apply** only if that spelling fits. For example, 素菜 can mean a vegetable dish.
 Undo reverses the change. Save the edit and reuse the same recording, transcript or
 model, language and listening range on reopening. The saved corrections use source
-time and no longer need the vocabulary file. Run the copied command from the
-HTML directory. The page marks external sources, captions or model folders as `<PATH_TO:name>`. Replace each marker
-in the copied command with its actual local path before running it.
+time and no longer need the vocabulary file. Run a command copied from live
+`review` in the directory where you started it. For an exported `make short --page`
+HTML file, run the command in the HTML directory. Replace each `<PATH_TO:name>`
+marker with the local source, caption file or model directory. Keep any original
+word-timing file (such as `draft.words.json`) beside its matching subtitle file.
 
 ## What gets suggested
 

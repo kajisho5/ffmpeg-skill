@@ -44,16 +44,20 @@ fn whole(folder: &Path) -> bool {
     FILES.iter().all(|f| folder.join(f).is_file())
 }
 
+/// The installed model of this name takes priority over a same-named directory.
+pub fn installed_model(name: &str) -> Option<PathBuf> {
+    let folder = models().join(format!("whisper-{name}"));
+    whole(&folder).then_some(folder)
+}
+
 /// The model folder `--model` names (a size or a folder), or the best one that is here.
 pub fn model(asked: Option<&str>) -> Option<(String, PathBuf)> {
     // the caller's own choice of a listener, unless the call names a model
     if let (None, Some(other)) = (asked, listener::asked()) {
         return Some(other);
     }
-    let here = models();
     if let Some(name) = asked {
-        let folder = here.join(format!("whisper-{name}"));
-        if whole(&folder) {
+        if let Some(folder) = installed_model(name) {
             return Some((format!("whisper {name}"), folder));
         }
         let folder = PathBuf::from(name);
@@ -64,6 +68,7 @@ pub fn model(asked: Option<&str>) -> Option<(String, PathBuf)> {
         let label = format!("the model in {last}");
         return whole(&folder).then_some((label, folder));
     }
+    let here = models();
     ["large", "medium", "small", "base", "tiny"]
         .into_iter()
         .map(|s| (format!("whisper {s}"), here.join(format!("whisper-{s}"))))

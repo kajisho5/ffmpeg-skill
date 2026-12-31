@@ -134,6 +134,35 @@ def review_mandarin_terms_are_choices_on_the_source_clock(run):
 
 
 @case
+def review_replay_preserves_timing_sidecars_and_model_selection(run):
+    # No model runs with --captions. These files exercise name resolution only.
+    models = run.at/"models"
+    local = run.at/"small"
+    for directory in [local, models/"whisper-small"]:
+        directory.mkdir(parents=True,exist_ok=True)
+        for file in ("encoder_model_quantized.onnx","decoder_model_merged_quantized.onnx",
+                     "vocab.json","config.json","generation_config.json"):
+            (directory/file).touch()
+    actual = run.at/"actual.srt"
+    actual.write_text("1\n00:00:00,200 --> 00:00:02,000\nword two\n",encoding="utf-8")
+    draft = run.at/"alias.srt"
+    if os.name != "nt":
+        draft.symlink_to(actual.name)
+    else:
+        shutil.copyfile(actual,draft)
+    (run.at/"alias.words.json").write_text(json.dumps({"words":[
+        {"word":"word","start":0.3,"end":0.5},{"word":"two","start":1.5,"end":1.75}]}))
+    for name, expected in [("small","small"),("./small",os.path.join(".","small"))]:
+        doc=run(f"make short a.mp4 --captions alias.srt --language en --model {name} "
+                "--no-picture --page --details -o replay.mp4",env={"FFMPEG_SKILL_MODELS":str(models)})
+        html=(run.at/doc["page"]).read_text(encoding="utf-8")
+        data,_=json.JSONDecoder().raw_decode(html.split("const DATA = ",1)[1])
+        about=data["about"]
+        assert about["replay"] == ["--captions","alias.srt","--language","en","--model",expected],about["replay"]
+        assert [word[:3] for word in about["words"]] == [["word",.3,.5],["two",1.5,1.75]],about["words"]
+
+
+@case
 def review_raw_words_include_mandarin_fillers(run):
     (run.at/"says.py").write_text("""import json
 print(json.dumps({"language":"zh","words":[{"word": "呃，", "start":0.2, "end":0.6},

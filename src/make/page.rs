@@ -41,13 +41,11 @@ fn replay(ask: &Ask, folder: Option<&Path>) -> Vec<String> {
     ] {
         if let Some(v) = v {
             args.push(flag.to_owned());
-            let path = Path::new(v);
-            let file = flag == "--captions"
-                || (flag == "--model" && (path.is_dir() || path.components().count() > 1));
+            let model = flag == "--model";
             if let Some(dir) = folder
-                && file
+                && (flag == "--captions" || model && listen::installed_model(v).is_none())
             {
-                args.push(seen_from(dir, v));
+                args.push(seen_from(dir, v, model));
             } else {
                 args.push(v.clone());
             }
@@ -151,16 +149,24 @@ const FILM_BYTES: f64 = 10e6;
 
 /// Every path in the replay command is relative to the page directory.
 /// Never expose the original location of a file outside that directory.
-fn seen_from(folder: &Path, path: &str) -> String {
+fn seen_from(folder: &Path, path: &str, model: bool) -> String {
+    // Check the target for containment, but keep the typed filename. A link to
+    // draft.srt may have its own .words.json, distinct from the target's.
     let path = Path::new(path);
     if let Ok(home) = std::fs::canonicalize(folder)
-        && let Ok(full) = std::fs::canonicalize(path)
-        && let Ok(near) = full.strip_prefix(home)
+        && std::fs::canonicalize(path).is_ok_and(|p| p.starts_with(home))
+        && let Ok(base) = std::path::absolute(folder)
+        && let Ok(typed) = std::path::absolute(path)
+        && let Ok(near) = typed.strip_prefix(base)
+        && near
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)))
     {
         if near.as_os_str().is_empty() {
             return ".".into();
         }
-        if near.to_string_lossy().starts_with('-') {
+        // Keep a directory distinct from an installed model of the same name.
+        if model || near.to_string_lossy().starts_with('-') {
             return Path::new(".").join(near).to_string_lossy().into_owned();
         }
         return near.to_string_lossy().into_owned();
@@ -256,7 +262,7 @@ pub fn write(f: &Facts, output: &str, conditions: &[Condition], name: &str) -> V
         data["about"]["suggestions"] = json!(items);
     }
     data["about"]["replay"] = json!(replay(f.ask, Some(&folder)));
-    data["about"]["path"] = json!(seen_from(&folder, &f.src.path));
+    data["about"]["path"] = json!(seen_from(&folder, &f.src.path, false));
     if !PLANNER.is_empty() {
         data["planner"] = json!(packed(PLANNER));
         data["font"] = json!(packed(senses::letters::OWN_FACE));
@@ -954,7 +960,7 @@ mod tests {
             replay(&ask, Some(&dir)),
             ["--captions", "page.html", "--model", "."]
         );
-        assert_eq!(seen_from(&dir, "Cargo.toml"), "<PATH_TO:Cargo.toml>");
+        assert_eq!(seen_from(&dir, "Cargo.toml", false), "<PATH_TO:Cargo.toml>");
         let external = Ask {
             model: Some("crates".into()),
             ..Default::default()
@@ -962,6 +968,14 @@ mod tests {
         assert_eq!(
             replay(&external, Some(&dir)),
             ["--model", "<PATH_TO:crates>"]
+        );
+        let relative = Ask {
+            model: Some(text(&dir)),
+            ..Default::default()
+        };
+        assert_eq!(
+            replay(&relative, Some(Path::new("src"))),
+            ["--model".to_string(), text(&Path::new(".").join("make"))]
         );
         assert_eq!(replay(&external, None), ["--model", "crates"]);
     }
