@@ -1,5 +1,16 @@
 # Changelog
 
+## 5.6.9
+
+- Preserve early and late audio when `freeze` and `reverse` receive tracks that start
+  at different times. Hold the boundary picture and fill missing sound with silence (#1008).
+- Count overlapping turns from the same speaker only once in `diarization/assign`.
+  Leave a tied word unassigned (#1009).
+- Keep user files and subfolders on `setup` reinstall. Preview the managed files
+  that will be replaced with `--dry-run` (#1014).
+- Fail `check` with a reason when an explicit `--aspect`, `--levels`, `--lufs` or
+  `--tp` requirement cannot be measured, including with `--no-loudness` (#1024).
+
 ## 5.6.8
 
 - Process long `edit` audio in local blocks, including gain and loudness adjustment (#975,

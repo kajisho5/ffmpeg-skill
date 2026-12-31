@@ -160,33 +160,85 @@ fn remove(p: &Path) -> io::Result<()> {
     }
 }
 
-/// The skill in `folder`, whole or not at all: it is written beside it and then takes its place, and what
-/// was there comes back when that fails.
-fn put_skill(folder: &Path, text: &str) -> io::Result<()> {
-    let parent = folder.parent().unwrap_or(Path::new("."));
-    let beside = |what: &str| parent.join(format!("{NAME}.{what}-{}", std::process::id()));
-    let (new, old) = (beside("tmp"), beside("bak"));
-    remove(&new)?;
-    std::fs::create_dir_all(&new)?;
-    let written = std::fs::write(new.join("SKILL.md"), text)
-        .and_then(|()| std::fs::write(new.join("LICENSE"), LICENSE))
-        .and_then(|()| {
-            let had = folder.symlink_metadata().is_ok();
-            if had {
-                remove(&old)?;
-                std::fs::rename(folder, &old)?;
-            }
-            std::fs::rename(&new, folder).inspect_err(|_| {
-                if had {
-                    let _ = std::fs::rename(&old, folder);
-                }
-            })?;
-            remove(&old)
-        });
-    if written.is_err() {
-        let _ = remove(&new);
+const MANAGED: [&str; 2] = ["SKILL.md", "LICENSE"];
+
+/// Only these two regular files belong to the distributor. Never follow
+/// a link into a different project or replace a directory of user data.
+fn replacements(folder: &Path) -> io::Result<Vec<&'static str>> {
+    if folder.is_symlink() {
+        return Err(io::Error::other(
+            "the skill folder is a link; use its real location",
+        ));
     }
-    written
+    let mut found = vec![];
+    for name in MANAGED {
+        match folder.join(name).symlink_metadata() {
+            Ok(m) if m.is_file() => found.push(name),
+            Ok(_) => return Err(io::Error::other(format!("{name} is not a regular file"))),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(found)
+}
+
+/// Move only the managed entries. The original directory, including any
+/// user files and subdirectories, stays in place even during a failed update.
+fn replace_skill(folder: &Path, stage: &Path, existing: &[&str]) -> io::Result<()> {
+    let backup = stage.join("original");
+    std::fs::create_dir(&backup)?;
+    let mut saved = vec![];
+    let mut installed = vec![];
+    let change = (|| -> io::Result<()> {
+        for &name in existing {
+            std::fs::rename(folder.join(name), backup.join(name))?;
+            saved.push(name);
+        }
+        for name in MANAGED {
+            std::fs::rename(stage.join(name), folder.join(name))?;
+            installed.push(name);
+        }
+        Ok(())
+    })();
+    if let Err(e) = change {
+        for name in installed {
+            std::fs::remove_file(folder.join(name))?;
+        }
+        for name in saved {
+            std::fs::rename(backup.join(name), folder.join(name))?;
+        }
+        return Err(e);
+    }
+    Ok(())
+}
+
+fn put_skill(folder: &Path, text: &str) -> io::Result<()> {
+    let existing = replacements(folder)?;
+    let parent = folder.parent().unwrap_or(Path::new("."));
+    std::fs::create_dir_all(parent)?;
+    let stage = parent.join(format!("{NAME}.tmp-{}", std::process::id()));
+    // A previous interrupted installation may still hold the originals.
+    std::fs::create_dir(&stage)?;
+    let written = std::fs::write(stage.join("SKILL.md"), text)
+        .and_then(|()| std::fs::write(stage.join("LICENSE"), LICENSE))
+        .and_then(|()| {
+            if folder.exists() {
+                replace_skill(folder, &stage, &existing)
+            } else {
+                std::fs::rename(&stage, folder)
+            }
+        });
+    if let Err(e) = written {
+        if !is_empty(&stage.join("original")) && stage.join("original").exists() {
+            return Err(io::Error::other(format!(
+                "{e}; recover the original files in {}",
+                stage.display()
+            )));
+        }
+        let _ = remove(&stage);
+        return Err(e);
+    }
+    remove(&stage)
 }
 
 /// The skill's text for this machine: how the program is called when its name alone is not found.
@@ -436,6 +488,13 @@ pub fn run(a: &Parsed) {
     if a.flag("uninstall") {
         return uninstall(a, &all);
     }
+    // Check every destination before updating the program or any agent.
+    let replace: Vec<_> = all
+        .iter()
+        .map(|t| {
+            replacements(&t.folder).unwrap_or_else(|e| die(format!("{}: {e}", t.folder.display())))
+        })
+        .collect();
     let program = own_place();
     let say = |lines: &[String], doc: Value| {
         if st().json {
@@ -446,7 +505,14 @@ pub fn run(a: &Parsed) {
     };
     let places = |t: &[Target]| -> Vec<Value> {
         t.iter()
-            .map(|t| json!({"agent": t.agent, "folder": t.folder}))
+            .enumerate()
+            .map(|(i, t)| {
+                let mut doc = json!({"agent":t.agent,"folder":t.folder});
+                if st().dry_run && !replace[i].is_empty() {
+                    doc["replace"] = json!(replace[i]);
+                }
+                doc
+            })
             .collect()
     };
     if st().dry_run {
@@ -460,6 +526,15 @@ pub fn run(a: &Parsed) {
                 )
             })
             .collect();
+        for (t, files) in all.iter().zip(&replace) {
+            if !files.is_empty() {
+                lines.push(format!(
+                    "would replace {} in {}; other files stay",
+                    files.join(", "),
+                    t.folder.display()
+                ));
+            }
+        }
         lines.push(format!("would put the program in {}", program.display()));
         let missing = ["ffmpeg", "ffprobe"]
             .iter()
@@ -662,7 +737,21 @@ mod tests {
             std::fs::read_to_string(folder.join("SKILL.md")).unwrap(),
             "new"
         );
-        assert!(!folder.join("scripts").exists());
+        assert!(folder.join("scripts").is_dir());
+        // Missing staged LICENSE after installing SKILL.md forces rollback.
+        let stage = d.join("incomplete");
+        std::fs::create_dir(&stage).unwrap();
+        std::fs::write(stage.join("SKILL.md"), "partial").unwrap();
+        assert!(replace_skill(&folder, &stage, &MANAGED).is_err());
+        assert_eq!(
+            std::fs::read_to_string(folder.join("SKILL.md")).unwrap(),
+            "new"
+        );
+        assert_eq!(
+            std::fs::read_to_string(folder.join("LICENSE")).unwrap(),
+            LICENSE
+        );
+        std::fs::remove_dir_all(stage).unwrap();
         assert_eq!(
             std::fs::read_dir(&d).unwrap().count(),
             1,

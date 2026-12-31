@@ -64,7 +64,17 @@ pub fn main() {
             nz(&v["fps"]).unwrap_or(30.0)
         })
     });
-    let held = held_frames_bytes(v, frames);
+    let span = if has_audio {
+        crate::decision::offset_span(&meta)
+    } else {
+        None
+    };
+    let held = held_frames_bytes(
+        v,
+        span.map_or(frames, |d| {
+            frames.max(d * delivered_rate(&meta).unwrap_or(30.))
+        }),
+    );
     if held > HELD_FRAMES_WARN_BYTES {
         warn(
             &format!(
@@ -94,25 +104,34 @@ pub fn main() {
             .or(Some(fr).filter(|r| *r != 0.0))
             .or(nz(&v["fps"]))
             .unwrap_or(30.0);
-        let length = av_clip_length(&meta, rate);
-        let vlen = nz(&v["duration"]).unwrap_or(length);
-        let end = (length * rate - 1e-6).ceil() / rate;
-        let (vtrim, atrim) = av_trim(stream_starts(&meta).0, None, 0.0);
-        let conform = if reversed_conform.is_empty() {
-            String::new()
+        let graph = if let Some(span) = span {
+            let (video, audio) = crate::decision::offset_filters(&meta, span, rate);
+            format!(
+                "[0:v:0]{video}reverse,{}[v];[0:a:0]{audio}areverse,asetpts=N/SR/TB[a]",
+                frame_durations(&meta, rate)
+            )
         } else {
-            format!("{reversed_conform},")
-        };
-        let grid = rate.max(if fr != 0.0 { fr } else { rate });
-        cmd.extend([
-            "-filter_complex".into(),
+            let length = av_clip_length(&meta, rate);
+            let vlen = nz(&v["duration"]).unwrap_or(length);
+            let end = (length * rate - 1e-6).ceil() / rate;
+            let (vtrim, atrim) = av_trim(stream_starts(&meta).0, None, 0.0);
+            let conform = if reversed_conform.is_empty() {
+                String::new()
+            } else {
+                format!("{reversed_conform},")
+            };
+            let grid = rate.max(if fr != 0.0 { fr } else { rate });
             format!(
                 "[0:v:0]tpad=stop_mode=clone:stop_duration={:.6},{vtrim},{conform}trim=end={:.6},reverse,{}[v];\
                  [0:a:0]{atrim},apad=whole_dur={end:.6},atrim=end={end:.6},areverse,asetpts=N/SR/TB[a]",
                 (end - vlen).max(0.0) + 2.0 / rate,
                 end - 0.5 / grid,
                 frame_durations(&meta, rate)
-            ),
+            )
+        };
+        cmd.extend([
+            "-filter_complex".into(),
+            graph,
             "-map".into(),
             "[v]".into(),
             "-map".into(),

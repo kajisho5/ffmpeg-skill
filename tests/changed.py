@@ -69,6 +69,105 @@ def replaced(run, words, now):
 
 
 @case
+def preserve_early_and_late_audio_across_freeze_and_reverse(run):
+    # The only sound is a marker outside the picture's time span.
+    import array
+    for early in (True, False):
+        inp = "skew.mp4"
+        delay = "" if early else "-itsoffset 1 "
+        video = "-itsoffset 1 " if early else ""
+        at = 0 if early else 2.5
+        run.make("-f lavfi -i testsrc2=s=128x72:r=25:d=3 -c:v libx264","picture.mp4")
+        run.make("-f lavfi -i sine=r=48000:f=440:d=3 "
+                 f"-af volume=eval=frame:volume=between(t\\\\,{at}\\\\,{at+.5}) "
+                 "-c:a pcm_s16le", "marker.wav")
+        run.make(f"{video}-i picture.mp4 {delay}-i marker.wav -map 0:v -map 1:a -c:v copy -c:a aac",inp)
+
+        def audible(path):
+            data = subprocess.check_output(["ffmpeg","-v","error","-i",path,"-map","0:a:0",
+                "-af","aresample=async=1:first_pts=0","-ar","48000","-ac","1","-f","f32le","-"],cwd=run.at)
+            values = array.array("f",data)
+            if sys.byteorder == "big":
+                values.byteswap()
+            peaks = [i for i,v in enumerate(values) if abs(v)>.04]
+            assert peaks, (path,early,"lost the marker")
+            return peaks[0]/48000, (peaks[-1]+1)/48000
+
+        a,b = audible(inp)
+        for kind,opts,shift in [("reverse","",None),("freeze","--at 1.5",0 if early else .4),
+                                ("freeze","--at 0",.4),("freeze","--mode extend",0)]:
+            flags = opts+" --hold 0.4" if kind=="freeze" else ""
+            doc = run(f"{kind} {inp} {flags} -o marker.mp4")
+            assert doc["verified"] is True, doc
+            actual = audible("marker.mp4")
+            wanted = (4-b,4-a) if shift is None else (a+shift,b+shift)
+            assert all(abs(x-y)<.03 for x,y in zip(actual,wanted)), (early,kind,opts,actual,wanted)
+            streams = json.loads(subprocess.check_output(["ffprobe","-v","error","-show_entries",
+                "stream=duration,codec_type","-of","json","marker.mp4"],cwd=run.at))["streams"]
+            assert sorted(s["codec_type"] for s in streams)==["audio","video"]
+            length = 4 if shift is None else 4.4
+            assert all(abs(float(s["duration"])-length)<.025 for s in streams), (kind,opts,streams)
+
+
+@case
+def preserve_user_files_on_reinstall(run):
+    home = run.at/"isolated-install"
+    home.mkdir()
+    env = {key:str(home) for key in ("USERPROFILE","HOME","APPDATA","LOCALAPPDATA","XDG_CONFIG_HOME",
+                                      "XDG_DATA_HOME","CLAUDE_CONFIG_DIR","CODEX_HOME")}
+    cmd = "setup --dir isolated-install/skills --no-ffmpeg --no-overwrite"
+    assert run(cmd,env=env)["status"] == "completed"
+    folder=home/"skills"/"ffmpeg-skill"
+    original=(folder/"SKILL.md").read_bytes()
+    notes=folder/"studio-notes.md"
+    notes.write_bytes(b"notes")
+    other=folder/"other"
+    other.mkdir()
+    extra=other/"record"
+    extra.write_bytes(b"project")
+    preview=run(cmd+" --dry-run",env=env)
+    run(cmd,env=env)
+    assert notes.is_file() and notes.read_bytes()==b"notes" and extra.read_bytes()==b"project"
+    assert (folder/"SKILL.md").read_bytes()==original
+    assert set(preview["skills"][0]["replace"])=={"SKILL.md","LICENSE"}
+    # A managed path is now a directory, and must never be removed recursively.
+    conflict=folder/"LICENSE"
+    conflict.unlink()
+    conflict.mkdir()
+    (conflict/"file").write_bytes(b"keep")
+    run(cmd,env=env,fails=1)
+    assert (conflict/"file").read_bytes()==b"keep" and notes.read_bytes()==b"notes"
+    assert (folder/"SKILL.md").read_bytes()==original
+
+
+@case
+def preserve_explicit_check_requirements(run):
+    for args, missing in [("mute.mp4 --lufs -24 --tp -2",["loudness","true_peak"]),
+                          ("one.wav --aspect 16:9 --levels bt709",["aspect","legal_levels"]),
+                          ("a.mp4 --lufs -24 --tp -2 --no-loudness",["loudness","true_peak"])]:
+        doc=run("check "+args,fails=1)
+        assert doc["ok"] is False and doc["failed"]>=len(missing),doc
+        for key in missing:
+            row=rows(doc)[key]
+            assert row["status"]=="FAIL" and row["measured"] is None and row["reason"],row
+    assert run("check mute.mp4")["ok"] and run("check a.mp4 --no-loudness")["ok"]
+    assert rows(run("check a.mp4 --tp 0 --aspect 16:9"))["true_peak"]["status"]=="PASS"
+
+
+@case
+def preserve_distinct_speaker_coverage(run):
+    def who(turns):
+        request={"words":[{"start":0,"end":1}],"turns":[
+            {"start":a,"end":b,"speaker_id":s} for a,b,s in turns]}
+        return run(["diarization/assign",json.dumps(request),"--no-overwrite"])["result"]["words"][0]["speaker_id"]
+    a,b=(0,.4,"A"),(.25,.99,"B")
+    assert who([b,a,(.1,.5,"A")])=="B"
+    assert who([a,a,b])=="B"
+    assert who([a,(.4,.9,"A"),b])=="A"
+    assert who([a,(.1,.5,"A"),(.5,1,"B")]) is None
+
+
+@case
 def review_cut_times_and_chinese_rows(run):
     # The display may split a long sentence. Its number and the word clock stay intact.
     lines = ["今天我們來試試", "先看這段影片", "現在開始我們先把素材整理好再來看看效果",

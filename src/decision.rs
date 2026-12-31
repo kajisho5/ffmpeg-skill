@@ -1258,6 +1258,41 @@ pub fn av_trim(start: f64, end: Option<f64>, rate: f64) -> (String, String) {
     )
 }
 
+/// Freeze and reverse operate on the file clock. When the tracks start
+/// apart, fill the missing picture with the nearest frame and missing sound
+/// with silence *before* splitting or reversing either stream.
+pub fn offset_span(meta: &Value) -> Option<f64> {
+    let (v, a) = stream_starts(meta);
+    if !truthy(&meta["audio"]) || (v - a).abs() < 1e-6 {
+        return None;
+    }
+    let end = |track: &str, start: f64| {
+        meta[track]["duration"]
+            .as_f64()
+            .filter(|d| *d > 0.)
+            .map(|d| start + d)
+            .or_else(|| meta["duration"].as_f64().filter(|d| *d > 0.))
+            .unwrap_or_else(|| {
+                crate::state::die(format!("cannot measure the end of offset {track}"))
+            })
+    };
+    Some(end("video", v).max(end("audio", a)))
+}
+
+pub fn offset_filters(meta: &Value, span: f64, rate: f64) -> (String, String) {
+    let frames = (span * rate - 1e-6).ceil().max(1.) as i64;
+    let end = frames as f64 / rate;
+    let grid = frame_durations(meta, rate);
+    (
+        format!(
+            "{grid}:start_time=0,tpad=stop_mode=clone:stop={frames},trim=end_frame={frames},setpts=PTS-STARTPTS,"
+        ),
+        format!(
+            "aresample=async=1:first_pts=0,apad=whole_dur={end:.6},atrim=end={end:.6},asetpts=N/SR/TB,"
+        ),
+    )
+}
+
 /// av_clip_length(meta, fps)
 pub fn av_clip_length(meta: &Value, fps: f64) -> f64 {
     let v = meta["video"]["duration"].as_f64().filter(|d| *d != 0.0);
