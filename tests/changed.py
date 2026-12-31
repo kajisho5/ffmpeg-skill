@@ -2648,8 +2648,10 @@ def spoken_takes_keep_the_colour_of_every_source(run):
     covered = [near(raw[i + 320 * 20 * 3:][:3]) for i in range(0, len(raw), size)]
     assert covered == [6 <= n < 54 for n in range(60)], [n for n, c in enumerate(covered) if c != (6 <= n < 54)]
     letters = raw[size * 57 + 320 * 95 * 3:size * 58]
-    drawn = sum(near(letters[i:i + 3]) for i in range(0, len(letters), 3))
-    assert drawn > 400, drawn
+    # the colour in the middle of the strokes. How many pixels of an edge come near it differs between processors
+    core = [p for p in (tuple(letters[i:i + 3]) for i in range(0, len(letters), 3)) if p[0] - p[2] > 130]
+    middle = [sorted(p[c] for p in core)[len(core) // 2] for c in range(3)] if len(core) > 200 else core
+    assert len(middle) == 3 and all(abs(x - y) <= 6 for x, y in zip(middle, wanted)), (len(core), middle)
 
     # A word in braces is burned in, and the last word ends in the sound behind the picture.
     widths = []
