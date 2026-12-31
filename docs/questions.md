@@ -35,6 +35,7 @@ comes from an engine you set up.
 
 - Missing frames that left a gap in the times: every shot still starts and ends in its place.
 - A camera that stopped early: the first camera is shown from there, and the answer says where.
+- The first camera stopped early: its last picture stays wherever it is chosen after that, and the answer says where.
 - Frames that are gone while the times go on as if nothing happened: this cannot be put right from outside. The picture
   is then shorter than the sound, and that is reported. Look at the lips in the shots of that camera.
 - Clocks that run at different speeds over a long recording: `--fix-drift`.
@@ -50,7 +51,8 @@ taken up again when it is the only likely one. To say who is shown and when: `--
 
 ## Chinese captions
 
-Rows break at punctuation and between words, not inside one. How well the words are heard depends on the speech model,
+In the captions of `edit` and `caption`, rows break at punctuation and between words, not inside one that fits the row.
+`text/compose` can break inside a word. How well the words are heard depends on the speech model,
 and no error rate is claimed here. [Check the terms of your project](mandarin.md), and measure your own recordings with
 the script described there.
 

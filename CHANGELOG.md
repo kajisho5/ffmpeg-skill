@@ -4,7 +4,8 @@
 
 - Keep `multicam` in time to the end. A camera that lost frames near a cut made every later picture late or early, one
   that stopped before the others left a film with 25 s of picture and 40 s of sound, and cuts between two frames
-  added up. Where a camera has ended the first one is shown, and a picture shorter than its sound is reported.
+  added up. Where a camera has ended the first one is shown, where the first one has ended its last picture stays,
+  and a picture shorter than its sound is reported.
 - Refuse a verb that does not say how: `trim`, `resize`, `rotate`, `speed`, `volume` and the like without a value
   gave back a copy and called it done. The refusal shows the whole call.
 - Leave the sounds 嗯, 呃 and 唔 out of the ranges proposed for several takes, as `silence --filler` does.

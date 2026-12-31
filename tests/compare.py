@@ -3997,16 +3997,20 @@ SECOND_RUNS = []
 
 def what_varied(a, b):
     """In words, what two answers differ in: an encoder's other samples are one thing, another time or count is not."""
-    said, kinds = [], {}
+    said = []
     a, b = json.loads(json.dumps(a)), json.loads(json.dumps(b))
     da, db = (x.pop("decoded", None) or {} for x in (a, b))
+    rows = []
     for d in (da, db):
-        for stream, kind in re.findall(r"^#media_type (\d+): (\w+)", d.get("av") or "", re.M):
-            kinds[stream] = {"video": "picture", "audio": "sound"}.get(kind, kind)
-    rows = [[[f.strip() for f in line.split(",")] for line in (d.pop("av", None) or "").splitlines() if line and line[0] != "#"] for d in (da, db)]
-    for stream in sorted({r[0] for part in rows for r in part}):
-        one, two = ([r for r in part if r[0] == stream] for part in rows)
-        what = kinds.get(stream, f"stream {stream}")
+        text, names, seen = d.pop("av", None) or "", {}, []
+        for stream, kind in re.findall(r"^#media_type (\d+): (\w+)", text, re.M):
+            kind = {"video": "picture", "audio": "sound"}.get(kind, kind)
+            seen.append(kind)
+            names[stream] = kind if seen.count(kind) == 1 else f"{kind} {seen.count(kind)}"
+        lines = [[f.strip() for f in line.split(",")] for line in text.splitlines() if line and line[0] != "#"]
+        rows.append([[names.get(r[0], f"stream {r[0]}"), *r[1:]] for r in lines])
+    for what in sorted({r[0] for part in rows for r in part}):
+        one, two = ([r for r in part if r[0] == what] for part in rows)
         if len(one) != len(two):
             said.append(f"COUNT of the {what}: {len(one)} and {len(two)}")
         elif [r[1:4] for r in one] != [r[1:4] for r in two]:

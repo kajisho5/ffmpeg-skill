@@ -2316,6 +2316,29 @@ def a_camera_that_loses_frames_or_stops_keeps_the_others_in_time(run):
 
 
 @case
+def every_shot_of_a_film_has_its_place_and_its_camera(run):
+    coded = "-c:v libx264 -preset ultrafast -crf 5 -c:a aac"
+    run.make("-f lavfi -i anoisesrc=d=10:c=pink:a=0.4:seed=5:r=48000 -af tremolo=f=0.7:d=0.8", "shots_said.wav")
+    run.make(f"-f lavfi -i color=red:s=160x90:r=25:d=10 -i shots_said.wav {coded}", "shots_red.mp4")
+    run.make(f"-f lavfi -i color=red:s=160x90:r=25:d=5 -i shots_said.wav {coded}", "shots_short.mp4")
+    run.make(f"-f lavfi -i color=blue:s=160x90:r=25:d=9.9 -ss 0.01 -i shots_said.wav -t 9.9 {coded}", "shots_blue.mp4")
+
+    def film(first, switch):
+        doc = run(f"multicam {first} shots_blue.mp4 -o shots_film.mp4 --switch {switch}")
+        text = subprocess.run(["ffmpeg", "-v", "error", "-i", "shots_film.mp4", "-vf", "signalstats,metadata=print:key=lavfi.signalstats.UAVG:file=-",
+                               "-f", "null", "-"], cwd=run.at, capture_output=True, text=True, check=True).stdout
+        return doc, "".join("b" if float(u) > 150 else "r" for u in re.findall(r"UAVG=([\d.]+)", text))
+
+    # less than a frame before the first shot belongs to nobody: its camera begins there, and not at 0
+    doc, shown = film("shots_red.mp4", "0.01-9:1")
+    assert shown == "b" * 225 + "r" * 25 and doc["cuts"][0] == [0.01, 9.0, 1], (shown, doc["cuts"])
+    # camera 0 has no picture after 5 s: its last one stays, and the shot after it is where it belongs
+    doc, shown = film("shots_short.mp4", "2-3:1,6-7:1")
+    assert shown == "r" * 50 + "b" * 25 + "r" * 75 + "b" * 25 + "r" * 75, (len(shown), shown)
+    assert "its last picture stays from 7.00 to 10.00s" in " ".join(doc["notes"]), doc["notes"]
+
+
+@case
 def match_reference_remeasures_output(run):
     run.make("-f lavfi -i anoisesrc=d=5:c=pink:r=48000:a=0.2:s=221 -ac 2", "reference.wav")
     run.make("-i reference.wav -af lowshelf=f=250:g=-4,highshelf=f=4000:g=4,volume=-6dB", "target.wav")

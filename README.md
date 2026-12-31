@@ -206,8 +206,8 @@ agent said about them was not read.
 
 <sub>Averages for all 24 in one sitting, with a small, inexpensive model, the three ways at the same time on one machine
 (2026-12-23). The requests are older than 5.0 and were known while it was written. The files were graded by their shape,
-length, format and streams, and in part by their content; the graders look at the picture and the sound of every
-one since 5.6.12, and these runs have not been repeated with them.
+length, format and streams, and in part by their content; since 5.6.12 the graders look at the picture and the sound
+of every one but the pauses, where they look at the sound and the length. These runs have not been repeated with them.
 [What was asked and how it is graded](benchmarks/three_ways.py) · [every run](benchmarks/results/2026-12-23.json)</sub>
 
 ### And how much quicker than 4.x is it?

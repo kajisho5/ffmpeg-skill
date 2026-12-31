@@ -592,13 +592,14 @@ pub fn main() {
         }
         shots.push((from, e, 0));
     }
-    // Each shot fills its own frames and no others. One that has none belongs to the shot before it, or after it.
+    // Each shot fills its own frames and no others. One that has none belongs to the shot before it; at the
+    // start there is none, and the next one keeps its own beginning, which is what its camera is asked for.
     let frames = |s: f64, e: f64| round_int(e * rate) - round_int(s * rate);
     let mut whole: Vec<Cut> = vec![];
     for (s, e, c) in shots {
         match whole.last_mut() {
             Some(last) if frames(s, e) < 1 => last.1 = e,
-            Some(last) if frames(last.0, last.1) < 1 => *last = (last.0, e, c),
+            Some(last) if frames(last.0, last.1) < 1 => *last = (s, e, c),
             _ => whole.push((s, e, c)),
         }
     }
@@ -626,6 +627,19 @@ pub fn main() {
             src_e = e;
         }
         rendered.push((s, e, c));
+        // where the picture of camera 0 is over there is no other to take: its last one stays
+        let own = metas[c]["video"]["fps"].as_f64().filter(|f| *f > 0.0);
+        let own = own.map_or(frame, |f| frame.max(1.0 / f));
+        let mut show = src_s;
+        if c == 0 && s > ends[c] - 0.5 * own {
+            show = (ends[c] - 1.5 * own).max(0.0);
+            if e > ends[c] + frame {
+                note(format!(
+                    "the picture of camera 0 ends at {:.2}s: its last picture stays from {s:.2} to {e:.2}s",
+                    ends[c]
+                ));
+            }
+        }
         let sqp = square_pixels(&metas[c]["video"]);
         let sq = if sqp.is_empty() {
             String::new()
@@ -636,9 +650,9 @@ pub fn main() {
         // place, and every shot after it was off. What came before the shot goes to `fps` too, which keeps the last
         // picture of it for a shot that begins, or lies, in a gap.
         let retime = if (ratios[c] - 1.0).abs() > 1e-7 {
-            format!("(PTS-{src_s:.4}/TB)/{:.9}", ratios[c])
+            format!("(PTS-{show:.4}/TB)/{:.9}", ratios[c])
         } else {
-            format!("PTS-{src_s:.4}/TB")
+            format!("PTS-{show:.4}/TB")
         };
         parts.push(format!(
             "[{c}:v]trim=end={src_e:.4},setpts={retime},fps={fps_text}:start_time=0,{}{sq}{geo},tpad=stop_mode=clone:stop=-1,trim=end_frame={}[v{i}]",
