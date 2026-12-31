@@ -164,9 +164,10 @@ word stays, ask before you render. Once per video, and only what you cannot deci
     ffmpeg-skill review IN --ask '{"opening":[{"title":"What you recommend","from":7,"why":"the point first"},{"title":"The other","from":1,"why":"with the greeting"}],"unsure":[17]}'
     ffmpeg-skill review IN --answer               # waits up to 45 s; "waiting": tell the person the page is open, call again later
 
-`title` and `why` in the person's language; `unsure` takes words that may go, `[17,19]` for a stretch. Give the same
-`--captions`, `--language` and `--edit` to `--words` and `--ask`. With `"opened": false` show the person `picture`, ask
-for a number in the chat, and hand it in: `--answer 2`. The answer's `next` is the call that makes the clip; follow `wish` as well.
+`title` and `why` in the person's language; `unsure` takes words that may go from the clip, whichever opening it gets,
+`[17,19]` for a stretch. Give the same `--captions`, `--language` and `--edit` to `--words` and `--ask`. With `"opened":
+false` show the person `picture`, ask for a number and whether the words in `unsure` go (they are not in the picture),
+and hand in what they say: `--answer 2`, or `--answer '{"opening":2,"cut":[]}'` to leave the words in. The answer's `next` is the call that makes the clip; follow `wish` as well.
 
 ## An ffmpeg command of your own
 

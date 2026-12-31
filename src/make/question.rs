@@ -245,15 +245,15 @@ impl Question {
         })
     }
 
-    /// How a person's words are handed in: the second opening, and what goes.
+    /// How a person's words are handed in. N is theirs to say: the call as it is here is refused.
     fn example(&self) -> String {
         let cut: Vec<Value> = (0..self.unsure.len())
             .map(|i| self.unsure_json(i))
             .collect();
         match (self.openings.is_empty(), cut.is_empty()) {
-            (_, true) => "2".into(),
+            (_, true) => "N".into(),
             (true, _) => shell_quote(&json!({ "cut": cut }).to_string()),
-            _ => shell_quote(&json!({"opening": 2, "cut": cut}).to_string()),
+            _ => shell_quote(&format!("{{\"opening\":N,\"cut\":{}}}", Value::Array(cut))),
         }
     }
 }
@@ -776,9 +776,9 @@ pub fn ask(a: &Parsed, src: Source, mut ask: Ask, base: Edit) -> ! {
         let shown = picture(&film, &plans, &path);
         told["why"] = json!(match shown {
             Some(_) =>
-                "no browser is known to show it: show the person the picture, ask for a number and about the words, and hand the answer in",
+                "no browser is known to show it: show the person the picture, ask for a number and whether the words in `unsure` go, and hand the answer in with that number for N and in `cut` only what goes",
             None =>
-                "no browser is known to show it, and no picture could be made: ask in words, and hand the answer in",
+                "no browser is known to show it, and no picture could be made: ask in words, and hand the answer in with the number they say for N and in `cut` only what goes",
         });
         told["picture"] = json!(shown);
         (told["openings"], told["unsure"]) = film.in_words(&plans);

@@ -3301,7 +3301,9 @@ def review_asks_the_person_and_brings_back_an_edit(run):
     assert first["picture"] == "film_question-2.png" and (run.at / "film_question.png").read_bytes() == b"somebody else's", first
     assert [o["begins"] for o in first["openings"]] == ["Wait one minute.", "Hello and welcome."], first
     assert first["unsure"] == [{"cut": 7, "words": "So", "before": "", "after": "grind it fresh."}], first
-    assert first["next"].endswith("""--answer '{"cut":[7],"opening":2}'""") or first["next"].endswith("""--answer '{"opening":2,"cut":[7]}'"""), first
+    # nobody has said which one: the call it names is refused until somebody has
+    assert first["next"].endswith("""--answer '{"opening":N,"cut":[7]}'"""), first
+    run(shlex.split(first["next"])[1:], env=env, fails=1)
     assert first["status"] == "asked" and not first["opened"] and first["address"].startswith("http://127.0.0.1:"), first
     assert (run.at / first["picture"]).read_bytes()[:4] == b"\x89PNG", first
     assert answer(" --wait 0")["status"] == "waiting"

@@ -165,7 +165,23 @@ fn timed(src: &Clip, h: &Heard, e: &Edit, pauses: bool) -> Spans {
     }
     let ums: &[(f64, f64)] = if e.ums { &[] } else { &h.ums };
     let speech = pace::without(&h.speech, ums);
-    let said = if !chosen.contains(&false) {
+    let said = if h.speech.is_empty() {
+        // no voice says where a sentence begins and ends: its written times do. What `cut` and `only` name is
+        // taken out below, at the seconds they name.
+        let by_number = Edit {
+            only: vec![],
+            cut: vec![],
+            ..e.clone()
+        };
+        let spans: Spans = match e.keep.is_some() && !h.words.is_empty() {
+            true => parts(&self::chosen(h, &by_number), &h.words, src.seconds)
+                .iter()
+                .map(|p| (p.start, p.end))
+                .collect(),
+            false => vec![(0.0, src.seconds)],
+        };
+        pace::without(&spans, ums)
+    } else if !chosen.contains(&false) {
         if speech.is_empty() || pauses {
             pace::without(&[(0.0, src.seconds)], ums)
         } else {
@@ -730,6 +746,33 @@ mod tests {
         let (k, g) = with_pauses(&c, &h, &e);
         assert_eq!(gap_times(&c, g[0]), (2., 3.84));
         assert_eq!(k.len(), 3);
+    }
+
+    #[test]
+    fn sentences_are_taken_out_where_no_voice_was_found() {
+        let (c, mut h) = talk(10.0);
+        for i in [4, 9] {
+            h.words[i].text = "end.".into();
+        }
+        h = Heard::new(h.words, vec![], "en".into(), String::new(), true);
+        let of = |keep: Option<Vec<usize>>, cut: &[(f64, f64)]| {
+            let cut = cut.to_vec();
+            kept(
+                &c,
+                &h,
+                &Edit {
+                    keep,
+                    cut,
+                    ..Edit::default()
+                },
+            )
+        };
+        assert_eq!(of(None, &[]), [(0.0, 10.0)]);
+        assert_eq!(of(None, &[(2.0, 3.0)]), [(0.0, 2.0), (3.0, 10.0)]);
+        let first = of(Some(vec![1]), &[]);
+        assert!(near(&first, &[(0.0, 2.45)]), "{first:?}");
+        let two = of(Some(vec![1, 3]), &[(0.0, 1.0)]);
+        assert!(near(&two, &[(1.0, 2.45), (4.95, 10.0)]), "{two:?}");
     }
 
     #[test]
