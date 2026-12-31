@@ -155,8 +155,12 @@ pub fn main() {
     } else {
         cmd.push("-an".into());
     }
-    let span = nz(&meta["duration"]).unwrap_or(vdur);
-    let mut cmd = with_mapped_chapters(cmd, &meta, |t| span - t, Some(span));
+    let (length, origin) = if span.is_some() {
+        (frames / rate, crate::decision::chapter_origin(&meta))
+    } else {
+        (nz(&meta["duration"]).unwrap_or(vdur), 0.)
+    };
+    let mut cmd = with_mapped_chapters(cmd, &meta, |t| length - (t - origin), Some(length));
     cmd.push(output.clone());
     run_ffmpeg(cmd, true);
 

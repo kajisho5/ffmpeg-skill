@@ -162,19 +162,20 @@ fn remove(p: &Path) -> io::Result<()> {
 
 const MANAGED: [&str; 2] = ["SKILL.md", "LICENSE"];
 
-/// Only these two regular files belong to the distributor. Never follow
-/// a link into a different project or replace a directory of user data.
+/// Only these two files belong to the distributor. A link is moved aside as a link, never followed,
+/// and a directory of user data is not replaced.
 fn replacements(folder: &Path) -> io::Result<Vec<&'static str>> {
-    if folder.is_symlink() {
-        return Err(io::Error::other(
-            "the skill folder is a link; use its real location",
-        ));
-    }
     let mut found = vec![];
+    // the link goes, and nothing in the folder it points to is touched
+    if folder.is_symlink() {
+        return Ok(found);
+    }
     for name in MANAGED {
         match folder.join(name).symlink_metadata() {
-            Ok(m) if m.is_file() => found.push(name),
-            Ok(_) => return Err(io::Error::other(format!("{name} is not a regular file"))),
+            Ok(m) if m.is_dir() => {
+                return Err(io::Error::other(format!("{name} is a folder, not a file")));
+            }
+            Ok(_) => found.push(name),
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(e) => return Err(e),
         }
@@ -223,9 +224,28 @@ fn replace_skill(folder: &Path, stage: &Path, existing: &[&str]) -> io::Result<(
     Ok(())
 }
 
+/// What version 4 put beside its SKILL.md and nothing uses any more. It stays, since it may have been
+/// changed by hand, and is named.
+fn of_version_4(folder: &Path) -> Vec<&'static str> {
+    let package = std::fs::read_to_string(folder.join("package.json")).unwrap_or_default();
+    let package = serde_json::from_str::<Value>(&package).unwrap_or_default();
+    if folder.is_symlink() || package["name"] != NAME {
+        return vec![];
+    }
+    let old = ["scripts", "templates", "references", "docs", "mcp"];
+    old.into_iter()
+        .chain(["package.json"])
+        .filter(|n| folder.join(n).exists())
+        .collect()
+}
+
 /// An interrupted update may have moved the ownership marker out of
-/// the live folder. Never guess which backup to restore or delete.
+/// the live folder. Never guess which backup to restore or delete. Where both files are in place,
+/// it only stopped before it cleaned up.
 fn interrupted(folder: &Path) -> Option<PathBuf> {
+    if MANAGED.iter().all(|n| folder.join(n).is_file()) {
+        return None;
+    }
     let parent = folder.parent()?;
     let prefix = format!("{NAME}.tmp-");
     std::fs::read_dir(parent).ok()?.flatten().find_map(|entry| {
@@ -239,17 +259,52 @@ fn interrupted(folder: &Path) -> Option<PathBuf> {
     })
 }
 
+/// A new, empty stage beside the skill. A process id comes back, so an interrupted setup can have left
+/// the name this one would take: that folder is left alone and the next free number is used.
+fn new_stage(parent: &Path) -> io::Result<PathBuf> {
+    let mut id = std::process::id();
+    loop {
+        let stage = parent.join(format!("{NAME}.tmp-{id}"));
+        match std::fs::create_dir(&stage) {
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => id = id.wrapping_add(1),
+            made => return made.map(|()| stage),
+        }
+    }
+}
+
+/// The new folder in the place of a link, which comes back when that fails.
+fn replace_link(folder: &Path, stage: &Path) -> io::Result<()> {
+    let aside = new_stage(folder.parent().unwrap_or(Path::new(".")))?;
+    let backup = aside.join("original");
+    let link = backup.join(NAME);
+    let change = std::fs::create_dir(&backup)
+        .and_then(|()| std::fs::rename(folder, &link))
+        .and_then(|()| {
+            std::fs::rename(stage, folder).or_else(|e| {
+                std::fs::rename(&link, folder).map_err(|back| {
+                    io::Error::other(format!("{e}; the link is in {}: {back}", backup.display()))
+                })?;
+                Err(e)
+            })
+        });
+    // a link that could not be put back stays where the message says
+    if change.is_ok() || link.symlink_metadata().is_err() {
+        remove(&aside)?;
+    }
+    change
+}
+
 fn put_skill(folder: &Path, text: &str) -> io::Result<()> {
     let existing = replacements(folder)?;
     let parent = folder.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(parent)?;
-    let stage = parent.join(format!("{NAME}.tmp-{}", std::process::id()));
-    // A previous interrupted installation may still hold the originals.
-    std::fs::create_dir(&stage)?;
+    let stage = new_stage(parent)?;
     let written = std::fs::write(stage.join("SKILL.md"), text)
         .and_then(|()| std::fs::write(stage.join("LICENSE"), LICENSE))
         .and_then(|()| {
-            if folder.exists() {
+            if folder.is_symlink() {
+                replace_link(folder, &stage)
+            } else if folder.exists() {
                 replace_skill(folder, &stage, &existing)
             } else {
                 std::fs::rename(&stage, folder)
@@ -536,6 +591,8 @@ pub fn run(a: &Parsed) {
             replacements(&t.folder).unwrap_or_else(|e| die(format!("{}: {e}", t.folder.display())))
         })
         .collect();
+    let links: Vec<bool> = all.iter().map(|t| t.folder.is_symlink()).collect();
+    let old: Vec<_> = all.iter().map(|t| of_version_4(&t.folder)).collect();
     let program = own_place();
     let say = |lines: &[String], doc: Value| {
         if st().json {
@@ -551,6 +608,12 @@ pub fn run(a: &Parsed) {
                 let mut doc = json!({"agent":t.agent,"folder":t.folder});
                 if st().dry_run && !replace[i].is_empty() {
                     doc["replace"] = json!(replace[i]);
+                }
+                if links[i] {
+                    doc["replaces_link"] = json!(true);
+                }
+                if !old[i].is_empty() {
+                    doc["left_from_version_4"] = json!(old[i]);
                 }
                 doc
             })
@@ -575,6 +638,12 @@ pub fn run(a: &Parsed) {
                     t.folder.display()
                 ));
             }
+        }
+        for t in all.iter().zip(&links).filter(|(_, link)| **link) {
+            lines.push(format!(
+                "would put a folder in place of the link {}; what it points to stays",
+                t.0.folder.display()
+            ));
         }
         lines.push(format!("would put the program in {}", program.display()));
         let missing = ["ffmpeg", "ffprobe"]
@@ -618,6 +687,13 @@ pub fn run(a: &Parsed) {
             "{}: the skill is in {}",
             t.agent,
             t.folder.display()
+        ));
+    }
+    for (t, files) in all.iter().zip(&old).filter(|(_, f)| !f.is_empty()) {
+        lines.push(format!(
+            "! left from version 4 in {} and used no more: {}; delete them unless you changed them",
+            t.folder.display(),
+            files.join(", ")
         ));
     }
     lines.push(match &named {
@@ -798,6 +874,32 @@ mod tests {
             1,
             "nothing stays beside it"
         );
+        // A setup stopped while it staged leaves the name this process would take.
+        let stopped = d.join(format!("{NAME}.tmp-{}", std::process::id()));
+        std::fs::create_dir(&stopped).unwrap();
+        std::fs::write(stopped.join("SKILL.md"), "stopped").unwrap();
+        assert!(interrupted(&folder).is_none());
+        put_skill(&folder, "newer").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(folder.join("SKILL.md")).unwrap(),
+            "newer"
+        );
+        assert_eq!(
+            std::fs::read_to_string(stopped.join("SKILL.md")).unwrap(),
+            "stopped"
+        );
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 2);
+        std::fs::remove_dir_all(&stopped).unwrap();
+        // Where the new folder cannot take the link's place, the link is there again.
+        #[cfg(unix)]
+        {
+            let link = d.join("other").join(NAME);
+            std::fs::create_dir(d.join("other")).unwrap();
+            std::os::unix::fs::symlink(&folder, &link).unwrap();
+            assert!(replace_link(&link, &d.join("not there")).is_err());
+            assert_eq!(std::fs::read_link(&link).unwrap(), folder);
+            assert_eq!(std::fs::read_dir(d.join("other")).unwrap().count(), 1);
+        }
         std::fs::remove_dir_all(d).unwrap();
     }
 }

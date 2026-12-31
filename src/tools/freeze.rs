@@ -293,10 +293,14 @@ pub fn main() {
     }
     let dropped = if !holds_end {
         let moved = if at_start { lead } else { actual_hold };
+        let origin = span.map_or(0., |_| crate::decision::chapter_origin(&meta));
         let mut cmd = with_mapped_chapters(
             cmd,
             &meta,
-            |t| if t >= cut_at - 1e-6 { t + moved } else { t },
+            |t| {
+                let t = t - origin;
+                if t >= cut_at - 1e-6 { t + moved } else { t }
+            },
             None,
         );
         cmd.push(output.clone());

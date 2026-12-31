@@ -1299,13 +1299,31 @@ pub fn offset_frames(span: f64, rate: f64) -> i64 {
     (span * rate - 1e-6).ceil().max(1.) as i64
 }
 
+/// Where the chapters of such a file count from: its clock, or its first moment when one of them would
+/// be before that (FFmpeg moves the streams with -output_ts_offset, and not the chapters).
+pub fn chapter_origin(meta: &Value) -> f64 {
+    let origin = file_origin(meta);
+    let before = |c: &Value| c["start"].as_f64().unwrap_or(0.) < origin - 1e-3;
+    if meta["chapters"]
+        .as_array()
+        .is_some_and(|c| c.iter().any(before))
+    {
+        0.
+    } else {
+        origin
+    }
+}
+
 pub fn offset_filters(meta: &Value, span: f64, rate: f64) -> (String, String) {
     let frames = offset_frames(span, rate);
+    // The picture starts on a whole frame. The 21 ms of AAC priming are half a frame at 24 fps, where
+    // Matroska's whole milliseconds fell on either side in turn: a third of the frames was lost.
+    let lead = (stream_starts(meta).0 * rate).round().max(0.) / rate;
     let end = frames as f64 / rate;
     let grid = frame_durations(meta, rate);
     (
         format!(
-            "{grid}:start_time=0,tpad=stop_mode=clone:stop={frames},trim=end_frame={frames},setpts=PTS-STARTPTS,"
+            "setpts=PTS-STARTPTS+{lead:.6}/TB,{grid}:start_time=0,tpad=stop_mode=clone:stop={frames},trim=end_frame={frames},setpts=PTS-STARTPTS,"
         ),
         format!(
             "aresample=async=1:first_pts=0,apad=whole_dur={end:.6},atrim=end={end:.6},asetpts=N/SR/TB,"
