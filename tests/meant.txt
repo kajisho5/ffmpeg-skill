@@ -11,3 +11,13 @@
 5.6.6 | metadata | --title '' | Say "title removed" after verifying deletion so the log distinguishes clearing a tag from writing one.
 5.6.8 | make short | --details | Limit the final caption's display padding to the exported clip duration.
 5.6.9 | check | --levels of a sound | An explicit signal range requirement on a file without video must fail with a reason.
+5.6.11 | fit | a trim of MPEG-TS | A trim from before the late first picture no longer writes "-ss -0.000": the output is the same.
+5.6.11 | silence | attachments into M | A seek to 0 is no longer written into the call: the output is the same.
+5.6.11 | silence | MPEG-TS | A seek to 0 is no longer written into the call: the output is the same.
+5.6.11 | cut | attachments into Matroska | A seek to 0 is no longer written into the call: the output is the same.
+5.6.11 | cut | from MPEG-TS | A seek to 0 is no longer written into the call: the output is the same.
+5.6.11 | cut | a late sound in MPEG-TS | A seek to 0 is no longer written into the call: the output is the same.
+5.6.11 | cut | --segments from Matroska | A seek to 0 is no longer written into the call: the output is the same.
+5.6.11 | cut | --smart of a transport stream | A seek to 0 is no longer written into the call: the output is the same.
+5.6.11 | cut | --audition of a copy | A part from before the first picture ends on its own frames, and a seek to 0 is not written.
+5.6.11 | cut | an odd frame, several ranges | The first part ends on its own frames: the pictures are the same, the sound of the next part lies 0.2 ms elsewhere.

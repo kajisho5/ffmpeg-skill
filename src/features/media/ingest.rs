@@ -240,23 +240,34 @@ pub(super) fn tree(src: &str, out: &str, p: &Map<String, Value>) -> Answer {
             if digest(&tmp)? != sha {
                 return Err(format!("staged copy mismatch: {key}"));
             }
-            // The day it was shot is often written nowhere else.
-            if let Ok(shot) = fs::metadata(&input).and_then(|m| m.modified()) {
-                files::dated(Path::new(&tmp), shot);
-            }
             files::put_new(&tmp, &output).map_err(|e| format!("{output}: {e}"))?;
         }
         let (actual, read_id, bytes, _) = hashes(&output)?;
         if actual != sha || id != read_id || size != bytes {
             return Err(format!("destination readback mismatch: {key}"));
         }
+        // The day it was shot is often written nowhere else.
+        if let Ok(shot) = fs::metadata(&input).and_then(|m| m.modified()) {
+            files::dated(Path::new(&output), shot);
+        }
         write!(rows,r#"<hash><path size="{size}" lastmodificationdate="{mtime}">{}</path><c4 action="original">{id}</c4></hash>"#,xml(key)).unwrap();
         entries.push(json!({"path":key,"size":size,"sha256":sha,"mtime":mtime}));
     }
     let mut latest = BTreeMap::new();
-    walk(src, &mut vec![], &mut latest, &mut vec![])?;
-    if latest != inventory {
+    let (mut now_there, mut made) = (vec![], vec![]);
+    walk(src, &mut vec![], &mut latest, &mut now_there)?;
+    folders.sort();
+    now_there.sort();
+    if latest != inventory || now_there != folders {
         return Err("source inventory changed during copy".into());
+    }
+    // Two folders whose names differ in case alone are one on a disk that does not tell them apart.
+    walk(out, &mut vec![], &mut BTreeMap::new(), &mut made)?;
+    if let Some(lost) = folders.iter().find(|f| !made.contains(f)) {
+        return Err(format!(
+            "the destination cannot hold the folder {} beside another of nearly the same name",
+            lost.join("/")
+        ));
     }
     let manifest = json!({"schema":"ingest/manifest@1","tool":concat!("ffmpeg-skill ",env!("CARGO_PKG_VERSION")),"source":src,"created_at":now,"hash":"sha256","files":entries});
     check_path(&dir, true)?;

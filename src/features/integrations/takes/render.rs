@@ -83,14 +83,24 @@ fn edges(r: &Range, t: &Take, pad: f64, hz: f64) -> Result<(f64, u64), String> {
         wanted.is_some_and(|(from, to)| start > from + 1e-7 || end < to - 1e-7)
     };
     if length > hi - lo + 0.001 || splits(start, start + length) {
-        // Neighbours that leave no room for whole frames: the wanted words stay in full, and the cut
-        // lands less than a frame inside the neighbour, under the fade.
         let (from, to) = wanted.unwrap_or((r.start, r.end));
-        frames = ((to - from) * hz - 1e-6).ceil().max(1.) as u64;
+        // The whole frames that fit, when they hold what is wanted.
+        frames = ((b - a) * hz + 1e-6).floor() as u64;
         length = frames as f64 / hz;
-        start = (from - (length - (to - from)) / 2.)
-            .min(t.meta.duration - length)
-            .max(0.);
+        start = a.max(to - length);
+        if length < to - from - 1e-7 {
+            // Neighbours that leave no room for them: the wanted words stay in full, and the cut lands
+            // inside the neighbour, no further than the fade hides.
+            const FADE: f64 = 0.03;
+            frames = ((to - from) * hz - 1e-6).ceil().max(1.) as u64;
+            length = frames as f64 / hz;
+            start = (from - (length - (to - from)) / 2.)
+                .min((hi + FADE).min(t.meta.duration) - length)
+                .max((lo - FADE).max(0.));
+            if start + length > hi + FADE + 1e-6 {
+                length = 0.;
+            }
+        }
     }
     if length < 0.06 || splits(start, start + length) {
         return Err(format!(
@@ -665,4 +675,71 @@ fn load_all(base: &str, edl: &Edl) -> Result<BTreeMap<String, Take>, String> {
         );
     }
     Ok(takes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cut(
+        words: &[(f64, f64)],
+        range: (f64, f64),
+        long: f64,
+        hz: f64,
+    ) -> Result<(f64, f64), String> {
+        let range = Range {
+            source: "a".into(),
+            start: range.0,
+            end: range.1,
+            grade: None,
+            note: None,
+            beat: None,
+            reason: None,
+            quote: None,
+        };
+        let words = words
+            .iter()
+            .map(|&(start, end)| Word {
+                text: "x".into(),
+                start,
+                end,
+                kind: "word".into(),
+                speaker_id: None,
+            })
+            .collect();
+        let take = Take {
+            track: 0,
+            path: String::new(),
+            words,
+            meta: Meta {
+                duration: long,
+                audio: true,
+                tracks: 1,
+                audio_duration: None,
+                wave_track: 0,
+                aspect: 1.,
+                fps: "25".into(),
+                width: 16,
+                height: 16,
+                hdr: false,
+                colour: String::new(),
+                frames: None,
+            },
+        };
+        edges(&range, &take, 0.05, hz).map(|(start, n)| (start, start + n as f64 / hz))
+    }
+
+    #[test]
+    fn a_range_keeps_its_length_and_its_words() {
+        // 10.1 s are 252.5 frames: 252 of them, and not the last word alone
+        let (a, b) = cut(&[(9.9, 10.1)], (0., 10.1), 10.1, 25.).unwrap();
+        assert!(a < 0.04 && b > 10.1 - 1e-6 && b < 10.1 + 1e-6, "{a} {b}");
+        // between two neighbours: the word whole, and at most a fade of what stands beside it
+        let near = [(0.5, 1.), (1., 1.31), (1.31, 2.)];
+        let (a, b) = cut(&near, (1., 1.31), 3., 25.).unwrap();
+        assert!(a <= 1. && b >= 1.31 && a > 0.97 && b < 1.34, "{a} {b}");
+        // one frame a second cannot part them
+        let near = [(0.6, 1.), (1., 1.1), (1.1, 1.5)];
+        assert!(cut(&near, (1., 1.1), 3., 1.).is_err());
+    }
 }

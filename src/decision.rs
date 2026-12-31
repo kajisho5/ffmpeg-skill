@@ -1781,7 +1781,7 @@ pub fn audio_codec_of(ext: &str) -> Option<Vec<String>> {
 /// The name of a project's sound between two steps, in its private stage folder.
 pub const BETWEEN_STEPS: &str = ".between.wav";
 /// Sound between two steps is floating point: sixteen bits would cut off what a later step turns down.
-fn between_steps(path: &str) -> bool {
+pub fn between_steps(path: &str) -> bool {
     path.ends_with(BETWEEN_STEPS)
         && crate::os::basename(&crate::os::dirname(path)).starts_with(".ffskill-")
 }

@@ -239,7 +239,9 @@ pub(super) fn generate(doc: &Value) -> Answer {
                     out.push(c);
                     let rest = &text[i + c.len_utf8()..];
                     if c == '<'
-                        && rest.starts_with(|n: char| n == '/' || n.is_ascii_alphabetic())
+                        && rest
+                            .trim_start()
+                            .starts_with(|n: char| n == '/' || n.is_ascii_alphabetic())
                         && rest.contains('>')
                     {
                         out.push('\u{2060}');
