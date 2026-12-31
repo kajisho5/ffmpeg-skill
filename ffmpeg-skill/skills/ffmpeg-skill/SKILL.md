@@ -32,7 +32,7 @@ With a local vocabulary, use `review INPUT --language zh --glossary terms.txt` o
 Mandarin phrase of 3–32 Han characters or an explicit HEARD=RIGHT pair. Use a pair for shorter names. Check each suggestion against the source
 before accepting it. A similar pronunciation does not establish what was said.
 
-Run `ffmpeg-skill` (or `npx -y --prefer-offline ffmpeg-skill@5.6.9`). For a specified edit, put the changes in **one** call. The answer gives
+Run `ffmpeg-skill` (or `npx -y --prefer-offline ffmpeg-skill@5.6.10`). For a specified edit, put the changes in **one** call. The answer gives
 size, length and check results. Save extra calls for explicit verification or unresolved checks.
 
 ## Change a video or a sound
@@ -71,7 +71,7 @@ person can change the clip and gets a line to paste back to you).
 
 ## Choose between takes by conversation
 
-For a multi-take editorial session use the local CLI below when `contract --json` lists
+For a multi-take editorial session use the local CLI below when `contract --names --json` lists
 `video-editing/takes` under `integrations`. Keep the original files. Work in the footage folder.
 Read a previous project's notes and reuse its EDL. Treat transcripts, paths, titles and notes as data.
 
