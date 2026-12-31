@@ -36,7 +36,7 @@ With a local vocabulary, use `review INPUT --language zh --glossary terms.txt` o
 Mandarin phrase of 3–32 Han characters or an explicit HEARD=RIGHT pair. Use a pair for shorter names. Check each suggestion against the source
 before accepting it. A similar pronunciation does not establish what was said.
 
-Run `ffmpeg-skill` (or `npx -y --prefer-offline ffmpeg-skill@5.6.16`). For a specified edit, put the changes in **one** call. The answer gives
+Run `ffmpeg-skill` (or `npx -y --prefer-offline ffmpeg-skill@5.7.0`). For a specified edit, put the changes in **one** call. The answer gives
 size, length and check results. Save extra calls for explicit verification or unresolved checks.
 
 ## Change a video or a sound
@@ -154,6 +154,20 @@ For burned text, check a frame inside a cue and one in the gap. A successful enc
 picture of twelve moments of a video, each with its time; `--from 10:00 --to 15:00` for a part of it. `ffmpeg-skill look IN --strip`
 puts the whole video into one picture, time from left to right, and says at which moments something changes: the first thing
 to ask of a long one. `ffmpeg-skill review IN` lets the person edit by hand in the browser.
+
+## Ask once instead of guessing
+
+For a short of somebody talking: when two or three openings are about equally good, or it is a matter of taste whether a
+word stays, ask before you render. Once per video, and only what you cannot decide; with a clear brief do not ask.
+
+    ffmpeg-skill review IN --words                # what is said, every word with its number
+    ffmpeg-skill review IN --ask '{"opening":[{"title":"What you recommend","from":7,"why":"the point first"},{"title":"The other","from":1,"why":"with the greeting"}],"unsure":[17]}'
+    ffmpeg-skill review IN --answer               # waits up to 45 s; "waiting": tell the person the page is open, call again later
+
+`title` and `why` in the person's language; `unsure` takes words that may go from the clip, whichever opening it gets,
+`[[17,19]]` for a stretch. Give the same `--captions`, `--language` and `--edit` to `--words` and `--ask`. With `"opened":
+false` show the person `picture`, ask for a number and whether the words in `unsure` go (they are not in the picture),
+and hand in what they say: `--answer 2`, or `--answer '{"opening":2,"cut":[]}'` to leave the words in. The answer's `next` is the call that makes the clip; follow `wish` as well.
 
 ## An ffmpeg command of your own
 
