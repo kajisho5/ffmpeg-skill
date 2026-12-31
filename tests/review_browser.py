@@ -183,15 +183,18 @@ def mandarin(browser, app, at):
             proc.terminate()
         proc.wait(timeout=15)
     (at/"corrected.json").write_text(json.dumps(edit),encoding="utf-8")
+    (at/"share").mkdir()
     doc = json.loads(subprocess.check_output([app,"make","short","talk.mp4","--captions","draft.srt",
         "--language","zh","--edit","corrected.json","--page","--no-picture","--details","--json",
-        "-o","corrected.mp4"],cwd=at))
+        "-o","share/corrected.mp4"],cwd=at))
     assert doc["cut_times"] == times
     assert "".join(c[2] for c in doc["captions"]).replace(" ","").replace("\n","") == "口播素材改到滿意"
     page = browser.new_page()
-    page.set_content((at/"corrected.html").read_text(encoding="utf-8"))
+    page.set_content((at/"share"/"corrected.html").read_text(encoding="utf-8"))
     page.wait_for_function("!!plan && !asking")
     assert page.evaluate("edit") == edit and page.evaluate("about.words") == words
+    assert "<PATH_TO:draft.srt>" in page.locator("#external").inner_text()
+    assert "<PATH_TO:draft.srt>" in page.evaluate("command()")
     assert "".join(page.locator(".row p").all_text_contents()) == "口播素材改到滿意"
     page.close()
 

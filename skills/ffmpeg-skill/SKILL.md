@@ -29,7 +29,7 @@ when available and verify names and specialized terms against the recording.
 
 With a local vocabulary, use `review INPUT --language zh --glossary terms.txt` or
 `make short INPUT --language zh --glossary terms.txt --sentences --json`. Each line is a
-Mandarin phrase or an explicit HEARD=RIGHT pair. Check each suggestion against the source
+Mandarin phrase of 3–32 Han characters or an explicit HEARD=RIGHT pair. Use a pair for shorter names. Check each suggestion against the source
 before accepting it. A similar pronunciation does not establish what was said.
 
 Run `ffmpeg-skill` (or `npx -y ffmpeg-skill`). For a specified edit, put the changes in **one** call. The answer gives

@@ -133,8 +133,9 @@ impl Glossary {
             .words
             .iter()
             .map(|w| {
-                let t = ((w.start + w.end) * 500.0).round() / 1000.0;
-                let unique = (latest * 1000.0).round() < t * 1000.0 && w.start < t && t < w.end;
+                let millis = ((w.start + w.end) * 500.0).round();
+                let t = millis / 1000.0;
+                let unique = (latest * 1000.0).round() < millis && w.start < t && t < w.end;
                 latest = latest.max(w.end);
                 unique.then_some(t)
             })
@@ -257,6 +258,18 @@ mod tests {
         h.language = "zh".into();
         h.words[0].end = 1.7;
         assert!(glossary.check(&h).is_empty());
+    }
+
+    #[test]
+    fn alias_never_targets_an_earlier_word_in_a_millisecond_tie() {
+        let mut h = spoken(&["earlier", "ffm"]);
+        h.words[0].end = 2.007;
+        h.words[1].start = 1.987;
+        h.words[1].end = 2.027;
+        let glossary = Glossary::parse("ffm=FFmpeg");
+        assert!(glossary.check(&h).is_empty());
+        h.words[0].end = 2.006;
+        assert_eq!(glossary.check(&h)[0]["fix"], json!([[2.007, "FFmpeg"]]));
     }
 
     #[test]

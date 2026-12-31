@@ -2,7 +2,7 @@
 
 python3 benchmarks/mandarin.py PROGRAM MODEL_DIR CLIP REFERENCE.txt 口播素材 改到滿意
 Reference is plain UTF-8, without timecodes. Each test term must occur exactly once.
-The score uses the uncorrected review transcript. No subtitle file is supplied.
+The score uses the recognizer output before filler removal. No subtitle file is supplied.
 """
 import argparse
 import hashlib
@@ -33,22 +33,18 @@ def distance(ref, got):
 def trial(args, reference, folder, language):
     name = language or "auto"
     cmd = [args.program, "make", "short", args.clip, "--model", args.model,
-           "--no-cache", "--page", "--no-picture", "--details", "--json", "--keep-pauses",
-           "--keep-ums", "--glossary", "terms.txt", "-o", name+".mp4"]
+           "--sentences", "--raw-words", "--json", "--glossary", "terms.txt"]
     if language:
         cmd += ["--language", language]
     env = dict(os.environ, FFMPEG_SKILL_CACHE=str(folder/"cache"))
     env.pop("FFMPEG_SKILL_LISTENER", None)
     doc = json.loads(subprocess.check_output(cmd, cwd=folder, env=env))
-    page = (folder / doc["page"]).read_text(encoding="utf-8")
-    data, _ = json.JSONDecoder().raw_decode(page.split("const DATA = ", 1)[1])
-    about = data["about"]
-    if not about["known"] or not about["words"] or data["edit"].get("fix"):
+    if not doc["raw_words"]:
         raise ValueError("Need an unedited model transcript with word timings")
-    heard = letters("".join(w[0] for w in about["words"]))
+    heard = letters("".join(w[0] for w in doc["raw_words"]))
     errors = distance(reference, heard)
-    return {"requested": name, "language": about["language"], "from": about["from"],
-            "words": about["words"], "character_errors": errors, "characters": len(reference),
+    return {"requested": name, "language": doc["language"], "from": doc["from"],
+            "words": doc["raw_words"], "character_errors": errors, "characters": len(reference),
             "cer": errors / len(reference),
             "exact_occurrences": {term: heard.count(term) for term in args.terms},
             "suggestions": doc["suggestions"]}

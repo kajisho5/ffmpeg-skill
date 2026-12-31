@@ -107,9 +107,14 @@ def review_mandarin_terms_are_choices_on_the_source_clock(run):
     assert [(v["heard"],v["suggested"]) for v in hits] == [("口播素菜","口播素材"),("改刀滿意","改到滿意")], hits
     assert [v["source"] for v in hits] == [[.5,1.5],[2.5,3.5]]
     assert all(v["basis"] == "pinyin" for v in hits)
-    doc = run(with_terms+"--page --details --no-picture -o before.mp4")
+    (run.at / "private").mkdir(exist_ok=True)
+    shutil.copy(run.at/"zh.srt", run.at/"private"/"draft.srt")
+    (run.at / "public").mkdir(exist_ok=True)
+    doc = run(with_terms.replace("zh.srt","private/draft.srt")+"--page --details --no-picture -o public/before.mp4")
     html = (run.at / doc["page"]).read_text(encoding="utf-8")
     data,_ = json.JSONDecoder().raw_decode(html.split("const DATA = ",1)[1])
+    assert "private/draft.srt" not in html
+    assert data["about"]["replay"] == ["--captions","<PATH_TO:draft.srt>","--language","zh"]
     assert "其他私密詞" not in html and "private-terms.txt" not in html
     assert doc["suggestions"] == hits == data["about"]["suggestions"]
     edit = data["edit"]
@@ -126,6 +131,25 @@ def review_mandarin_terms_are_choices_on_the_source_clock(run):
     terms.write_text("改到滿意\n", encoding="utf-8")
     assert run(with_terms+"--sentences")["suggestions"] == hits[1:]
     run(base+"--glossary absent.txt --sentences",fails=1)
+
+
+@case
+def review_raw_words_include_mandarin_fillers(run):
+    (run.at/"says.py").write_text("""import json
+print(json.dumps({"language":"zh","words":[{"word": "呃，", "start":0.2, "end":0.6},
+                                        {"word":"口播素材", "start":1.0, "end":2.0}]}))
+""",encoding="utf-8")
+    env={"FFMPEG_SKILL_LISTENER":f'"{sys.executable}" says.py {{wav}}'}
+    words="make short a.mp4 --language zh --sentences"
+    first=run(words,env=env)
+    assert "raw_words" not in first
+    doc=run(words+" --raw-words",env=env)
+    # The external listener aligns boundaries to the audio before returning words.
+    filler,term=doc["raw_words"]
+    assert (filler[0],term[0]) == ("呃，","口播素材"), doc
+    assert 0 <= filler[1] < .4 < filler[2] <= term[1] < 1.5 < term[2] <= 4, doc
+    assert "呃" not in str(doc["sentences"]) and first["sentences"] == doc["sentences"],doc
+    run(words+" --raw-words --captions zh.srt",fails=1)
 
 
 @case

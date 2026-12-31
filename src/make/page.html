@@ -1050,6 +1050,10 @@ function checks() {
     made.url ? el('a', {class: 'plain', href: made.url, download: made.name}, say('Save a copy', 'この端末に保存')) : '');
 }
 const quote = s => /^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, "'\\''")}'`;
+function requiredInputs() {
+  const missing = (about.replay || []).filter(s => s.startsWith('<PATH_TO:'));
+  return missing.length ? say('Supply these local paths before running the command', '実行前にローカルのパスを指定してください') + ' — ' + missing.join(', ') : '';
+}
 const command = () => `ffmpeg-skill make short ${quote(about.path)}${(about.replay || []).map(v => " " + quote(v)).join("")} --edit ${quote(JSON.stringify(edit))}`;
 async function copy(text, done) {
   try { await navigator.clipboard.writeText(text); return toast(done); } catch {}
@@ -1066,7 +1070,7 @@ async function copy(text, done) {
   dialog.onclose = () => dialog.remove();
   document.body.append(dialog); dialog.showModal(); box.select();
 }
-const forAI = () => copy(say(`Make the clip with this edit:\n${command()}`, `この編集で動画を作ってください:\n${command()}`), say('Copied. Paste it to your AI.', 'コピーしました。AIに貼り付けてください。'));
+const forAI = () => copy((requiredInputs() ? requiredInputs() + '\n' : '') + say(`Make the clip with this edit:\n${command()}`, `この編集で動画を作ってください:\n${command()}`), say('Copied. Paste it to your AI.', 'コピーしました。AIに貼り付けてください。'));
 function handover() {
   return el('section', {}, DATA.live ? el('button', {class: 'plain', style: 'margin:0', onclick: forAI}, say('Copy for your AI', 'AIに渡す文をコピー')) : '',
     plan?.cut_times?.length ? el('button', {id:'copyCuts', class:'plain', disabled:plan.of !== edit, onclick:copyCuts}, say('Copy cut times', 'カット時刻をコピー')) : '',
@@ -1183,6 +1187,10 @@ async function begin() {
           ? say('The source exceeds 300 seconds.', '元の映像が300秒を超えています。')
           : say('Could not embed the preview.', 'プレビューを埋め込めませんでした。');
         $('external').textContent = why + ' ' + say('Keep this HTML with the original file', 'このHTMLの再生には元ファイルが必要です') + ' (' + s.source + ')';
+        $('external').hidden = false;
+      }
+      if (requiredInputs()) {
+        $('external').append(el('div', {}, requiredInputs()));
         $('external').hidden = false;
       }
       engine = await carried();

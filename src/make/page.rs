@@ -41,7 +41,24 @@ fn replay(ask: &Ask, folder: Option<&Path>) -> Vec<String> {
     ] {
         if let Some(v) = v {
             args.push(flag.to_owned());
-            args.push(folder.map_or_else(|| v.clone(), |d| seen_from(d, v)));
+            let path = Path::new(v);
+            let file = flag == "--captions"
+                || (flag == "--model" && (path.is_dir() || path.components().count() > 1));
+            if let Some(dir) = folder
+                && file
+            {
+                let near = std::fs::canonicalize(dir)
+                    .ok()
+                    .zip(std::fs::canonicalize(path).ok())
+                    .and_then(|(home, full)| full.strip_prefix(home).ok().map(Path::to_owned));
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                args.push(near.map_or_else(
+                    || format!("<PATH_TO:{name}>"),
+                    |p| p.to_string_lossy().into_owned(),
+                ));
+            } else {
+                args.push(v.clone());
+            }
         }
     }
     args

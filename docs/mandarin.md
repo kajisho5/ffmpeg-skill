@@ -18,7 +18,9 @@ Without one, install a local speech model first. Check **Source** to hear the or
 then **Apply** only if that spelling fits. For example, 素菜 can mean a vegetable dish.
 Undo reverses the change. Save the edit and reuse the same recording, transcript or
 model, language and listening range on reopening. The saved corrections use source
-time and no longer need the vocabulary file.
+time and no longer need the vocabulary file. A shared page marks a caption file
+or model folder outside its directory as `<PATH_TO:name>`. Replace each marker
+in the copied command with its actual local path before running it.
 
 ## What gets suggested
 
@@ -61,6 +63,8 @@ The test runs the local model twice, once with automatic language detection and
 once with explicit `zh`. It records the actual language and model. Character error
 rate is the character edit distance divided by the reference length after NFC
 normalization and removal of whitespace and punctuation. It can exceed 100%.
-Exact term counts are separate. The test scores raw review words, before any
-corrections or line wrapping. Listen at each occurrence to verify context.
+Exact term counts are separate. The test uses `make short --sentences --json --raw-words` to bypass the
+ordinary transcript cache and score the recognizer's words before filler removal,
+correction or line wrapping. Suggestion indices refer to the review transcript,
+which omits fillers. Use source times to compare it with the raw words. Listen at each occurrence to verify context.
 A fixture with supplied subtitles tests the correction workflow only.

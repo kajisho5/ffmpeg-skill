@@ -86,6 +86,11 @@ fn options() -> Vec<Opt> {
             Val::None,
         ),
         flag(
+            "--raw-words",
+            "raw_words",
+            "with --sentences --json: listen anew and include model words before filler removal",
+        ),
+        flag(
             "--sentences",
             "sentences",
             "only list what is said, numbered, and write nothing",
@@ -352,13 +357,18 @@ fn named(e: &mut Edit, a: &Parsed, h: &Heard) {
     }
 }
 
+struct Report<'a> {
+    suggestions: Option<&'a [Value]>,
+    raw: Option<Vec<Value>>,
+}
+
 /// `needs_choice`: the clip would be too long, and which words matter is not for a program to say.
 fn ask(
     (input, only): (&str, Option<&str>),
     h: &Heard,
     kept: &[(f64, f64)],
     most: f64,
-    suggestions: Option<&[Value]>,
+    report: Report,
     only_list: bool,
     part: Option<(usize, usize)>,
 ) -> ! {
@@ -400,7 +410,12 @@ fn ask(
             .filter(|(i, _)| listed.contains(i))
             .map(|(i, s)| json!([i + 1, few(own(s)), s.text]));
         doc.insert("sentences".into(), list.collect());
-        if let Some(items) = suggestions {
+        if let Some(raw) = report.raw {
+            doc.insert("raw_words".into(), Value::Array(raw));
+            doc.insert("language".into(), json!(h.language));
+            doc.insert("from".into(), json!(h.from));
+        }
+        if let Some(items) = report.suggestions {
             let inside = |v: &&Value| {
                 v["sentence"]
                     .as_u64()
@@ -490,7 +505,14 @@ pub fn main() {
             "add --sentences",
         );
     }
-    let cache = Cache::about(&src.path, !a.flag("no_cache"));
+    let mut raw = a.flag("raw_words").then(Vec::new);
+    if raw.is_some()
+        && (!a.flag("sentences") || !st().json || part.is_some() || text("captions").is_some())
+    {
+        die("--raw-words requires --sentences --json without --part or --captions");
+    }
+    // The ordinary speech cache only stores the transcript after filler removal.
+    let cache = Cache::about(&src.path, raw.is_none() && !a.flag("no_cache"));
 
     // what is so
     let glossary = Glossary::read(text("glossary"));
@@ -500,7 +522,7 @@ pub fn main() {
         model: text("model"),
         within: facts::hull(&e, &src),
     };
-    let (h, seen) = facts::both(&src, &hearing, &cache);
+    let (h, seen) = facts::both(&src, &hearing, &cache, raw.as_mut());
     let suggestions = glossary.as_ref().map(|list| list.check(&h));
     clock.lap("listen and look");
     named(&mut e, &a, &h);
@@ -515,7 +537,10 @@ pub fn main() {
             &h,
             &kept,
             e.most(),
-            suggestions.as_deref(),
+            Report {
+                suggestions: suggestions.as_deref(),
+                raw,
+            },
             true,
             part,
         );
@@ -528,7 +553,10 @@ pub fn main() {
                 &h,
                 &kept,
                 e.most(),
-                suggestions.as_deref(),
+                Report {
+                    suggestions: suggestions.as_deref(),
+                    raw: None,
+                },
                 false,
                 None,
             );
