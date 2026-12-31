@@ -19,6 +19,14 @@
   has no hole at the joins, and the timeline is as long as the film.
 - Hold the last picture for as long as the sound goes on, and fail `edit` when the picture stops
   before the sound.
+- Read the sound before a picture that starts late. `cut`, `edit` and `fit --from-center` lost it when they
+  began before the first picture, up to a second. `cut` of several parts from there no longer brings one
+  picture too many, and the picture starts at 0 with FFmpeg 9 as well.
+- Keep the word times of a project right when the picture starts late, when speech goes on after the last
+  picture, and for Matroska in and out. Words moved by the late start, and some of these projects were
+  refused with "render differs from timeline".
+- Say the right number of frames for a Matroska clip in `join`, and play the silence before a late sound at the
+  new speed in `fit --method speed`.
 
 ## 5.6.10
 

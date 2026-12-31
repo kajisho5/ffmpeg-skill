@@ -164,7 +164,11 @@ fn sequence(src: &str, out: &str, p: &Value, punch: bool) -> Answer {
     };
     // On the frames of the source, once: cut one by one, every part was rounded up to a whole picture,
     // so frames came twice and the sound had a hole at each join.
-    let frame = |t: f64| (t * fps).round() / fps;
+    let origin = ffskill::decision::stream_starts(&info).0;
+    let frame = |t: f64| {
+        let on = origin + ((t - origin) * fps).round() / fps;
+        if on < 0.5 / fps { 0. } else { on }
+    };
     let spans: Vec<_> = spans
         .into_iter()
         .map(|(a, b, f)| {

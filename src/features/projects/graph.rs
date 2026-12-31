@@ -477,7 +477,7 @@ impl Plan {
             }
             if self.domain == "video-editing" {
                 let src: Vec<_> = s.refs.iter().map(|key| &clips[key]).collect();
-                let clip = timeline::Clip::apply(k, &src, &inputs[0], &s.params, &result, &probe)?;
+                let clip = timeline::Clip::apply(k, &src, &inputs, &s.params, &result, &probe)?;
                 clips.insert(s.id.clone(), clip);
             }
             records.push(json!({"operation":s.id,"kind":k,"inputs":s.refs,"duration":duration,"stream_counts":probe["stream_counts"],"measurements":result.get("measurements")}));

@@ -2331,6 +2331,77 @@ def spoken_takes_suggestions_keep_the_source_words_and_timed_overlays(run):
 
 
 @case
+def words_stay_on_tracks_that_start_or_end_apart(run):
+    from array import array
+
+    def made(name, late=0, picture=2, sound=2, lag=0):
+        run.make(f"-f lavfi -i testsrc2=s=160x90:r=25:d={picture} -c:v libx264", "v.mp4")
+        run.make(f"-itsoffset {late} -i v.mp4 -itsoffset {lag} -f lavfi -i sine=r=48000:d={sound} "
+                 "-map 0:v -map 1:a -c:v copy -c:a aac", name)
+
+    def frames(name):
+        return int(subprocess.check_output(["ffprobe", "-v", "error", "-count_packets", "-select_streams", "v:0",
+            "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", name], cwd=run.at).split(b",")[0])
+
+    def film(kind, words, *names, out="film.mp4", **params):
+        ids = [chr(97 + i) for i in range(len(names))]
+        step = dict(id="x", type=kind, params=params)
+        step.update(dict(inputs=ids) if kind == "CONCAT" else dict(input="a"))
+        reply = run(["video-editing/run", "-", "--no-overwrite"], stdin=json.dumps(dict(
+            schema="video-editing/request@1", timing=dict(a=dict(words=[dict(start=x, end=y, text="w") for x, y in words])),
+            project=dict(id="p", sources=[dict(id=i, path=n) for i, n in zip(ids, names)], operations=[step],
+                         outputs=[dict(id="o", operation="x", path=out)]))))["result"]["outputs"][0]
+        (run.at / out).unlink()
+        return [w["start"] for w in reply["timing"]["words"]], float(reply["timeline"]["duration"]["seconds"])
+
+    def near(got, starts, long):
+        assert len(got[0]) == len(starts) and all(abs(x - y) < .021 for x, y in zip(got[0], starts)), (got, starts)
+        assert abs(got[1] - long) < .021, (got, long)
+
+    made("b.mp4", picture=1, sound=1)
+    made("late.mp4", late=.48, sound=2.48)
+    word = [(1.48, 1.6)]
+    near(film("CONCAT", word, "late.mp4", "b.mp4"), [1], 3)
+    near(film("SPEED", word, "late.mp4", factor=2), [.74], 1.24)
+    near(film("TRIM", word, "late.mp4", start=.2, end=2.4), [1.28], 2.2)
+    near(film("CONDENSE", word, "late.mp4", segments=[dict(start=.8, end=1.2, label="c")], rules=dict(c="cut")), [1.08], 2.08)
+    near(film("PUNCH_IN", word, "late.mp4", start=1, end=1.4, scale=1.2, subject=dict(x=20, y=20, width=80, height=45)), [1.48], 2.48)
+    # Speech goes on behind the last picture, which is held for it.
+    made("tail.mp4", sound=2.4)
+    word = [(2.12, 2.32)]
+    near(film("CONCAT", word, "tail.mp4", "b.mp4"), [2.12], 3.4)
+    near(film("REVERSE", word, "tail.mp4"), [.08], 2.4)
+    near(film("PUNCH_IN", word, "tail.mp4", start=1, end=1.4, scale=1.2, subject=dict(x=20, y=20, width=80, height=45)), [2.12], 2.4)
+    # Matroska says no length and no count of frames for a stream.
+    made("a.mkv")
+    near(film("CONCAT", [(1, 1.2)], "a.mkv", "b.mp4"), [1], 3)
+    near(film("CONCAT", [(1, 1.2)], "b.mp4", "a.mkv", out="film.mkv"), [], 3)
+    near(film("SPEED", [(1, 1.2)], "a.mkv", factor=2, out="film.mkv"), [.5], 1)
+    assert run("join a.mkv b.mp4 -o joined.mp4")["clip_frames"] == [50, 25] and frames("joined.mp4") == 75
+    # A first part from before the picture brought one picture too many behind the last part.
+    run("cut late.mp4 --segments 0.2-1.0,1.4-2.0 --accurate -o parts.mp4")
+    assert frames("parts.mp4") == 35, frames("parts.mp4")
+
+    def begins(name):
+        heard = array("f", subprocess.check_output(["ffmpeg", "-v", "error", "-i", name, "-af", "aresample=async=1:first_pts=0",
+                                                    "-ar", "48000", "-ac", "1", "-f", "f32le", "-"], cwd=run.at))
+        if sys.byteorder == "big":
+            heard.byteswap()
+        return next(i for i, v in enumerate(heard) if abs(v) > .03) / 48000
+
+    # The silence before a sound that starts late is played at the new speed as well.
+    made("lag.mp4", lag=.4, sound=1.6)
+    run("fit lag.mp4 --duration 1 --method speed -o quick.mp4")
+    assert abs(begins("quick.mp4") - .2) < .03, begins("quick.mp4")
+    # A seek to before the first picture lands on it, and the sound up to there was not read.
+    made("later.mp4", late=1.6, sound=3.6)
+    for call in ("cut later.mp4 --start 0.8 --end 2.8 --accurate", "cut later.mp4 --segments 0.8-1.8,2-3 --accurate",
+                 "edit later.mp4 --from 0.8 --to 2.8", "fit later.mp4 --duration 2 --method trim --from-center"):
+        run(call + " -o early.mp4")
+        assert begins("early.mp4") < .02 and frames("early.mp4") >= 28, (call, begins("early.mp4"), frames("early.mp4"))
+
+
+@case
 def spoken_takes_keep_the_colour_of_every_source(run):
     # Every segment is labelled BT.709; the samples of other sources were left as they were.
     wanted = (208, 96, 48)

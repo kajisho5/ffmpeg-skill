@@ -429,9 +429,8 @@ fn cut_one(
             cmd.extend(["-af".into(), format!("{head}atrim=end={dur:.6},{pad}")]);
         } else {
             let m = c::seek_margin(meta, start);
+            cmd.extend(crate::decision::seek_args(meta, start - m));
             cmd.extend([
-                "-ss".into(),
-                format!("{:.6}", start - m),
                 "-i".into(),
                 src.to_string(),
                 "-ss".into(),
@@ -442,6 +441,12 @@ fn cut_one(
             cmd.extend(stream_maps(meta, dst, false));
             if !c::cfr_filter_seek(meta, 0.0).is_empty() {
                 cmd.extend(["-vf".into(), c::cfr_filter_seek(meta, m)]);
+            } else if start < crate::decision::late_picture(meta)
+                && let Some(rate) = meta["video"]["r_frame_rate"].as_str()
+            {
+                // FFmpeg 9 leaves a hole before the first picture, where 6 to 8 hold it.
+                let hold = c::fps_from(rate, m);
+                cmd.extend(["-vf".into(), hold]);
             }
         }
         cmd.extend(strs(&["-sn", "-dn"]));

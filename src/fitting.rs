@@ -261,9 +261,7 @@ pub fn chain_with_rate(chain: &str, rate_filter: &str) -> String {
 
 /// decision.seek_margin(meta, at): how far before `at` an input seek starts.
 pub fn seek_margin(meta: &Value, at: f64) -> f64 {
-    let fmt = meta["format"].as_str().unwrap_or("");
-    let by_timestamp = fmt.split(',').any(|f| f == "mpegts" || f == "mpeg");
-    (if by_timestamp { 10.0f64 } else { 1.0 }).min(at).max(0.0)
+    crate::decision::seek_margin(meta, at)
 }
 
 /// placement.bbox(diff, W, H): (x, y, width, height) of the nonzero bytes, None when all are zero.

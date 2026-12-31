@@ -1314,11 +1314,15 @@ pub fn chapter_origin(meta: &Value) -> f64 {
     }
 }
 
+/// The picture starts on a whole frame. The 21 ms of AAC priming are half a frame at 24 fps, where
+/// Matroska's whole milliseconds fell on either side in turn: a third of the frames was lost.
+pub fn offset_lead(meta: &Value, rate: f64) -> f64 {
+    (stream_starts(meta).0 * rate).round().max(0.) / rate
+}
+
 pub fn offset_filters(meta: &Value, span: f64, rate: f64) -> (String, String) {
     let frames = offset_frames(span, rate);
-    // The picture starts on a whole frame. The 21 ms of AAC priming are half a frame at 24 fps, where
-    // Matroska's whole milliseconds fell on either side in turn: a third of the frames was lost.
-    let lead = (stream_starts(meta).0 * rate).round().max(0.) / rate;
+    let lead = offset_lead(meta, rate);
     let end = frames as f64 / rate;
     let grid = frame_durations(meta, rate);
     (
@@ -1977,7 +1981,25 @@ pub fn seek_margin(meta: &Value, at: f64) -> f64 {
     let by_timestamp = fmt.split(',').any(|f| f == "mpegts" || f == "mpeg");
     let m = if by_timestamp { 10.0 } else { 1.0 };
     let low = if at < m { at } else { m };
+    if at - low < late_picture(meta) {
+        return at.max(0.0);
+    }
     if low > 0.0 { low } else { 0.0 }
+}
+
+/// When the first picture comes, if that is after the start of the file. An input seek to any place
+/// before it lands on that picture, and the sound up to there is never read.
+pub fn late_picture(meta: &Value) -> f64 {
+    let at = stream_starts(meta).0;
+    if at > 0.001 { at } else { 0.0 }
+}
+
+/// The input seek to `to`: none to the start of a file whose picture comes late.
+pub fn seek_args(meta: &Value, to: f64) -> Vec<String> {
+    if to <= 0.0 && late_picture(meta) > 0.0 {
+        return vec![];
+    }
+    vec!["-ss".into(), format!("{to:.6}")]
 }
 
 /// x264_args(crf, preset, keep_bt709=False): the SDR line with no BT.709 tags and no matrix

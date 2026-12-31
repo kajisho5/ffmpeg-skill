@@ -83,10 +83,7 @@ pub fn own_end(s: &Value) -> Option<f64> {
 
 /// decision.seek_margin(meta, at): how far before `at` an input seek starts.
 pub fn seek_margin(meta: &Value, at: f64) -> f64 {
-    let fmt = meta["format"].as_str().unwrap_or("");
-    let by_ts = fmt.split(',').any(|f| f == "mpegts" || f == "mpeg");
-    let m = if by_ts { 10.0 } else { 1.0 };
-    0.0f64.max(if at < m { at } else { m })
+    crate::decision::seek_margin(meta, at)
 }
 
 /// decision.graph_with_cfr(graph, label, meta): the conform's fps filter after `label`.
@@ -1273,6 +1270,11 @@ pub fn predicted_join_steps(parts: &[String]) -> Vec<Option<f64>> {
         .collect()
 }
 
+/// Pictures at `rate` from `seek` on, the first one there held back to it.
+pub fn fps_from(rate: &str, seek: f64) -> String {
+    format!("setpts=PTS-{seek:.6}/TB,fps={rate}:start_time=0,settb=AVTB,setpts=PTS+{seek:.6}/TB")
+}
+
 /// decision.cfr_filter(meta, seek=seek)
 pub fn cfr_filter_seek(meta: &Value, seek: f64) -> String {
     let args = cfr_args(meta, None);
@@ -1281,9 +1283,7 @@ pub fn cfr_filter_seek(meta: &Value, seek: f64) -> String {
     }
     let rate = &args[args.iter().position(|a| a == "-r").unwrap() + 1];
     if seek > 0.0 {
-        return format!(
-            "setpts=PTS-{seek:.6}/TB,fps={rate}:start_time=0,settb=AVTB,setpts=PTS+{seek:.6}/TB"
-        );
+        return fps_from(rate, seek);
     }
     format!("fps={rate}")
 }
@@ -1361,9 +1361,8 @@ fn join_chunk(
         let (s, e) = (*s, *e);
         let d = e - s;
         let m = seek_margin(meta, s);
+        cmd.extend(crate::decision::seek_args(meta, s - m));
         cmd.extend([
-            "-ss".into(),
-            format!("{:.6}", s - m),
             "-t".into(),
             format!("{:.6}", m + d + 1.0),
             "-reinit_filter".into(),
@@ -1386,8 +1385,17 @@ fn join_chunk(
             } else {
                 String::new()
             };
+            // A part from before the first picture holds that picture here: left to the end of the
+            // chain, the gap came back as a picture too many behind the last part.
+            let lead = match rate_arg {
+                Some(r) if rate != 0.0 && v0 - s > half => format!(
+                    ",fps={r}:start_time=0,trim=end_frame={}",
+                    ((b - a) * rate).round()
+                ),
+                _ => String::new(),
+            };
             graph.push(format!(
-                "[{i}:{PROBED_VIDEO}]{pad}trim=start={:.6}:end={:.6},setpts=PTS-{a:.6}/TB[v{i}]",
+                "[{i}:{PROBED_VIDEO}]{pad}trim=start={:.6}:end={:.6},setpts=PTS-{a:.6}/TB{lead}[v{i}]",
                 a - half,
                 b - half
             ));
