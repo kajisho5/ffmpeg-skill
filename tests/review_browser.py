@@ -102,6 +102,166 @@ def portable(browser, at, width):
     return edit, times
 
 
+def keyboard(browser, at):
+    """Choose, take out, put back and correct words with keys alone, and what a screen reader is told of it."""
+    page = browser.new_page(viewport={"width": 1280, "height": 844}, locale="en-US")
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.set_content((at / "trimmed.html").read_text(encoding="utf-8"))
+    page.wait_for_function("typeof plan !== 'undefined' && !!plan && !asking")
+    js, press = page.evaluate, page.keyboard.press
+    words = [w[0].strip() for w in js("about.words")]
+    assert words == ["One", "fox.", "Two", "fox.", "Three", "fox."], words
+
+    def on():
+        """The word with the focus, as it is told: its name, and whether it is selected."""
+        page.wait_for_function("!asking")
+        return js("(w=>w.role==='option'?[+w.dataset.i,w.getAttribute('aria-label')||w.textContent,w.getAttribute('aria-selected')==='true']:w.tagName)(document.activeElement)")
+
+    stops = "[...document.querySelectorAll('#said [tabindex=\"0\"]')].map(e=>e.closest('.row')===rows[%d].row)"
+    for _ in range(40):
+        press("Tab")
+        if js("document.activeElement.classList.contains('w')"):
+            break
+    assert on() == [0, "One", False] and js("getComputedStyle(document.activeElement).outlineStyle") == "solid"
+    # one word and the two buttons of its row, not every word and every row
+    assert js(stops % 0) == [True] * 3
+    press("ArrowLeft")
+    assert on() == [0, "One", True]
+    press("ArrowRight")
+    assert on() == [1, "fox.", True] and js("sel") == [1, 1] and page.locator("#pop").is_visible()
+    assert abs(js("pos-about.words[1][1]")) < 0.05
+    press("ArrowDown")
+    assert on()[0] == 3 and js(stops % 1) == [True] * 3
+    press("ArrowUp")
+    assert on()[0] == 1
+    press("Shift+ArrowRight")
+    press("Shift+ArrowRight")
+    assert js("sel") == [1, 3] and on() == [3, "fox.", True]
+    press("Shift+ArrowLeft")
+    assert js("sel") == [1, 2] and js("[...document.querySelectorAll('#said [aria-selected=true]')].length") == 2
+
+    # out, and back, from the same place
+    press("Escape")
+    assert js("sel") is None and page.locator("#pop").is_hidden() and on() == [2, "Two", False]
+    press("Delete")
+    assert on() == [2, "Two, taken out", False] and js("stays()[2]") is False
+    assert js("document.getElementById('told').textContent") == "Taken out: Two"
+    press("Delete")
+    assert on() == [2, "Two", False] and js("stays()[2]") is True
+
+    # a correction, one that is given up, and the focus after each
+    press("Enter")
+    assert on() == "INPUT" and js("document.activeElement.parentElement.getAttribute('role')") == "none"
+    page.keyboard.type("Too")
+    press("Enter")
+    assert on() == [2, "Too, changed", False] and js("edit.fix.length") == 1
+    press("Enter")
+    page.keyboard.type("Tow")
+    press("Escape")
+    assert on() == [2, "Too, changed", False] and js("edit.fix.length") == 1
+    # a button of the small window
+    press("ArrowRight")
+    page.locator("#pop button").first.focus()
+    press("Enter")
+    assert on() == [3, "fox., taken out", False]
+
+    # out of the list the arrows are frames
+    press("Tab")
+    assert on() == "BUTTON"
+    before = js("pos")
+    press("ArrowRight")
+    assert js("sel") is None and abs(js("pos") - before - 1 / js("fps()")) < 0.005
+
+    # with the pointer a word is chosen as ever, takes no focus, and the arrows stay frames
+    page.locator(".w").nth(4).click()
+    assert js("sel") == [4, 4] and on() == "BODY"
+    before = js("pos")
+    press("ArrowRight")
+    assert js("sel") == [4, 4] and abs(js("pos") - before - 1 / js("fps()")) < 0.005
+    page.locator(".w").nth(5).click(modifiers=["Shift"])
+    assert js("sel") == [4, 5]
+    tree = page.locator("#said").aria_snapshot()
+    assert 'listbox "Row 2"' in tree and 'option "Too, changed"' in tree and "[selected]" in tree, tree
+
+    # from a choice made with the pointer the keys go on where it ended
+    def to_word():
+        page.locator("#said .times button").first.focus()
+        for _ in range(12):
+            if js("document.activeElement.classList.contains('w')"):
+                return
+            press("Tab")
+        raise AssertionError("no word got the focus: " + js("document.activeElement.outerHTML.slice(0,200)"))
+
+    page.locator(".w").nth(3).click()
+    to_word()
+    press("Shift+ArrowRight")
+    assert js("sel") == [3, 4], js("sel")
+    page.locator(".w").nth(1).hover()
+    page.mouse.down()
+    page.locator(".w").nth(2).hover()
+    page.mouse.up()
+    assert js("sel") == [1, 2] and js("at") == 2
+    press("Escape")
+
+    # a click on another word while one is corrected: the keys are on the other one
+    page.locator(".w").nth(0).dblclick()
+    assert on() == "INPUT"
+    page.locator(".w").nth(5).click()
+    assert js("[at, sel]") == [5, [5, 5]] and js(stops % 2) == [True] * 3
+    press("Escape")
+
+    # what is refused is not told as done
+    js("document.getElementById('told').textContent=''; true")
+    edit = js("JSON.stringify(edit)")
+    js("sel=[0,5]; words(); true")
+    press("Delete")
+    page.wait_for_function("!asking")
+    assert js("JSON.stringify(edit)") == edit and js("document.getElementById('told').textContent") == ""
+
+    # a stretch of time keeps its own small window while the words scroll
+    to_word()
+    press("ArrowLeft")
+    press("x")
+    assert js("!!range")
+    before = page.locator("#pop").inner_text()
+    js("$('said').dispatchEvent(new Event('scroll')); true")
+    assert page.locator("#pop").is_hidden() or page.locator("#pop").inner_text() == before
+    press("Escape")
+
+    # a word that goes on in the next line leaves no line out
+    js('''about.rows=[[0,6,1]]; about.unspaced=true; at=0; sel=null;
+          about.words.forEach((w,i)=>w[0]="\u6e2f\u306e\u53e4\u3044\u8239\u3092\u5857\u308b\u4eba\u305f\u3061".repeat(i===3?3:1)); transcript(); words(); true''')
+    lines = js("[...new Set(spans.flatMap(w=>[...w.getClientRects()].map(r=>Math.round(r.top))))].length")
+    assert js("spans[3].getClientRects().length") > 1 and lines > 3, (lines, js("spans.map(w=>w.textContent)"))
+    has = "[...spans[at].getClientRects()].map(r=>Math.round(r.top + document.getElementById('said').scrollTop))"
+    js("spans[0].focus(); true")
+    for key in ("ArrowDown", "ArrowUp"):
+        for _ in range(lines):
+            old, was = js(has), js("at")
+            press(key)
+            new = js(has)
+            if js("at") == was:
+                break
+            step = min(new) - max(old) if key == "ArrowDown" else min(old) - max(new)
+            assert step <= 30, (key, was, old, new)
+        ends = js("(all=>[Math.min(...all),Math.max(...all)])(spans.flatMap(w=>[...w.getClientRects()].map(r=>Math.round(r.top + document.getElementById('said').scrollTop))))")
+        assert ends[key == "ArrowDown"] in js(has), (key, ends, js(has))
+    js("about.rows=undefined; about.unspaced=false; true")
+
+    # from right to left, past a number and a Latin word
+    js("""about.words.forEach((w,i)=>w[0]=["\u05e9\u05dc\u05d5\u05dd","\u05db\u05df","2024","\u05d8\u05d5\u05d1","ok","\u05dc\u05d0"][i]);
+          at=0; sel=null; transcript(); words(); true""")
+    js("spans[0].focus(); true")
+    for i in range(1, 6):
+        press("ArrowLeft")
+        assert js("at") == i, (i, js("at"))
+    press("ArrowRight")
+    assert js("at") == 4
+    assert not errors, errors
+    page.close()
+
+
 def live(browser, app, at):
     proc = subprocess.Popen([app, "review", "talk.mp4", "--no-open", "--language", "en",
                              "--captions", "talk.srt"], stdout=subprocess.PIPE, text=True, cwd=at)
@@ -239,6 +399,7 @@ def main(app):
         browser = playwright.chromium.launch(executable_path=shutil.which("chromium"), headless=True)
         for width in [1280, 390, 320]:
             edit, times = portable(browser, at, width)
+        keyboard(browser, at)
         restored = render(app, at, "restored", "--edit", json.dumps(edit))
         assert restored["cut_times"] == times
         pause = next(c for c in restored["conditions"] if c["name"] == "longest_pause")
@@ -251,7 +412,7 @@ def main(app):
         live(browser, app, at)
         mandarin(browser, app, at)
         browser.close()
-        print("ok    shared review, mobile history, clipboard, source times, restored pauses and live render")
+        print("ok    shared review, words by keys alone, mobile history, clipboard, source times, restored pauses and live render")
 
 
 if __name__ == "__main__":

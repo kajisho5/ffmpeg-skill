@@ -1,5 +1,11 @@
 # Changelog
 
+## 5.6.14
+
+- Edit the words of the review page without a mouse. Tab goes to the words, the arrows from word to word and from line
+  to line, Shift with them chooses several, Enter corrects, Delete takes out or puts back, and Escape lets go. A screen
+  reader is told the word and what became of it. With the pointer everything is as it was.
+
 ## 5.6.13
 
 - Say to agents that your own recordings, and files you trust, are edited right here without a sandbox. The advice on

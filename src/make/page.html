@@ -69,8 +69,9 @@ select{appearance:none;background:var(--raise) url("data:image/svg+xml,%3Csvg xm
 #manual textarea{display:block;width:100%;height:160px;margin-top:12px;color:inherit;background:var(--raise)}
 .row p{margin:0;font-size:16px;line-height:28px;overflow-wrap:anywhere;touch-action:manipulation;user-select:none;-webkit-user-select:none}
 
-.w{border-radius:5px;padding:2px 1px;cursor:text;transition:background .12s,color .12s}
+.w{border-radius:5px;padding:2px 1px;scroll-margin:44px;cursor:text;transition:background .12s,color .12s}
 .w:hover{background:var(--raise)}
+.w:focus-visible{outline-offset:1px;border-radius:5px}
 .w.sel{background:#4a430f;color:#fff}
 .w.unsure{text-decoration:underline dotted var(--faint) 1.5px;text-underline-offset:5px}
 .w.fixed{text-decoration:underline solid var(--lit) 1.5px;text-underline-offset:5px}
@@ -149,6 +150,7 @@ select{appearance:none;background:var(--raise) url("data:image/svg+xml,%3Csvg xm
 #toast{position:fixed;left:50%;bottom:150px;transform:translate(-50%,12px);opacity:0;pointer-events:none;background:var(--text);color:var(--ink);font-weight:600;border-radius:10px;padding:10px 16px;max-width:min(560px,92vw);transition:.2s;z-index:9}
 #toast.on{opacity:1;transform:translate(-50%,0)}
 #toast.bad{background:var(--bad)}
+.unseen{position:fixed;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 #keys{border:0;border-radius:14px;background:var(--panel);color:var(--text);padding:22px 26px;box-shadow:0 20px 80px #000c}
 #keys::backdrop{background:#0008}
 #keys dl{display:grid;grid-template-columns:auto 1fr;gap:8px 18px;margin:0}
@@ -205,6 +207,7 @@ select{appearance:none;background:var(--raise) url("data:image/svg+xml,%3Csvg xm
 <footer id="line"><canvas id="tl"></canvas></footer>
 <div id="pop" hidden></div>
 <div id="toast" role="status"></div>
+<div id="told" class="unseen" role="status"></div>
 <dialog id="keys"></dialog>
 <video id="v0" playsinline preload="auto" hidden></video><video id="v1" playsinline preload="auto" muted hidden></video><video id="v2" playsinline preload="metadata" muted hidden></video>
 <script type="text/plain" id="film">/*FILM*/</script>
@@ -429,7 +432,7 @@ function fixed() {
   }
   return f;
 }
-function take(a, b, away) { const s = stays(); s.fill(!away, a, b + 1); keepOnly(s); }
+function take(a, b, away) { const s = stays(); s.fill(!away, a, b + 1); keepOnly(s); return s.some(Boolean); }
 
 /* ---------- time: `pos` is a moment of the source ---------- */
 const whole = () => [[0, about ? about.seconds : 0]];
@@ -705,7 +708,8 @@ pic.onpointerup = () => {
 };
 
 /* ---------- the words ---------- */
-let spans = [], rows = [];
+// `at` is the word the keys are on: the one word that Tab stops at
+let spans = [], rows = [], at = 0, leftward = false;
 function transcript() {
   const box = $('said'); box.textContent = ''; spans = []; rows = [];
   if (!about.words) {
@@ -721,16 +725,27 @@ function transcript() {
   }
   if (about.suggestions?.length) box.append(el('details', {id:'terms', open:true}));
   (about.rows || about.sentences).forEach(([a, b, number], i) => {
-    const p = el('p');
+    const p = el('p', {role: 'listbox', 'aria-multiselectable': 'true', 'aria-label': `${say('Row', '行')} ${number || i + 1}`});
     for (let j = a; j < b; j++) {
-      const w = el('span', {class: 'w', 'data-i': j}, about.words[j][0].trim());
+      const w = el('span', {class: 'w', 'data-i': j, role: 'option', tabindex: '-1', 'aria-selected': 'false'}, about.words[j][0].trim());
       spans[j] = w; p.append(w, about.unspaced ? '' : ' ');
     }
-    const n = el('button', {title: say('Take this row out, or put it back', 'この行を消す / 戻す'), onclick: () => { const on = stays().slice(a, b).some(Boolean); take(a, b - 1, on); }}, String(number || i + 1));
+    const n = el('button', {tabindex: '-1', title: say('Take this row out, or put it back', 'この行を消す / 戻す'), onclick: () => { const on = stays().slice(a, b).some(Boolean); take(a, b - 1, on); }}, String(number || i + 1));
     const t = el('div', {class:'times'});
     const row = el('div', {class: 'row'}, n, p, t);
-    rows.push({row, t, a, b}); box.append(row);
+    rows.push({row, n, t, a, b}); box.append(row);
   });
+  leftward = about.words.filter(w => /[\u0590-\u08ff]/.test(w[0])).length * 2 > about.words.length;
+  stop(clamp(at, 0, spans.length - 1));
+}
+// Tab goes to one word and to the buttons of its row, however many words there are.
+function stop(i) {
+  const turn = to => {
+    if (spans[at]) spans[at].tabIndex = to;
+    const r = rows.find(r => at >= r.a && at < r.b);
+    if (r) for (const b of [r.n, r.t.firstElementChild]) if (b) b.tabIndex = to;
+  };
+  turn(-1); at = i; turn(0);
 }
 function suggestions(stay, fixedWords) {
   const list = $('terms');
@@ -763,12 +778,17 @@ function words() {
     // ten thousand of them, and one stroke changes a few
     if (w.looks !== looks) w.className = w.looks = looks;
     if (w.says !== says) w.title = w.says = says;
+    // what a colour or a line through it says to the eye
+    const heard = [text, !s[i] && say('taken out', '消した'), f && say('changed', '直した'), says].filter(Boolean).join(', ');
+    if (w.heard !== heard) { w.heard = heard; if (heard === text) w.removeAttribute('aria-label'); else w.setAttribute('aria-label', heard); }
+    const on = String(!!sel && i >= sel[0] && i <= sel[1]);
+    if (w.on !== on) w.setAttribute('aria-selected', w.on = on);
   });
   for (const r of rows) {
     let i = r.a; while (i < r.b && !s[i]) i++;
     r.row.classList.toggle('off', i === r.b);
     const time = about.words[i < r.b ? i : r.a][1];
-    const source = el('button', {title: about.name, onclick: () => {
+    const source = el('button', {title: about.name, tabindex: at >= r.a && at < r.b ? '0' : '-1', onclick: () => {
       play(false); look('source'); go(time);
     }}, say('Source ', '元 ') + stamp(time));
     r.t.replaceChildren(source);
@@ -799,7 +819,7 @@ function marks() {
 let from = null;
 $('said').addEventListener('pointerdown', e => {
   const w = e.target.closest('.w'); if (!w || e.target.tagName === 'INPUT') { if (!e.target.closest('button')) unselect(); return; }
-  const i = +w.dataset.i;
+  const i = +w.dataset.i; stop(i);
   if (e.shiftKey && sel) { sel = [Math.min(sel[0], i), Math.max(sel[1], i)]; words(); popup(); return; }
   from = i; sel = [i, i]; play(false); words();
 });
@@ -807,14 +827,57 @@ $('said').addEventListener('pointermove', e => {
   if (from === null || e.pointerType === 'touch') return;
   const at = document.elementFromPoint(e.clientX, e.clientY), w = at && at.closest('.w'); if (!w) return;
   const i = +w.dataset.i, s = [Math.min(from, i), Math.max(from, i)];
-  if (s[0] !== sel[0] || s[1] !== sel[1]) { sel = s; words(); }
+  if (s[0] !== sel[0] || s[1] !== sel[1]) { sel = s; stop(i); words(); }
 });
 window.addEventListener('pointerup', () => { if (from === null) return; from = null; if (sel) { go(about.words[sel[0]][1] + 0.01); popup(); } });
 $('said').addEventListener('dblclick', e => { const w = e.target.closest('.w'); if (w) rewrite(+w.dataset.i); });
-$('said').addEventListener('scroll', () => $('pop').hidden = true);
-function unselect() { if (!sel) return; sel = null; $('pop').hidden = true; words(); }
+$('said').addEventListener('scroll', () => {
+  if (sel && !range && !$('pop').hidden && keyed() && seen(spans[at])) popup(); else $('pop').hidden = true;
+});
+// A word keeps the focus only when the keys brought it there: with the pointer everything is as it was.
+$('said').addEventListener('focusin', e => {
+  if (!e.target.classList.contains('w')) return;
+  if (e.target.matches(':focus-visible')) stop(+e.target.dataset.i); else e.target.blur();
+});
+const keyed = () => !!spans[at] && document.activeElement === spans[at];
+function seen(w) { const r = w.getBoundingClientRect(), q = $('said').getBoundingClientRect(); return r.bottom > q.top && r.top < q.bottom; }
+function walk(key, more) {
+  if (more && sel && at !== sel[0] && at !== sel[1]) stop(sel[1]);
+  let to = at;
+  if (key === 'arrowleft' || key === 'arrowright') to += (key === 'arrowright') !== leftward ? 1 : -1;
+  else {
+    // the nearest word of the line above or below; a word can go on in the next line, so it is asked line by line
+    const d = key === 'arrowdown' ? 1 : -1, middle = r => (r.left + r.right) / 2;
+    const parts = w => { const all = [...w.getClientRects()]; return d > 0 ? all : all.reverse(); };
+    const here = parts(spans[at]).at(-1), half = here.height / 2;
+    let line = null, best = Infinity, past = false;
+    for (let i = at + d; spans[i] && !past; i += d) {
+      for (const r of parts(spans[i])) {
+        if (d * (r.top - here.top) <= half) continue;
+        if (line === null) line = r.top;
+        if (d * (r.top - line) > half) { past = true; break; }
+        const far = Math.abs(middle(r) - middle(here));
+        if (far < best) { best = far; to = i; }
+      }
+    }
+  }
+  to = clamp(to, 0, spans.length - 1);
+  // the end of the choice that stays where it is
+  const root = !more ? to : !sel ? at : sel[0] === at ? sel[1] : sel[0];
+  if (range) unrange();
+  play(false); stop(to);
+  sel = [Math.min(root, to), Math.max(root, to)];
+  spans[to].focus({preventScroll: true}); spans[to].scrollIntoView({block: 'nearest'});
+  words(); go(about.words[to][1] + 0.01); popup();
+}
+function unselect() {
+  if (!sel) return;
+  const inside = $('pop').querySelector(':focus-visible');
+  sel = null; $('pop').hidden = true; words();
+  if (inside) spans[at].focus();
+}
 function popup() {
-  const p = $('pop'); p.textContent = '';
+  const p = $('pop'), inside = p.querySelector(':focus-visible'); p.textContent = '';
   if (!sel) return;
   const s = stays(), [a, b] = sel, on = s.slice(a, b + 1).some(Boolean);
   const key = t => el('kbd', {}, t);
@@ -827,6 +890,7 @@ function popup() {
   // Below the last line there is nothing to cover.
   const under = z.top === end.top && innerHeight - z.bottom > 60;
   over(q.top === z.top ? (q.left + z.right) / 2 : (under ? z.left : q.left) + 60, under ? z.bottom + 8 : q.top - 8, under);
+  if (inside) p.firstElementChild.focus();
 }
 function over(x, y, under) {
   const p = $('pop'); p.hidden = false; p.style.transform = under ? 'translate(-50%,0)' : '';
@@ -846,20 +910,23 @@ function rangePopup() {
 }
 function unrange() { range = null; $('pop').hidden = true; buttons(); timeline(); }
 function rewrite(i) {
-  const w = spans[i], fix = fixed(), was = fix[i] !== undefined ? fix[i] : about.words[i][0].trim();
+  const w = spans[i], back = keyed() || $('pop').querySelector(':focus-visible'), fix = fixed(), was = fix[i] !== undefined ? fix[i] : about.words[i][0].trim();
   $('pop').hidden = true; sel = null; words();
   const box = el('input', {value: was, 'aria-label': say('What was said', '正しい言葉')});
   const wide = () => { ctx.save(); ctx.font = '16px Inter, system-ui, sans-serif'; box.style.width = `${ctx.measureText(box.value).width + 14}px`; ctx.restore(); };
+  // an option has no field in it
+  w.setAttribute('role', 'none'); w.tabIndex = -1;
   w.textContent = ''; w.append(box); wide(); box.focus(); box.select();
   let left = false;
-  const end = keep => {
+  const end = (keep, here) => {
     if (left) return; left = true;
-    const v = box.value.trim(); box.remove();
+    const v = box.value.trim(); box.remove(); w.setAttribute('role', 'option'); stop(at);
     const f = {...fix};
     if (keep && v !== was) { if (v === about.words[i][0].trim()) delete f[i]; else f[i] = v; change({fix: Object.entries(f).map(([k, x]) => [+middle(about.words[k]).toFixed(2), x])}); } else words();
+    if (here && back) w.focus();
   };
   box.oninput = wide;
-  box.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter' && !e.isComposing) end(true); else if (e.key === 'Escape') end(false); };
+  box.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter' && !e.isComposing) end(true, true); else if (e.key === 'Escape') end(false, true); };
   box.onblur = () => end(true);
 }
 
@@ -1136,21 +1203,25 @@ $('done').addEventListener('timeupdate', () => {
 for (const on of ['play', 'pause', 'ended']) $('done').addEventListener(on, () => { if (view === 'done') { playing = !$('done').paused; buttons(); } });
 
 /* ---------- keys ---------- */
-const KEYS = [['Space', say('Play, pause', '再生 / 止める')], ['← →', say('One frame (with Shift: one second)', '1コマ（Shiftで1秒）')], ['⌫', say('Take the chosen words out, or put them back', '選んだ言葉を消す / 戻す')], ['↵', say('Change the chosen word', '選んだ言葉を直す')], ['X', say('Mark a stretch of time', '時間で区切る')], ['⌘Z ⇧⌘Z', say('Undo, redo', '取り消す / やり直す')], ['1 2 3', say('Clip, source, finished', '仕上がり / 元の映像 / 完成品')], ['M', say('Make it', '作る')]];
+const KEYS = [['Space', say('Play, pause', '再生 / 止める')], ['← →', say('One frame (with Shift: one second)', '1コマ（Shiftで1秒）')], ['Tab, ← → ↑ ↓', say('To the words, and from word to word (with Shift: choose more)', '言葉の一覧へ。その中では言葉から言葉へ（Shiftで範囲を広げる）')], ['⌫', say('Take the chosen words out, or put them back', '選んだ言葉を消す / 戻す')], ['↵', say('Change the chosen word', '選んだ言葉を直す')], ['X', say('Mark a stretch of time', '時間で区切る')], ['⌘Z ⇧⌘Z', say('Undo, redo', '取り消す / やり直す')], ['1 2 3', say('Clip, source, finished', '仕上がり / 元の映像 / 完成品')], ['M', say('Make it', '作る')]];
 $('help').onclick = () => { $('keys').replaceChildren(el('dl', {}, ...KEYS.flatMap(([a, b]) => [el('dt', {}, a), el('dd', {}, b)]))); $('keys').showModal(); };
 $('keys').onclick = () => $('keys').close();
 window.addEventListener('keydown', e => {
   if (e.target.closest('dialog') || !about || e.target.matches('input:not([type=color]),select,textarea')) return;
   const mod = e.metaKey || e.ctrlKey, key = e.key.toLowerCase();
-  const done = () => e.preventDefault();
+  const done = () => e.preventDefault(), word = e.target.closest('.w');
   if (mod && key === 'z') { done(); step(e.shiftKey ? 1 : -1); }
   else if (mod && key === 'y') { done(); step(1); }
   else if (mod || e.altKey) return;
   else if (e.key === ' ') { if (e.target.closest('button') && e.target.id !== 'play') return; done(); unselect(); play(); }
+  else if (word && key.startsWith('arrow')) { done(); walk(key, e.shiftKey); }
   else if (key === 'arrowleft' || key === 'arrowright') { done(); play(false); const d = (key === 'arrowleft' ? -1 : 1) * (e.shiftKey ? 1 : 1 / fps()); if (view === 'done') $('done').currentTime += d; else if (view === 'clip' && plan) go(toSource(clamp(toClip(pos) + d, 0, plan.seconds - 0.5 / fps()))); else go(pos + d); }
   else if ((key === 'backspace' || key === 'delete') && range) { done(); TIMES.out(...range); unrange(); }
-  else if ((key === 'backspace' || key === 'delete') && sel) { done(); const [a, b] = sel, on = stays().slice(a, b + 1).some(Boolean); take(a, b, on); unselect(); }
-  else if (e.key === 'Enter' && sel && !e.target.closest('button')) { done(); rewrite(sel[0]); }
+  else if ((key === 'backspace' || key === 'delete') && (sel || word)) {
+    done(); const [a, b] = sel || [at, at], on = stays().slice(a, b + 1).some(Boolean), did = take(a, b, on); unselect();
+    if (did) $('told').textContent = `${on ? say('Taken out', '消しました') : say('Put back', '戻しました')}: ${spans.slice(a, b + 1).map(w => w.textContent).join(about.unspaced ? '' : ' ')}`;
+  }
+  else if (e.key === 'Enter' && (sel || word) && !e.target.closest('button')) { done(); rewrite(sel ? sel[0] : at); }
   else if (e.key === 'Escape') { unselect(); unrange(); }
   else if (key === 'x') $('cutter').click();
   else if (key === '1') look('clip'); else if (key === '2') look('source'); else if (key === '3' && made && made.url) look('done');
