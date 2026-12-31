@@ -1,5 +1,11 @@
 # Changelog
 
+## 5.6.15
+
+- Leave the pauses in which the screen changes: `--keep-moving`, for `silence` and for `edit --no-pauses`. On a screen
+  recording the seconds after a click are silent and are what the viewer waits for. `silence --list --keep-moving`
+  names them before anything is cut. Without the option everything is as it was.
+
 ## 5.6.14
 
 - Edit the words of the review page without a mouse. Tab goes to the words, the arrows from word to word and from line
