@@ -15,6 +15,7 @@ use editing::pace::{self, Pace};
 use editing::placement::placed;
 use editing::places::Place;
 use editing::plan::{WHOLE, Window, framed, whole};
+use ffskill::moving::moving;
 use ffskill::state::{die, die_hint, note, st};
 
 /// How a part's picture fills the frame.
@@ -386,7 +387,10 @@ fn stretches(
         } else {
             let before: f64 = kept.iter().map(|k| k.1.min(end) - k.0).sum();
             let talk = pace::without(&said, &ums);
-            let talk = pace::keep(&talk, &ums, &[], end, &Pace::default());
+            let mut talk = pace::keep(&talk, &ums, &[], end, &Pace::default());
+            if w.keep_moving {
+                talk = with_moving(src, talk, &kept, &ums, did);
+            }
             kept = kept
                 .iter()
                 .flat_map(|k| {
@@ -401,6 +405,67 @@ fn stretches(
         }
     }
     kept
+}
+
+/// `talk` and the pauses around it in which the picture changes. Only those in `kept` are looked at, and where
+/// somebody hesitates (`ums`) is no pause.
+fn with_moving(
+    src: &Source,
+    talk: Vec<(f64, f64)>,
+    kept: &[(f64, f64)],
+    ums: &[(f64, f64)],
+    did: &mut Vec<String>,
+) -> Vec<(f64, f64)> {
+    if !src.meta["video"].is_object() {
+        die(format!(
+            "--keep-moving looks at the picture, and {} has none",
+            src.path
+        ));
+    }
+    let ends = talk.iter().map(|t| t.0).chain([src.seconds]);
+    let starts = [0.0].into_iter().chain(talk.iter().map(|t| t.1));
+    let pauses: Vec<_> = starts
+        .zip(ends)
+        .flat_map(|p| kept.iter().map(move |k| (p.0.max(k.0), p.1.min(k.1))))
+        .filter(|p| p.1 - p.0 > 0.01)
+        .collect();
+    let pauses = pace::without(&pauses, ums);
+    let Some(stay) = moving(&src.path, &pauses) else {
+        die(format!(
+            "--keep-moving: the picture of {} could not be read",
+            src.path
+        ));
+    };
+    if stay.is_empty() {
+        did.push("the picture changes in none of the pauses".into());
+        return talk;
+    }
+    let said = stay
+        .iter()
+        .take(5)
+        .map(|m| format!("{} to {}", clock(m.from), clock(m.to)));
+    did.push(format!(
+        "left {} in which the picture changes: {}{}",
+        match stay.len() {
+            1 => "a pause".into(),
+            n => format!("{n} pauses"),
+        },
+        said.collect::<Vec<_>>().join(", "),
+        if stay.len() > 5 { ", ..." } else { "" }
+    ));
+    let mut all: Vec<_> = talk
+        .into_iter()
+        .chain(stay.iter().map(|m| (m.from, m.to)))
+        .collect();
+    all.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut out: Vec<(f64, f64)> = vec![];
+    for t in all {
+        match out.last_mut() {
+            Some(last) if t.0 <= last.1 + 1e-6 => last.1 = last.1.max(t.1),
+            _ => out.push(t),
+        }
+    }
+    out
 }
 
 /// Where somebody only hesitates in the stretches that are used.

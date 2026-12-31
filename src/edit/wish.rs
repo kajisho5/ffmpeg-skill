@@ -117,6 +117,7 @@ pub struct Wish {
     pub last: Option<f64>,
     pub cut: Vec<(f64, f64)>,
     pub no_pauses: bool,
+    pub keep_moving: bool,
     pub no_ums: bool,
     /// The silence at both ends goes.
     pub trim: bool,
@@ -231,6 +232,7 @@ pub const WISHES: &[(&[&str], &str, Takes, &str)] = &[
     (&["--only", "--keep"], "only", One, "only these stretches, one after the other: 1:00-1:20,2:30-2:45"),
     (&["--cut", "--remove"], "cut", One, "without these stretches: 12-15,40-41.5"),
     (&["--no-pauses", "--cut-pauses", "--remove-pauses", "--no-silence", "--remove-silence", "--cut-silence"], "no_pauses", No, "take the pauses in the talking out"),
+    (&["--keep-moving"], "keep_moving", No, "with --no-pauses: leave those in which the picture changes, as after a click on a screen recording"),
     (&["--no-ums", "--cut-ums", "--remove-ums", "--no-fillers", "--remove-fillers", "--no-filler-words"], "no_ums", No, "take every um and uh in the talking out (needs setup speech)"),
     (&["--trim", "--trim-silence", "--trim-ends"], "trim", No, "take the silence at the beginning and at the end off"),
     (&["--crossfade", "--cross-fade", "--xfade", "--dissolve"], "crossfade", One, "each piece melts into the next for so many seconds, its sound too"),
@@ -990,6 +992,12 @@ pub fn read() -> Wish {
             _ => wrong("caption_clock", &v, "source or output"),
         }
     });
+    if a.flag("keep_moving") && !a.flag("no_pauses") {
+        ffskill::state::die_hint(
+            "--keep-moving says which pauses stay, and no pause is taken out here",
+            "pass --no-pauses as well",
+        );
+    }
     let w = Wish {
         inputs,
         output,
@@ -999,6 +1007,7 @@ pub fn read() -> Wish {
         last: moment("last"),
         cut: spans("cut"),
         no_pauses: a.flag("no_pauses"),
+        keep_moving: a.flag("keep_moving"),
         no_ums: a.flag("no_ums"),
         trim: a.flag("trim"),
         crossfade: positive("crossfade", "1").unwrap_or(0.0),

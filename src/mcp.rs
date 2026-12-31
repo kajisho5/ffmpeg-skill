@@ -49,7 +49,7 @@ fn tools() -> Value {
     true; for (tiktok reels shorts x linkedin youtube: that place's frame and loudness); rotate (90), flip (\"h\"), fps, \
     grayscale: true, brightness (\"+10%\"), contrast, saturation; captions (a file, or \"auto\" from the speech), \
     caption_clock (source or output), speaker_plan (turns JSON path), captions_to (\"out.srt\" or \"track\", not on the picture; to track a list of files is several languages), title, text ([\"ANNA@1-4\"], text_at \"bottom-left\"), logo, behind (a photo or video for green screen); \
-    fade, fade_in, fade_out (seconds); speed (2), no_pauses: true, no_ums: true (every um and uh out), trim: true (silence at both ends); mute: true, lufs \
+    fade, fade_in, fade_out (seconds); speed (2), no_pauses: true (keep_moving: true leaves those in which the screen changes), no_ums: true (every um and uh out), trim: true (silence at both ends); mute: true, lufs \
     (-14), clean: true (hum and noise out), gain (6 dB, or [\"-6@0:30-0:40\"] for a while), audio (replacement), music (under it); chapters (\"0:00 \
     Intro, 0:20 Talk\"), tag ([\"artist=Anna\"]); at (the moment, for one picture); overwrite: true"
                     }

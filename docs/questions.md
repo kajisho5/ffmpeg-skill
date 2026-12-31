@@ -68,8 +68,13 @@ not found.
 ## A silence in which something happens on the screen
 
 Silences are found by the sound alone, so the two seconds after a click go too. `silence --list` shows what would be
-taken out and writes nothing. Take out only the ones that may go, with `cut --remove`, or give more room around speech
-with `--margin-tail 2`.
+taken out and writes nothing.
+
+On a screen recording add `--keep-moving`, to `silence` or to `edit --no-pauses`: a pause in which the picture changes
+stays as it is. `silence --list --keep-moving` names those pauses under `kept_moving`, with the moment of the change.
+A pointer that moves is no change; a menu, a page or a window is. Somebody in front of a camera always moves, so there
+nearly every pause would stay. Or take out only the ones that may go, with `cut --remove`, or give more room around
+speech with `--margin-tail 2`.
 
 ## Letters on a light picture
 

@@ -680,6 +680,7 @@ mod tests {
             last: None,
             cut: vec![(1.5, 2.5)],
             no_pauses: false,
+            keep_moving: false,
             no_ums: false,
             trim: false,
             crossfade: 0.0,

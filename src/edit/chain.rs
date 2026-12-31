@@ -180,6 +180,10 @@ impl Call {
         if picture && (self.has(DRAWN) || self.has(FADE)) || next.has(DRAWN) && self.has(FADE) {
             return None;
         }
+        // whether the picture changes in a pause is asked of what the first call made
+        if next.has(&["keep_moving"]) && (shaped(self) || self.has(COLOUR)) {
+            return None;
+        }
         // two sizes one after the other are rounded twice, and any other two depend on which came first
         if both(SHAPE) || shaped(self) && shaped(next) {
             return None;

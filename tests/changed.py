@@ -2379,6 +2379,52 @@ def a_camera_that_began_late_is_shown_from_there(run):
 
 
 @case
+def a_pause_in_which_the_screen_changes_can_stay(run):
+    # sound but for 2-5, 6.5-9 and 11-14; the pointer moves all the time, a window opens at 7
+    run.make("""-f lavfi -i color=0xE8E8E8:s=640x360:r=25:d=16 -f lavfi -i color=0x202020:s=12x12:r=25 -f lavfi -i sine=440:d=16
+             -filter_complex "[0][1]overlay=x='100+15*t':y='150+5*sin(3*t)':shortest=1,drawbox=x=300:y=50:w=150:h=120:c=0x3060A0:t=fill:enable='gte(t,7)'[v];
+             [2]volume='if(between(t,2,5)+between(t,6.5,9)+between(t,11,14),0,1)':eval=frame[a]" -map [v] -map [a]
+             -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac""", "screen.mp4")
+    plain, stays = (run("silence screen.mp4 --list" + more) for more in ("", " --keep-moving"))
+    assert "kept_moving" not in plain and len(plain["keep"]) == 4, plain["keep"]
+    (one,) = stays["kept_moving"]
+    assert len(stays["keep"]) == 3 and stays["silences"] == plain["silences"], stays["keep"]
+    assert one["start"] < 7 <= one["changes_at"] < 7.4 and one["end"] < 9, one
+    assert abs(run("silence screen.mp4 --keep-moving -o kept.mp4")["probe"]["duration"] - stays["kept_duration"]) < 0.1
+
+    # the same with somebody talking, in one call of edit
+    said = Path(__file__).resolve().parents[1] / "crates/senses/tests/hesitating.s16"
+    run.make(f"""-f s16le -ar 16000 -ac 1 -i {shlex.quote(said.as_posix())} -filter_complex "asplit=3[a][b][c];[a]atrim=0:3.2,asetpts=N/SR/TB[x];
+             [b]atrim=0:3.2,asetpts=N/SR/TB[y];[c]atrim=0:3.2,asetpts=N/SR/TB[z];aevalsrc=0:d=2.5:s=16000,asplit[g][h];
+             [x][g][y][h][z]concat=n=5:v=0:a=1" """, "said.wav")
+    run.make("""-f lavfi -i color=0xE8E8E8:s=640x360:r=25:d=14.6 -i said.wav -vf "drawbox=x=300:y=50:w=150:h=120:c=0x3060A0:t=fill:enable='gte(t,4)'"
+             -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac -shortest""", "shown.mp4")
+    plain, stays = (run("edit shown.mp4 --no-pauses -o cut.mp4" + more) for more in ("", " --keep-moving"))
+    assert 2 < stays["seconds"] - plain["seconds"] < 3, (plain, stays)
+    assert any("a pause in which the picture changes" in d for d in stays["did"]), stays["did"]
+    # a recording that holds a picture only where something changes, and one whose picture ends before its sound
+    run.make("-i screen.mp4 -vf select='eq(n\\,0)+eq(n\\,175)+eq(n\\,399)' -fps_mode vfr -c:v libx264 -preset ultrafast -c:a copy", "seldom.mp4")
+    run.make("-i seldom.mp4 -i screen.mp4 -map 0:v -map 1:a -c copy -t 16", "seldom.mkv")
+    for name in ("seldom.mp4", "seldom.mkv"):
+        (one,) = run(f"silence {name} --list --keep-moving")["kept_moving"]
+        assert one["start"] < 7 <= one["changes_at"] < 7.4, one
+    run.make("-t 4 -i screen.mp4 -i screen.mp4 -map 0:v -map 1:a -c copy", "short.mp4")
+    assert run("silence short.mp4 --list --keep-moving")["kept_moving"] == []
+    # talk that begins at once leaves a pause too short for a picture of it
+    run.make("-ss 0.1 -i shown.mp4 -c:v libx264 -preset ultrafast -c:a aac", "soon.mp4")
+    assert any("a pause in which" in d for d in run("edit soon.mp4 --no-pauses --keep-moving -o cut.mp4")["did"])
+    # the change is outside of what a first call left: one call would see it, so none is said
+    run("edit shown.mp4 --frame 9:16 --focus left -o tall.mp4")
+    assert "in none of the pauses" in " ".join(run("edit tall.mp4 --no-pauses --keep-moving -o cut.mp4")["did"])
+    assert "one call" not in run.said, run.said
+    # it says which pauses stay: without pauses to take out, or without a picture, it says nothing
+    run("edit shown.mp4 --keep-moving -o cut.mp4", fails=1)
+    run("edit said.wav --no-pauses --keep-moving -o cut.wav", fails=1)
+    run("silence said.wav --keep-moving -o cut.wav", fails=1)
+    run("silence shown.mp4 --filler --words w.json --keep-moving -o cut.mp4", fails=1)
+
+
+@case
 def match_reference_remeasures_output(run):
     run.make("-f lavfi -i anoisesrc=d=5:c=pink:r=48000:a=0.2:s=221 -ac 2", "reference.wav")
     run.make("-i reference.wav -af lowshelf=f=250:g=-4,highshelf=f=4000:g=4,volume=-6dB", "target.wav")
