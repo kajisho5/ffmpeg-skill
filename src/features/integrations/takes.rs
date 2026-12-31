@@ -157,6 +157,8 @@ struct Meta {
     width: u32,
     height: u32,
     hdr: bool,
+    /// Filters that bring the picture to BT.709, which every segment is written and labelled as.
+    colour: String,
     frames: Option<u64>,
 }
 fn probe(path: &str, count: bool) -> Result<Meta, String> {
@@ -218,6 +220,23 @@ fn probe(path: &str, count: bool) -> Result<Meta, String> {
         .find(|s| rate(s).is_ok())
         .ok_or("unknown video frame rate")?
         .to_string();
+    let hdr = matches!(
+        video["color_transfer"].as_str(),
+        Some("smpte2084" | "arib-std-b67")
+    );
+    let wide = ["color_space", "color_primaries"]
+        .iter()
+        .any(|k| video[k].as_str().is_some_and(|s| s.starts_with("bt2020")));
+    let colour = if hdr {
+        "zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p,".into()
+    } else if wide {
+        ffskill::color::bt2020_sdr_to_bt709_chain(video) + ","
+    } else {
+        let mut line = video.clone();
+        // The filters see the picture turned upright.
+        (line["width"], line["height"]) = (json!(width), json!(height));
+        ffskill::color::mix_color_chains(&[json!({"video":line})], false).remove(0)
+    };
     Ok(Meta {
         duration,
         audio_duration: streams
@@ -234,10 +253,8 @@ fn probe(path: &str, count: bool) -> Result<Meta, String> {
         fps,
         width,
         height,
-        hdr: matches!(
-            video["color_transfer"].as_str(),
-            Some("smpte2084" | "arib-std-b67")
-        ),
+        hdr,
+        colour,
         frames: video["nb_read_frames"]
             .as_str()
             .and_then(|s| s.parse().ok()),

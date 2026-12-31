@@ -7,6 +7,8 @@
 - Keep sound between the steps of an audio project in floating point. `MIX` followed by `NORMALIZE`, or a
   gain up and down again, no longer distorts. Sound that is still over full scale at the end is reported in
   `notes`, and `AUTOMIX` takes 96 kHz sources.
+- Convert BT.601, BT.2020 and full-range sources to BT.709 in `video-editing/takes`. The film was labelled
+  BT.709 without a conversion, which shifted the colours of SD, 4K and some phone footage.
 - Put the ranges of `CONDENSE` and `PUNCH_IN` on whole frames once. No picture comes twice, the sound
   has no hole at the joins, and the timeline is as long as the film.
 - Hold the last picture for as long as the sound goes on, and fail `edit` when the picture stops

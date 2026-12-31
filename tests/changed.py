@@ -2309,6 +2309,33 @@ def spoken_takes_suggestions_keep_the_source_words_and_timed_overlays(run):
 
 
 @case
+def spoken_takes_keep_the_colour_of_every_source(run):
+    # Every segment is labelled BT.709; the samples of other sources were left as they were.
+    wanted = (208, 96, 48)
+    if "zscale" not in subprocess.check_output(["ffmpeg", "-v", "error", "-filters"], text=True):
+        return
+    orange = "-f lavfi -i color=0xD06030:s=320x180:r=25:d=1,format=gbrp"
+    linear = "zscale=tin=bt709:pin=bt709:min=bt709:rin=tv:t=linear,format=gbrpf32le,zscale=p=bt2020,zscale=t=bt2020-10:m=bt2020nc:r=tv"
+    for name, source, change, tags in [
+            ("hd", orange, "scale=out_color_matrix=bt709:out_range=tv", "bt709 bt709 bt709 tv"),
+            ("sd", orange, "scale=out_color_matrix=bt601:out_range=tv", "smpte170m smpte170m smpte170m tv"),
+            ("full", orange, "scale=out_color_matrix=bt709:out_range=pc", "bt709 bt709 bt709 pc"),
+            ("wide", "-i hd.mp4", linear, "bt2020nc bt2020 bt2020-10 tv")]:
+        space, primaries, transfer, span = tags.split()
+        run.make(f"{source} -f lavfi -i sine=r=48000:d=1 -map 0:v -map 1:a -vf {change},format=yuv420p "
+                 f"-c:v libx264 -crf 8 -colorspace {space} -color_primaries {primaries} "
+                 f"-color_trc {transfer} -color_range {span} -c:a aac", f"{name}.mp4")
+        doc = dict(version=1, sources={"A": f"{name}.mp4"}, canvas=[320, 180], grade="none",
+                   ranges=[dict(source="A", start=0, end=1)])
+        (run.at / "colour.json").write_text(json.dumps(doc), encoding="utf-8")
+        job = run(["video-editing/takes", "-", "--no-overwrite"], stdin=json.dumps(dict(
+            action="render", edl="colour.json", approved=True, quality="draft", normalize=False)))["result"]
+        shown = subprocess.check_output(["ffmpeg", "-v", "error", "-i", job["output"], "-frames:v", "1", "-vf",
+                                         "scale=in_color_matrix=bt709:in_range=tv:flags=accurate_rnd+full_chroma_int,format=rgb24", "-f", "rawvideo", "-"], cwd=run.at)
+        assert all(abs(x - y) <= 5 for x, y in zip(shown, wanted)), (name, tuple(shown[:3]))
+
+
+@case
 def spoken_takes_folder_word_sync_mix_inspection_and_history(run):
     import wave
     from array import array

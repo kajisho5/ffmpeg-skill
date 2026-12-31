@@ -19,7 +19,7 @@ pub(super) fn grades(input: Option<String>, start: Option<f64>, end: Option<f64>
         if a < 0. || b <= a || b > m.duration + 0.001 {
             return Err("grade range outside input".into());
         }
-        let (filter, stats) = grade::auto(".", &path, a, b - a, grade::tone(m.hdr))?;
+        let (filter, stats) = grade::auto(".", &path, a, b - a, &m.colour)?;
         report["analysis"] =
             json!({"start":a,"end":b,"hdr_to_sdr":m.hdr,"filter":filter,"stats":stats});
     } else if start.is_some() || end.is_some() {
@@ -225,7 +225,7 @@ impl Shot<'_> {
         crf: &str,
     ) -> Result<(), String> {
         let t = self.take;
-        let tone = grade::tone(t.meta.hdr);
+        let tone = &t.meta.colour;
         let color = if self.grade == "auto" {
             grade::auto(dir, &t.path, self.start, self.duration, tone)?.0
         } else {
