@@ -421,13 +421,22 @@ fn turn(text: &str) -> Option<u32> {
 
 /// Two values written `a,b` or `axb`, each with its unit.
 fn pair(text: &str) -> Option<[(f64, String); 2]> {
-    // the x of 640x360, and not the one of 20px,20px
+    // the x of 640x360, and not the one of 20px 20px
+    let by = |i: usize| (&text[..i], &text[i + 1..]);
+    let times = || {
+        text.match_indices('x')
+            .find(|(i, _)| !text[..*i].ends_with('p'))
+    };
     let (a, b) = text
-        .split_once([',', ' '])
-        .or_else(|| text.split_once('x'))?;
+        .split_once(',')
+        .or_else(|| times().map(|(i, _)| by(i)))
+        .or_else(|| text.split_once(' '))?;
     let both = [measured(a)?, measured(b)?];
-    let known = |u: &str| matches!(u, "" | "px" | "%");
     both.iter().all(|(_, u)| known(u)).then_some(both)
+}
+
+fn known(unit: &str) -> bool {
+    matches!(unit, "" | "px" | "%")
 }
 
 /// Sides by name, as parts: `left`, `bottom`, `top-right`.
@@ -465,7 +474,7 @@ pub(super) fn focus(text: &str) -> Option<Focus> {
         Some([(x, _), (y, _)]) => Some(Focus::Point(x, y)),
         None => match measured(&t)? {
             (v, u) if u == "%" => Some(Focus::Part(part(v / 100.0)?, part(v / 100.0)?)),
-            (v, _) if v < 0.0 => None,
+            (v, u) if v < 0.0 || !known(&u) => None,
             (v, _) if v <= 1.0 => Some(Focus::Part(Some(v), Some(v))),
             (v, _) => Some(Focus::Point(v, v)),
         },
@@ -760,24 +769,19 @@ pub fn read() -> Wish {
         }
         output = words.pop();
     }
-    // a verb that does not say how, and nothing else does: a copy would pass for the work
+    // a verb alone, and nothing else that changes the file: a copy would pass for the work
+    let written = |w: &String| super::out::kind(w) == Some(super::Kind::Words);
     if let Some(verb) = super::VERB.get()
-        && let Some((_, wishes, like)) = super::OPEN.iter().find(|o| o.0.contains(&verb.as_str()))
-        && !wishes.iter().any(|k| a.given.contains(k))
+        && let Some((_, like)) = super::OPEN.iter().find(|o| o.0.contains(&verb.as_str()))
+        && a.given.iter().all(|k| super::HOW.contains(k))
+        && words.len() < 2
+        && words.iter().all(|w| input(w).only.is_empty())
+        && !output.as_ref().is_some_and(written)
     {
-        let joins = wishes.is_empty();
-        let stretch =
-            (joins || wishes.contains(&"from")) && words.iter().any(|w| !input(w).only.is_empty());
-        if !stretch && !(joins && words.len() > 1) {
-            misread(
-                format!("{verb} does not say how: nothing would change"),
-                if joins {
-                    format!("ffmpeg-skill {verb} A.mp4 B.mp4 -o OUT.mp4")
-                } else {
-                    format!("ffmpeg-skill {verb} IN.mp4 {like} -o OUT.mp4")
-                },
-            );
-        }
+        misread(
+            format!("{verb} does not say how: nothing would change"),
+            format!("ffmpeg-skill {verb} IN.mp4 {like} -o OUT.mp4"),
+        );
     }
     let wrong = |k: &str, v: &str, like: &str| -> ! {
         misread(

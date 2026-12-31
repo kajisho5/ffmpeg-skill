@@ -62,7 +62,10 @@ def crates():
 def licence(p, apache):
     """The texts that hold for a crate: of several to choose from, the shortest that is there."""
     at = Path(p["manifest_path"]).parent
-    files = sorted(f for f in at.iterdir() if re.match(r"(?i)(licen[sc]e|copying|copyright|notice|unlicense)", f.name))
+    named = re.compile(r"(?i)(licen[sc]e|copying|copyright|notice|unlicense)")
+    files = sorted(f for f in at.iterdir() if named.match(f.name))
+    # a library in another language that the crate brings along has a licence of its own, further down
+    brought = {f.read_text(encoding="utf-8").strip(): f for f in sorted(at.rglob("*")) if p["links"] and f.parent != at and f.is_file() and named.match(f.name)}
     declared = p["license"].replace("/", " OR ")
     if "MIT" in re.split(r"[ ()]+", declared) and " OR " in declared:
         mit = [f for f in files if re.search(r"(?i)-mit", f.name)]
@@ -70,6 +73,7 @@ def licence(p, apache):
             files = mit + [f for f in files if re.search(r"(?i)unicode|copyright|notice", f.name)]
     elif " OR " in declared:
         files = [f for f in files if re.search(r"(?i)-apache", f.name)]
+    files += brought.values()
     if files:
         return "\n\n".join(f.read_text(encoding="utf-8").strip() for f in files)
     if "Apache-2.0" in declared:

@@ -1069,6 +1069,11 @@ def a_verb_that_does_not_say_how_is_refused(run):
     for call in ("trim verb.mp4@0-1","rotate verb.mp4 --rotate 90","volume verb.mp4 --gain 2","letterbox verb.mp4 --frame 1:1",
                  "concat verb.mp4 verb.mp4","merge verb.mp4@0-1,1.5-2","convert verb.mp4","mute verb.mp4"):
         assert run(call+" -o verbed.mp4")["passed"],call
+    # another wish, a second name for one, or what is heard as text: something is made
+    for call in ("letterbox verb.mp4 --width 160 --height 160","rotate verb.mp4 --flip h","trim verb.mp4 --speed 2","volume verb.mp4 --clean"):
+        assert run(call+" -o verbed.mp4")["passed"],call
+    heard=run("subtitle verb.mp4 -o verbed.srt",fails=1)["error"]
+    assert "does not say how" not in heard["message"],heard
     assert "speed 8" in run("timelapse verb.mp4 -o verbed.mp4",fails=2)["error"]["hint"]
 
 
@@ -1103,13 +1108,24 @@ def letters_are_placed_inside_the_picture(run):
     for where in ("50%,150%","20cm,8cm","400,20","10,90"):
         code=1 if where in ("400,20","10,90") else 2
         assert "--text-at" in run(f"edit place.mp4 --text HI --text-at {where} -o placed.mp4",fails=code)["error"]["message"]
-    for where in ("50%,80%","0.5,0.8","40,20","20px,20px","bottom-left"):
-        assert run(f"edit place.mp4 --text HI --text-at {where} -o placed.mp4")["passed"],where
+    run.make("-f lavfi -i testsrc2=s=1280x720:r=25:d=0.2 -c:v libx264","aim.mp4")
+    want=None
+    for where in ("640,360","640x360","640x 360","640px 360px"):
+        run(f"edit aim.mp4 --frame 9:16 --focus \"{where}\" -o aimed.mp4")
+        got=subprocess.check_output(["ffmpeg","-v","error","-i","aimed.mp4","-f","md5","-"],cwd=run.at)
+        want=want or got
+        assert got==want,where
+    assert "--focus" in run("edit aim.mp4 --frame 9:16 --focus 350pt,360pt -o aimed.mp4",fails=2)["error"]["message"]
+    for where in ("50%,80%","0.5,0.8","40,20","20px,20px","20px 20px","40x20","40x 20","40 x 20","bottom-left"):
+        assert run(f"edit place.mp4 --text HI --text-at \"{where}\" -o placed.mp4")["passed"],where
 
 
 @case
 def a_shape_is_the_same_however_it_is_written(run):
     run.make("-f lavfi -i testsrc2=s=160x90:r=25:d=1 -c:v libx264","shape.mp4")
+    run.make("-f lavfi -i testsrc2=s=1920x816:r=25:d=0.2 -c:v libx264","wide.mp4")
+    for shape,code in (("2.35:1",0),("2.353:1",0),("21:9",0),("1.85:1",1)):
+        run(f"check wide.mp4 --aspect {shape} --no-loudness",fails=code)
     for shape,code in (("16:9",0),("1920:1080",0),("32:18",0),("1.78:1",0),("4:3,32:18",0),("4:3",1),("9:16",1),("wide",2),("0:9",2)):
         run(f"check shape.mp4 --aspect {shape} --no-loudness",fails=code)
 

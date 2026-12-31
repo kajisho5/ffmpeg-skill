@@ -309,13 +309,14 @@ fn ratio(text: &str) -> Option<(f64, f64)> {
     Some((side(w).filter(good)?, side(h).filter(good)?))
 }
 
-/// Whether a file of the shape `has` (by [`aspect_name`]) is what was asked for, however it is written.
-fn same_aspect(asked: &str, has: &str) -> bool {
+/// Whether a file of these sides, which [`aspect_name`] calls `has`, is what was asked for, however it is written.
+fn same_aspect(asked: &str, has: &str, sides: (i64, i64)) -> bool {
     let whole = |v: f64| v.fract() == 0.0 && v < 1e9;
-    match (ratio(asked), ratio(has)) {
-        (Some((w, h)), _) if whole(w) && whole(h) => aspect_name(w as i64, h as i64) == has,
-        (Some((w, h)), Some((a, b))) => (w / h - a / b).abs() < 0.01,
-        _ => asked == has,
+    match ratio(asked) {
+        Some((w, h)) if whole(w) && whole(h) => aspect_name(w as i64, h as i64) == has,
+        // as near as the names are
+        Some((w, h)) => (w / h - sides.0 as f64 / sides.1 as f64).abs() < 0.02,
+        None => asked == has,
     }
 }
 
@@ -442,15 +443,16 @@ fn picture_rows(r: &mut Rows, spec: &Spec, place: Option<&str>, meta: &Value) {
         (w, h) = (h, w);
     }
     let shown = display_size(v);
-    let aspect = match shown {
-        (a, b) if a != 0 && b != 0 => aspect_name(a, b),
-        _ => aspect_name(w, h),
+    let sides = match shown {
+        (a, b) if a != 0 && b != 0 => (a, b),
+        _ => (w, h),
     };
+    let aspect = aspect_name(sides.0, sides.1);
     let allowed = spec.aspects.as_ref().filter(|x| !x.is_empty());
     match allowed {
         Some(list) => r.add(
             "aspect",
-            if list.iter().any(|x| same_aspect(x, &aspect)) { "PASS" } else { "FAIL" },
+            if list.iter().any(|x| same_aspect(x, &aspect, sides)) { "PASS" } else { "FAIL" },
             aspect.clone(),
             &list.join("/"),
             &format!("ffmpeg-skill fit --aspect {} --fit pad (keeps everything, adds bars) or crop (fills the frame, loses the edges: check the subject with ffmpeg-skill look)", list[0]),

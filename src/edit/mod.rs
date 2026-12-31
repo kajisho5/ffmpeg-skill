@@ -51,20 +51,33 @@ const VERBS: &[(&str, &[&str])] = &[
     ("extract-audio", &["--as", "mp3"]),
 ];
 
-/// What a verb alone leaves open: the wishes that say it, and how one is written.
+/// The verbs that say too little alone, and what is still to be said.
 #[rustfmt::skip]
-const OPEN: &[(&[&str], &[&str], &str)] = &[
-    (&["trim", "clip"], &["from", "to", "long", "first", "last", "only", "cut", "trim", "no_pauses", "no_ums"], "--from 0:05 --to 0:12"),
-    (&["resize", "scale"], &["size", "width", "height", "frame", "place"], "--size 720p"),
-    (&["rotate"], &["turn"], "--rotate 90"),
-    (&["flip"], &["flip"], "--flip h"),
-    (&["speed"], &["speed"], "--speed 2"),
-    (&["fade"], &["fade", "fade_in", "fade_out", "crossfade"], "--fade 1"),
-    (&["subtitle", "subtitles"], &["captions"], "--captions words.srt"),
-    (&["watermark"], &["logo", "letters"], "--logo logo.png"),
-    (&["volume"], &["volume", "gain", "lufs", "normalize", "mute", "place"], "--volume 150%"),
-    (&["letterbox"], &["frame", "size", "place"], "--frame 16:9"),
-    (&["concat", "merge"], &[], "and a second input"),
+const OPEN: &[(&[&str], &str)] = &[
+    (&["trim", "clip"], "--from 0:05 --to 0:12"),
+    (&["resize", "scale"], "--size 720p"),
+    (&["rotate"], "--rotate 90"),
+    (&["flip"], "--flip h"),
+    (&["speed"], "--speed 2"),
+    (&["fade"], "--fade 1"),
+    (&["subtitle", "subtitles"], "--captions words.srt"),
+    (&["watermark"], "--logo logo.png"),
+    (&["volume"], "--volume 150%"),
+    (&["letterbox"], "--frame 16:9"),
+    (&["concat", "merge"], "B.mp4"),
+];
+
+/// What changes neither the picture nor the sound by itself.
+const HOW: [&str; 9] = [
+    "output",
+    "ext",
+    "at",
+    "crf",
+    "preset",
+    "bars",
+    "overwrite",
+    "dry_run",
+    "json",
 ];
 
 static VERB: std::sync::OnceLock<String> = std::sync::OnceLock::new();
