@@ -1,5 +1,36 @@
 # Changelog
 
+## 5.7.1
+
+A check of the whole program, area by area. What it found and what is put right:
+
+- **`color --lut-strength` between 0 and 1 did the opposite: 0.25 gave 75 % of the look.** It now gives as much of it as
+  it says. 0 and 1 are as before. A value that was chosen by eye with an earlier version is now one minus that value.
+- A file that was there before is there again when `cut` or `loudness` writes its output a second time and that does not
+  come through: a time limit, Ctrl-C, a refusal. It was gone, or the first try stood in its place.
+- `render PROJECT -o OUT` writes to OUT. It wrote over the output the project names.
+- `check --content` fails a file that is cut short or whose data is damaged, and counts what a track leaves empty at
+  its beginning and end as silent or standing still. Times in an MPEG-TS file are the player's.
+- `check --expect-changed` and `--expect-audio-changed` fail where the picture or the sound as a whole has moved. They
+  compared each from its own first moment and saw nothing.
+- `edit --lufs` on an MPEG-TS file kept the picture back by its own start: sound and picture are in step.
+- Sound that starts later than the picture: what `broll` and `audio --music` lay over it is heard when it was asked for,
+  not later by as much. `fit --fade-in` fades a picture that comes late.
+- `cut` of an AV1 file away from a keyframe encodes: a copy showed the pictures from before the cut. `loop` does not play
+  what lies before the beginning of a clip that was cut without encoding.
+- A Matroska file whose clock does not start at 0 is as long as it plays, in `edit`, `make short`, `fit`, `reverse` and
+  `loop`.
+- `make short` keeps the last picture for as long as the sound goes on, and asks about a picture or a page that is there
+  before the work. The next call it offers has the captions and all else in it. So have the offers of `edit`.
+- `loudness` writes .opus from 44.1 kHz and .mp3 from 96 kHz, and does not call a right .mp3 too long.
+- `batch` does not take a rough `--fast` file for the finished one. A plan whose check fails exits 1, as a project does.
+- `setup --uninstall` leaves what setup did not write in the skill's folder, and says so.
+- A name of 80 Japanese letters can be written, a chapter's title may end in a backslash, WebVTT's `&amp;` is `&`, an
+  output that a killed container was writing is free again, a picture with odd sides is written by `redact`, and
+  `prove "COMMAND" --json` answers in JSON.
+- `review --ask`: an answer given while a new question comes does not replace that question, and a question can be asked
+  again on the same port.
+
 ## 5.7.0
 
 - An agent can ask the person instead of guessing. `review talk.mp4 --ask '{"opening":[...],"unsure":[17]}'` opens one

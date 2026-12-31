@@ -45,14 +45,13 @@ fn steady(at: f64, rate: u64) -> String {
 /// `within`: from and to in seconds, and it starts there.
 pub fn for_the_ear(src: &Source, within: Option<(f64, f64)>) -> Vec<f32> {
     let mut cmd = ffmpeg();
-    let mut at = 0.0;
+    // the whole of it by the same clock as a stretch: a sound that starts late would be counted from its own start
+    let open = src.open_at(within.map_or(0.0, |w| w.0));
+    cmd.extend(open.options);
     if let Some((from, to)) = within {
-        let open = src.open_at(from);
-        cmd.extend(open.options);
         cmd.extend(["-t".into(), format!("{:.3}", to - from + open.early)]);
-        at = open.at;
     }
-    let steady = steady(at, 16000);
+    let steady = steady(open.at, 16000);
     cmd.extend(
         [
             "-i", &src.path, "-map", "0:a:0", "-af", &steady, "-ac", "1", "-f", "f32le", "-",

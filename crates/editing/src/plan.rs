@@ -580,9 +580,14 @@ pub fn plan(
         .enumerate()
         .filter(|(i, x)| {
             stays[*i]
-                && kept
+                && (kept
                     .iter()
                     .any(|k| x.start < k.1 && k.0 < x.end.max(x.start + 0.01))
+                    // a cue has one time for all of its words: one that is guessed to lie in a pause is said beside it
+                    || !h.cue_starts.is_empty()
+                        && pause_gaps
+                            .iter()
+                            .any(|g| x.start < g.1 && g.0 < x.end.max(x.start + 0.01)))
         })
         .filter_map(|(i, x)| {
             let fixed = right.iter().rfind(|f| f.0 == i).map(|f| f.1.clone());

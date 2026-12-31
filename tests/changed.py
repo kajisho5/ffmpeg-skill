@@ -3481,6 +3481,10 @@ def a_copy_shows_nothing_from_before_the_cut(run):
         run("cut av1.mp4 --start 1.3 --end 3 -o x.mp4")
         assert abs(brightness(run, "x.mp4")[0] - (16 + 39 * .8)) < 3, brightness(run, "x.mp4")[:4]
         assert run("cut av1.mp4 --start 2 --end 4 -o x.mp4")["lossless"], "a cut at a keyframe is still a copy"
+    # in a transport stream the sound comes a little before the picture, and the first picture is the one asked for
+    run.make("-i numbered.mp4 -c copy", "numbered.ts")
+    run("cut numbered.ts --start 1.4 --end 3 --smart -o x.mp4")
+    assert abs(brightness(run, "x.mp4")[0] - (16 + 42 * .8)) < .7, brightness(run, "x.mp4")[:4]
     # what lies before the beginning of such a cut is not played by a loop of it either
     run("cut numbered.mp4 --start 1.4 --end 4 -o piece.mp4")
     run("loop piece.mp4 --count 2 -o x.mp4")
@@ -3620,6 +3624,27 @@ def what_a_project_cannot_do_is_said_before_it_is_tried(run):
     assert len(list((run.at / "to").iterdir())) >= 2, list((run.at / "to").iterdir())
     doc = run(["prove", "ffmpeg -i a.mp4 -ss 1 -t 2 p.mp4", "--no-overwrite"])
     assert doc["status"] == "ok", doc
+
+
+@case
+def the_page_replaces_nothing_it_did_not_make(run):
+    from urllib.request import Request, urlopen
+    (run.at / "own").mkdir(exist_ok=True)
+    shutil.copy(run.at / "a.mp4", run.at / "own" / "film.mp4")
+    (run.at / "own" / "film_short.png").write_bytes(b"what was there")
+    page = subprocess.Popen([run.program, "review", "own/film.mp4", "--no-open"], cwd=run.at, text=True,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    try:
+        address = next(m.group() for m in (re.search(r"http://\S+", line) for line in page.stdout) if m)
+        urlopen(Request(address + "make", data=b"{}")).read()
+        until = time.time() + 90
+        while json.loads(urlopen(address + "job").read())["running"] and time.time() < until:
+            time.sleep(0.3)
+    finally:
+        page.terminate()
+        page.wait()
+    assert (run.at / "own" / "film_short.png").read_bytes() == b"what was there"
+    assert (run.at / "own" / "film_short-2.mp4").exists(), list((run.at / "own").iterdir())
 
 
 def main() -> int:

@@ -293,6 +293,14 @@ fn silent(a: &Map<String, Value>) -> bool {
     truthy(get(a, "silent"))
 }
 
+/// Whether the format can hold sound at this rate: Opus and MP3 know only some, the others take any.
+fn writes(ext: &str, rate: i64) -> bool {
+    let codec = audio_codec_of(ext).unwrap_or_default();
+    let is = |name: &str| codec.iter().any(|c| c == name);
+    !(is("libopus") && ![8000, 12000, 16000, 24000, 48000].contains(&rate)
+        || is("libmp3lame") && rate > 48000)
+}
+
 /// _normalize(): one normalised file at `lufs` / `tp_max`, measured after; emit()'s keys for it.
 fn normalize(
     args: &Args,
@@ -305,23 +313,11 @@ fn normalize(
     let ext = ext_of(output).to_lowercase();
     let bitrate_pinned = args.audio_bitrate.is_some();
     let codec = audio_codec_of(&ext).unwrap_or_default();
-    // the rates these two write; the others take the source's
-    let writes = |rate: i64| {
-        let is = |name: &str| codec.iter().any(|c| c == name);
-        !(is("libopus") && ![8000, 12000, 16000, 24000, 48000].contains(&rate)
-            || is("libmp3lame") && rate > 48000)
-    };
     let asked = args.sample_rate.map(|s| s as i64).filter(|s| *s != 0);
-    if let Some(rate) = asked.filter(|r| !writes(*r)) {
-        die_hint(
-            format!("--sample-rate {rate}: a {ext} file cannot have it"),
-            "--sample-rate 48000",
-        );
-    }
     let sr: i64 = asked
         .or_else(|| {
             let own = meta["audio"]["sample_rate"].as_i64();
-            own.filter(|s| *s != 0 && writes(*s))
+            own.filter(|s| *s != 0 && writes(&ext, *s))
         })
         .unwrap_or(48000);
     let aac_ext = codec.iter().any(|c| c == "aac");
@@ -688,6 +684,16 @@ pub fn main() {
     }
     let given = args.sample_rate.into_iter();
     given.for_each(super::audio::sample_rate_in_range);
+    let ext = ext_of(output_arg.as_deref().unwrap_or(&args.input)).to_lowercase();
+    if let Some(rate) = args.sample_rate.map(|s| s as i64)
+        && !measure_only
+        && !writes(&ext, rate)
+    {
+        die_hint(
+            format!("--sample-rate {rate}: a {ext} file cannot have it"),
+            "--sample-rate 48000",
+        );
+    }
     if plan.is_some() && output_arg.is_some() {
         die(
             "--versions writes one file per target, named <name>_loudnorm_<target>.<ext>; it does not take -o",

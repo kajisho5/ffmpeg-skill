@@ -2248,6 +2248,10 @@ pub fn main() {
         cmd.extend(sv(&REPAIR_INPUT_ARGS));
     }
     cmd.extend(dec_args.iter().cloned());
+    // these three have several outputs or none that takes a length: the source is read for so long
+    if let Some(d) = duration.filter(|d| *d != 0.0 && (gif || p.keyfill || p.sequence)) {
+        cmd.extend(["-t".into(), format!("{d:.3}")]);
+    }
     cmd.extend(["-i".into(), input.clone()]);
     let subs: Vec<Value> = crate::probe::subtitles(&meta);
     let data: Vec<Value> = if truthy(&meta["stream_counts"]["data"]) {
