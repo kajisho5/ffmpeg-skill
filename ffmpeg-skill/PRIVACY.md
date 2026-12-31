@@ -18,7 +18,9 @@ requested the work can receive those results and may send them to its own servic
   Check `page_media.embedded` with `--json`. For sources over 300 seconds or a failed
   preview, playback requires the original at the reported location. The finished
   export is always a separate file. Even a page without video can disclose the
-  transcript, local file paths and edit decisions. Send only the rendered clip
+  transcript, local file paths and edit decisions. With `--glossary`, matched
+  suggestions can appear in JSON and the HTML, including for discarded material.
+  The dictionary stays local. Review and make short compare it after transcription. Send only the rendered clip
   if a recipient should see just the approved cut.
 - [Isolate untrusted media before inspection](https://github.com/kajisho5/ffmpeg-skill/blob/main/SECURITY.md#untrusted-uploads).
 
