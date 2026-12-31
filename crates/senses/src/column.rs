@@ -62,18 +62,25 @@ fn wide(mark: char) -> String {
 /// What is between letters that stand: words, numbers and marks of a script that is written across.
 fn across(run: &str, to: &mut Vec<Piece>) {
     let word = run.trim();
+    let digits = |t: &str| t.chars().all(|c| c.is_ascii_digit());
+    if word.contains(char::is_whitespace) && word.split_whitespace().all(digits) {
+        // numbers with spaces between them: each as it stands alone
+        return word
+            .split_inclusive(char::is_whitespace)
+            .for_each(|number| across(number, to));
+    }
     if word.len() < run.len() && (word.is_empty() || run.starts_with(char::is_whitespace)) {
         to.push(Piece::Gap(SPACE));
     }
-    let n = word.chars().count();
+    let n = word.graphemes(true).count();
     let all = |f: fn(char) -> bool| word.chars().all(f);
     if n == 0 {
         return;
     } else if n == 1 {
-        let c = word.chars().next().unwrap_or(' ');
-        to.push(Piece::Upright(match c.is_ascii_punctuation() {
-            true => wide(c),
-            false => c.into(),
+        // with its accents, which may be letters of their own to a computer
+        to.push(Piece::Upright(match word.parse::<char>() {
+            Ok(c) if c.is_ascii_punctuation() => wide(c),
+            _ => word.into(),
         }));
     } else if all(|c| c == '!' || c == '?') || n == 2 && all(|c| c.is_ascii_alphanumeric()) {
         let marks: Vec<char> = word.chars().collect();
@@ -83,7 +90,7 @@ fn across(run: &str, to: &mut Vec<Piece>) {
                 _ => to.push(Piece::Together(two.iter().collect())),
             }
         }
-    } else if all(|c| c.is_ascii_digit()) {
+    } else if digits(word) {
         to.extend(word.chars().map(|c| Piece::Upright(c.into())));
     } else {
         to.push(Piece::Turned(word.into()));
@@ -225,6 +232,10 @@ mod tests {
         assert_eq!(of("1分"), [up("1"), up("分")]);
         assert_eq!(of("12月"), [Piece::Together("12".into()), up("月")]);
         assert_eq!(of("365日"), [up("3"), up("6"), up("5"), up("日")]);
+        assert_eq!(of("e\u{301}日"), [up("e\u{301}"), up("日")]);
+        let two = |t: &str| Piece::Together(t.into());
+        assert_eq!(of("12 34"), [two("12"), Piece::Gap(SPACE), two("34")]);
+        assert_eq!(of("12  7月")[..2], [two("12"), Piece::Gap(SPACE)]);
         assert_eq!(of("(笑)"), [up("（"), up("笑"), up("）")]);
         assert_eq!(of("何!?"), [up("何"), Piece::Together("!?".into())]);
         assert_eq!(of("Tシャ"), [up("T"), up("シ"), up("ャ")]);

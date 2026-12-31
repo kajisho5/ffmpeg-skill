@@ -9,6 +9,8 @@
   marked first. Where no browser can open, the candidates are one numbered picture, and the answer is a number in the
   chat: `--answer 2`. `--words` lists what is said with the number of every word. The question stays on this machine.
 - `review --json`, and `review --words`, `--ask` and `--answer` through MCP.
+- `edit --text-vertical`: a column at a point low in the picture (`--text-at 50%,80%`) is no longer cut off at its edge,
+  numbers with a space between them stay upright, and a column keeps off one face among many.
 
 ## 5.6.16
 

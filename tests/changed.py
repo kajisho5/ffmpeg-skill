@@ -3233,13 +3233,37 @@ def letters_go_from_top_to_bottom(run):
         assert d - b > 4 * (c - a) and (a > 380 if side else c < 100), (name, a, b, c, d)
     # one that is too long goes on in the next column, above the captions; a word is turned
     (run.at / "low.srt").write_text("1\n00:00:00,000 --> 00:00:02,000\nbelow\n")
-    run(["edit", "left.mp4", "--text", "1 2 3 " * 8, *shlex.split(ink), "--text-size", "8%", "-o", "long.mp4"])
-    a, b, c, d = written("long.mp4")
-    assert c - a > 30 and d < 257, (a, b, c, d)
+    # (white captions; what they alone look like says where they begin)
+    white = ["--captions", "low.srt", "--text-size", "8%"]
+    run(["edit", "left.mp4", *white, "-o", "low.mp4"])
+    seen = [subprocess.check_output(["ffmpeg", "-v", "error", "-ss", "1", "-i", n, "-frames:v", "1", "-vf", "scale=480:270",
+                                     "-pix_fmt", "gray", "-f", "rawvideo", "-"], cwd=run.at) for n in ("left.mp4", "low.mp4")]
+    band = min(i for i, (x, y) in enumerate(zip(*seen)) if i > 480 * 135 and abs(x - y) > 90) // 480
+    many = ["--text", "1 2 3 " * 8, "--text-vertical", "--text-size", "8%"]
+    run(["edit", "left.mp4", *many, "--captions", "low.srt", "--text-color", "#FF00FF", "-o", "long.mp4"])
+    magenta = subprocess.check_output(["ffmpeg", "-v", "error", "-ss", "1", "-i", "long.mp4", "-frames:v", "1", "-vf",
+                                       "scale=480:270", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], cwd=run.at)
+    rows_ = [sum(magenta[3*i] > 190 and magenta[3*i+1] < 90 and magenta[3*i+2] > 190 for i in range(480*y, 480*(y+1)))
+             for y in range(270)]
+    # the columns end, then nothing, then the captions where they are without them
+    assert band > 180 and sum(rows_[:band-3]) > 200 and not any(rows_[band-3:band-1]), (band, rows_[band-20:])
+    low = [i % 480 for i in range(480 * (band - 3)) if magenta[3*i] > 190 and magenta[3*i+1] < 90 and magenta[3*i+2] > 190]
+    assert max(low) - min(low) > 30, (min(low), max(low))
+    # at a point low in the picture nothing is cut off: it goes on in the next column
+    run(["edit", "left.mp4", "--text", "123456789", *shlex.split(ink), "--text-size", "96", "--text-at", "50%,80%", "-o", "point.mp4"])
+    a, b, c, d = written("point.mp4")
+    assert d < 268 and c - a > 30, (a, b, c, d)
     run(["edit", "left.mp4", "--text", "Coffee", *shlex.split(ink), "--text-at", "center", "-o", "word.mp4"])
     a, b, c, d = written("word.mp4")
     assert d - b > 2 * (c - a) and abs(a + c - 480) < 12 and abs(b + d - 270) < 12, (a, b, c, d)
+    # the title's plate and the text apart: the text is where it is without the title, or beside it
     assert run(f"edit left.mp4 --title 12345 --text 678{ink}-o both.mp4")["passed"]
+    a, b, c, d = written("both.mp4")
+    run(f"edit left.mp4 --title 12345 --text-vertical -o title.mp4")
+    pixels = [subprocess.check_output(["ffmpeg", "-v", "error", "-ss", "1", "-i", n, "-frames:v", "1", "-vf", "scale=480:270",
+                                       "-pix_fmt", "gray", "-f", "rawvideo", "-"], cwd=run.at) for n in ("left.mp4", "title.mp4")]
+    under = [i for i, (x, y) in enumerate(zip(*pixels)) if abs(x - y) > 60 and a < i % 480 < c and b < i // 480 < d]
+    assert len(under) < 5, (a, b, c, d, len(under))
     # the logo stands at the upper right, where columns begin: they make room for it
     run.make("-f lavfi -i color=orange:s=400x200 -frames:v 1", "logo.png")
     run(f"edit left.mp4 --text 1234567890 --text-size 12% --logo logo.png{ink}-o logo.mp4")
