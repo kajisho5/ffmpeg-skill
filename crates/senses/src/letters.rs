@@ -224,11 +224,30 @@ impl Letters {
 
     /// `words` in a row, each with the space it carries, shaped as one line.
     pub fn line(&mut self, words: &[&str], style: &Style) -> Line {
-        self.shaped(words, style, false)
+        self.shaped(words, style, &[], false)
     }
 
-    /// `down`: with the forms a font has for text from top to bottom.
-    pub(crate) fn shaped(&mut self, words: &[&str], style: &Style, down: bool) -> Line {
+    /// The installed face that East Asian text is drawn with.
+    pub(crate) fn square_face(&self) -> Option<&'static str> {
+        let all = cjk(self.fonts.locale()).iter().chain(cjk("ja"));
+        all.copied().find(|f| self.has(f))
+    }
+
+    /// What `outline` covers of a word: left, top, right and bottom, from its left end on the baseline.
+    pub(crate) fn ink(&mut self, line: &Line, word: usize) -> Option<[f32; 4]> {
+        let b = self.outlines(line, 0.0, 0.0, |w| w == word)?.bounds();
+        let from = line.words[word].0;
+        Some([b.left() - from, b.top(), b.right() - from, b.bottom()])
+    }
+
+    /// `faces`: a face of its own for some words. `down`: with the forms a font has for text from top to bottom.
+    pub(crate) fn shaped(
+        &mut self,
+        words: &[&str],
+        style: &Style,
+        faces: &[Option<&str>],
+        down: bool,
+    ) -> Line {
         let family = Family::Name(&style.family);
         let attrs = Attrs::new()
             .family(family)
@@ -247,10 +266,13 @@ impl Letters {
         buffer.set_wrap(Wrap::None);
         buffer.set_size(None, None);
         buffer.set_rich_text(
-            words
-                .iter()
-                .enumerate()
-                .map(|(i, w)| (*w, attrs.clone().metadata(i))),
+            words.iter().enumerate().map(|(i, w)| {
+                let mut own = attrs.clone().metadata(i);
+                if let Some(Some(face)) = faces.get(i) {
+                    own = own.family(Family::Name(face));
+                }
+                (*w, own)
+            }),
             &attrs,
             Shaping::Advanced,
             None,

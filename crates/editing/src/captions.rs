@@ -104,7 +104,7 @@ pub fn pages(
 
 /// How wide a text is with the space it ends with, which whoever draws it may leave out.
 pub fn spaced<'a>(letters: &'a mut impl Measure, style: &'a Style) -> impl FnMut(&str) -> f32 + 'a {
-    let space = letters.width("a b", style) - letters.width("ab", style);
+    let space = letters.space(style);
     move |t| {
         let bare = t.trim_end();
         letters.width(bare, style) + if bare.len() < t.len() { space } else { 0.0 }

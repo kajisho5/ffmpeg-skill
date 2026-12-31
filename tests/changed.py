@@ -2409,7 +2409,11 @@ def a_pause_in_which_the_screen_changes_can_stay(run):
     run.make(f"-f s16le -ar 16000 -ac 1 -i {shlex.quote(said.as_posix())} -af atrim=0:3.2,apad=pad_dur=3", "last.wav")
     run.make("""-f lavfi -i color=0xE8E8E8:s=640x360:r=25:d=6.2 -i last.wav -vf "drawbox=x=300:y=50:w=150:h=120:c=0x3060A0:t=fill:enable='gte(t,3.2)'"
              -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac""", "last.mp4")
-    assert any("a pause in which" in d for d in run("edit last.mp4 --no-pauses --keep-moving -o cut.mp4")["did"])
+    long = []
+    for more in ("", " --keep-moving"):
+        did = run(f"edit last.mp4 --no-pauses{more} -o cut.mp4")["did"]
+        long.append(run("probe cut.mp4")["duration"])
+    assert any("a pause in which" in d for d in did) and long[1] - long[0] > 2.5, (did, long)
     # a recording that holds a picture only where something changes, and one whose picture ends before its sound
     run.make("-i screen.mp4 -vf select='eq(n\\,0)+eq(n\\,175)+eq(n\\,399)' -fps_mode vfr -c:v libx264 -preset ultrafast -c:a copy", "seldom.mp4")
     run.make("-i seldom.mp4 -i screen.mp4 -map 0:v -map 1:a -c copy -t 16", "seldom.mkv")
@@ -2428,6 +2432,8 @@ def a_pause_in_which_the_screen_changes_can_stay(run):
     # it says which pauses stay: without pauses to take out, or without a picture, it says nothing
     run("edit shown.mp4 --keep-moving -o cut.mp4", fails=1)
     run("edit said.wav --no-pauses --keep-moving -o cut.wav", fails=1)
+    run.make("-f lavfi -i anullsrc=r=16000:cl=mono -t 2", "nothing.wav")
+    run("edit nothing.wav --no-pauses --keep-moving -o cut.wav", fails=1)
     run("silence said.wav --keep-moving -o cut.wav", fails=1)
     run("silence shown.mp4 --filler --words w.json --keep-moving -o cut.mp4", fails=1)
 
@@ -3234,6 +3240,11 @@ def letters_go_from_top_to_bottom(run):
     a, b, c, d = written("word.mp4")
     assert d - b > 2 * (c - a) and abs(a + c - 480) < 12 and abs(b + d - 270) < 12, (a, b, c, d)
     assert run(f"edit left.mp4 --title 12345 --text 678{ink}-o both.mp4")["passed"]
+    # the logo stands at the upper right, where columns begin: they make room for it
+    run.make("-f lavfi -i color=orange:s=400x200 -frames:v 1", "logo.png")
+    run(f"edit left.mp4 --text 1234567890 --text-size 12% --logo logo.png{ink}-o logo.mp4")
+    a, b, c, d = written("logo.mp4")
+    assert c < 480 - 77 or b > 34, (a, b, c, d)
     assert "there is neither" in run("edit left.mp4 --text-vertical -o none.mp4", fails=1)["error"]["message"]
 
 

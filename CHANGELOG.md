@@ -6,6 +6,7 @@
   right, as Japanese stands on a sign. The long vowel mark, brackets and full stops take their upright forms, a
   number of one or two digits stays upright in one square, and Latin words are turned. What is too long for the frame
   goes on in the next column, and columns keep off faces and captions. Captions stay as they are.
+- Refuse `edit --no-pauses --keep-moving` for a sound without a picture also when nothing can be heard in it.
 
 ## 5.6.15
 

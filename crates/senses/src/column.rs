@@ -29,10 +29,12 @@ const ABOVE: f32 = 0.88;
 const MIDDLE: f32 = 0.36;
 /// A quarter to the right.
 const TURNED: [f32; 4] = [0.0, -1.0, 1.0, 0.0];
-/// Before and after what is turned.
-const AIR: f32 = 0.12;
-/// Stand on their side where a font has no form for them, and those that belong into the upper right corner.
-const LYING: &str = "ー－‐‑‒―—–〜～…‥：；＝「」『』（）【】［］｛｝〈〉《》〔〕｜";
+/// Between two words that are not turned together.
+const SPACE: f32 = 0.3;
+/// Stand on their side where a font has no form for them: in the middle of the column, and where they are.
+const MIDST: &str = "ー－‐‑‒―—–〜～…‥：；＝｜";
+const LYING: &str = "「」『』（）【】［］｛｝〈〉《》〔〕“”‘’";
+/// Go to the upper right corner where a font has no form for them and draws them at the lower left.
 const CORNER: &str = "、。，．";
 
 /// Whether a letter stands upright in a column.
@@ -61,7 +63,7 @@ fn wide(mark: char) -> String {
 fn across(run: &str, to: &mut Vec<Piece>) {
     let word = run.trim();
     if word.len() < run.len() && (word.is_empty() || run.starts_with(char::is_whitespace)) {
-        to.push(Piece::Gap(0.5));
+        to.push(Piece::Gap(SPACE));
     }
     let n = word.chars().count();
     let all = |f: fn(char) -> bool| word.chars().all(f);
@@ -87,7 +89,7 @@ fn across(run: &str, to: &mut Vec<Piece>) {
         to.push(Piece::Turned(word.into()));
     }
     if run.ends_with(char::is_whitespace) {
-        to.push(Piece::Gap(0.5));
+        to.push(Piece::Gap(SPACE));
     }
 }
 
@@ -124,8 +126,14 @@ impl Letters {
             spacing: 0.0,
             ..style.clone()
         };
-        let mut line = self.shaped(&said, &style, true);
-        let usual = self.shaped(&said, &style, false);
+        // a Latin face has some of these marks too, but no form of them for a column
+        let face = self.square_face();
+        let faces: Vec<Option<&str>> = said
+            .iter()
+            .map(|t| face.filter(|_| [MIDST, LYING, CORNER].iter().any(|m| m.contains(*t))))
+            .collect();
+        let mut line = self.shaped(&said, &style, &faces, true);
+        let usual = self.shaped(&said, &style, &faces, false);
         let em = style.size;
         let mut down = 0.0;
         // where each piece begins in the column, how it is turned, and what is added to its place
@@ -139,18 +147,22 @@ impl Letters {
                     down += n * em;
                 }
                 Piece::Upright(t) => {
-                    let ids = |l: &Line| l.forms(i);
-                    let plain = ids(&line) == ids(&usual);
+                    let plain = line.forms(i) == usual.forms(i);
+                    let ink = self.ink(&line, i).unwrap_or([0.0; 4]);
+                    let (over, up) = ((ink[0] + ink[2]) / 2.0, -(ink[1] + ink[3]) / 2.0);
                     let pad = (em - long) / 2.0;
-                    if plain && LYING.contains(t.as_str()) {
+                    if plain && MIDST.contains(t.as_str()) {
+                        put.push((TURNED, em / 2.0 - up, down + em / 2.0 - over));
+                    } else if plain && LYING.contains(t.as_str()) {
                         put.push((TURNED, (1.0 - ABOVE) * em, down + pad));
+                    } else if plain
+                        && CORNER.contains(t.as_str())
+                        && over < 0.4 * em
+                        && up < 0.3 * em
+                    {
+                        put.push((WHOLE, pad + 0.6 * em, down + (ABOVE - 0.6) * em));
                     } else {
-                        let corner = if plain && CORNER.contains(t.as_str()) {
-                            0.6 * em
-                        } else {
-                            0.0
-                        };
-                        put.push((WHOLE, pad + corner, down + ABOVE * em - corner));
+                        put.push((WHOLE, pad, down + ABOVE * em));
                     }
                     down += em;
                 }
@@ -162,8 +174,8 @@ impl Letters {
                     down += em;
                 }
                 Piece::Turned(_) => {
-                    put.push((TURNED, (0.5 - MIDDLE) * em, down + AIR * em));
-                    down += long + 2.0 * AIR * em;
+                    put.push((TURNED, (0.5 - MIDDLE) * em, down));
+                    down += long;
                 }
             }
         }
@@ -173,16 +185,16 @@ impl Letters {
     }
 
     fn long(&mut self, text: &str, style: &Style) -> f32 {
+        let style = Style {
+            spacing: 0.0,
+            ..style.clone()
+        };
         let one = |p: &Piece| match p {
-            Piece::Upright(_) | Piece::Together(_) => style.size,
+            Piece::Upright(_) => style.size,
             Piece::Gap(n) => n * style.size,
-            Piece::Turned(t) => {
-                let style = Style {
-                    spacing: 0.0,
-                    ..style.clone()
-                };
-                self.line(&[t], &style).width + 2.0 * AIR * style.size
-            }
+            // two letters may stand in a longer word yet, which is turned
+            Piece::Together(t) => self.line(&[t], &style).width.max(style.size),
+            Piece::Turned(t) => self.line(&[t], &style).width,
         };
         pieces(text).iter().map(one).sum()
     }
@@ -194,6 +206,10 @@ pub struct Down<'a>(pub &'a mut Letters);
 impl Measure for Down<'_> {
     fn width(&mut self, text: &str, style: &Style) -> f32 {
         self.0.long(text, style)
+    }
+
+    fn space(&mut self, style: &Style) -> f32 {
+        SPACE * style.size
     }
 }
 
@@ -258,6 +274,15 @@ mod tests {
         if let Some([a, _, _, d]) = covered(&mut l, "。") {
             assert!(a > 0.5 && d < 0.5, "a full stop is at the upper right");
         }
+        for mark in ["…", "—", "："] {
+            if let Some([a, _, c, _]) = covered(&mut l, mark) {
+                let middle = (a + c) / 2.0;
+                assert!((middle - 0.5).abs() < 0.08, "{mark} is at {middle}");
+            }
+        }
+        if let Some([a, _, c, d]) = covered(&mut l, "“") {
+            assert!(c < 1.1 && a > -0.1 && d < 1.1, "{a} {c} {d}");
+        }
     }
 
     #[test]
@@ -266,7 +291,18 @@ mod tests {
         let s = Style::caption(50.0);
         for t in ["1分", "Good coffee", "12月 365日", "a b"] {
             let long = Down(&mut l).width(t, &s);
-            assert!((l.column(t, &s).length - long).abs() < 0.5, "{t}");
+            let real = l.column(t, &s).length;
+            assert!(
+                real < long + 0.5 && long < real + 20.0,
+                "{t}: {real} {long}"
+            );
         }
+        // word by word it is about as long as all of it
+        let text = "Good coffee needs fresh water and a little time";
+        let real = l.column(text, &s).length;
+        let mut down = Down(&mut l);
+        let space = down.space(&s);
+        let sum: f32 = text.split(' ').map(|w| down.width(w, &s) + space).sum();
+        assert!(real < sum && sum < 1.12 * real, "{real} {sum}");
     }
 }

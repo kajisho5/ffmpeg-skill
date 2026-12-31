@@ -229,13 +229,22 @@ fn joined(work: &Work, g: &mut Graph) -> String {
     last
 }
 
-fn logo(w: &Wish, work: &Work, path: &str, g: &mut Graph) -> Over {
+/// The largest a logo may be, and how far from the edges it stands, in pixels: a box about an eighth as high as the
+/// frame is, and twice as wide.
+pub(super) fn logo_box(w: &Wish, work: &Work) -> (f64, f64, f64) {
     let f = &work.frame;
+    let least = f.width.min(f.height) as f64;
+    let short = least * if w.logo_at == "center" { 2.8 } else { 1.0 };
+    (
+        even(short * 0.26),
+        even(short * 0.12),
+        (least * 0.03).round(),
+    )
+}
+
+fn logo(w: &Wish, work: &Work, path: &str, g: &mut Graph) -> Over {
     let input = g.input(&["-i".into(), path.into()]);
-    // it fits a box about an eighth as high as the frame is, and twice as wide
-    let short = f.width.min(f.height) as f64 * if w.logo_at == "center" { 2.8 } else { 1.0 };
-    let (wide, tall) = (even(short * 0.26), even(short * 0.12));
-    let edge = (f.width.min(f.height) as f64 * 0.03).round();
+    let (wide, tall, edge) = logo_box(w, work);
     let (x, y) = match w.logo_at.as_str() {
         "top-left" => (format!("{edge}"), format!("{edge}")),
         "bottom-left" => (format!("{edge}"), format!("H-h-{edge}")),

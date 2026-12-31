@@ -63,4 +63,9 @@ impl Style {
 /// Whoever knows how wide a text is when it is drawn.
 pub trait Measure {
     fn width(&mut self, text: &str, style: &Style) -> f32;
+
+    /// How wide the space between two words is.
+    fn space(&mut self, style: &Style) -> f32 {
+        self.width("a b", style) - self.width("ab", style)
+    }
 }
