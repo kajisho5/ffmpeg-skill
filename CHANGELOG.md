@@ -31,6 +31,7 @@
   half a second behind the picture, where the sound is longer, and a source that names no colour primaries.
 - Leave no single frame behind the last word when `transcription/select` removes it.
 - Write `<` in SRT from `subtitle/generate` as it is. Players showed `&lt;`.
+- Refuse a `PUNCH_IN` or a faster part of `CONDENSE` that falls between two frames, with its times.
 - Refuse a clip with `speed` or `reverse` in `nle-bridge/otio`, and carry a disabled track. They were lost
   without a word.
 - Keep file dates and empty folders in `ingest/copy`, and the level through the crossfade of `sound-design/loop-bed`,

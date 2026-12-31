@@ -211,11 +211,47 @@ def a_cut_that_fails_leaves_the_file_that_was_there(run):
 
 @case
 def the_picture_lasts_as_long_as_the_sound(run):
-    run.make("-f lavfi -i testsrc2=s=160x90:r=25:d=2 -f lavfi -i sine=d=5 -c:v libx264 -c:a aac","tail.mp4")
-    assert run("edit tail.mp4 --title Hi -o tail_out.mp4")["passed"]
-    lasts=subprocess.check_output(["ffprobe","-v","error","-select_streams","v","-show_entries","stream=duration",
-                                   "-of","csv=p=0","tail_out.mp4"],cwd=run.at,text=True)
-    assert abs(float(lasts)-5)<.1,lasts
+    def lasts(path):
+        return float(subprocess.check_output(["ffprobe","-v","error","-select_streams","v","-show_entries",
+                                              "stream=duration","-of","csv=p=0",path],cwd=run.at,text=True))
+    run.make("-f lavfi -i testsrc2=s=160x90:r=25:d=2 -f lavfi -i sine=d=6 -c:v libx264 -c:a aac","tail.mp4")
+    run.make("-i tail.mp4 -c copy","tail.mkv") # which does not say how long its picture is
+    for name in ("tail.mp4","tail.mkv"):
+        assert run(f"edit {name} --title Hi -o tail_out.mp4 --overwrite")["passed"],name
+        assert abs(lasts("tail_out.mp4")-6)<.1,(name,lasts("tail_out.mp4"))
+        # and in a project that takes a part out: the word after the picture is still in the film
+        words=[dict(text=t,start=a,end=a+.3) for t,a in (("one",.1),("late",4.))]
+        params=dict(segments=[dict(label="x",start=.52,end=1.)],rules=dict(x="cut"))
+        project=dict(id="tail",sources=[dict(id="a",path=name)],
+                     operations=[dict(id="o",type="CONDENSE",input="a",params=params)],
+                     outputs=[dict(id="film",path="tail_cut.mp4",operation="o")])
+        (run.at/"tail_cut.mp4").unlink(missing_ok=True)
+        made=run(["video-editing/run","-","--no-overwrite"],
+                 stdin=json.dumps({"schema":"video-editing/request@1","project":project,
+                                   "timing":dict(a=dict(words=words))}))["result"]["outputs"][0]
+        assert abs(lasts("tail_cut.mp4")-5.52)<.1,(name,lasts("tail_cut.mp4"))
+        assert "late" in json.dumps(made),(name,made)
+
+
+@case
+def an_edit_from_before_a_late_picture_stays_in_step(run):
+    # The picture begins 1.6 s into the file, and a beep and a flash come together at 2 s.
+    from array import array
+    run.make("-f lavfi -i \"color=black:s=160x90:r=25:d=3,geq=lum='if(gte(T,.399)*lt(T,.6),235,16)':cb=128:cr=128\" "
+             "-c:v libx264 -crf 12","flash.mp4")
+    run.make("-itsoffset 1.6 -i flash.mp4 -f lavfi -i \"aevalsrc=exprs='if(gte(t,2)*lt(t,2.2),.7*sin(2*PI*1000*t),0)'"
+             ":s=48000:d=4.6\" -map 0:v -map 1:a -c:v copy -c:a pcm_s16le","late16.mov")
+    for start in (.4,.8,1.2):
+        run(f"edit late16.mov --from {start} --to 3 -o step.mp4 --overwrite")
+        said=subprocess.check_output(["ffmpeg","-v","error","-i","step.mp4","-map","0:v","-vf",
+            "signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-","-f","null","-"],cwd=run.at,text=True)
+        lit=[float(t) for t,y in re.findall(r"pts_time:(\S+)\n.*YAVG=(\S+)",said) if float(y)>120]
+        data=array("f",subprocess.check_output(["ffmpeg","-v","error","-i","step.mp4","-map","0:a","-af",
+            "aresample=48000:async=1:first_pts=0","-ac","1","-f","f32le","-"],cwd=run.at))
+        if sys.byteorder=="big":
+            data.byteswap()
+        beep=next(i for i,v in enumerate(data) if abs(v)>.2)/48000
+        assert abs(beep-(2-start))<.03 and abs(lit[0]-(2-start))<.045,(start,beep,lit[0])
 
 
 @case
@@ -249,6 +285,13 @@ def condensed_ranges_lie_on_the_frames(run):
         assert abs(long-len(shown)/25)<.001,(rule,long,len(shown)/25)
         if rule=="cut":
             assert len(set(shown))==len(shown),("a picture comes twice",shown)
+    # a zoom that falls between two frames is not said to be done
+    zoom=dict(start=.51,end=.53,scale=1.5,subject=dict(x=20,y=20,width=80,height=45))
+    project["operations"]=[dict(id="o",type="PUNCH_IN",input="a",params=zoom)]
+    (run.at/"condensed.mp4").unlink()
+    refused=run(["video-editing/run","-","--no-overwrite"],fails=2,
+                stdin=json.dumps({"schema":"video-editing/request@1","project":project}))
+    assert "shorter than one frame" in refused["error"]["message"],refused
 
 
 @case
@@ -279,6 +322,18 @@ def preserve_the_sync_of_an_ordinary_file(run):
         run(f"freeze {name} -o {out} --at 2.25 --hold 1")
         after,kept=apart(out)
         assert abs(after-before)<.006 and kept==flashes,(name,before,after,flashes,kept)
+    # ... and a project that knows the words says how long such a film is
+    for op,params in (("REVERSE",{}),("FREEZE",dict(at=1,hold=1))):
+        for name in ("sync.ts","sync.mkv"):
+            project=dict(id="ts",sources=[dict(id="a",path=name)],
+                         operations=[dict(id="o",type=op,input="a",params=params)],
+                         outputs=[dict(id="film",path="timed.mp4",operation="o")])
+            (run.at/"timed.mp4").unlink(missing_ok=True)
+            made=run(["video-editing/run","-","--no-overwrite"],
+                     stdin=json.dumps({"schema":"video-editing/request@1","project":project,
+                                       "timing":dict(a=dict(words=[dict(text="one",start=1.2,end=1.5)]))}))["result"]["outputs"][0]
+            film=made["probe"]["video"]["nb_frames"]/25
+            assert abs(float(made["timeline"]["duration"]["seconds"])-film)<.001,(op,name,film,made["timeline"])
     # a click at the very start of the sound, before a picture that starts between two frames
     run.make("-f lavfi -i testsrc2=s=160x90:r=25:d=2 -c:v libx264 -bf 0","silent.mp4")
     run.make("-f lavfi -i \"aevalsrc=exprs='if(lt(t,.01),.7*sin(2*PI*1000*t),0)':s=48000:d=3\" "
@@ -1786,13 +1841,13 @@ def a_project_keeps_chapters_and_says_what_it_leaves_out(run):
     (run.at / "c.txt").write_text(";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=2000\ntitle=A\n"
                                   "[CHAPTER]\nTIMEBASE=1/1000\nSTART=2000\nEND=4000\ntitle=B\n", encoding="utf-8")
     run.make("-f lavfi -i testsrc2=s=320x180:r=25:d=4 -f lavfi -i sine=d=4 -i s.srt -i c.txt -map 0:v -map 1:a -map 2 "
-             "-map_metadata 3 -c:v libx264 -c:a aac -c:s mov_text", "full.mp4")
+             "-map_metadata 3 -c:v libx264 -c:a aac -c:s mov_text", "carried.mp4")
     zoom = dict(start=1, end=2, scale=1.2, subject=dict(x=20, y=20, width=80, height=45))
     quick = dict(segments=[dict(start=1, end=3, label="c")], rules=dict(c=dict(speed=2)))
     for kind, params, starts in (("PUNCH_IN", zoom, [0, 2]), ("CONDENSE", quick, [0, 1.5])):
         steps = [dict(id="z", type=kind, input="a", params=params), dict(id="s", type="SPEED", input="z", params=dict(factor=2))]
         doc = run(["video-editing/run", "-", "--no-overwrite"], stdin=json.dumps(dict(schema="video-editing/request@1", project=dict(
-            id="p", sources=[dict(id="a", path="full.mp4")], operations=steps,
+            id="p", sources=[dict(id="a", path="carried.mp4")], operations=steps,
             outputs=[dict(id="one", operation="z", path=kind + ".mp4"), dict(id="two", operation="s", path=kind + "-2.mp4")]))))["result"]
         for out, part in zip(doc["outputs"], (1, 2)):
             got = [(c["start"], c["title"]) for c in out["probe"]["chapters"]]
@@ -1818,11 +1873,11 @@ def specialist_media_round_trip_and_refusals(run):
     query("ingest/copy", job, 2)
     assert dest.read_bytes() == b"changed after copy"
     query("ingest/copy", dict(job, output="a.mp4"), 2)
-    card = run.at / "card"
+    card = run.at / "camera_card"
     (card / "CLIP" / "EMPTY").mkdir(parents=True)
     (card / "CLIP" / "one.mp4").write_bytes(b"one")
     os.utime(card / "CLIP" / "one.mp4", (1700000000, 1700000000))
-    assert query("ingest/copy", {"input": "card", "output": "safe", "params": {"recursive": True}})["result"]["verified"]
+    assert query("ingest/copy", {"input": "camera_card", "output": "safe", "params": {"recursive": True}})["result"]["verified"]
     assert (run.at / "safe" / "CLIP" / "EMPTY").is_dir()
     assert int((run.at / "safe" / "CLIP" / "one.mp4").stat().st_mtime) == 1700000000
 
@@ -1981,9 +2036,9 @@ def sound_between_project_steps_is_not_cut_off(run):
             found.byteswap()
         return found
 
-    def ask(path, *steps):
+    def ask(path, *steps, source="loud.wav"):
         ops = [dict(op_id=f"o{i}", type=kind, inputs=refs, parameters=p) for i, (kind, refs, p) in enumerate(steps)]
-        project = dict(project_id="mix", sources=[dict(source_id="a", path="loud.wav")],
+        project = dict(project_id="mix", sources=[dict(source_id="a", path=source)],
                        tracks=[dict(track_id="a", source_id="a")], operations=ops,
                        outputs=[dict(output_id="one", operation=f"op:o{len(ops) - 1}", format="wav", path=path)])
         job = {"schema": "audio-production/request@1", "project": project}
@@ -2006,6 +2061,13 @@ def sound_between_project_steps_is_not_cut_off(run):
     scale = max(made) / max(sound)
     # The filter's change of sample rate reaches the last few samples of the file.
     assert max(abs(x - y * scale) for x, y in zip(made[:-100], sound)) < 3, scale
+    # Six channels go through the same steps.
+    run.make("-f lavfi -i sine=frequency=440:sample_rate=48000:duration=1 -af pan=5.1|c0=c0|c1=c0|c2=c0|c3=c0|c4=c0|c5=c0 "
+             "-c:a pcm_s16le", "six.wav")
+    for path, last in [("six_gain.wav", ("GAIN", ["op:o0"], dict(gain_db=-3))),
+                       ("six_level.wav", ("NORMALIZE", ["op:o0"], dict(target_lufs=-23, true_peak_db=-2)))]:
+        out = ask(path, ("GAIN", ["track:a"], dict(gain_db=-3)), last, source="six.wav")
+        assert out["probe"]["audio"]["channels"] == 6, out
     # What is still over full scale at the end is said.
     out = ask("over.wav", ("GAIN", ["track:a"], dict(gain_db=3)), ("GAIN", ["op:o0"], dict(gain_db=3)))
     assert "over full scale" in out["notes"][0], out
@@ -2422,11 +2484,23 @@ def spoken_takes_suggestions_keep_the_source_words_and_timed_overlays(run):
     tight = ask("prepare", sources={"A": "talk.mp4"}, transcripts={"A": "close.json"}, suggest=True)
     got = ask("plan", edl=tight["edl"])["ranges"]
     assert len(got) == 3, got
+    # the filler beside a cut is neither heard in full nor written in the captions
+    said = ask("plan", edl=tight["edl"])["words"]
+    assert [w["text"] for w in said] == ["one", "two", "three"], said
     for r, w in zip(got, close[::2]):
         a, b = r["start"], r["start"] + r["frames"] / 25
         assert a <= w["start"] + 1e-6 and b >= w["end"] - 1e-6, (r, w)
         assert w is close[0] or w["start"] - a < .04, (r, w)
         assert w is close[4] or b - w["end"] < .04, (r, w)
+    # A range that has a clean cut between the words beside it keeps to it.
+    near = [{"text": w, "start": a, "end": b} for w, a, b in [("one", .4, .9), ("two", 1.01, 1.4)]]
+    (run.at / "near.json").write_text(json.dumps({"words": near}), encoding="utf-8")
+    clean = ask("prepare", sources={"A": "talk.mp4"}, transcripts={"A": "near.json"}, suggest=True)
+    chosen = json.loads(Path(clean["edl"]).read_text(encoding="utf-8"))
+    chosen["ranges"] = [dict(chosen["ranges"][0], start=.4, end=1.01)]
+    Path(clean["edl"]).write_text(json.dumps(chosen), encoding="utf-8")
+    got = ask("plan", edl=clean["edl"])
+    assert got["ranges"][0]["end"] <= 1.01 and [w["text"] for w in got["words"]] == ["one"], got
     assert "audio track" in ask("prepare", 2, sources=source, audio_track=5)["message"]
     edl.update(subtitles="auto", overlays=[{"file": str(run.at / "plate.mp4"), "start_in_output": .56, "duration": .56}])
     path.write_text(json.dumps(edl), encoding="utf-8")
@@ -2475,10 +2549,10 @@ def words_stay_on_tracks_that_start_or_end_apart(run):
         assert len(got[0]) == len(starts) and all(abs(x - y) < .021 for x, y in zip(got[0], starts)), (got, starts)
         assert abs(got[1] - long) < .021, (got, long)
 
-    made("b.mp4", picture=1, sound=1)
+    made("apart_b.mp4", picture=1, sound=1)
     made("late.mp4", late=.48, sound=2.48)
     word = [(1.48, 1.6)]
-    near(film("CONCAT", word, "late.mp4", "b.mp4"), [1], 3)
+    near(film("CONCAT", word, "late.mp4", "apart_b.mp4"), [1], 3)
     near(film("SPEED", word, "late.mp4", factor=2), [.74], 1.24)
     near(film("TRIM", word, "late.mp4", start=.2, end=2.4), [1.28], 2.2)
     near(film("CONDENSE", word, "late.mp4", segments=[dict(start=.8, end=1.2, label="c")], rules=dict(c="cut")), [1.08], 2.08)
@@ -2486,15 +2560,15 @@ def words_stay_on_tracks_that_start_or_end_apart(run):
     # Speech goes on behind the last picture, which is held for it.
     made("tail.mp4", sound=2.4)
     word = [(2.12, 2.32)]
-    near(film("CONCAT", word, "tail.mp4", "b.mp4"), [2.12], 3.4)
+    near(film("CONCAT", word, "tail.mp4", "apart_b.mp4"), [2.12], 3.4)
     near(film("REVERSE", word, "tail.mp4"), [.08], 2.4)
     near(film("PUNCH_IN", word, "tail.mp4", start=1, end=1.4, scale=1.2, subject=dict(x=20, y=20, width=80, height=45)), [2.12], 2.4)
     # Matroska says no length and no count of frames for a stream.
     made("a.mkv")
-    near(film("CONCAT", [(1, 1.2)], "a.mkv", "b.mp4"), [1], 3)
-    near(film("CONCAT", [(1, 1.2)], "b.mp4", "a.mkv", out="film.mkv"), [], 3)
+    near(film("CONCAT", [(1, 1.2)], "a.mkv", "apart_b.mp4"), [1], 3)
+    near(film("CONCAT", [(1, 1.2)], "apart_b.mp4", "a.mkv", out="film.mkv"), [], 3)
     near(film("SPEED", [(1, 1.2)], "a.mkv", factor=2, out="film.mkv"), [.5], 1)
-    assert run("join a.mkv b.mp4 -o joined.mp4")["clip_frames"] == [50, 25] and frames("joined.mp4") == 75
+    assert run("join a.mkv apart_b.mp4 -o joined.mp4")["clip_frames"] == [50, 25] and frames("joined.mp4") == 75
     # A first part from before the picture brought one picture too many behind the last part.
     run("cut late.mp4 --segments 0.2-1.0,1.4-2.0 --accurate -o parts.mp4")
     assert frames("parts.mp4") == 35, frames("parts.mp4")

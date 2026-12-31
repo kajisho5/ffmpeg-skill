@@ -63,7 +63,7 @@ pub fn open_at(meta: &Value, at: f64, clock: bool) -> Opened {
     Opened {
         options,
         early: at - from,
-        at: if clock { zero + at } else { 0.0 },
+        at: if clock { zero + at } else { at - from },
     }
 }
 

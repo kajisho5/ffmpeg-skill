@@ -14,7 +14,15 @@ fn invalid(msg: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, msg)
 }
 impl Input {
+    /// For the mixer, which places sound between two speakers.
     fn open(path: &str) -> io::Result<Self> {
+        let all = Self::open_any(path)?;
+        if all.channels > 2 {
+            return Err(invalid("expected mono/stereo PCM16 or float"));
+        }
+        Ok(all)
+    }
+    fn open_any(path: &str) -> io::Result<Self> {
         let mut file = BufReader::new(File::open(path)?);
         let mut head = [0; 12];
         file.read_exact(&mut head)?;
@@ -49,10 +57,10 @@ impl Input {
                     let code = if f[..2] == [0xfe, 0xff] { f[24] } else { f[0] };
                     float = code == 3;
                     if !matches!((code, f[14]), (1, 16) | (3, 32))
-                        || !(1..=2).contains(&channels)
+                        || channels == 0
                         || !(1..=768000).contains(&rate)
                     {
-                        return Err(invalid("expected mono/stereo PCM16 or float"));
+                        return Err(invalid("expected PCM16 or float"));
                     }
                     file.seek(SeekFrom::Current(
                         i64::from(size) + i64::from(size % 2) - i64::from(known),
@@ -103,7 +111,7 @@ impl Input {
 }
 /// How far the sound goes; full scale is 1.
 pub(in super::super) fn peak(path: &str) -> io::Result<f64> {
-    let mut r = Input::open(path)?;
+    let mut r = Input::open_any(path)?;
     let mut top = 0f64;
     while r.left > 0 {
         for x in r.read(r.left.min(8192) as usize)? {

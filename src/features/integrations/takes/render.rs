@@ -55,7 +55,7 @@ struct Plan<'a> {
 }
 fn edges(r: &Range, t: &Take, pad: f64, hz: f64) -> Result<(f64, u64), String> {
     let (mut a, mut b) = (r.start, r.end);
-    let (mut from, mut to) = (a, b);
+    let mut wanted: Option<(f64, f64)> = None;
     if a < 0. || b <= a || b > t.meta.duration + 0.001 {
         return Err(format!("range outside {}", r.source));
     }
@@ -70,8 +70,8 @@ fn edges(r: &Range, t: &Take, pad: f64, hz: f64) -> Result<(f64, u64), String> {
         } else {
             a = a.min(w.start - pad);
             b = b.max(w.end + pad);
-            from = from.min(w.start);
-            to = to.max(w.end);
+            let (from, to) = wanted.unwrap_or((w.start, w.end));
+            wanted = Some((from.min(w.start), to.max(w.end)));
         }
     }
     a = a.max(lo);
@@ -79,10 +79,13 @@ fn edges(r: &Range, t: &Take, pad: f64, hz: f64) -> Result<(f64, u64), String> {
     let mut frames = ((b - a) * hz).round().max(1.) as u64;
     let mut length = frames as f64 / hz;
     let mut start = a.min(hi - length).max(lo);
-    let splits = |start: f64, end: f64| start > from + 1e-7 || end < to - 1e-7;
+    let splits = |start: f64, end: f64| {
+        wanted.is_some_and(|(from, to)| start > from + 1e-7 || end < to - 1e-7)
+    };
     if length > hi - lo + 0.001 || splits(start, start + length) {
         // Neighbours that leave no room for whole frames: the wanted words stay in full, and the cut
         // lands less than a frame inside the neighbour, under the fade.
+        let (from, to) = wanted.unwrap_or((r.start, r.end));
         frames = ((to - from) * hz - 1e-6).ceil().max(1.) as u64;
         length = frames as f64 / hz;
         start = (from - (length - (to - from)) / 2.)
@@ -159,6 +162,10 @@ fn plan<'a>(edl: &'a Edl, takes: &'a BTreeMap<String, Take>) -> Result<Plan<'a>,
         let before = words.len();
         for w in &t.words {
             if w.end <= start + 1e-7 || w.start >= start + duration - 1e-7 {
+                continue;
+            }
+            // whole frames reach a little into a word that was left out: under the fade, and not said
+            if w.kind == "word" && (w.end <= r.start || w.start >= r.end) {
                 continue;
             }
             let mut w = w.clone();

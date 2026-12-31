@@ -118,6 +118,10 @@ impl Clip {
         for s in &mut self.segments {
             s.start += by;
             s.end += by;
+            if s.start < 0. {
+                s.offset = s.at(0.);
+                s.start = 0.;
+            }
         }
     }
     // A leading or trailing held picture is still live time for words
@@ -181,11 +185,13 @@ impl Clip {
                 None if kind == "REVERSE" && !input["audio"].is_null() => {
                     offset_frames(av_clip_length(&input, rate), rate) as f64 / rate
                 }
-                None => c.duration,
+                None => c.duration - lead(&input),
             };
             let mut on_tool = c.clone();
-            if span.is_some() && matches!(kind, "FREEZE" | "REVERSE") {
-                on_tool.later(offset_lead(&input, rate).0 - lead(&input));
+            if matches!(kind, "FREEZE" | "REVERSE") {
+                // Less than a frame is no late picture to these tools: they begin with it.
+                let to = span.map_or(0., |_| offset_lead(&input, rate).0);
+                on_tool.later(to - lead(&input));
             }
             held = on_tool.held(end, rate)?;
             &held

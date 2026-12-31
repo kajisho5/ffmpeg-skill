@@ -169,6 +169,7 @@ fn sequence(src: &str, out: &str, p: &Value, punch: bool) -> Answer {
         let on = origin + ((t - origin) * fps).round() / fps;
         if on < 0.5 / fps { 0. } else { on }
     };
+    let asked = spans.clone();
     let spans: Vec<_> = spans
         .into_iter()
         .map(|(a, b, f)| {
@@ -184,7 +185,20 @@ fn sequence(src: &str, out: &str, p: &Value, punch: bool) -> Answer {
     if spans.is_empty() {
         return Err("nothing is left that is as long as one frame".into());
     }
-    if !punch && spans.iter().all(|s| s.2 == 1.) {
+    // What was asked for and fell between two frames is not passed over in silence.
+    let changed = |list: &[(f64, f64, f64)]| list.iter().filter(|s| s.2 != 1.).count();
+    if changed(&spans) != changed(&asked) {
+        let short = asked
+            .iter()
+            .filter(|s| s.2 != 1.)
+            .min_by(|x, y| (x.1 - x.0).total_cmp(&(y.1 - y.0)));
+        let (a, b, _) = short.ok_or("missing range")?;
+        return Err(format!("segment {a:.3}-{b:.3}s is shorter than one frame"));
+    }
+    // A picture that ends before its sound is held by the join below, and not by the cutter.
+    let shown = origin + ffskill::analysis::own_length(&info["video"]).unwrap_or(duration - origin);
+    let held = spans.last().is_some_and(|s| s.1 > shown + 1. / fps);
+    if !punch && !held && spans.iter().all(|s| s.2 == 1.) {
         let kept: Vec<_> = spans
             .iter()
             .map(|(a, b, _)| format!("{a:.6}-{b:.6}"))
