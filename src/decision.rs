@@ -1295,13 +1295,16 @@ pub fn offset_span(meta: &Value) -> Option<f64> {
                 crate::state::die(format!("cannot measure the end of offset {track}"))
             })
     };
-    Some(end("video", v).max(end("audio", a)) + (offset_lead(meta, rate) - v.max(0.)).max(0.))
+    Some(end("video", v).max(end("audio", a)) + offset_lead(meta, rate).1)
 }
 
-/// Where the picture of such a file starts, on a whole frame. 21 ms are half a frame at 24 fps, where
+/// Where the picture of such a file starts, on a whole frame, and how far everything moved to get there:
+/// never back, which would cut off the beginning of the sound. 21 ms are half a frame at 24 fps, where
 /// Matroska's whole milliseconds fell on either side in turn: a third of the frames was lost.
-fn offset_lead(meta: &Value, rate: f64) -> f64 {
-    (stream_starts(meta).0 * rate).round().max(0.) / rate
+pub fn offset_lead(meta: &Value, rate: f64) -> (f64, f64) {
+    let start = stream_starts(meta).0.max(0.);
+    let lead = (start * rate - 1e-3).ceil().max(0.) / rate;
+    (lead, (lead - start).max(0.))
 }
 
 pub fn offset_frames(span: f64, rate: f64) -> i64 {
@@ -1309,25 +1312,26 @@ pub fn offset_frames(span: f64, rate: f64) -> i64 {
 }
 
 /// Where the chapters of such a file count from: its clock, or its first moment when one of them would
-/// be before that (FFmpeg moves the streams with -output_ts_offset, and not the chapters).
-pub fn chapter_origin(meta: &Value) -> f64 {
+/// be before that (FFmpeg moves the streams with -output_ts_offset, and not the chapters). They move
+/// with the sound.
+pub fn chapter_origin(meta: &Value, rate: f64) -> f64 {
     let origin = file_origin(meta);
+    let moved = offset_lead(meta, rate).1;
     let before = |c: &Value| c["start"].as_f64().unwrap_or(0.) < origin - 1e-3;
     if meta["chapters"]
         .as_array()
         .is_some_and(|c| c.iter().any(before))
     {
-        0.
+        -moved
     } else {
-        origin
+        origin - moved
     }
 }
 
 pub fn offset_filters(meta: &Value, span: f64, rate: f64) -> (String, String) {
     let frames = offset_frames(span, rate);
     // The sound moves by what the picture moved to get there.
-    let lead = offset_lead(meta, rate);
-    let moved = lead - stream_starts(meta).0.max(0.);
+    let (lead, moved) = offset_lead(meta, rate);
     let end = frames as f64 / rate;
     let grid = frame_durations(meta, rate);
     (

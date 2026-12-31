@@ -203,6 +203,18 @@ def preserve_the_sync_of_an_ordinary_file(run):
         run(f"freeze {name} -o {out} --at 2.5 --hold 1")
         after,kept=apart(out)
         assert abs(after-before)<.006 and kept==flashes,(name,before,after,flashes,kept)
+    # a click at the very start of the sound, before a picture that starts between two frames
+    run.make("-f lavfi -i testsrc2=s=160x90:r=25:d=2 -c:v libx264 -bf 0","silent.mp4")
+    run.make("-f lavfi -i \"aevalsrc=exprs='if(lt(t,.01),.7*sin(2*PI*1000*t),0)':s=48000:d=3\" "
+             "-itsoffset 0.53 -i silent.mp4 -map 1:v -map 0:a -c:v copy -c:a pcm_s16le","click.mkv")
+    for op in ("freeze click.mkv --at 1.5 --hold 1","freeze click.mkv --at 0 --hold 1","reverse click.mkv"):
+        run(op+" -o clicked.mkv --overwrite")
+        heard=array.array("f",subprocess.check_output(["ffmpeg","-v","error","-i","clicked.mkv","-map","0:a","-ac","1",
+                          "-ar","48000","-f","f32le","-"],cwd=run.at))
+        if sys.byteorder=="big":
+            heard.byteswap()
+        long=sum(abs(v)>.05 for v in heard)/48
+        assert long>8,(op,long)
 
 
 @case
