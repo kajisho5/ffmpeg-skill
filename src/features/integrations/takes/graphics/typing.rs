@@ -63,7 +63,10 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\
         if at(i + 1) <= at(i) {
             continue;
         }
-        let left = captions::ass_escape(&text[..end]);
+        let mut left = captions::ass_escape(&text[..end]);
+        if left.ends_with('\\') {
+            left.push('\u{200b}'); // or it would take the brace of the mark behind it
+        }
         let right = captions::ass_escape(&text[end..]);
         data.push_str(&format!(
             "Dialogue: 0,{},{},Type,,0,0,0,,{left}{{\\alpha&HFF&}}{right}\n",
@@ -84,6 +87,12 @@ mod tests {
             assert_eq!(data.matches("Dialogue:").count(), 1);
             assert!(data.contains("Dialogue: 0,0:00:00.10,"));
         }
+    }
+
+    #[test]
+    fn a_backslash_does_not_open_the_mark_behind_it() {
+        let data = script(r"C:\new", "Sans", "FFFFFF", 25, 10, (640, 360));
+        assert!(!data.contains(r"\{\alpha"), "{data}");
     }
 
     #[test]

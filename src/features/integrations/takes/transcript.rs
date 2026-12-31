@@ -49,6 +49,10 @@ pub(super) fn validate(words: &mut [Word], path: &str, duration: f64) -> Result<
     let mut last = 0.;
     for w in words {
         w.text = w.text.split_whitespace().collect::<Vec<_>>().join(" ");
+        // The sound is often a little longer than the picture, and the last word ends in it.
+        if w.start < duration && w.end <= duration + 0.5 {
+            w.end = w.end.min(duration);
+        }
         if !matches!(w.kind.as_str(), "word" | "audio_event")
             || !w.start.is_finite()
             || !w.end.is_finite()

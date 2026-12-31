@@ -2512,6 +2512,24 @@ def spoken_takes_keep_the_colour_of_every_source(run):
     drawn = sum(near(letters[i:i + 3]) for i in range(0, len(letters), 3))
     assert drawn > 400, drawn
 
+    # A word in braces is burned in, and the last word ends in the sound behind the picture.
+    widths = []
+    for word in ("{note}", "note"):
+        (run.at / "brace.json").write_text(json.dumps({"words": [dict(text=word, start=.1, end=2.2)]}), encoding="utf-8")
+        doc = dict(version=1, sources={"A": "grey.mp4"}, transcripts={"A": "brace.json"}, canvas=[320, 180], grade="none",
+                   ranges=[dict(source="A", start=0, end=2)], subtitles="auto",
+                   captions=dict(case="natural", color="D06030", size=60, outline=0, margin=5))
+        (run.at / "colour.json").write_text(json.dumps(doc), encoding="utf-8")
+        ask = lambda **job: run(["video-editing/takes", "-", "--no-overwrite"], stdin=json.dumps(dict(edl="colour.json", **job)))["result"]
+        text = Path(ask(action="export", envelope=False)["srt"]).read_text(encoding="utf-8")
+        assert "\\" not in text and "note" in text, text
+        burned = ask(action="render", approved=True, quality="final", normalize=False)["output"]
+        raw = subprocess.check_output(["ffmpeg", "-v", "error", "-ss", "1", "-i", burned, "-frames:v", "1", "-vf",
+                                       "scale=in_color_matrix=bt709:in_range=tv,format=rgb24", "-f", "rawvideo", "-"], cwd=run.at)
+        lit = [i // 3 % 320 for i in range(0, len(raw), 3) if near(raw[i:i + 3])]
+        widths.append(max(lit) - min(lit) if lit else 0)
+    assert widths[0] > widths[1] + 10 > 50, widths
+
 
 @case
 def spoken_takes_folder_word_sync_mix_inspection_and_history(run):

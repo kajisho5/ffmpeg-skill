@@ -401,7 +401,8 @@ pub(super) fn process(file: &str, opts: Option<Options>) -> Answer {
     let srt = match edl.subtitles.as_deref() {
         None | Some("none") => None,
         Some("auto") if p.cues.is_empty() => return Err("no words for automatic subtitles".into()),
-        Some("auto") => Some(captions::srt_text(&p.cues)),
+        // Burned in, a brace opens markup whatever follows, unless a backslash stands before it.
+        Some("auto") => Some(captions::srt_text(&p.cues).replace('{', "\\{")),
         Some(path) => {
             let f = source(&base, path);
             regular(&f)?;

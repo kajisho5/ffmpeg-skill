@@ -27,6 +27,8 @@
   refused with "render differs from timeline".
 - Keep the chapters through `PUNCH_IN` and a `CONDENSE` that plays faster, at their new times. A project says in
   `notes` and `source_carry` which subtitles, chapters or sound tracks a step leaves out.
+- Show words in braces in the captions of `video-editing/takes`; `{note}` vanished. Take a last word that ends up to
+  half a second behind the picture, where the sound is longer, and a source that names no colour primaries.
 - Leave no single frame behind the last word when `transcription/select` removes it.
 - Write `<` in SRT from `subtitle/generate` as it is. Players showed `&lt;`.
 - Refuse a clip with `speed` or `reverse` in `nle-bridge/otio`, and carry a disabled track. They were lost

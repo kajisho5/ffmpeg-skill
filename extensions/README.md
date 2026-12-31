@@ -52,6 +52,8 @@ codecs or valid input media. The provider catalog is a separate interface.
 The [media registry](media.json) describes required parameters, permitted names
 and fixed flags. Values starting with `@` require Rust translation. Query
 `ffmpeg-skill audio-production/filler_remove --help` to inspect one route.
+In `audio-production/noise_reduction`, `strength_db` is the level under which sound counts as noise, in dB below
+full scale: 20 takes more away than 60.
 Use `"dry_run":true` inside the job for a writer that supports it. PCM and
 copy operations reject dry runs. Check `result.dry_run` before using a path.
 No operation automatically retries through a provider.
