@@ -1073,8 +1073,12 @@ def a_verb_that_does_not_say_how_is_refused(run):
     for call in ("letterbox verb.mp4 --width 160 --height 160","rotate verb.mp4 --flip h","trim verb.mp4 --speed 2","volume verb.mp4 --clean"):
         assert run(call+" -o verbed.mp4")["passed"],call
     for call in ("-o verbed.srt","--as srt"):
-        heard=run("subtitle verb.mp4 "+call,fails=1)["error"]
+        heard=run("subtitle verb.mp4 "+call,fails=1,env={"FFMPEG_SKILL_MODELS":str(run.at/"no models"),"FFMPEG_SKILL_LISTENER":""})["error"]
         assert "does not say how" not in heard["message"],heard
+    # a picture of a moment is something made
+    for call in ("resize verb.mp4 --at 1 -o verbed.jpg","resize verb.mp4 --at 1 --as png","resize verb.mp4 --at 1"):
+        assert run(call)["passed"],call
+    assert "does not say how" in run("trim verb.mp4 --at 1 -o verbed2.mp4",fails=2)["error"]["message"]
     # how the answer is told, or how long it may take, is no wish
     for more in ("--json-brief","--timeout 60"):
         assert "does not say how" in run("resize verb.mp4 -o verbed.mp4 "+more,fails=2)["error"]["message"],more
@@ -1128,6 +1132,9 @@ def letters_are_placed_inside_the_picture(run):
 def a_shape_is_the_same_however_it_is_written(run):
     run.make("-f lavfi -i testsrc2=s=160x90:r=25:d=1 -c:v libx264","shape.mp4")
     run.make("-f lavfi -i testsrc2=s=1920x816:r=25:d=0.2 -c:v libx264","wide.mp4")
+    run.make("-f lavfi -i testsrc2=s=352x200:r=25:d=0.2 -c:v libx264","near.mp4")
+    for shape in ("359:200","1.795:1","16:9"):  # one shape in two ways, and the name of both
+        run(f"check near.mp4 --aspect {shape} --no-loudness")
     for shape,code in (("2.35:1",0),("2.353:1",0),("21:9",0),("1.85:1",1)):
         run(f"check wide.mp4 --aspect {shape} --no-loudness",fails=code)
     for shape,code in (("16:9",0),("1920:1080",0),("32:18",0),("1.78:1",0),("4:3,32:18",0),("4:3",1),("9:16",1),("wide",2),("0:9",2)):
@@ -1188,6 +1195,9 @@ def setup_and_doctor_judge_ffmpeg_alike(run):
     mixed=machine(ffmpeg="5.1",ffprobe="7.1")
     assert mixed("setup --no-ffmpeg",1)["ffmpeg"]=="unsupported"
     assert mixed("doctor",127)["error"]["details"]["version"]=="5.1"
+    lone=machine(ffmpeg="5.1.9")
+    assert lone("setup --no-ffmpeg",1)["ffmpeg"]=="unsupported"
+    assert lone("doctor",127)["error"]["reason"]=="ffmpeg_unsupported"
     half=machine(ffmpeg="real")
     assert half("setup --no-ffmpeg",1)["ffmpeg"]=="missing"
     assert half("doctor",1)["missing"]==["ffprobe"]
@@ -2285,7 +2295,8 @@ def a_camera_that_loses_frames_or_stops_keeps_the_others_in_time(run):
     for switch in ("0-3:1,3-10:0", "0-3.2:0,3.2-6:1,6-10:0", "0-3.1:0,3.1-3.3:1,3.3-10:0", "3", "0.7"):
         _, off = film("cams_gap.mp4", switch)
         assert max(map(abs, off[90:])) < 0.09 and sum(abs(v) > 0.09 for v in off) <= 10, (switch, max(off), min(off))
-    for switch in ("0.7", "1.234"):
+    # a shot of less than a frame takes none: the three of them put the rest 0.12 s late
+    for switch in ("0.7", "1.234", "1-1.01:1,2-2.01:1,3-3.01:1", "0-0.01:1,1-1.01:1,2-2.01:1"):
         _, off = film("cams_later.mp4", switch)
         assert max(map(abs, off)) < 0.09, (switch, max(off), min(off))
     doc, off = film("cams_stops.mp4", "2")

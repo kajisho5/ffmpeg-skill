@@ -48,12 +48,12 @@ def read_meant(before, path=ROOT / "tests" / "meant.txt"):
             version, tool, case, why = (w.strip() for w in line.split(" | ", 3))
             assert why, line
             if number(version) > out:
-                MEANT.append((tool, case))
+                MEANT.extend((tool, c) for c in (["=" + c.strip() for c in case[1:].split(" ; ")] if case.startswith("=") else [case]))
 
 
 def meant(tool, name):
     """Whether this difference is one of those; which are met is told at the end."""
-    hit = next((m for m in MEANT if m[0] == tool and m[1] in name), None)
+    hit = next((m for m in MEANT if m[0] == tool and (m[1][1:] == name if m[1].startswith("=") else m[1] in name)), None)
     if hit:
         MET.append(f"{tool} {name}")
     return hit is not None

@@ -17,6 +17,8 @@ Give the captions of the original to the call that cuts: `edit talk.mp4 --no-pau
 moves with its words. One that goes across a cut gets shorter by what was cut out of it, and the answer counts the
 captions that were shortened or dropped. The same holds for `--from`, `--cut`, `--only` and `--speed`.
 
+The text of a caption stays whole. One that goes across a cut can still hold words that were cut out: read those over.
+
 Captions added to a video that was cut before have to be timed on that video. A file timed on the original does not fit
 it, and nothing in the file says so.
 
@@ -56,7 +58,8 @@ the script described there.
 
 `silence --filler` takes out 嗯, 呃 and 唔, and so do the ranges proposed for [several takes](takes.md). 那个, 这个, 就是 and
 然后 stay: they are ordinary words as well, and taking them all out breaks sentences. Name the ones to take out with
-`--filler-extra 那个`, and see the list first with `--filler-list`. A sound that the listener did not write down is
+`--filler-extra 那个`, and see the list first with `--filler-list`. A transcript that names no language is read as
+English: add `--filler-lang zh`. A sound that the listener did not write down is
 not found.
 
 ## A silence in which something happens on the screen

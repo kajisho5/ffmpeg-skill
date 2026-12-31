@@ -259,11 +259,12 @@ pub fn doctor() {
         .filter(|p| p.path.is_none())
         .map(|p| p.name)
         .collect();
-    if !missing.is_empty() {
-        without_ffmpeg(&missing);
-    }
+    // the old one first, as `setup` does: it installs nothing beside it
     if let Some(p) = parts.iter().find(|p| p.too_old) {
         ffskill::runner::refuse_old(p.name, p.version);
+    }
+    if !missing.is_empty() {
+        without_ffmpeg(&missing);
     }
     // two builds on one PATH: each says its own
     let of = |p: &ffskill::runner::Part| format!("{}.{}", p.version.0, p.version.1);

@@ -324,8 +324,8 @@ pub fn help() -> String {
     t.push_str("  --overwrite        replace a file that is there\n  --dry-run          say what would be done\n  --json             the answer as JSON\n");
     t.push_str(&format!("\nOUTPUT is one of: {}\n", super::out::known()));
     t.push_str(
-        "Of several sound tracks only the first is in what is made: `probe` shows them, and the answer says so in\n\
-         `notes`. Subtitles stay where the output can hold them and nothing is cut or sped up; `notes` says which do not.\n",
+        "Of several sound tracks a change keeps only the first, and `notes` says so: `probe` shows them. A file that is only\n\
+         put into another container keeps them all. Subtitles stay where the output can hold them and nothing is cut or sped up; `notes` says which do not.\n",
     );
     t
 }
@@ -770,11 +770,16 @@ pub fn read() -> Wish {
         output = words.pop();
     }
     // a verb alone, and nothing else that changes the file: a copy would pass for the work
-    // a file of text is what was heard
-    let written = |w: &str| super::out::kind(w) == Some(super::Kind::Words);
-    let heard = output.as_deref().is_some_and(written)
-        || a.str("ext")
-            .is_some_and(|e| written(&format!("x.{}", e.trim_start_matches('.'))));
+    // a file of text is what was heard, and a picture is the moment that is named
+    let named = output.clone().or_else(|| {
+        a.str("ext")
+            .map(|e| format!("x.{}", e.trim_start_matches('.')))
+    });
+    let made = match named.as_deref().map(super::out::kind) {
+        Some(Some(super::Kind::Words)) => true,
+        Some(Some(super::Kind::Still)) | None => a.given.contains(&"at"),
+        _ => false,
+    };
     if let Some(verb) = super::VERB.get()
         && let Some((_, like)) = super::OPEN.iter().find(|o| o.0.contains(&verb.as_str()))
         && a.given
@@ -782,7 +787,7 @@ pub fn read() -> Wish {
             .all(|k| super::HOW.contains(k) || SHARED.contains(k))
         && words.len() < 2
         && words.iter().all(|w| input(w).only.is_empty())
-        && !heard
+        && !made
     {
         misread(
             format!("{verb} does not say how: nothing would change"),

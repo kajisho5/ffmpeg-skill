@@ -285,20 +285,25 @@ fn aspect_name(w: i64, h: i64) -> String {
     } else {
         (w / d, h / d)
     };
-    let f = n as f64 / m as f64;
-    for (name, tn, td) in [
+    match known_aspect(n as f64 / m as f64) {
+        Some(name) => name.into(),
+        None => format!("{n}:{m}"),
+    }
+}
+
+/// The name of a shape that has one.
+fn known_aspect(f: f64) -> Option<&'static str> {
+    [
         ("16:9", 16, 9),
         ("9:16", 9, 16),
         ("1:1", 1, 1),
         ("4:5", 4, 5),
         ("4:3", 4, 3),
         ("21:9", 7, 3),
-    ] {
-        if (f - tn as f64 / td as f64).abs() < 0.02 {
-            return name.into();
-        }
-    }
-    format!("{n}:{m}")
+    ]
+    .into_iter()
+    .find(|(_, w, h)| (f - f64::from(*w) / f64::from(*h)).abs() < 0.02)
+    .map(|(name, ..)| name)
 }
 
 /// `16:9`, `1920:1080` or `1.91:1`: the two sides.
@@ -311,13 +316,13 @@ fn ratio(text: &str) -> Option<(f64, f64)> {
 
 /// Whether a file of these sides, which [`aspect_name`] calls `has`, is what was asked for, however it is written.
 fn same_aspect(asked: &str, has: &str, sides: (i64, i64)) -> bool {
-    let whole = |v: f64| v.fract() == 0.0 && v < 1e9;
-    match ratio(asked) {
-        Some((w, h)) if whole(w) && whole(h) => aspect_name(w as i64, h as i64) == has,
-        // as near as the names are
-        Some((w, h)) => (w / h - sides.0 as f64 / sides.1 as f64).abs() < 0.02,
-        None => asked == has,
-    }
+    let Some((w, h)) = ratio(asked) else {
+        return asked == has;
+    };
+    let asked = w / h;
+    // two shapes of one name are the same, and any others that are as near as that
+    known_aspect(asked).is_some_and(|name| name == has)
+        || (asked - sides.0 as f64 / sides.1 as f64).abs() < 0.02
 }
 
 const YUV_PREFIXES: [&str; 12] = [

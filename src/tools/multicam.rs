@@ -592,6 +592,17 @@ pub fn main() {
         }
         shots.push((from, e, 0));
     }
+    // Each shot fills its own frames and no others. One that has none belongs to the shot before it, or after it.
+    let frames = |s: f64, e: f64| round_int(e * rate) - round_int(s * rate);
+    let mut whole: Vec<Cut> = vec![];
+    for (s, e, c) in shots {
+        match whole.last_mut() {
+            Some(last) if frames(s, e) < 1 => last.1 = e,
+            Some(last) if frames(last.0, last.1) < 1 => *last = (last.0, e, c),
+            _ => whole.push((s, e, c)),
+        }
+    }
+    let shots = whole;
     for (i, &(s, e, c0)) in shots.iter().enumerate() {
         let mut c = c0;
         let mut src_s = (s - offsets[c]) * ratios[c];
@@ -621,18 +632,18 @@ pub fn main() {
         } else {
             format!("{sqp},")
         };
-        // Each shot fills its own frames and no others, whatever its camera left out: one that began or ended in a
-        // gap was shorter or longer than its place, and every shot after it was off. What came before the shot goes
-        // to `fps` too, which keeps the last picture of it for a shot that begins, or lies, in a gap.
+        // That holds whatever its camera left out: one that began or ended in a gap was shorter or longer than its
+        // place, and every shot after it was off. What came before the shot goes to `fps` too, which keeps the last
+        // picture of it for a shot that begins, or lies, in a gap.
         let retime = if (ratios[c] - 1.0).abs() > 1e-7 {
             format!("(PTS-{src_s:.4}/TB)/{:.9}", ratios[c])
         } else {
             format!("PTS-{src_s:.4}/TB")
         };
-        let frames = (round_int(e * rate) - round_int(s * rate)).max(1);
         parts.push(format!(
-            "[{c}:v]trim=end={src_e:.4},setpts={retime},fps={fps_text}:start_time=0,{}{sq}{geo},tpad=stop_mode=clone:stop=-1,trim=end_frame={frames}[v{i}]",
-            convert[c]
+            "[{c}:v]trim=end={src_e:.4},setpts={retime},fps={fps_text}:start_time=0,{}{sq}{geo},tpad=stop_mode=clone:stop=-1,trim=end_frame={}[v{i}]",
+            convert[c],
+            frames(s, e).max(1)
         ));
         labels.push(format!("[v{i}]"));
         let mut clip = Map::new();

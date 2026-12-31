@@ -3997,9 +3997,12 @@ SECOND_RUNS = []
 
 def what_varied(a, b):
     """In words, what two answers differ in: an encoder's other samples are one thing, another time or count is not."""
-    said, kinds = [], {"0": "picture", "1": "sound"}
+    said, kinds = [], {}
     a, b = json.loads(json.dumps(a)), json.loads(json.dumps(b))
     da, db = (x.pop("decoded", None) or {} for x in (a, b))
+    for d in (da, db):
+        for stream, kind in re.findall(r"^#media_type (\d+): (\w+)", d.get("av") or "", re.M):
+            kinds[stream] = {"video": "picture", "audio": "sound"}.get(kind, kind)
     rows = [[[f.strip() for f in line.split(",")] for line in (d.pop("av", None) or "").splitlines() if line and line[0] != "#"] for d in (da, db)]
     for stream in sorted({r[0] for part in rows for r in part}):
         one, two = ([r for r in part if r[0] == stream] for part in rows)

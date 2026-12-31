@@ -1,5 +1,6 @@
 # Where this version answers another way than the one that is out, on purpose. One line for each:
 #   the version that brings it | the tool | a part of the case's name in tests/compare*.py | what is other, and why
+# `=` before it means whole names, with ` ; ` between them: for when calls that are refused have the same part.
 # A difference that has no line here fails the comparison. A line counts until its version is out, and may go after that.
 5.6.0 | audio | --music --duck | Reblock the bed and sidechain key at equal sample counts to stop run-dependent gating on PCM inputs.
 5.6.0 | audio | --duck options | The same deterministic sidechain blocking also applies to explicit parameters.
@@ -21,18 +22,4 @@
 5.6.11 | cut | --smart of a transport stream | A seek to 0 is no longer written into the call: the output is the same.
 5.6.11 | cut | --audition of a copy | A part from before the first picture ends on its own frames, and a seek to 0 is not written.
 5.6.11 | cut | an odd frame, several ranges | The first part ends on its own frames: the pictures are the same, the sound of the next part lies 0.2 ms elsewhere.
-5.6.12 | multicam | --switch | Each shot fills its own frames and shows its camera at the right moment: the call is another, and pictures at cuts between two frames move by up to 0.1 s.
-5.6.12 | multicam | --auto | Each shot fills its own frames and shows its camera at the right moment: the call is another, and pictures at cuts between two frames move by up to 0.1 s.
-5.6.12 | multicam | --edl | Each shot fills its own frames and shows its camera at the right moment: the call is another, and pictures at cuts between two frames move by up to 0.1 s.
-5.6.12 | multicam | --width 160 --height 90 | Each shot fills its own frames and shows its camera at the right moment: the call is another, and pictures at cuts between two frames move by up to 0.1 s.
-5.6.12 | multicam | --fps | Each shot fills its own frames and shows its camera at the right moment: the call is another, and pictures at cuts between two frames move by up to 0.1 s.
-5.6.12 | multicam | --preset ultrafast | Each shot fills its own frames and shows its camera at the right moment: the call is another, and pictures at cuts between two frames move by up to 0.1 s.
-5.6.12 | multicam | --codec hevc | Each shot fills its own frames and shows its camera at the right moment: the call is another, and pictures at cuts between two frames move by up to 0.1 s.
-5.6.12 | multicam | --fix-drift on short clips, a render | Each shot fills its own frames and shows its camera at the right moment: the call is another, and pictures at cuts between two frames move by up to 0.1 s.
-5.6.12 | multicam | a BT.601 camera | Each shot fills its own frames and shows its camera at the right moment: the call is another, and pictures at cuts between two frames move by up to 0.1 s.
-5.6.12 | multicam | the default output | Each shot fills its own frames and shows its camera at the right moment: the call is another, and pictures at cuts between two frames move by up to 0.1 s.
-5.6.12 | multicam | a dry run | Each shot fills its own frames and shows its camera at the right moment: the call is another, and pictures at cuts between two frames move by up to 0.1 s.
-5.6.12 | multicam | without --json | Each shot fills its own frames and shows its camera at the right moment: the call is another, and pictures at cuts between two frames move by up to 0.1 s.
-5.6.12 | multicam | --json-brief | Each shot fills its own frames and shows its camera at the right moment: the call is another, and pictures at cuts between two frames move by up to 0.1 s.
-5.6.12 | multicam | --write-project of a camera | Each shot fills its own frames and shows its camera at the right moment: the call is another, and pictures at cuts between two frames move by up to 0.1 s.
-5.6.12 | multicam | subtitles of a camera | Each shot fills its own frames and shows its camera at the right moment: the call is another, and pictures at cuts between two frames move by up to 0.1 s.
+5.6.12 | multicam | =--switch ; --switch, a camera that has not started ; --switch out of order ; --switch with mm:ss ; --switch leaving a sliver ; --switch past the end ; --switch, empty entries ; --switch, --audio 2 ; --switch, --audio 1 ; --switch, a vertical camera ; --auto 1 ; --auto 0.7, three cameras ; --switch energy ; --switch energy --min-shot 99 ; --edl, a dry run ; --switch energy --min-shot 0.25 ; --edl and --write-project ; --width 160 --height 90 ; --fps 24 ; --fps 29.97 ; --codec hevc ; --fps 30000/1001 ; --preset ultrafast --quality 30 ; a dry run ; a BT.601 camera ; --fix-drift on short clips, a render ; the default output ; without --json ; --json-brief ; --write-project of a camera named outside ASCII ; subtitles of a camera, lost ; @camA.mp4 @camB.mp4 --auto 1 -o OUT.mp4 --plan OUT.json ; @camA.mp4 @camB.mp4 --auto 1 -o OUT.mp4 --hw | Each shot fills its own frames and shows its camera at the right moment: the call is another, and pictures at cuts between two frames move by up to 0.1 s.

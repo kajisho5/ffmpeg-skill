@@ -84,7 +84,7 @@ def one(task):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--only")
+    ap.add_argument("--only", choices=sorted(tasks.BY_ID))
     ap.add_argument("--jobs", type=int, default=3)
     a = ap.parse_args()
     assert set(WRONG) == set(tasks.BY_ID), set(WRONG) ^ set(tasks.BY_ID)
