@@ -1456,9 +1456,18 @@ def interview_switches_are_explicit_and_repeatable(run):
     assert logo["passed"], logo
     check_interview("switch.mp4")
     save(minimum=1, turns=[dict(start=0,end=1,speaker_id="A"),dict(start=1.52,end=5,speaker_id="B")])
-    delayed = run(cmd + " --dry-run")["speaker_plan"]
+    # A pause shorter than the minimum is no shot of its own, and does not put off the next speaker.
+    paused = run(cmd + " --dry-run")["speaker_plan"]
+    assert [(s["from"],s["focus"],s["reason"]) for s in paused] == [
+        (0,"left","mapped"), (1,"left","minimum"), (1.52,"right","mapped")], paused
+    delayed = run(cmd + " --focus whole@1-1.52 --dry-run")["speaker_plan"]
     assert [(s["from"],s["focus"]) for s in delayed] == [
-        (0,"left"), (1,"wide"), (1.52,"wide"), (2,"right")], delayed
+        (0,"left"), (1,"whole"), (1.52,"whole"), (2,"right")], delayed
+    save(minimum=.5, turns=[dict(start=0,end=2,speaker_id="A"),dict(start=2.12,end=3,speaker_id="A"),
+                            dict(start=2.92,end=4,speaker_id="B")])
+    brief = run(cmd + " --dry-run")["speaker_plan"]
+    assert [(s["from"],s["focus"]) for s in brief] == [
+        (0,"left"), (2,"left"), (2.12,"left"), (2.92,"left"), (3,"right"), (4,"wide")], brief
     save(minimum=.5, turns=[dict(start=0,end=.2,speaker_id="A"),dict(start=.2,end=5,speaker_id="A")])
     adjacent = run(cmd + " --dry-run")["speaker_plan"]
     assert [s["focus"] for s in adjacent] == ["left","left"], adjacent

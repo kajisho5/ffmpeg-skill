@@ -30,7 +30,7 @@ To override a mapping after a change of seats, give a turn its own `"focus":"30%
 or a point such as `"focus":"720,270"`. Timed manual focus wins. The plan never
 tries to identify somebody by appearance.
 
-- `minimum` in output seconds suppresses short switches. Adjacent turns with the same view count as one shot. A delayed switch takes effect as soon as the hold ends if enough time remains. The default is zero.
+- `minimum` in output seconds suppresses short switches, and pauses and overlaps shorter than it stay on the speaker. Adjacent turns with the same view count as one shot. A delayed switch takes effect as soon as the hold ends if enough time remains. The default is zero.
 - `min_confidence` is a value from zero to one. With a positive threshold, a turn
   with no confidence goes to the fallback.
 - Silence, overlaps, unknown labels and low confidence use `wide` by default.
