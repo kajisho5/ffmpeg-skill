@@ -2633,9 +2633,9 @@ def spoken_takes_keep_the_colour_of_every_source(run):
              "-colorspace bt709 -color_primaries bt709 -color_trc bt709 -c:a aac", "grey.mp4")
     run.make("-f lavfi -i color=0xD06030:s=320x90:r=25:d=2,format=rgb24 -c:v qtrle", "layer.mov")
     run.make("-f lavfi -i color=0xD06030:s=320x90,format=rgb24 -frames:v 1", "layer.png")
-    (run.at / "cue.srt").write_text("1\n00:00:00,000 --> 00:00:02,000\nMMMM\n", encoding="utf-8")
+    (run.at / "cue.srt").write_text("1\n00:00:00,000 --> 00:00:02,000\nMM\n", encoding="utf-8")
     doc = dict(version=1, sources={"A": "grey.mp4"}, canvas=[320, 180], grade="none", ranges=[dict(source="A", start=0, end=2)],
-               subtitles="cue.srt", captions=dict(color="D06030", size=60, outline=0, margin=5),
+               subtitles="cue.srt", captions=dict(color="D06030", size=100, outline=0, margin=5),
                overlays=[dict(file="layer.mov", start_in_output=.2, duration=.8), dict(file="layer.mov", start_in_output=1, duration=.5),
                          dict(file="layer.png", start_in_output=1.5, duration=.3, still=True)])
     (run.at / "colour.json").write_text(json.dumps(doc), encoding="utf-8")
@@ -2648,8 +2648,11 @@ def spoken_takes_keep_the_colour_of_every_source(run):
     covered = [near(raw[i + 320 * 20 * 3:][:3]) for i in range(0, len(raw), size)]
     assert covered == [6 <= n < 54 for n in range(60)], [n for n, c in enumerate(covered) if c != (6 <= n < 54)]
     letters = raw[size * 57 + 320 * 95 * 3:size * 58]
-    drawn = sum(near(letters[i:i + 3]) for i in range(0, len(letters), 3))
-    assert drawn > 400, drawn
+    # What stands out from the grey is a letter, whatever its colour, and most of it is not an edge. Which font there is
+    # decides how many pixels that are, so they are not counted.
+    drawn = [p for p in zip(*[iter(letters)] * 3) if sum(abs(c - 128) for c in p) > 150]
+    right = sum(map(near, drawn))
+    assert len(drawn) > 100 and right > len(drawn) / 2, (right, len(drawn))
 
     # A word in braces is burned in, and the last word ends in the sound behind the picture.
     widths = []
