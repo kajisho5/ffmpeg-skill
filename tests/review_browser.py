@@ -413,7 +413,13 @@ def question(browser, app, at):
         page.locator(".shot button").first.click()
         page.wait_for_function("now && now.i === 0 && V[now.k].currentTime > plans[0].kept[0][0] + .3")
         short = js("plans[0].seconds")
+        # played again before the new plans are there: the old ones end with them
+        waits = []
+        page.route("**/plans", lambda route: waits.append(route))
         page.get_by_text("Leave in", exact=True).click()
+        page.locator(".shot button").first.click()
+        page.wait_for_function("now && now.i === 0")
+        waits[0].continue_()
         page.wait_for_function(f"plans[0].seconds > {short}")
         assert js("!now")
         page.fill("#wish", "larger captions")

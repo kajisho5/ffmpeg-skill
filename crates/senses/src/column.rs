@@ -65,9 +65,15 @@ fn across(run: &str, to: &mut Vec<Piece>) {
     let digits = |t: &str| t.chars().all(|c| c.is_ascii_digit());
     if word.contains(char::is_whitespace) && word.split_whitespace().all(digits) {
         // numbers with spaces between them: each as it stands alone
-        return word
-            .split_inclusive(char::is_whitespace)
+        if run.starts_with(char::is_whitespace) {
+            to.push(Piece::Gap(SPACE));
+        }
+        word.split_inclusive(char::is_whitespace)
             .for_each(|number| across(number, to));
+        if run.ends_with(char::is_whitespace) {
+            to.push(Piece::Gap(SPACE));
+        }
+        return;
     }
     if word.len() < run.len() && (word.is_empty() || run.starts_with(char::is_whitespace)) {
         to.push(Piece::Gap(SPACE));
@@ -235,6 +241,19 @@ mod tests {
         assert_eq!(of("e\u{301}日"), [up("e\u{301}"), up("日")]);
         let two = |t: &str| Piece::Together(t.into());
         assert_eq!(of("12 34"), [two("12"), Piece::Gap(SPACE), two("34")]);
+        let gap = || Piece::Gap(SPACE);
+        assert_eq!(
+            of("東 12 34 西"),
+            [
+                up("東"),
+                gap(),
+                two("12"),
+                gap(),
+                two("34"),
+                gap(),
+                up("西")
+            ]
+        );
         assert_eq!(of("12  7月")[..2], [two("12"), Piece::Gap(SPACE)]);
         assert_eq!(of("(笑)"), [up("（"), up("笑"), up("）")]);
         assert_eq!(of("何!?"), [up("何"), Piece::Together("!?".into())]);

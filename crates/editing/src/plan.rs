@@ -176,8 +176,13 @@ fn timed(src: &Clip, h: &Heard, e: &Edit, pauses: bool) -> Spans {
         let spans: Spans = match e.keep.is_some() && !h.words.is_empty() {
             true => parts(&self::chosen(h, &by_number), &h.words, src.seconds)
                 .iter()
-                .map(|p| (p.start, p.end))
-                .collect(),
+                .fold(vec![], |mut all: Spans, p| {
+                    match all.last_mut() {
+                        Some(o) if p.start <= o.1 => o.1 = o.1.max(p.end),
+                        _ => all.push((p.start, p.end)),
+                    }
+                    all
+                }),
             false => vec![(0.0, src.seconds)],
         };
         pace::without(&spans, ums)
@@ -309,15 +314,16 @@ fn parts(stays: &[bool], words: &[Word], seconds: f64) -> Vec<Part> {
         let (first, last) = (&words[from], &words[i - 1]);
         let before = if from > 0 { words[from - 1].end } else { 0.0 };
         let after = words.get(i).map_or(seconds, |w| w.start);
-        // a word's own edges are known to a few hundredths: the middle of the gap is safe
+        // a word's own edges are known to a few hundredths: the middle of the gap is safe. Captions may
+        // overlap: a word that stays is whole all the same
         out.push(Part {
             start: if from > 0 {
-                ((before + first.start) / 2.0).max(first.start - 0.1)
+                ((before + first.start) / 2.0).clamp(first.start - 0.1, first.start)
             } else {
                 0.0
             },
             end: if i < words.len() {
-                ((last.end + after) / 2.0).min(last.end + 0.25)
+                ((last.end + after) / 2.0).clamp(last.end, last.end + 0.25)
             } else {
                 seconds
             },
@@ -773,6 +779,29 @@ mod tests {
         assert!(near(&first, &[(0.0, 2.45)]), "{first:?}");
         let two = of(Some(vec![1, 3]), &[(0.0, 1.0)]);
         assert!(near(&two, &[(1.0, 2.45), (4.95, 10.0)]), "{two:?}");
+
+        // captions that overlap: what stays is not cut short by what goes
+        let one = |text: &str, start, end| Word {
+            text: text.into(),
+            start,
+            end,
+            sure: 1.0,
+        };
+        let words = vec![one("One.", 0.0, 2.0), one("Two.", 1.0, 3.0)];
+        let h = Heard::new(words, vec![], "en".into(), String::new(), true);
+        let of = |n| {
+            let keep = Some(vec![n]);
+            kept(
+                &c,
+                &h,
+                &Edit {
+                    keep,
+                    ..Edit::default()
+                },
+            )
+        };
+        assert_eq!(of(1), [(0.0, 2.0)]);
+        assert_eq!(of(2), [(1.0, 10.0)]);
     }
 
     #[test]

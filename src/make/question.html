@@ -152,6 +152,7 @@ async function replan() {
   try {
     const p = await ask('plans', {cut: [...cut].sort((a, b) => a - b)});
     if (mine !== turn) return;
+    stop(); // it may have been started again while this was asked for
     ({id, plans} = p);
   } catch (e) { if (mine === turn) tell(e.message, true); return; }
   cards.forEach((c, i) => {

@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 CASES = []
@@ -3331,7 +3332,6 @@ def review_asks_the_person_and_brings_back_an_edit(run):
             post(second["address"], "here", {})
         except (URLError, OSError):
             break
-        import time
         time.sleep(.1)
     else:
         raise AssertionError("the page of an answered question is still there")
@@ -3353,6 +3353,20 @@ def review_asks_the_person_and_brings_back_an_edit(run):
         assert not browser("raise SystemExit(3)")["opened"]
         doc = browser("import sys, urllib.request\nurllib.request.urlopen(sys.argv[1]).read()")
         assert doc["opened"] and "picture" not in doc and doc["next"].endswith("--answer"), doc
+
+    # nor is one about words whose times are others now, though they changed while the answer was waited for
+    late = ask(question)
+    (run.at / "film.words.json").write_text(json.dumps({"words": [{"word": "Hello", "start": 1, "end": 2}]}))
+    assert "changed after the question" in answer(" 1", fails=1)["error"]["message"]
+    (run.at / "film.words.json").unlink()
+    waits = subprocess.Popen([run.program, "review", "film.mp4", "--answer", "--wait", "30", "--json"], cwd=run.at,
+                             env=dict(os.environ, **env), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    time.sleep(1)
+    (run.at / "film.words.json").write_text("{}")
+    post(late["address"], "answer", {"opening": 1, "cut": []})
+    out = waits.communicate(timeout=60)[0]
+    assert waits.returncode and "changed after the question" in out, out
+    (run.at / "film.words.json").unlink()
 
     # an answer about a film that is another one now is not used
     ask(question)

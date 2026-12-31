@@ -14,6 +14,8 @@ use editing::edit::Edit;
 use editing::facts::Heard;
 use editing::plan::{self, Plan};
 use ffskill::args::Parsed;
+use ffskill::captions::splitext_root;
+use ffskill::lock::Lock;
 use ffskill::py::shell_quote;
 use ffskill::state::{die, die_hint, st};
 use senses::letters::Letters;
@@ -284,10 +286,20 @@ impl Kept {
         self.0.get("question", &Value::Null)
     }
     fn put(&self, v: &Value) {
+        let _turn = self.turn();
         self.0.put("question", &Value::Null, v);
+    }
+    /// Held from reading to writing: the page and the call that asked both write here, and an answer must not
+    /// be lost between the two.
+    fn turn(&self) -> Option<Lock> {
+        let file = self.0.place("question", &Value::Null)?;
+        Lock::wait(&file.to_string_lossy(), || false, || ())
     }
     /// Change it, unless another question took its place.
     fn change(&self, address: &str, f: impl FnOnce(&mut Value)) -> bool {
+        static ONE: Mutex<()> = Mutex::new(());
+        let _one = held(&ONE);
+        let _turn = self.turn();
         match self.get() {
             Some(mut v) if v["address"] == address => {
                 f(&mut v);
@@ -299,9 +311,18 @@ impl Kept {
     }
 }
 
-/// The film and its captions as they are now.
+/// The film and its captions as they are now, with the times of the words that may lie next to them.
 fn state_of(src: &str, ask: &Ask) -> Value {
-    json!([identity(src), ask.file.as_deref().and_then(identity)])
+    let captions = ask.file.as_deref().map(|f| {
+        let stem = splitext_root(f);
+        [
+            f.to_string(),
+            format!("{stem}.words.json"),
+            format!("{stem}.json"),
+        ]
+        .map(|f| identity(&f))
+    });
+    json!([identity(src), captions])
 }
 
 /// Does the page with this question still answer, and did a browser ask for it? The page of a machine that was
@@ -919,9 +940,14 @@ pub fn answer(a: &Parsed, path: &str) -> ! {
         model: text(&k["model"]),
         within: vec![],
     };
-    if state_of(path, &ask) != k["of"] {
-        again("the film or its captions changed after the question: an answer to it would not fit");
-    }
+    let fits = |k: &Value| {
+        if state_of(path, &ask) != k["of"] {
+            again(
+                "the film or its captions changed after the question: an answer to it would not fit",
+            )
+        }
+    };
+    fits(&k);
     if let Some(said) = a.str("answer").filter(|s| s != "wait") {
         // said in the chat
         let made = Question::from_json(&k["ask"]).and_then(|q| {
@@ -962,6 +988,8 @@ pub fn answer(a: &Parsed, path: &str) -> ! {
             _ => again("another question took the place of this one"),
         }
     }
+    // it may have changed while this waited
+    fits(&k);
     let mut told = json!({"status": "answered"});
     if let (Some(t), Some(all)) = (told.as_object_mut(), k["answer"].as_object()) {
         t.extend(all.iter().map(|(k, v)| (k.clone(), v.clone())));
