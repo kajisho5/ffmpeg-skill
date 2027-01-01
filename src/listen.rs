@@ -97,10 +97,29 @@ pub fn from_file(path: &str, language: &str) -> Said {
         sure: 1.0,
     };
     let mut cue_starts = vec![];
-    let words = if timed.is_empty() {
+    // times that belong to another text (it was corrected or translated since) say nothing about what is said here
+    let letters = |t: &str| -> String {
+        let kept = t.chars().filter(|c| c.is_alphanumeric());
+        kept.flat_map(char::to_lowercase).collect()
+    };
+    let of = |cues: &[(f64, f64, String)]| -> String {
+        cues.iter().map(|c| letters(&strip_markup(&c.2))).collect()
+    };
+    let same = of(&cues) == timed.iter().map(|w| letters(&w.2)).collect::<String>();
+    let words = if timed.is_empty() || !same {
         let mut words = vec![];
         for cue in &cues {
-            let line = shared_out(std::slice::from_ref(cue), &language);
+            let mut line = shared_out(std::slice::from_ref(cue), &language);
+            // where as many words were timed in a cue as it has, each has its own time
+            let inside = |w: &&(f64, f64, String)| {
+                (cue.0..cue.1).contains(&((w.0 + w.1) / 2.0)) && !letters(&w.2).is_empty()
+            };
+            let its: Vec<_> = timed.iter().filter(inside).collect();
+            if its.len() == line.len() {
+                for (w, t) in line.iter_mut().zip(its) {
+                    (w.start, w.end) = (t.0, t.1);
+                }
+            }
             if !line.is_empty() {
                 cue_starts.push(words.len());
                 words.extend(line);

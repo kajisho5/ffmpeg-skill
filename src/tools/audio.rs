@@ -2290,7 +2290,10 @@ pub fn main() {
         }
     };
     let mut fx: Vec<String> = clock(replace.as_deref().unwrap_or(&a.input), true);
-    if !keep_video && main_track_lead(&a, &meta) != 0.0 {
+    // amix lays a bed at the first moment of what it is mixed into: a bed that begins at 0 needs a sound that does
+    let from_zero = tempo.is_none()
+        && (music.is_some() && music_start == 0.0 || effects.is_some() && effects_start == 0.0);
+    if (!keep_video || from_zero) && main_track_lead(&a, &meta) != 0.0 {
         fx.push(PAD_SOUND_FROM_ZERO.into());
     }
     if let Some(c) = channel {
@@ -2428,7 +2431,7 @@ pub fn main() {
             se / t
         });
     }
-    if !keep_video {
+    if !keep_video || from_zero {
         sound_lead = 0.0;
     }
     let bounds: Vec<f64> = [sound_end, Some(end_dur), Some(main_dur)]

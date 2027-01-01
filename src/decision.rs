@@ -1336,7 +1336,7 @@ pub fn offset_filters(meta: &Value, span: f64, rate: f64) -> (String, String) {
     let grid = frame_durations(meta, rate);
     (
         format!(
-            "setpts=PTS-STARTPTS+{lead:.6}/TB,{grid}:start_time=0,tpad=stop_mode=clone:stop={frames},trim=end_frame={frames},setpts=PTS-STARTPTS,"
+            "setpts=PTS-STARTPTS+{lead:.6}/TB,{grid}:start_time=0,tpad=stop_mode=clone:stop={frames},trim=end_frame={frames},settb=AVTB,setpts=PTS-STARTPTS,"
         ),
         format!(
             "asetpts=PTS+{moved:.6}/TB,aresample=async=1:first_pts=0,apad=whole_dur={end:.6},atrim=end={end:.6},asetpts=N/SR/TB,"

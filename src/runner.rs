@@ -647,6 +647,7 @@ fn interrupted(cmd: &[String]) -> ! {
     if !cmd.is_empty() {
         cleanup_partial_output(cmd);
     }
+    undo();
     let signum = crate::signals::pending();
     let (kept, clause) = kept_clause();
     die_with(
@@ -743,6 +744,7 @@ pub fn limit_for(cmd: &[String]) -> Option<f64> {
 
 pub fn timed_out(cmd: &[String], seconds: f64) -> ! {
     cleanup_partial_output(cmd);
+    undo();
     let advice = if is_ffmpeg(cmd) || seconds < PROBE_TIMEOUT {
         "Raise --timeout (or FFMPEG_SKILL_TIMEOUT) if the job is genuinely that long, or check the input for a stall".to_string()
     } else {
@@ -820,7 +822,7 @@ fn execute(cmd: &[String]) -> Output {
 }
 
 /// "File ended prematurely..." / "... partial file": the run read an incomplete input.
-fn incomplete_input(line: &str) -> Option<String> {
+pub fn incomplete_input(line: &str) -> Option<String> {
     if let Some(i) = line.find("File ended prematurely") {
         let rest = &line[i..];
         let end = if rest["File ended prematurely".len()..].starts_with(" at pos.") {
@@ -2197,10 +2199,88 @@ fn cleanup_partial_output(cmd: &[String]) {
 
 /// What an earlier pass of this run wrote under the name this one writes over: once this one goes wrong or is
 /// stopped, it is not what was asked for, and does not stay there.
-fn drop_earlier_pass() {
+pub fn drop_earlier_pass() {
     let earlier = st().earlier_pass.take();
     if let Some(earlier) = earlier {
-        let _ = std::fs::remove_file(earlier);
+        let key = realpath(&earlier);
+        if crate::bounds::is_as_left(&earlier) {
+            let _ = std::fs::remove_file(&earlier);
+        }
+        st().written.remove(&key);
+        put_back(&earlier);
+    }
+}
+
+/// The file `output` is about to take the place of stays under a hidden name until the run has ended well: another
+/// pass may be needed, and that one can fail or be stopped.
+fn keep_old(output: &str) {
+    let ours = st().written.contains(&realpath(output));
+    if ours || !Path::new(output).is_file() || st().kept_old.iter().any(|(o, _)| o == output) {
+        return;
+    }
+    let Ok(hidden) = crate::files::reserve(output, Some("old")) else {
+        return;
+    };
+    let _ = std::fs::remove_file(&hidden);
+    // a second name for it, so that there is a file at `output` at every moment; not every disk can
+    if crate::files::put_new(output, &hidden)
+        .or_else(|_| crate::files::put(output, &hidden))
+        .is_ok()
+    {
+        st().kept_old.push((output.to_string(), hidden));
+    }
+}
+
+/// What stands at `output` is a pass that was not good enough, and it is made again: whatever ends the run before
+/// that is done takes this pass away, and the file that was there before comes back.
+pub fn make_again(output: &str) {
+    if st().written.contains(&realpath(output)) {
+        st().earlier_pass = Some(output.to_string());
+    }
+}
+
+/// The run was stopped before it could say that what it wrote is good: the files it took the place of are back.
+/// A pass that was to be made again goes first: afterwards its name stands for the file that came back.
+fn undo() {
+    drop_earlier_pass();
+    let old: Vec<String> = {
+        let s = st();
+        let done = |o: &String| s.delivered.iter().any(|(d, _)| realpath(d) == realpath(o));
+        let all = s.kept_old.iter().map(|(o, _)| o.clone());
+        all.filter(|o| !done(o)).collect()
+    };
+    for output in old {
+        st().written.remove(&realpath(&output));
+        put_back(&output);
+    }
+}
+
+/// The file this run took the place of is where it was.
+fn put_back(output: &str) {
+    let mut s = st();
+    let Some(i) = s.kept_old.iter().position(|(o, _)| o == output) else {
+        return;
+    };
+    let (_, hidden) = s.kept_old.remove(i);
+    drop(s);
+    if Path::new(output).exists() && !crate::bounds::is_as_left(output) {
+        // another run has put its own file there since: that one is newer than both
+        let _ = std::fs::remove_file(&hidden);
+        return;
+    }
+    if crate::files::put(&hidden, output).is_ok() {
+        // two names of one file: giving the one to the other leaves both
+        let _ = std::fs::remove_file(&hidden);
+    }
+}
+
+/// `output` is made and found good, and the run goes on to another file: what stood there before is not needed again.
+pub fn settled(output: &str) {
+    let mut s = st();
+    if let Some(i) = s.kept_old.iter().position(|(o, _)| o == output) {
+        let (_, hidden) = s.kept_old.remove(i);
+        drop(s);
+        let _ = std::fs::remove_file(hidden);
     }
 }
 
@@ -2374,6 +2454,25 @@ fn picture_reads(graph: &str, inputs: &[usize]) -> Vec<(usize, usize)> {
         .collect()
 }
 
+/// The tool's own scaling to square pixels, to even sides: it comes after the one that made the picture even.
+fn even_squares(graph: &str) -> String {
+    let steps = graph.split(',').map(|step| {
+        let (head, size) = step.split_once("scale=")?;
+        let (w, h) = size.split_once(':')?;
+        let (w, h): (u32, u32) = (w.parse().ok()?, h.parse().ok()?);
+        Some(format!("{head}scale={}:{}", w / 2 * 2, h / 2 * 2))
+    });
+    let words: Vec<&str> = graph.split(',').collect();
+    let all: Vec<String> = steps
+        .enumerate()
+        .map(|(i, even)| {
+            let squares = words.get(i + 1).is_some_and(|n| n.starts_with("setsar=1"));
+            even.filter(|_| squares).unwrap_or_else(|| words[i].into())
+        })
+        .collect();
+    all.join(",")
+}
+
 /// The odd-size retry: the same command with an even scale at the end of its -vf; in a
 /// -filter_complex, on each read of the first input's picture, the source the tools' graphs keep the
 /// size of, through every input that opens that file (a cut opens it once per range).
@@ -2399,7 +2498,7 @@ fn odd_dimension_retry(cmd: &[String], stderr: &str) -> Option<Vec<String>> {
             done = *to;
         }
         rest.push_str(&graph[done..]);
-        new[i + 1] = even + &rest;
+        new[i + 1] = even + &even_squares(&rest);
         return Some(new);
     }
     if let Some(i) = new.iter().position(|a| a == "-vf") {
@@ -2561,7 +2660,8 @@ pub use crate::lock::{Held, Lock, release_locks};
 /// playlist with its pieces. It is written under a hidden name and takes its own when it is whole, so that a
 /// run that is killed leaves no half of one behind.
 fn one_file(output: &str) -> bool {
-    !output.contains('%') && can_stage(output)
+    let pictures = IMAGE2_EXT.contains(&ext_of(output).to_lowercase().as_str());
+    !(pictures && output.contains('%')) && can_stage(output)
 }
 
 fn can_stage(output: &str) -> bool {
@@ -2576,7 +2676,7 @@ fn can_stage(output: &str) -> bool {
 
 /// What runs that were killed have left of `output` under their hidden names.
 fn sweep_siblings(d: &str, stem: &str, ext: &str) {
-    let front = format!(".{stem}.ffskill-");
+    let front = format!(".{}.ffskill-", crate::files::hidden_stem(stem));
     let Ok(all) = std::fs::read_dir(if d.is_empty() { "." } else { d }) else {
         return;
     };
@@ -2585,10 +2685,17 @@ fn sweep_siblings(d: &str, stem: &str, ext: &str) {
         let Some(rest) = name.to_str().and_then(|n| n.strip_prefix(&front)) else {
             continue;
         };
+        let old = rest.starts_with("old-");
         let pid = rest.strip_suffix(ext).unwrap_or("").split('-');
         let pid = pid.filter_map(|p| p.parse::<i32>().ok()).next();
         if pid.is_some_and(|p| p > 0 && !crate::signals::alive(p)) {
-            let _ = std::fs::remove_file(e.path());
+            // the file such a run was to take the place of comes back where nothing stands in its place
+            let place = path_join(d, &format!("{stem}{ext}"));
+            if !old || std::fs::symlink_metadata(&place).is_ok() {
+                let _ = std::fs::remove_file(e.path());
+            } else {
+                let _ = crate::files::put(&e.path().to_string_lossy(), &place);
+            }
         }
     }
 }
@@ -2599,7 +2706,10 @@ pub fn sweep_left(output: &str) {
     let base = basename(output);
     let ext = ext_of(&base);
     sweep_siblings(&dirname(output), &base[..base.len() - ext.len()], &ext);
-    let lock = path_join(&dirname(output), &format!(".{base}.ffskill-lock"));
+    let lock = path_join(
+        &dirname(output),
+        &format!(".{}.ffskill-lock", crate::files::hidden_stem(&base)),
+    );
     if Path::new(&lock).exists() {
         // taken over, since its owner is gone, and given back
         drop(Lock::acquire(output));
@@ -2902,8 +3012,10 @@ fn run_told(
             let _ = std::fs::remove_file(&tmp);
         } else if proc.code == 0 {
             refuse_changed_output(&output, Some(&tmp));
+            keep_old(&output);
             if let Err(e) = crate::files::put(&tmp, &output) {
                 cleanup_partial_output(&exec_cmd);
+                put_back(&output);
                 die_with(
                     "output",
                     format!("could not replace {output} with the new output: {e}"),
@@ -2972,7 +3084,7 @@ pub fn place_output(src: &str, dst: &str) {
 pub fn sibling_temp(dst: &str, tag: &str) -> String {
     let (d, base) = (dirname(dst), basename(dst));
     let ext = ext_of(&base);
-    let stem = &base[..base.len() - ext.len()];
+    let stem = crate::files::hidden_stem(&base[..base.len() - ext.len()]);
     let pid = std::process::id();
     let join = |name: String| path_join(&d, &name);
     let mut path = join(format!(".{stem}.ffskill-{tag}-{pid}{ext}"));
@@ -3799,4 +3911,35 @@ pub fn default_selection_maps(meta: &Value, dst: &str) -> Vec<String> {
         ]);
     }
     maps
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_run_stopped_between_two_passes_gives_the_old_file_back() {
+        let dir = tempfile_dir();
+        let path = dir.join("out.mp4").to_string_lossy().into_owned();
+        crate::files::own(&path, "old").unwrap();
+        keep_old(&path);
+        // a file of its own, as each pass is: the old one has a second name
+        let pass = format!("{path}.pass");
+        crate::files::own(&pass, "the first pass").unwrap();
+        crate::files::put(&pass, &path).unwrap();
+        remember(&path);
+        make_again(&path);
+        undo();
+        // what ends the run asks for the same again
+        drop_earlier_pass();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "old");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn tempfile_dir() -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("ffskill-two-passes-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
 }

@@ -280,9 +280,10 @@ pub fn write(output: Option<&str>, extra: &[(String, Value)]) -> Option<String> 
     crate::analysis::write_sidecar(&path, &(crate::pretty(&doc) + "\n"));
     plan().written = true;
     info(&format!(
-        "plan written: {path} ({} command(s), {} input(s)); run it with ffmpeg-skill render {path}",
+        "plan written: {path} ({} command(s), {} input(s)); run it with ffmpeg-skill render {}",
         lines.len(),
-        inputs.len()
+        inputs.len(),
+        crate::py::shell_quote(&path)
     ));
     Some(path)
 }

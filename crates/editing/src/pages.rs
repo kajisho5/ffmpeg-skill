@@ -39,13 +39,14 @@ impl Page {
         self.lines.iter().map(line).collect::<Vec<_>>().join("\n")
     }
 
-    /// The unit being said at `t`: the last one that has begun.
+    /// The unit being said at `t`: the one that has begun last. Its place says little: two captions that are up
+    /// at the same time are one page, the second below the first.
     pub fn active(&self, t: f64) -> Option<usize> {
         self.units()
             .enumerate()
             .filter(|(_, u)| u.start <= t + 1e-6)
+            .max_by(|a, b| a.1.start.total_cmp(&b.1.start))
             .map(|(i, _)| i)
-            .last()
     }
 }
 
@@ -389,6 +390,21 @@ pub fn pages(
         b = a;
     }
     out.reverse();
+    // two who speak at the same time are read together, one above the other
+    let mut i = 1;
+    while i < out.len() {
+        let (a, b) = (&out[i - 1], &out[i]);
+        let both = a.end.min(b.end) - a.start.max(b.start);
+        let least = (a.end - a.start).min(b.end - b.start);
+        if both > 0.3 && both > least * 0.5 && a.lines.len() + b.lines.len() <= shape.lines {
+            let b = out.remove(i);
+            let a = &mut out[i - 1];
+            (a.start, a.end) = (a.start.min(b.start), a.end.max(b.end));
+            a.lines.extend(b.lines);
+        } else {
+            i += 1;
+        }
+    }
     // a page stays until the next one when that is near, and is never gone in a blink
     for i in 0..out.len() {
         let next = out.get(i + 1).map_or(f64::INFINITY, |p| p.start);
@@ -462,6 +478,22 @@ mod tests {
     };
     fn letters(t: &str) -> f32 {
         t.chars().count() as f32
+    }
+
+    #[test]
+    fn what_began_last_is_being_said_wherever_it_stands() {
+        let unit = |start: f64| Unit {
+            text: "a ".into(),
+            start,
+            end: start + 0.3,
+        };
+        let page = Page {
+            start: 0.0,
+            end: 3.0,
+            lines: vec![vec![unit(0.0), unit(1.3)], vec![unit(0.5), unit(0.8)]],
+        };
+        let said = [0.1, 0.6, 1.0, 1.5].map(|t| page.active(t));
+        assert_eq!(said, [Some(0), Some(2), Some(3), Some(1)]);
     }
 
     #[test]

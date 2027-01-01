@@ -178,13 +178,18 @@ fn grading_or_audio(name: &str, d: &Value) -> Answer {
     }
     execute(name, kind, text(src, "path")?, output(out)?, p)
 }
+/// `motion-graphics/lower_thirds` writes down how wide a name may be.
+const NO_FIT: &str = "`fit` is not carried out: a long name is drawn as long as it is (parameters.scale makes it smaller)";
 fn graphics(name: &str, d: &Value) -> Answer {
     fields(d, "schema video output elements")?;
     fields(&d["video"], "path")?;
     fields(&d["output"], "path")?;
     let element = one(d, "elements")?;
-    fields(element, "type id start end parameters")?;
+    fields(element, "type id start end parameters fit")?;
     text(element, "id")?;
+    if element.get("fit").is_some() {
+        ffskill::state::note(NO_FIT);
+    }
     let mut p = element.get("parameters").cloned().unwrap_or(json!({}));
     let obj = p.as_object_mut().ok_or("expected parameters")?;
     for k in ["start", "end"] {

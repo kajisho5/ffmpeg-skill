@@ -80,7 +80,9 @@ fn sample(
     let img = tiny_skia::Pixmap::decode_png(&raw).map_err(|e| e.to_string())?;
     let (w, h) = (img.width() as usize, img.height() as usize);
     if w != 320 || h < 1 {
-        return Err("unexpected look frame dimensions".into());
+        return Err(format!(
+            "MATCH_CAMERA compares pictures at least 320 wide, and {path} is {w}x{h}: enlarge it first (ffmpeg-skill edit --size)"
+        ));
     }
     let mut samples = vec![];
     let mut add = |x0, y0, x1, y1| {

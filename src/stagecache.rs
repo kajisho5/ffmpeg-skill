@@ -293,7 +293,8 @@ impl Cache {
             .collect();
         let child: Vec<String> = crate::runner::child_args()
             .into_iter()
-            .filter(|a| a != "--dry-run")
+            // neither changes what a stage makes
+            .filter(|a| a != "--dry-run" && a != "--overwrite")
             .collect();
         // the tool as 4.x writes it in a key, so the comparison with it can share a cache
         // a file of the graphics chip is not the CPU's bytes, nor one of the house's settings another's

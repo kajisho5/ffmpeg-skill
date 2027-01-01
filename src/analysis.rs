@@ -643,7 +643,7 @@ pub fn chars_upto(s: &str, n: usize) -> String {
 
 /// emit.input_length(): an input's length; an unread one is refused.
 pub fn input_length(meta: &Value, path: &str) -> f64 {
-    let length = meta["duration"].as_f64();
+    let length = crate::probe::played(meta);
     let fmt = meta["format"].as_str().unwrap_or("");
     let still = fmt == "image2" || fmt.ends_with("_pipe");
     if length.is_none() && !truthy(&meta["dry_run"]) && !still {

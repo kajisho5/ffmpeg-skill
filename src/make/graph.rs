@@ -225,11 +225,20 @@ pub fn chosen(
             src.path.clone(),
         ]);
         let input = open(args);
+        // the last picture stays for as long as the sound goes on after it
+        let shown = ffskill::analysis::own_length(&src.meta["video"])
+            .map(|d| ffskill::decision::stream_starts(&src.meta).0.max(0.) + d);
+        let after = shown.map_or(0., |end| src.time(last) - end);
+        let held = if after > 0.5 * src.time(1) {
+            format!("tpad=stop_mode=clone:stop_duration={:.3},", after + 1.)
+        } else {
+            String::new()
+        };
         let choose = sum(g
             .iter()
             .map(|(x, y)| format!("between(n,{},{})", x - first, y - 1 - first)));
         heads.push(format!(
-            "[{input}:V:0]{}{}{turn}fps={}/{}:start_time=0,select='{choose}',{own}",
+            "[{input}:V:0]{}{}{turn}fps={}/{}:start_time=0,{held}select='{choose}',{own}",
             begin_at(opened.at + off_the_edge(src)),
             squared(src),
             src.rate.0,

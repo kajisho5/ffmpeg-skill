@@ -11,6 +11,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -906,11 +907,9 @@ def a_file_has_its_name_only_when_it_is_whole(run):
     for profile, out in (("sns-short", "o.mkv"), ("podcast-natural", "o.mp4")):  # these have steps of their own that name no -y
         run(f"silence a.mp4 -o {out} --profile {profile}")
         assert run(f"probe {out}")["duration"] > 0.1
-    # a first pass that a second had to put right, which failed: what the first wrote does not stay
-    for f in run.at.glob("o.m4a"):
-        f.unlink()
-    run("loudness a.mp4 -o o.m4a -I -5 --tp -9", fails=1)
-    assert not (run.at / "o.m4a").exists() and not left(), left()
+    # what no pass could bring down to the peak asked for is there to listen to, and is called a failure
+    said = run("loudness a.mp4 -o o.m4a -I -5 --tp -9", fails=1)
+    assert said["output"] == "o.m4a" and "true peak" in said["error"]["message"] and not left(), (said, left())
 
 
 @case
@@ -3241,8 +3240,8 @@ def letters_go_from_top_to_bottom(run):
                                      "-pix_fmt", "gray", "-f", "rawvideo", "-"], cwd=run.at) for n in ("left.mp4", "low.mp4")]
     band = min(i for i, (x, y) in enumerate(zip(*seen)) if i > 480 * 135 and abs(x - y) > 90) // 480
     many = ["--text", "1 2 3 " * 8, "--text-vertical", "--text-size", "8%"]
-    run(["edit", "left.mp4", *many, "--captions", "low.srt", "--text-color", "#FF00FF", "-o", "long.mp4"])
-    magenta = subprocess.check_output(["ffmpeg", "-v", "error", "-ss", "1", "-i", "long.mp4", "-frames:v", "1", "-vf",
+    run(["edit", "left.mp4", *many, "--captions", "low.srt", "--text-color", "#FF00FF", "-o", "many.mp4"])
+    magenta = subprocess.check_output(["ffmpeg", "-v", "error", "-ss", "1", "-i", "many.mp4", "-frames:v", "1", "-vf",
                                        "scale=480:270", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], cwd=run.at)
     rows_ = [sum(magenta[3*i] > 190 and magenta[3*i+1] < 90 and magenta[3*i+2] > 190 for i in range(480*y, 480*(y+1)))
              for y in range(270)]
@@ -3377,6 +3376,609 @@ def review_asks_the_person_and_brings_back_an_edit(run):
     ask({"unsure": [1]}, """ --edit '{"max_seconds":1}'""", fails=1)
     for wrong in ({"opening": [{"from": 1}]}, {"opening": [{"from": 1}, {"from": 99}]}, {"unsure": ["so"]}, {}):
         ask(wrong, fails=1)
+
+
+# 5.7.1: what a check of the whole program found
+
+
+def seconds(run, name):
+    """How long each track is, and when it starts."""
+    out = subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,start_time,duration",
+                                   "-of", "json", name], cwd=run.at)
+    return {s["codec_type"]: (float(s["start_time"]), float(s["duration"])) for s in json.loads(out)["streams"]}
+
+
+def brightness(run, name, at=0.0):
+    """The brightness of every picture from `at` on, as whole numbers."""
+    out = subprocess.run(["ffmpeg", "-v", "error", "-ss", str(at), "-i", name, "-an", "-vf",
+                          "signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-", "-f", "null", "-"],
+                         cwd=run.at, capture_output=True, text=True, check=True).stdout
+    return [round(float(line.split("=")[1])) for line in out.splitlines() if "YAVG" in line]
+
+
+def heard(run, name, hz):
+    """When a tone is first and last heard."""
+    band = f"aresample=async=1:first_pts=0,pan=mono|c0=c0,bandpass=f={hz}:w=40,bandpass=f={hz}:w=40"
+    out = subprocess.run(["ffmpeg", "-hide_banner", "-i", name, "-vn", "-af", f"{band},silencedetect=n=-40dB:d=0.2",
+                          "-f", "null", "-"], cwd=run.at, capture_output=True, text=True, check=True).stderr
+    silent = [tuple(map(float, s)) for s in re.findall(r"silence_start: (\S+)[^$]*?silence_end: (\S+)", out)]
+    first = silent[0][1] if silent and silent[0][0] < 0.1 else 0.0
+    later = [a for a, _ in silent if a > first]
+    return first, later[0] if later else None
+
+
+NUMBERED = ("-f lavfi -i \"color=black:s=128x72:r=30:d=8,format=yuv420p,geq=lum='16+N*0.8':cb=128:cr=128\" "
+            "-f lavfi -i sine=d=8 -c:v libx264 -crf 4 -c:a aac")
+
+
+@case
+def the_file_that_was_there_is_there_when_a_later_pass_does_not_come_through(run):
+    # the copy misses the length asked for and is made again, and FFmpeg is not allowed the time for that
+    run.make("-f lavfi -i testsrc2=s=1920x1080:r=30:d=40 -c:v libx264 -preset ultrafast -g 600", "big.mp4")
+    (run.at / "kept.mkv").write_bytes(b"what was there")
+    run("cut big.mp4 --start 3 --end 38 --timeout 1 --preset veryslow -o kept.mkv", fails=124)
+    assert (run.at / "kept.mkv").read_bytes() == b"what was there"
+    # where nothing was before, what the first pass wrote does not stay
+    run("cut big.mp4 --start 3 --end 38 --timeout 1 --preset veryslow -o fresh.mkv", fails=124)
+    left = [p.name for p in run.at.iterdir() if "ffskill" in p.name or p.name == "fresh.mkv"]
+    assert not left, left
+    run("cut a.mp4 --start 1.02 --end 2 -o kept.mkv")
+    assert (run.at / "kept.mkv").stat().st_size > 1000
+
+
+@case
+def the_output_named_in_the_call_goes_before_the_one_in_the_project(run):
+    (run.at / "own.json").write_text(json.dumps({"output": "first.mp4", "clips": [{"src": "a.mp4", "in": "0", "out": "1"}]}))
+    (run.at / "first.mp4").write_bytes(b"what was there")
+    assert Path(run("render own.json -o second.mp4")["output"]).name == "second.mp4"
+    assert (run.at / "first.mp4").read_bytes() == b"what was there" and (run.at / "second.mp4").exists()
+
+
+@case
+def half_a_look_is_half_a_look(run):
+    (run.at / "invert.cube").write_text("LUT_3D_SIZE 2\n" + "".join(
+        f"{1 - r} {1 - g} {1 - b}\n" for b in (0, 1) for g in (0, 1) for r in (0, 1)))
+    run.make("-f lavfi -i color=0x303030:s=64x64:r=5:d=1 -c:v libx264 -pix_fmt yuv420p", "dark.mp4")
+    light = []
+    for strength in ("0", "0.25", "0.9", "1"):
+        run(f"color dark.mp4 --lut invert.cube --lut-strength {strength} -o l.mp4")
+        light.append(brightness(run, "l.mp4")[0])
+    assert light == sorted(light) and light[1] - light[0] < (light[3] - light[0]) / 2 < light[2] - light[0], light
+
+
+@case
+def a_file_that_stops_in_the_middle_does_not_pass_the_look_at_its_content(run):
+    run.make("-i a.mp4 -c copy -movflags +faststart", "front.mp4")
+    whole = (run.at / "front.mp4").read_bytes()
+    (run.at / "short.mp4").write_bytes(whole[:len(whole) * 2 // 3])
+    assert rows(run("check short.mp4 --content", fails=1))["whole_file"]["status"] == "FAIL"
+    assert "whole_file" not in rows(run("check front.mp4 --content"))
+
+
+@case
+def a_matroska_file_whose_clock_does_not_start_at_0_is_as_long_as_it_plays(run):
+    run.make("-i a.mp4 -c copy -output_ts_offset 5", "later.mkv")
+    for words, long in (("edit later.mkv --title Hi -o x.mp4", 4), ("fit later.mkv --duration 3.8 --method speed -o x.mp4", 3.8),
+                        ("reverse later.mkv -o x.mp4", 4), ("loop later.mkv --count 2 -o x.mp4", 8)):
+        run(words)
+        got = seconds(run, "x.mp4")
+        assert all(abs(got[k][1] - long) < 0.15 for k in ("video", "audio")), (words, got)
+
+
+@case
+def the_sound_goes_on_after_the_last_picture_in_a_short(run):
+    run.make("-f lavfi -i testsrc2=s=320x180:r=30:d=3 -f lavfi -i sine=d=5 -c:v libx264 -pix_fmt yuv420p -c:a aac", "talk.mp4")
+    run("make short talk.mp4 --frame 16:9 --captions off --keep-pauses --no-picture -o x.mp4")
+    got = seconds(run, "x.mp4")
+    assert all(abs(got[k][1] - 5) < 0.1 for k in ("video", "audio")), got
+
+
+@case
+def a_copy_shows_nothing_from_before_the_cut(run):
+    run.make(NUMBERED, "numbered.mp4")
+    encoders = subprocess.check_output(["ffmpeg", "-v", "error", "-encoders"], text=True)
+    if "libsvtav1" in encoders:
+        run.make("-i numbered.mp4 -c:v libsvtav1 -preset 12 -crf 10 -g 60 -c:a copy", "av1.mp4")
+        run("cut av1.mp4 --start 1.3 --end 3 -o x.mp4")
+        assert abs(brightness(run, "x.mp4")[0] - (16 + 39 * .8)) < 3, brightness(run, "x.mp4")[:4]
+        assert run("cut av1.mp4 --start 2 --end 4 -o x.mp4")["lossless"], "a cut at a keyframe is still a copy"
+    # in a transport stream the sound comes a little before the picture, and the first picture is the one asked for
+    run.make("-i numbered.mp4 -c copy", "numbered.ts")
+    run("cut numbered.ts --start 1.4 --end 3 --smart -o x.mp4")
+    assert abs(brightness(run, "x.mp4")[0] - (16 + 42 * .8)) < .7, brightness(run, "x.mp4")[:4]
+    # and its sound is where it was in the picture, in one piece and in two
+    run.make("-f lavfi -i testsrc2=s=160x90:r=25:d=5 -f lavfi -i \"sine=2000:r=48000:d=5,volume=0:enable='not(between(t,2,2.4))'\" "
+             "-c:v libx264 -preset ultrafast -g 25 -pix_fmt yuv420p -c:a aac", "marked.ts")
+    for call, at in (("--start 1.5 --end 4", .5), ("--start 1.5 --end 4 --accurate", .5), ("--segments 0.5-1,1.7-3", .8)):
+        run(f"cut marked.ts {call} -o x.mp4")
+        first, last = heard(run, "x.mp4", 2000)
+        assert abs(first - at) < .08 and abs(last - at - .4) < .08, (call, first, last)
+    # what lies before the beginning of such a cut is not played by a loop of it either
+    run("cut numbered.mp4 --start 1.4 --end 4 -o piece.mp4")
+    run("loop piece.mp4 --count 2 -o x.mp4")
+    twice, once = brightness(run, "x.mp4"), brightness(run, "piece.mp4")
+    assert len(twice) == 2 * len(once) and twice[5] > twice[0] and abs(twice[len(once)] - once[0]) < 2, (len(once), len(twice))
+
+
+@case
+def what_is_laid_over_a_sound_that_starts_late_is_heard_when_it_was_asked_for(run):
+    run.make("-f lavfi -i testsrc2=s=320x180:r=30:d=5 -itsoffset 0.8 -f lavfi -i sine=300:d=4.2 -map 0:v -map 1:a "
+             "-c:v libx264 -pix_fmt yuv420p -c:a aac", "late.mp4")
+    run.make("-f lavfi -i color=red:s=320x180:r=30:d=2 -f lavfi -i sine=2000:d=2 -c:v libx264 -pix_fmt yuv420p -c:a aac", "red.mp4")
+    run.make("-f lavfi -i sine=2000:d=2", "bed.wav")
+    run("broll late.mp4 --insert red.mp4 --at 2.5 --duration 1 --audio mix -o x.mp4")
+    first, last = heard(run, "x.mp4", 2000)
+    assert abs(first - 2.5) < .06 and abs(last - 3.5) < .06, (first, last)
+    run("audio late.mp4 --music bed.wav --music-volume 0 -o x.mp4")
+    first, last = heard(run, "x.mp4", 2000)
+    assert first < .06 and abs(last - 2) < .06, (first, last)
+
+
+@case
+def a_track_out_of_step_is_no_unchanged_one(run):
+    run.make("-i a.mp4 -c:v copy -c:a pcm_s16le", "ref.mov")
+    for tracks, row in (("-map 0:v -map 1:a", "audio_change_scope"), ("-map 1:v -map 0:a", "change_scope")):
+        run.make(f"-i ref.mov -itsoffset 1 -i ref.mov {tracks} -c copy", "moved.mov")
+        got = rows(run("check moved.mov --compare ref.mov --expect-changed none --expect-audio-changed none", fails=1))
+        assert got[row]["status"] == "FAIL" and "1.00 s into this file" in str(got[row]), got[row]
+    # all of the sound was meant to change, said in one piece or in two
+    for said in ("0-9", "0-2.5 --expect-audio-changed 2.5-9"):
+        run.make("-i ref.mov -itsoffset 1 -i ref.mov -map 0:v -map 1:a -c copy", "moved.mov")
+        got = rows(run("check moved.mov --compare ref.mov --expect-changed none --expect-audio-changed " + said))
+        assert "into this file" not in str(got["audio_change_scope"]), got["audio_change_scope"]
+    run("check ref.mov --compare ref.mov --expect-changed none --expect-audio-changed none")
+    # nor is a sound that is over in two tenths of a second
+    run.make("-i a.mp4 -t 0.2 -map 0:v -map 0:a -c:v libx264 -preset ultrafast -c:a pcm_s16le", "blip.mov")
+    run.make("-i a.mp4 -itsoffset 1 -i blip.mov -map 0:v -map 1:a -c:v libx264 -preset ultrafast -c:a copy", "blip-late.mov")
+    run.make("-i a.mp4 -i blip.mov -map 0:v -map 1:a -c:v libx264 -preset ultrafast -c:a copy", "blip-ref.mov")
+    got = rows(run("check blip-late.mov --compare blip-ref.mov --expect-audio-changed none", fails=1))
+    assert "1.00 s into this file" in str(got["audio_change_scope"]), got["audio_change_scope"]
+
+
+@case
+def what_a_track_leaves_empty_counts_in_the_look_at_the_content(run):
+    clip = "-f lavfi -i testsrc2=s=320x180:r=30:d={} -f lavfi -i anoisesrc=d={}:a=0.3 -c:v libx264 -pix_fmt yuv420p -c:a aac"
+    run.make(clip.format(6, 1.5), "mute-end.mp4")
+    run.make(clip.format(2, 6), "still-end.mp4")
+    assert "75% silent" in str(rows(run("check mute-end.mp4 --content"))["silence"])
+    assert "longest 4.0s" in str(rows(run("check still-end.mp4 --content"))["frozen"])
+
+
+@case
+def the_next_call_that_is_offered_can_be_made(run):
+    run("edit a.mp4 --grayscale -o one.mp4")
+    run("edit one.mp4 --title Hi -o two.mp4")
+    line = next(x for x in run.said.splitlines() if "one call does all of it" in x)
+    words = shlex.split(line.split("ffmpeg-skill ")[1])
+    p = subprocess.run([run.program, *words], cwd=run.at, capture_output=True, text=True)
+    assert p.returncode == 0, p.stderr
+    # a short's: with the captions it was asked with
+    talk = "".join(f"{i + 1}\n00:00:0{i},000 --> 00:00:0{i},900\nSentence number {i}.\n\n" for i in range(4))
+    (run.at / "talk.srt").write_text(talk)
+    doc = run("make short a.mp4 --captions talk.srt --max-seconds 1 --no-picture -o x.mp4", fails=3)
+    assert "--captions talk.srt" in json.dumps(doc) and "--keep NUMBERS" in json.dumps(doc), doc
+
+
+@case
+def nothing_is_made_where_something_beside_it_may_not_be_replaced(run):
+    (run.at / "taken.png").write_bytes(b"what was there")
+    run("make short a.mp4 --captions off --keep-pauses -o taken.mp4 --no-overwrite", fails=1)
+    assert not (run.at / "taken.mp4").exists() and (run.at / "taken.png").read_bytes() == b"what was there"
+
+
+@case
+def sounds_are_written_as_their_format_can_hold_them(run):
+    run.make("-f lavfi -i sine=r=44100:d=4", "cd.wav")
+    run.make("-f lavfi -i sine=r=96000:d=4", "fine.wav")
+    for src, out in (("cd.wav", "x.opus"), ("cd.wav", "x.mp3"), ("fine.wav", "x.mp3")):
+        doc = run(f"loudness {src} -o {out}")
+        assert doc["status"] == "completed" and all(v.get("ok") is not False for v in doc["verification"]), doc["verification"]
+    run("loudness cd.wav --sample-rate 44100 -o x.opus", fails=1)
+
+
+@case
+def a_rough_batch_is_not_taken_for_a_finished_one(run):
+    (run.at / "many").mkdir(exist_ok=True)
+    shutil.copy(run.at / "a.mp4", run.at / "many" / "x.mp4")
+    (run.at / "steps.json").write_text(json.dumps({"glob": "*.mp4", "steps": [["fit", "{in}", "-o", "{out}", "--width", "160"]]}))
+    run("batch many --recipe steps.json --fast --no-overwrite")
+    rough = next((run.at / "many" / "out").glob("*.mp4")).read_bytes()
+    # another one stands there now, as after a change of the steps
+    assert "--overwrite" in json.dumps(run("batch many --recipe steps.json --no-overwrite", fails=1))
+    run("batch many --recipe steps.json")
+    assert next((run.at / "many" / "out").glob("*.mp4")).read_bytes() != rough
+
+
+@case
+def uninstall_takes_what_setup_wrote(run):
+    env = {"HOME": str(run.at / "house"), "USERPROFILE": str(run.at / "house")}
+    (run.at / "house").mkdir(exist_ok=True)
+    run("setup --dir skills --no-ffmpeg --no-overwrite", env=env)
+    folder = run.at / "skills" / "ffmpeg-skill"
+    (folder / "notes.md").write_text("mine")
+    run("setup --dir skills --uninstall --no-overwrite", env=env)
+    assert [p.name for p in folder.iterdir()] == ["notes.md"]
+    run("setup --dir skills --uninstall --no-overwrite", env=env)
+    # the skill goes back beside what is the user's own, and never over it
+    run("setup --dir skills --no-ffmpeg --no-overwrite", env=env)
+    assert (folder / "SKILL.md").is_file() and (folder / "notes.md").read_text() == "mine"
+    run("setup --dir skills --uninstall --no-overwrite", env=env)
+    (folder / "LICENSE").write_text("another program's")
+    assert "not this skill" in json.dumps(run("setup --dir skills --no-ffmpeg --no-overwrite", env=env, fails=1))
+    (folder / "LICENSE").unlink()
+    (folder / "notes.md").unlink()
+    run("setup --dir skills --no-ffmpeg --no-overwrite", env=env)
+    run("setup --dir skills --uninstall --no-overwrite", env=env)
+    assert not folder.exists()
+
+
+@case
+def titles_and_captions_keep_every_sign(run):
+    (run.at / "list.txt").write_text("0:00 C:\\\n0:02 B\n")
+    run("metadata a.mp4 --chapters list.txt -o x.mp4")
+    found = json.loads(subprocess.check_output(["ffprobe", "-v", "error", "-show_chapters", "-of", "json", "x.mp4"], cwd=run.at))
+    assert [c["tags"]["title"] for c in found["chapters"]] == ["C:\\", "B"], found
+    (run.at / "e.vtt").write_text("WEBVTT\n\n00:01.000 --> 00:03.000\nTom &amp; Jerry &lt;3\n")
+    run("caption a.mp4 --srt e.vtt --mode mux -o x.mkv")
+    text = subprocess.check_output(["ffmpeg", "-v", "error", "-i", "x.mkv", "-map", "0:s:0", "-f", "srt", "-"], cwd=run.at, text=True)
+    assert "Tom & Jerry <3" in text, text
+
+
+@case
+def a_long_name_is_a_name(run):
+    name = "会" * 80 + ".mp4"
+    run(["fit", "a.mp4", "--width", "160", "--height", "90", "-o", name])
+    assert (run.at / name).exists() and not [p.name for p in run.at.iterdir() if "ffskill" in p.name]
+    (run.at / name).unlink()
+
+
+@case
+def a_plan_whose_check_fails_fails(run):
+    run("fit a.mp4 --aspect 1:1 --width 64 --plan plan.json -o x.mp4")
+    plan = json.loads((run.at / "plan.json").read_text())
+    plan["verify"] = [{"tool": "check", "platform": "shorts"}]
+    (run.at / "plan.json").write_text(json.dumps(plan))
+    doc = run("render plan.json", fails=1)
+    assert doc["status"] == "failed" and doc["error"]["kind"] == "verification" and doc["check"], doc
+
+
+@case
+def what_a_project_cannot_do_is_said_before_it_is_tried(run):
+    (run.at / "still.json").write_text(json.dumps({"output": "x.mp4", "clips": [{"src": "a.mp4", "in": "0", "out": "1", "speed": 0}]}))
+    assert "speed" in run("render still.json", fails=1)["error"]["message"]
+    (run.at / "to").mkdir(exist_ok=True)
+    run("render --template x,shorts a.mp4 -o to/")
+    assert len(list((run.at / "to").iterdir())) >= 2, list((run.at / "to").iterdir())
+    doc = run(["prove", "ffmpeg -i a.mp4 -ss 1 -t 2 p.mp4", "--no-overwrite"])
+    assert doc["status"] == "ok", doc
+
+
+@case
+def the_page_replaces_nothing_it_did_not_make(run):
+    from urllib.request import Request, urlopen
+    (run.at / "own").mkdir(exist_ok=True)
+    shutil.copy(run.at / "a.mp4", run.at / "own" / "film.mp4")
+    (run.at / "own" / "film_short.png").write_bytes(b"what was there")
+    page = subprocess.Popen([run.program, "review", "own/film.mp4", "--no-open"], cwd=run.at, text=True,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    try:
+        address = next(m.group() for m in (re.search(r"http://\S+", line) for line in page.stdout) if m)
+        urlopen(Request(address + "make", data=b"{}")).read()
+        until = time.time() + 90
+        while json.loads(urlopen(address + "job").read())["running"] and time.time() < until:
+            time.sleep(0.3)
+    finally:
+        page.terminate()
+        page.wait()
+    assert (run.at / "own" / "film_short.png").read_bytes() == b"what was there"
+    assert (run.at / "own" / "film_short-2.mp4").exists(), list((run.at / "own").iterdir())
+
+
+def luma(run, name, more=""):
+    """How bright every frame is."""
+    p = subprocess.run(["ffmpeg", "-v", "error", "-i", name, "-vf", f"{more}signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-",
+                        "-f", "null", "-"], cwd=run.at, capture_output=True, text=True, check=True)
+    return [float(line.split("=")[1]) for line in p.stdout.splitlines() if "YAVG" in line]
+
+
+def long_of(run, name, what="v:0"):
+    p = subprocess.run(["ffprobe", "-v", "error", "-select_streams", what, "-show_entries", "stream=start_time,duration", "-of", "json",
+                        name], cwd=run.at, capture_output=True, text=True, check=True)
+    s = json.loads(p.stdout)["streams"][0]
+    return float(s["start_time"]), float(s["duration"])
+
+
+@case
+def nothing_hidden_stays_beside_what_was_replaced(run):
+    (run.at / "ow").mkdir(exist_ok=True)
+    shutil.copy(run.at / "b.mp4", run.at / "ow" / "out.mp4")
+    run("edit a.mp4 --from 1 -o ow/out.mp4")
+    assert [p.name for p in (run.at / "ow").iterdir()] == ["out.mp4"], list((run.at / "ow").iterdir())
+
+
+@case
+def every_picture_of_a_row_is_shown_whatever_its_size(run):
+    (run.at / "row").mkdir(exist_ok=True)
+    for i, (colour, size) in enumerate((("black", "320x180"), ("white", "320x180"), ("black", "160x90"), ("white", "320x180"))):
+        run.make(f"-f lavfi -i color={colour}:s={size} -frames:v 1", f"row/{i}.png")
+    run("sequence --dir row --pattern '*.png' --fps 2 -o row.mp4")
+    seen = luma(run, "row.mp4")
+    assert len(seen) == 4 and [y > 100 for y in seen] == [False, True, False, True], seen
+
+
+@case
+def an_export_that_is_cut_short_is_as_long_as_asked(run):
+    run.make("-f lavfi -i testsrc2=s=160x90:r=25:d=3,format=yuva444p10le,colorchannelmixer=aa=0.5 -c:v prores_ks -profile:v 4444", "clear.mov")
+    run("export a.mp4 --preset gif --duration 1 -o one.gif")
+    assert abs(long_of(run, "one.gif")[1] - 1) < 0.1, long_of(run, "one.gif")
+    doc = run("export clear.mov --preset key-fill --duration 1 -o kf.mov")
+    assert doc["verified"], doc
+    assert abs(long_of(run, "kf.mov")[1] - 1) < 0.1 and abs(long_of(run, "kf_key.mov")[1] - 1) < 0.1
+    shutil.rmtree(run.at / "seq", ignore_errors=True)
+    doc = run("export clear.mov --preset png-sequence --duration 1 -o seq")
+    assert len(list((run.at / "seq").glob("*.png"))) == 25, doc
+
+
+@case
+def a_look_shows_what_stands_on_the_screen_then(run):
+    run.make("-f lavfi -i color=black:s=160x90:r=25:d=2 -f lavfi -i color=white:s=160x90:r=25:d=2 -filter_complex "
+             "'[0][1]concat,select=not(mod(n\\,25))' -fps_mode vfr -c:v libx264 -preset ultrafast", "slides.mp4")
+    run("look slides.mp4 --at 1.9 --no-timecode -o dark.png")
+    run("look slides.mp4 --at 2.9 --no-timecode -o light.png")
+    assert luma(run, "dark.png")[0] < 60 < 180 < luma(run, "light.png")[0], (luma(run, "dark.png"), luma(run, "light.png"))
+    doc = run("look a.mp4 --at 1 --at 2 -o two.png")
+    assert doc["verified"], doc
+    # the steps that only read have no file of their own to find good, and the rest is verified all the same
+    quick = ["probe", "cut copy", "cut accurate", "fit 9:16", "caption", "export x"]
+    whole = ["probe", "cut copy", "cut accurate", "fit 9:16", "caption", "overlay text", "look sheet", "probe analyze", "export x",
+             "loudness measure", "silence list"]
+    for more, wanted in (("--quick", quick), ("", whole)):
+        doc = run(f"verify a.mp4 {more} --out tried --overwrite")
+        names = [s["step"] for s in doc["files"][0]["steps"]]
+        assert doc["verified"] and names == wanted, (names, doc)
+
+
+@case
+def two_who_speak_at_once_are_both_read(run):
+    (run.at / "both.srt").write_text("1\n00:00:00,200 --> 00:00:01,400\nHello there.\n\n2\n00:00:01,500 --> 00:00:03,500\nToday we talk.\n\n"
+                                     "3\n00:00:01,500 --> 00:00:03,500\nYes we do!\n")
+    said = json.dumps(run("make short long.mp4 --captions both.srt --only 0-4 -o both.mp4 --details"))
+    assert "Today we talk" in said and "Yes we do" in said, said
+    doc = run("make short long.mp4 --captions both.srt --only 20-24 -o none.mp4")
+    assert abs(long_of(run, "none.mp4")[1] - 4) < 0.2, doc
+
+
+@case
+def a_title_breaks_where_it_is_told_to(run):
+    run.make("-f lavfi -i color=black:s=640x360:r=5:d=1 -c:v libx264 -preset ultrafast", "blk.mp4")
+    run(["edit", "blk.mp4", "--title", "One\nTwo", "--first", "1", "-o", "lines.mp4"])
+    run(["edit", "blk.mp4", "--title", "One Two", "--first", "1", "-o", "line.mp4"])
+    rows = "ffmpeg -v error -ss 0.6 -i {} -frames:v 1 -vf format=gray -f rawvideo -"
+    pictures = [subprocess.run(rows.format(n).split(), cwd=run.at, capture_output=True, check=True).stdout for n in ("lines.mp4", "line.mp4")]
+    tall = [sum(max(p[y * 640:(y + 1) * 640]) > 128 for y in range(360)) for p in pictures]
+    assert tall[0] > 1.5 * tall[1], tall
+
+
+@case
+def signs_that_ask_for_colour_get_it(run):
+    if not shutil.which("fc-list") or not subprocess.run(["fc-list", ":family=Noto Color Emoji"], capture_output=True, text=True).stdout.strip():
+        return
+    run.make("-f lavfi -i color=gray:s=640x360:r=5:d=1 -c:v libx264 -preset ultrafast", "grey.mp4")
+    run(["edit", "grey.mp4", "--text", "I \u2764\ufe0f you", "-o", "heart.mp4"])
+    p = subprocess.run(["ffmpeg", "-v", "error", "-ss", "0.6", "-i", "heart.mp4", "-frames:v", "1", "-vf", "signalstats,metadata=print:key=lavfi.signalstats.SATMAX:file=-",
+                        "-f", "null", "-"], cwd=run.at, capture_output=True, text=True, check=True)
+    assert float(p.stdout.split("SATMAX=")[1].split()[0]) > 60, p.stdout
+
+
+@case
+def a_late_picture_costs_no_sound(run):
+    run.make("-ss 0.4 -i a.mp4 -c:v libx264 -preset ultrafast -c:a aac", "ref.mp4")
+    run.make("-itsoffset 1.5 -i one.wav -t 6", "dummy.wav")
+    run.make("-f lavfi -i testsrc2=s=160x90:r=25:d=8 -i one.wav -t 8 -c:v libx264 -preset ultrafast -c:a aac", "s.mp4")
+    run.make("-ss 0.4 -i s.mp4 -c:v libx264 -preset ultrafast -c:a aac", "sref.mp4")
+    run.make("-itsoffset 2.5 -i s.mp4 -i s.mp4 -map 0:v -map 1:a -c copy", "second.mp4")
+    run("sync sref.mp4 second.mp4 --replace-audio -o synced.mp4")
+    start, long = long_of(run, "synced.mp4", "a:0")
+    assert start < 0.1 and long > 7.3, (start, long)
+    doc = run("export second.mp4 --preset copy -o kept.mp4")
+    assert not any("decode" in n for n in doc.get("notes", [])) and doc["verified"], doc
+
+
+@case
+def a_ramp_of_a_transport_stream_comes_through(run):
+    run.make("-f lavfi -i testsrc2=s=160x90:r=30:d=4 -f lavfi -i sine=r=48000:d=4,adelay=300 -c:v libx264 -preset ultrafast -pix_fmt yuv420p "
+             "-c:a aac", "w.ts")
+    run("speedramp w.ts --speed 2 --start 0 --end 2 -o ramp.mp4")
+    assert abs(long_of(run, "ramp.mp4")[1] - 3) < 0.15
+
+
+@case
+def a_zoom_does_not_begin_again_on_its_last_frame(run):
+    run.make("-f lavfi -i testsrc2=s=320x180 -frames:v 1", "still.png")
+    run("insert still.png --duration 2.5 --fps 25 --zoom in -o z.mp4")
+    moved = luma(run, "z.mp4", "tblend=all_mode=difference,")[1:]
+    assert max(moved[-3:]) < 3 * max(0.5, sorted(moved)[len(moved) // 2]), moved[-5:]
+
+
+@case
+def there_and_back_at_its_own_speed(run):
+    run.make("-f lavfi -i \"color=gray:s=160x90:r=30:d=6,drawbox=c=white:t=fill:enable='between(t,3.9,4.25)',"
+             "select='if(lt(t,3),1,not(mod(n,3)))'\" -fps_mode vfr -c:v libx264 -preset ultrafast", "uneven.mp4")
+    run("loop uneven.mp4 --times 1 --boomerang -o there.mp4")
+    seen, (_, long) = luma(run, "there.mp4"), long_of(run, "there.mp4")
+    first = next(i for i, y in enumerate(seen) if y > 180) * long / len(seen)
+    assert abs(first - 4) < 0.25, first
+
+
+@case
+def a_sound_above_what_can_be_measured_is_levelled(run):
+    run.make("-f lavfi -i anoisesrc=d=8:c=white:a=0.9 -af volume=2,highpass=200", "hot.wav")
+    doc = run("loudness hot.wav -I -14 -o level.wav")
+    assert doc["verified"], doc
+
+
+@case
+def what_stops_a_run_leaves_the_file_that_was_there(run):
+    if os.name == "nt":
+        return
+    (run.at / "path").mkdir(exist_ok=True)
+    count, real = run.at / "path" / "n", shutil.which("ffmpeg")
+    (run.at / "path" / "ffmpeg").write_text(
+        f"#!/bin/sh\nfor a; do case \"$a\" in *print_format=json*) echo x >> '{count}'; [ $(wc -l < '{count}') -ge 2 ] && "
+        f"{{ kill -TERM $PPID; sleep 5; }};; esac; done\nexec '{real}' \"$@\"\n")
+    (run.at / "path" / "ffmpeg").chmod(0o755)
+    count.unlink(missing_ok=True)
+    shutil.copy(run.at / "b.mp4", run.at / "was.mp4")
+    before = (run.at / "was.mp4").read_bytes()
+    p = subprocess.run([run.program, "loudness", "a.mp4", "-o", "was.mp4", "--overwrite"], cwd=run.at, capture_output=True, text=True,
+                       env=dict(os.environ, PATH=f"{run.at / 'path'}{os.pathsep}{os.environ['PATH']}"))
+    assert p.returncode == 128 + signal.SIGTERM, (p.returncode, p.stderr[-400:])
+    assert (run.at / "was.mp4").read_bytes() == before, p.stderr[-400:]
+
+
+@case
+def a_listener_may_talk_before_it_answers(run):
+    (run.at / "lis.py").write_text('import json\nprint("loading {small}")\nprint(json.dumps({"language":"en","words":['
+                                   '{"word":"Hi","start":0.3,"end":0.7},{"word":"there.","start":0.8,"end":1.2}]}))\n')
+    run("edit a.mp4 --captions auto --captions-to talked.srt -o talked.mp4",
+        env={"FFMPEG_SKILL_LISTENER": f"'{sys.executable}' '{run.at / 'lis.py'}' {{wav}}"})
+    assert "Hi there" in (run.at / "talked.srt").read_text()
+
+
+@case
+def a_name_with_a_second_line_goes_from_the_table_into_the_picture(run):
+    asked = {"text": 'name,title\n"Ann, B.","CEO"\n', "video": "a.mp4", "output": "lt.mp4", "fit_width": 200, "duration": 2}
+    doc = run(["motion-graphics/lower_thirds", json.dumps(asked), "--no-overwrite"])
+    doc = doc.get("result", doc)
+    run(["motion-graphics/run", json.dumps({k: doc[k] for k in ("schema", "video", "output", "elements")}), "--no-overwrite"])
+    assert (run.at / "lt.mp4").exists()
+    both = {"input": "a.mp4", "output": "both.mp4", "params": {"name": "Ann", "title": "CEO", "subtitle": "Chair"}}
+    said = json.dumps(run(["motion-graphics/lower_third", json.dumps(both), "--no-overwrite"], fails=2))
+    assert "title and subtitle" in said or "subtitle and title" in said, said
+    said = run(["video-editing/trim", json.dumps({"input": "a.mp4", "output": "lt.mp4", "params": {"start": 0, "end": 1}}), "--no-overwrite"],
+               fails=2)["error"]["message"]
+    assert "--overwrite" not in said and "another output" in said, said
+
+
+@case
+def a_proof_hears_what_the_command_makes(run):
+    run.make("-f lavfi -i testsrc2=s=160x90:r=30:d=8 -f lavfi -i sine=440:d=8 -c:v libx264 -preset ultrafast -g 30 -c:a aac", "step.mp4")
+    (run.at / "l.txt").write_text("file 'step.mp4'\noutpoint 3\nfile 'step.mp4'\ninpoint 5\n")
+    text = json.dumps(run(["prove", "ffmpeg -f concat -safe 0 -i l.txt o.mp4", "--no-overwrite"]))
+    assert "ahead of" not in text and "no sound" not in text, text[:1500]
+    text = json.dumps(run(["prove", "ffmpeg -i a.mp4 -vf setpts=PTS/2 -af atempo=2 o.mp4", "--no-overwrite"]))
+    assert "drift apart" not in text, text[:1500]
+    for colour in ("red", "blue"):
+        run.make(f"-f lavfi -i color={colour}:s=40x40 -frames:v 1", f"{colour}.png")
+    text = json.dumps(run(["prove", 'ffmpeg -i a.mp4 -i one.wav -i red.png -i blue.png -filter_complex '
+                           '"[0:v][2:v]overlay=10:10[x];[x][3:v]overlay=W-w-10:H-h-10[v]" -map "[v]" -map 1:a -shortest o.mp4', "--no-overwrite"]))
+    assert "red.png" in text and "blue.png" in text, text[:1500]
+
+
+@case
+def what_is_lost_is_said(run):
+    run.make("-f lavfi -i testsrc2=s=160x90:r=25:d=1,format=yuva444p10le,colorchannelmixer=aa=0.5 -c:v prores_ks -profile:v 4444", "seen.mov")
+    doc = run("cut seen.mov --start 0 --end 0.5 --accurate -o filled.mp4")
+    assert any(d["item"] == "alpha" for d in doc["source_carry"]["dropped"]), doc
+    run.make("-f lavfi -i testsrc2=s=160x90:r=25:d=2 -c:v libx264 -preset veryslow -crf 45", "tiny.mp4")
+    doc = run("edit tiny.mp4 --smaller -o tinier.mp4")
+    if (run.at / "tinier.mp4").stat().st_size >= (run.at / "tiny.mp4").stat().st_size:
+        assert any("no smaller" in n for n in doc.get("notes", [])), doc
+
+
+@case
+def the_page_saves_beside_an_edit_that_was_there(run):
+    from urllib.request import Request, urlopen
+    (run.at / "sv").mkdir(exist_ok=True)
+    shutil.copy(run.at / "a.mp4", run.at / "sv" / "film.mp4")
+    (run.at / "sv" / "film.edit.json").write_text("{}")
+    page = subprocess.Popen([run.program, "review", "sv/film.mp4", "--no-open"], cwd=run.at, text=True, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT)
+    try:
+        address = next(m.group() for m in (re.search(r"http://\S+", line) for line in page.stdout) if m)
+        names = [json.loads(urlopen(Request(address + "save", data=b"{}")).read())["saved"] for _ in range(2)]
+    finally:
+        page.terminate()
+        page.wait()
+    assert (run.at / "sv" / "film.edit.json").read_text() == "{}"
+    assert names[0] == names[1] and names[0].endswith("film.edit-2.json"), names
+
+
+@case
+def a_cut_that_takes_the_only_caption_still_cuts(run):
+    (run.at / "music.srt").write_text("1\n00:00:01,000 --> 00:00:03,000\nMusic\n")
+    run("make short a.mp4 --captions music.srt --cut 1.5-2.7 -o nomusic.mp4")
+    assert abs(long_of(run, "nomusic.mp4")[1] - 2.8) < 0.15, long_of(run, "nomusic.mp4")
+
+
+@case
+def a_listener_may_log_in_json_beside_its_subtitles(run):
+    (run.at / "logs.py").write_text("""import pathlib, sys
+print('{"event": "load"}'); print('{"event": "done"}')
+pathlib.Path(sys.argv[2], "sound.srt").write_text("1\\n00:00:00,200 --> 00:00:02,000\\nHello from beside.\\n")
+""")
+    env = {"FFMPEG_SKILL_LISTENER": f'"{sys.executable}" logs.py {{wav}} {{folder}}', "FFMPEG_SKILL_CACHE": "off",
+           "FFMPEG_SKILL_MODELS": str(run.at / "no models")}
+    run("caption a.mp4 --transcribe --write-srt logs.srt -o o.mp4", env=env)
+    assert "Hello from" in " ".join((run.at / "logs.srt").read_text().split()), (run.at / "logs.srt").read_text()
+    # a log without a transcript is none, and not one in which nobody speaks
+    (run.at / "logs.py").write_text("""print('{"event": "load"}'); print('{"event": "done"}')""")
+    run("caption a.mp4 --transcribe -o o.mp4", env=env, fails=1)
+
+
+@case
+def an_av1_copy_from_a_late_first_picture_stays_a_copy(run):
+    if "libsvtav1" not in subprocess.run(["ffmpeg", "-v", "error", "-encoders"], capture_output=True, text=True).stdout:
+        return
+    run.make("-itsoffset 0.021 -f lavfi -i testsrc2=s=160x90:r=25:d=4 -f lavfi -i sine=d=4 -c:v libsvtav1 -preset 12 -g 50 -c:a libopus", "av1late.mkv")
+    doc = run("cut av1late.mkv --start 0 --end 3 -o av1late.mp4")
+    assert doc["lossless"], doc
+
+
+@case
+def the_next_call_has_its_options_before_the_files(run):
+    (run.at / "many.srt").write_text("".join(f"{i+1}\n00:00:{i//10:02},{i%10}00 --> 00:00:{i//10:02},{i%10}90\nLine {i+1}.\n\n" for i in range(210)))
+    run("make short --no-overwrite --sentences --captions many.srt -- long.mp4", json_=False)
+    assert "--captions many.srt long.mp4 --sentences --part 1/4" in run.said, run.said[-600:]
+
+
+@case
+def what_another_run_wrote_is_not_taken_away(run):
+    if os.name == "nt":
+        return
+    (run.at / "path2").mkdir(exist_ok=True)
+    count, real = run.at / "path2" / "n", shutil.which("ffmpeg")
+    # while the first result is measured, somebody else's file takes its place, and the run is stopped
+    (run.at / "path2" / "ffmpeg").write_text(
+        f"#!/bin/sh\nfor a; do case \"$a\" in *print_format=json*) echo x >> '{count}'; [ $(wc -l < '{count}') -ge 2 ] && "
+        f"{{ echo theirs > new.tmp; mv new.tmp theirs.mp4; kill -TERM $PPID; sleep 5; }};; esac; done\nexec '{real}' \"$@\"\n")
+    (run.at / "path2" / "ffmpeg").chmod(0o755)
+    shutil.copy(run.at / "b.mp4", run.at / "theirs.mp4")
+    p = subprocess.run([run.program, "loudness", "a.mp4", "-o", "theirs.mp4", "--overwrite"], cwd=run.at, capture_output=True, text=True,
+                       env=dict(os.environ, PATH=f"{run.at / 'path2'}{os.pathsep}{os.environ['PATH']}"))
+    assert p.returncode == 128 + signal.SIGTERM, (p.returncode, p.stderr[-400:])
+    assert (run.at / "theirs.mp4").read_bytes() == b"theirs\n"
+    assert not [f.name for f in run.at.iterdir() if "ffskill" in f.name]
+
+
+@case
+def what_is_finished_stays_when_a_later_file_is_stopped(run):
+    if os.name == "nt":
+        return
+    names = [run.at / f"long_loudnorm_{t}.mp4" for t in ("streaming", "ebu-r128", "broadcast-jp")]
+    for n in names:
+        n.write_bytes(b"old")
+    p = subprocess.Popen([str(run.program), "loudness", "long.mp4", "--versions", "streaming,ebu-r128,broadcast-jp", "--overwrite"],
+                         cwd=run.at, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # the second one stands under its name: the first is finished, and this one is still being measured
+    until = time.time() + 60
+    while names[1].read_bytes()[:3] == b"old" and p.poll() is None and time.time() < until:
+        time.sleep(0.005)
+    p.send_signal(signal.SIGINT)
+    assert p.wait(30) == 130, p.returncode
+    assert names[0].stat().st_size > 1000, "the finished one was thrown away"
+    assert names[1].read_bytes() == b"old" and names[2].read_bytes() == b"old"
+    assert not [f.name for f in run.at.iterdir() if "ffskill" in f.name]
 
 
 def main() -> int:

@@ -1,5 +1,63 @@
 # Changelog
 
+## 5.7.1
+
+A check of the whole program, area by area. What it found and what is put right:
+
+- **`color --lut-strength` between 0 and 1 did the opposite: 0.25 gave 75 % of the look.** It now gives as much of it as
+  it says. 0 and 1 are as before. A value that was chosen by eye with an earlier version is now one minus that value.
+- A file that was there before is there again when `cut` or `loudness` writes its output a second time and that does not
+  come through: a time limit, Ctrl-C, a refusal. It was gone, or the first try stood in its place.
+- `render PROJECT -o OUT` writes to OUT. It wrote over the output the project names.
+- `check --content` fails a file that is cut short or whose data is damaged, and counts what a track leaves empty at
+  its beginning and end as silent or standing still. Times in an MPEG-TS file are the player's.
+- `check --expect-changed` and `--expect-audio-changed` fail where the picture or the sound as a whole has moved. They
+  compared each from its own first moment and saw nothing.
+- `edit --lufs` on an MPEG-TS file kept the picture back by its own start: sound and picture are in step.
+- Sound that starts later than the picture: what `broll` and `audio --music` lay over it is heard when it was asked for,
+  not later by as much. `fit --fade-in` fades a picture that comes late.
+- `cut` of an AV1 file away from a keyframe encodes: a copy showed the pictures from before the cut. `loop` does not play
+  what lies before the beginning of a clip that was cut without encoding.
+- A Matroska file whose clock does not start at 0 is as long as it plays, in `edit`, `make short`, `fit`, `reverse` and
+  `loop`.
+- `make short` keeps the last picture for as long as the sound goes on, and asks about a picture or a page that is there
+  before the work. The next call it offers has the captions and all else in it. So have the offers of `edit`.
+- `loudness` writes .opus from 44.1 kHz and .mp3 from 96 kHz, and does not call a right .mp3 too long.
+- `batch` does not take a rough `--fast` file for the finished one. A plan whose check fails exits 1, as a project does.
+- `setup --uninstall` leaves what setup did not write in the skill's folder, and says so.
+- A name of 80 Japanese letters can be written, a chapter's title may end in a backslash, WebVTT's `&amp;` is `&`, an
+  output that a killed container was writing is free again, a picture with odd sides is written by `redact`, and
+  `prove "COMMAND" --json` answers in JSON.
+- `review --ask`: an answer given while a new question comes does not replace that question, and a question can be asked
+  again on the same port.
+
+A second look at what the first had not read, and at these repairs themselves:
+
+- Pictures: `sequence` shows every picture of a row in which one has another size (all after it were frozen). `look`
+  shows what stands on the screen at that time where pictures are far apart, not the one that comes next. `export
+  --duration` is as long as asked with `gif`, `key-fill` and `png-sequence`, and compares the transparency of the same
+  stretch. A frame sequence from a phone's uneven clip has the rate it says. `insert --zoom` does not jump back on its
+  last frame. `loop --boomerang` plays an uneven clip at its own speed there and back.
+- Sound: `edit --trim` and `make short` hear a sound that starts late, or lies in MPEG-TS, when it is there, and cut
+  it in the right places. `sync` loses no sound to a picture that comes late. `speedramp` reads MPEG-TS whose sound
+  starts with silence. `loudness` turns down first what is above 0 LUFS.
+- Captions: words timed by a listener belong to the caption they were said in, none is lost at a pause, and two who
+  speak at the same time are both read. A line break in a title is one. ❤️, ☀️ and other signs that ask for
+  colour get it, and the flags of England, Scotland and Wales are flags. `--fix` on overlapping captions changes the one
+  that was meant. `--only` on a stretch without a caption makes that stretch.
+- `edit --smaller` says so where what it made is no smaller than its source.
+- A run that is stopped while it still checks what it wrote puts back the file that was there.
+- The page saves its edit beside one that was there before, as `NAME.edit-2.json`. Closing one of two tabs of a question
+  is no answer.
+- `prove` keeps logos apart, hears the sound of a list with `inpoint` and `outpoint`, and does not take one more
+  picture for a drift.
+- The document `motion-graphics/lower_thirds` writes is one `motion-graphics/run` takes, with the second line. How wide a
+  name may be is still not carried out, and that is said.
+- A source with an alpha channel whose output has none: `source_carry` and a note say so. `verify`, and `look` with
+  several times, are `verified` when all of it was written. A late picture is no unreadable sound.
+- A listener of your own (`FFMPEG_SKILL_LISTENER`) may print braces before its answer. Offered commands quote the
+  names of files. `MATCH_CAMERA` says which clip is too small for it.
+
 ## 5.7.0
 
 - An agent can ask the person instead of guessing. `review talk.mp4 --ask '{"opening":[...],"unsure":[17]}'` opens one

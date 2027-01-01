@@ -477,6 +477,12 @@ pub struct Job<'a> {
     pub declick: f64,
 }
 
+/// A format whose start ffmpeg works out anew from the streams it is to read.
+fn by_timestamp(meta: &Value) -> bool {
+    let format = meta["format"].as_str().unwrap_or("");
+    format.split(',').any(|f| matches!(f, "mpegts" | "mpeg"))
+}
+
 fn strs(a: &[&str]) -> Vec<String> {
     a.iter().map(|s| s.to_string()).collect()
 }
@@ -545,10 +551,16 @@ pub fn cut(j: &Job) -> Result<Map<String, Value>, Fallback> {
             } else {
                 let n = part.frames.unwrap_or(0);
                 let m = reach.min(start);
+                // such a file begins, for ffmpeg, with the first stream that is taken: here the picture
+                let late = if by_timestamp(j.meta) {
+                    crate::decision::late_picture(j.meta)
+                } else {
+                    0.0
+                };
                 let trim = format!(
                     "trim=start={:.6}:end={:.6},setpts=PTS-STARTPTS",
-                    m - half,
-                    m + n as f64 * frame - half
+                    m - half - late,
+                    m + n as f64 * frame - half - late
                 );
                 let mut cmd = ffmpeg_base();
                 cmd.extend(["-ss".into(), format!("{:.6}", start - m)]);

@@ -344,6 +344,7 @@ fn retry(
 ) -> Outcome {
     let mut r = reasons.to_vec();
     r.push(why.into());
+    crate::runner::make_again(dst);
     cut_one(cf, start, end, dst, true, &r, el, None)
 }
 
@@ -384,6 +385,23 @@ fn cut_one(
     }
     let mut edit_list = false;
     let mut notes: Vec<String> = vec![];
+    // the copy keeps the pictures from the keyframe on behind an edit list, and AV1 decoders show them
+    if !reencode
+        && !audio_only
+        && tolerance >= 0.0
+        && EDIT_LIST_EXTS.contains(&ext_of(dst).to_lowercase().as_str())
+        && py_str(&meta["video"]["codec"]) == "av1"
+        && start - crate::decision::stream_starts(meta).0 > 0.002
+        && c::keyframes_near(src, start + crate::decision::file_origin(meta))
+            .iter()
+            .all(|k| (k - crate::decision::file_origin(meta) - start).abs() > 0.002)
+    {
+        info(&format!(
+            "{start:.3}s is not a keyframe, and an AV1 copy would show the pictures before it; re-encoding this segment"
+        ));
+        reencode = true;
+        reasons.push("av1_preroll".into());
+    }
     let ext = ext_of(dst).to_lowercase();
     if reencode && ext == ".wma" {
         if let Some(last) = given.last()

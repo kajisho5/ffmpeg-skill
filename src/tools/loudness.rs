@@ -23,13 +23,15 @@ use crate::runner::{
     classify_ffmpeg_failure, ext_of, ffmpeg_base, probed_maps, refuse_unwritten_output, run_ffmpeg,
     run_keeping_subtitles,
 };
-use crate::state::{DieOpts, die, die_with, info, note, parse_py_float, refuse, st};
+use crate::state::{DieOpts, die, die_hint, die_with, info, note, parse_py_float, refuse, st};
 use serde_json::{Map, Value, json};
 
 const TOOL: &str = "loudness";
 const TP_TOLERANCE_DB: f64 = 0.1;
 const AUDIO_LENGTH_TOLERANCE: f64 = 0.03;
 const LUFS_TOLERANCE: f64 = 1.0;
+/// loudnorm takes no true peak below this.
+const LOWEST_CEILING: f64 = -9.0;
 const STAT_KEYS: [&str; 5] = [
     "input_i",
     "input_tp",
@@ -291,6 +293,14 @@ fn silent(a: &Map<String, Value>) -> bool {
     truthy(get(a, "silent"))
 }
 
+/// Whether the format can hold sound at this rate: Opus and MP3 know only some, the others take any.
+fn writes(ext: &str, rate: i64) -> bool {
+    let codec = audio_codec_of(ext).unwrap_or_default();
+    let is = |name: &str| codec.iter().any(|c| c == name);
+    !(is("libopus") && ![8000, 12000, 16000, 24000, 48000].contains(&rate)
+        || is("libmp3lame") && rate > 48000)
+}
+
 /// _normalize(): one normalised file at `lufs` / `tp_max`, measured after; emit()'s keys for it.
 fn normalize(
     args: &Args,
@@ -300,15 +310,16 @@ fn normalize(
     tp_max: f64,
     output: &str,
 ) -> Vec<(String, Value)> {
-    let sr: i64 = args
-        .sample_rate
-        .map(|s| s as i64)
-        .filter(|s| *s != 0)
-        .or_else(|| meta["audio"]["sample_rate"].as_i64().filter(|s| *s != 0))
-        .unwrap_or(48000);
     let ext = ext_of(output).to_lowercase();
     let bitrate_pinned = args.audio_bitrate.is_some();
     let codec = audio_codec_of(&ext).unwrap_or_default();
+    let asked = args.sample_rate.map(|s| s as i64).filter(|s| *s != 0);
+    let sr: i64 = asked
+        .or_else(|| {
+            let own = meta["audio"]["sample_rate"].as_i64();
+            own.filter(|s| *s != 0 && writes(&ext, *s))
+        })
+        .unwrap_or(48000);
     let aac_ext = codec.iter().any(|c| c == "aac");
     let own_rate = if aac_ext {
         codec
@@ -337,16 +348,27 @@ fn normalize(
     let lra = args.lra;
     let mut encode = |tp: f64, bitrate: &str| {
         let s = |k: &str| py_str(get(stats, k));
+        // loudnorm takes no reading above 0 LUFS: such a sound is turned down first
+        let hot = s("input_i").parse::<f64>().unwrap_or(0.0);
+        let down = if hot > 0.0 { hot.ceil() + 1.0 } else { 0.0 };
+        let first = match down > 0.0 {
+            true => format!("volume=-{down}dB,"),
+            false => String::new(),
+        };
+        let less = |k: &str| match down > 0.0 {
+            true => format!("{:.2}", s(k).parse::<f64>().unwrap_or(0.0) - down),
+            false => s(k),
+        };
         let mut af = format!(
-            "aresample=192000:async=1:min_hard_comp=0.01:{KEEP_TOP_BAND},loudnorm=I={}:TP={}:LRA={}\
+            "{first}aresample=192000:async=1:min_hard_comp=0.01:{KEEP_TOP_BAND},loudnorm=I={}:TP={}:LRA={}\
              :measured_I={}:measured_TP={}:measured_LRA={}:measured_thresh={}:offset={}:linear=true:print_format=summary",
             py_float(lufs),
             py_float(tp),
             py_float(lra),
-            s("input_i"),
-            s("input_tp"),
+            less("input_i"),
+            less("input_tp"),
             s("input_lra"),
-            s("input_thresh"),
+            less("input_thresh"),
             s("target_offset")
         );
         if loudnorm_mode(stats, lufs, tp, lra) == "dynamic" {
@@ -439,13 +461,18 @@ fn normalize(
                 g(tp_max)
             ));
         } else {
-            ceiling -= overshoot + 0.2;
+            if ceiling <= LOWEST_CEILING {
+                rounds -= 1;
+                break;
+            }
+            ceiling = (ceiling - overshoot - 0.2).max(LOWEST_CEILING);
             info(&format!(
                 "true peak {:.2} dBTP exceeds the requested {} dBTP after encoding (codec overshoot); re-encoding with the loudnorm ceiling at {ceiling:.2} dBTP",
                 fl(get(&after, "input_tp")),
                 g(tp_max)
             ));
         }
+        crate::runner::make_again(output);
         encode(ceiling, &bitrate.clone());
         after = measure(output, lufs, tp_max, lra);
     }
@@ -523,7 +550,9 @@ fn normalize(
     let out_audio = audio_length(&written);
     match (in_audio, out_audio) {
         (Some(ia), Some(oa)) => {
-            let tol = (1024.0 / sr as f64).max(AUDIO_LENGTH_TOLERANCE);
+            // an .mp3 states its length with what the encoder put before and after the sound: up to three frames
+            let frames = if ext == ".mp3" { 3.0 * 1152.0 } else { 1024.0 };
+            let tol = (frames / sr as f64).max(AUDIO_LENGTH_TOLERANCE);
             let want = ia + lead;
             verification.push(json!({"step": "duration", "property": "audio_duration",
                 "ok": (oa - want).abs() <= tol, "expected": round_to(want, 3), "measured": round_to(oa, 3),
@@ -577,6 +606,7 @@ fn versions(args: &Args, meta: &Value, plan: &[(String, f64, f64)]) {
             );
         }
         let doc = normalize(args, meta, &stats, *lufs, *tp, &out);
+        crate::runner::settled(&out);
         let field = |k: &str| doc.iter().find(|(x, _)| x == k).map(|(_, v)| v.clone());
         dropped = dropped || field("dropped_non_av_streams").is_some_and(|v| truthy(&v));
         let mut v = json!({"target": label, "output": out,
@@ -666,6 +696,16 @@ pub fn main() {
     }
     let given = args.sample_rate.into_iter();
     given.for_each(super::audio::sample_rate_in_range);
+    let ext = ext_of(output_arg.as_deref().unwrap_or(&args.input)).to_lowercase();
+    if let Some(rate) = args.sample_rate.map(|s| s as i64)
+        && !measure_only
+        && !writes(&ext, rate)
+    {
+        die_hint(
+            format!("--sample-rate {rate}: a {ext} file cannot have it"),
+            "--sample-rate 48000",
+        );
+    }
     if plan.is_some() && output_arg.is_some() {
         die(
             "--versions writes one file per target, named <name>_loudnorm_<target>.<ext>; it does not take -o",

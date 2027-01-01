@@ -15,14 +15,15 @@ use crate::color::{
 };
 use crate::decision::{escape_filter_path, time_arg, truthy};
 use crate::emit::emit;
-use crate::emit::emit_none;
 use crate::platforms::{PLATFORM_CHOICES, frame_and_safe, resolve};
 use crate::probe::{Role, probe};
 use crate::py::{
     escape_drawtext, g, path_join, path_parent, path_stem, path_suffix, py_divmod, repr, round_int,
 };
 use crate::round_to;
-use crate::runner::{ffmpeg_base, ffmpeg_filters, require_tool, run_ffmpeg, still_input_args};
+use crate::runner::{
+    ffmpeg_base, ffmpeg_filters, require_tool, run_ffmpeg, run_quiet, still_input_args,
+};
 use crate::state::{die, die_hint, info, note, record_fallback, st};
 use crate::strip;
 use serde_json::{Value, json};
@@ -171,11 +172,47 @@ fn refuse_past_end(t: &str, sec: f64, meta: &Value, path: &str, whose: &str) {
     }
 }
 
-fn seek(sec: f64, meta: &Value) -> (Vec<String>, String) {
+fn seek(path: &str, sec: f64, meta: &Value) -> (Vec<String>, String) {
     if is_still_input(meta) {
         (vec![], String::new())
     } else {
-        picture_seek(meta, sec, None)
+        picture_seek(meta, on_screen(&pictures(path, meta, sec, sec), sec), None)
+    }
+}
+
+/// When the pictures from `from` to `to` come up, and some before and after them.
+fn pictures(path: &str, meta: &Value, from: f64, to: f64) -> Vec<f64> {
+    let zero = meta["start_time"].as_f64().unwrap_or(0.0);
+    // packets are not in the order of their pictures, and a stream without an index is entered a little late
+    let (lo, hi) = ((zero + from - 10.0).max(0.0), zero + to + 10.0);
+    let out = run_quiet(vec![
+        require_tool("ffprobe"),
+        "-v".into(),
+        "error".into(),
+        "-select_streams".into(),
+        PROBED_VIDEO.into(),
+        "-read_intervals".into(),
+        format!("{lo:.6}%{hi:.6}"),
+        "-show_entries".into(),
+        "packet=pts_time".into(),
+        "-of".into(),
+        "csv=p=0".into(),
+        path.into(),
+    ]);
+    let time = |l: &str| crate::state::parse_py_float(l.trim_matches(','));
+    let mut all: Vec<f64> = out.stdout.split_whitespace().filter_map(time).collect();
+    all.sort_by(f64::total_cmp);
+    all.iter().map(|t| t - zero).collect()
+}
+
+/// The moment to ask FFmpeg for, which gives the next picture from there on. Of slides and screen recordings that
+/// one may be seconds away: then it is the moment the picture that stands at `sec` came up.
+fn on_screen(pictures: &[f64], sec: f64) -> f64 {
+    let next = pictures.partition_point(|t| *t <= sec + 0.0005);
+    let soon = pictures.get(next).is_some_and(|t| t - sec <= 0.05);
+    match next.checked_sub(1).map(|i| pictures[i]) {
+        Some(shown) if !soon && sec - shown > 0.0005 => (shown - 0.0005).max(0.0),
+        _ => sec,
     }
 }
 
@@ -616,7 +653,8 @@ pub fn main() {
                     stamp_of(at)
                 )
             };
-            let ((seek1, trim1), (seek2, trim2)) = (seek(sec, &meta), seek(compare_sec, &cmeta));
+            let ((seek1, trim1), (seek2, trim2)) =
+                (seek(&input, sec, &meta), seek(compare, compare_sec, &cmeta));
             let fc = format!(
                 "[0:{PROBED_VIDEO}]{trim1}{lab}{sq}{}[a];[1:{PROBED_VIDEO}]{trim2}{lab2}{csq}{}[b];[a][b]hstack=inputs=2[out]",
                 fit(&tm, sec),
@@ -657,7 +695,7 @@ pub fn main() {
             } else {
                 path_join(&outdir, &format!("{stem_part}_{sec:.3}s.png"))
             };
-            let (pre, trim) = seek(sec, &meta);
+            let (pre, trim) = seek(&input, sec, &meta);
             let vf = format!(
                 "{trim}{lab}{sq}scale='min({width},iw)':-2{}{}",
                 tc.replace(&tc_filter, ""),
@@ -815,8 +853,15 @@ pub fn main() {
         let large = n as f64 * (w * h) as f64 / (1920.0 * 1080.0);
         if !whole || frames_avail > 100 * n && large <= 50.0 {
             let (mut graph, mut each) = (String::new(), String::new());
+            // at an ordinary rate the next picture is as good
+            let slow = fps < 20.0;
+            let times = if slow {
+                pictures(&input, &meta, from, to)
+            } else {
+                vec![]
+            };
             for i in 0..n {
-                let sec = from + step * (i as f64 + 0.5);
+                let sec = on_screen(&times, from + step * (i as f64 + 0.5));
                 let (pre, trim) = picture_seek(&meta, sec, None);
                 if large > 12.0 {
                     cmd.extend(["-threads", "1"].map(String::from));
@@ -900,7 +945,10 @@ pub fn main() {
     if outputs.len() == 1 {
         emit(&outputs[0].clone(), extra);
     } else {
-        emit_none(extra);
+        let there = |o: &String| json!({"step": "picture", "file": o, "ok": std::fs::metadata(o).is_ok_and(|m| m.len() > 0)});
+        let steps: Vec<Value> = outputs.iter().map(there).collect();
+        extra.push(("verification".into(), json!(steps)));
+        crate::emit::emit_none_with(extra, &outputs);
         if !st().json {
             for o in &outputs {
                 println!("{o}");

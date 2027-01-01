@@ -214,4 +214,6 @@ fn main() {
         ffskill::state::defect(said.unwrap_or("it stopped without a word"));
     }
     ffskill::record::end(None, None);
+    // `edit` and `make` come back here instead of leaving: what stood by in case they failed goes now
+    ffskill::state::remove_temp_dirs();
 }

@@ -217,7 +217,11 @@ impl Title {
         let style = plain_title(size);
         let widest =
             (frame.width as f32 * room as f32).min(frame.height as f32 * 0.95) - size * 0.7;
-        let lines = balanced(text, language, widest, &style, letters);
+        let lines = text
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .flat_map(|l| balanced(l.trim(), language, widest, &style, letters))
+            .collect();
         Title {
             lines,
             style,

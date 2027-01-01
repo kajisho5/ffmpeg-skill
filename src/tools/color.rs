@@ -817,7 +817,7 @@ pub fn main() {
             format!("format={out_fmt}")
         } else if strength < 1.0 {
             format!(
-                "{to_rgb},split[o][g];[g]{lut3d}[g2];[o][g2]blend=all_mode=normal:all_opacity={},{to_yuv}",
+                "{to_rgb},split[o][g];[g]{lut3d}[g2];[g2][o]blend=all_mode=normal:all_opacity={},{to_yuv}",
                 g(strength)
             )
         } else {

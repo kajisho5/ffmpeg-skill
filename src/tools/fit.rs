@@ -1698,7 +1698,18 @@ pub fn main() {
         ("out", fade_out, out_seek + (total - fade_out).max(0.0)),
     ] {
         if secs > 0.0 && total > 0.0 {
-            vf.push(format!("fade=t={kind}:st={:.3}:d={}", at.max(0.0), g(secs)));
+            // a picture that comes later than the sound comes up from its own beginning
+            let late = crate::decision::late_picture(&meta) - kept.map_or(0.0, |k| k.0);
+            let seen = if kind == "in" {
+                at + late.max(0.0) / factor
+            } else {
+                at
+            };
+            vf.push(format!(
+                "fade=t={kind}:st={:.3}:d={}",
+                seen.max(0.0),
+                g(secs)
+            ));
             if has_audio {
                 af.push(format!(
                     "afade=t={kind}:st={:.3}:d={}",

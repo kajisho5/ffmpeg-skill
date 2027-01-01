@@ -278,6 +278,12 @@ pub fn remember(path: &str) {
     report_committed(path);
 }
 
+/// Whether what is at `path` is what this run last saw or wrote there.
+pub fn is_as_left(path: &str) -> bool {
+    let known = st().checked.get(&key_of(path)).cloned();
+    known.is_none_or(|(_, then)| found_at(path) == then)
+}
+
 /// runner.refuse_changed_output(path, cleanup): under the output's lock, right before `path` is
 /// replaced: refused when it is not what the output check decided about. `tmp`: removed then.
 pub fn refuse_changed_output(path: &str, tmp: Option<&str>) {

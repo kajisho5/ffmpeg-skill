@@ -60,6 +60,15 @@ pub(super) fn tool_with_kind(name: &str, argv: &[String]) -> Result<Value, (Stri
     })?;
     if status != 0 || doc["status"] == "failed" {
         let kind = doc["error"]["kind"].as_str().unwrap_or("execution");
+        // a request has no --overwrite and no -o
+        if doc["error"]["reason"] == "output_exists" {
+            let what = doc["error"]["message"].as_str().unwrap_or_default();
+            let what = what.split(": pass --overwrite").next().unwrap_or(what);
+            return Err((
+                kind.to_owned(),
+                format!("{name}: {what}: give another output"),
+            ));
+        }
         return Err((
             kind.to_owned(),
             format!(
@@ -314,8 +323,16 @@ pub(super) fn run(name: &str, doc: &Value) -> Answer {
         option(&mut args, &route.tool, flag, v)?
     }
     prepare(name, &mut req, &source, &mut args)?;
+    let mut given: Vec<(&String, &String)> = vec![];
     for (key, v) in &req.params {
-        option(&mut args, &route.tool, &route.options[key], v)?
+        let flag = &route.options[key];
+        if let Some((other, _)) = given.iter().find(|g| g.1 == flag) {
+            return Err(format!(
+                "{other} and {key} are the same here: give one of them"
+            ));
+        }
+        given.push((key, flag));
+        option(&mut args, &route.tool, flag, v)?
     }
     if req.dry_run {
         if output.is_none() {

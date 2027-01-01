@@ -386,11 +386,19 @@ pub fn begin(words: &[String], w: &Wish, work: &Work) -> Option<Way> {
     let Some(all) = before() else {
         return Some(alone);
     };
-    if mine > 0 && all.encodes > 1 {
+    let out = ffskill::runner::realpath(&work.output);
+    // over one of its own inputs that call could not be made
+    let over = all
+        .call
+        .inputs
+        .iter()
+        .any(|i| ffskill::runner::realpath(i) == out);
+    if mine > 0 && all.encodes > 1 && !over {
         ffskill::state::note(format!(
-            "{} was made by edit: one call does all of it, and encodes the picture once instead of {} times: {}",
+            "{} was made by edit: one call does all of it, and encodes the picture once instead of {} times: {} --overwrite",
             w.inputs[0].path,
             all.encodes,
+            // the file is there now
             all.call.said(&work.output)
         ));
     }

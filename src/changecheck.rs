@@ -509,6 +509,41 @@ fn not_compared(row: &mut Rows, name: &str, why: &str, want: &str, fix: &str) {
     );
 }
 
+const STEP: &str = "write the file again from the reference, or say with --expect-changed and --expect-audio-changed that all of it was meant to change";
+
+/// Why a track cannot be compared from its first sample or picture on: it starts at another time than the
+/// reference's does, and all of it is out of step with the other track.
+fn moved(
+    what: &str,
+    (own, other): (f64, f64),
+    length: f64,
+    ask: &Asked,
+    declared: &[Declared],
+) -> Option<String> {
+    let before = |(s, e): &(f64, f64)| (e.min(other) - s.min(other)).max(0.0);
+    let other = other - ask.removed.iter().map(before).sum::<f64>();
+    let mut whole: Vec<(f64, f64)> = declared
+        .iter()
+        .filter(|d| d.rect.is_none())
+        .map(|d| (d.start, d.end))
+        .collect();
+    whole.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // how far they reach without a gap, from where the earlier of the two begins
+    let begin = own.min(other);
+    let reach = whole.iter().fold(begin, |to, (start, end)| {
+        let late = if to > begin { 1e-6 } else { AUDIO_WINDOW };
+        if *start <= to + late {
+            to.max(*end)
+        } else {
+            to
+        }
+    });
+    let all = reach > begin && reach >= begin + length - AUDIO_WINDOW;
+    ((own - other).abs() > AUDIO_WINDOW && !all).then(|| {
+        format!("the {what} starts {own:.2} s into this file and {other:.2} s into the reference")
+    })
+}
+
 const DECLARE: &str =
     "declare the removed spans with --expect-removed START-END (the reference's time)";
 const MISMATCH: &str = "the removed spans do not match the cut: give them in the reference's time, as the edit was asked";
@@ -584,6 +619,17 @@ pub fn picture_scope(
     };
     let cut = !ask.removed.is_empty();
     let origin = start(&reference);
+    let late = |s: &Value, m: &Value| (start(s) - start(m)).max(0.0);
+    let own = num(&meta["duration"]);
+    if let Some(why) = moved(
+        "picture",
+        (late(v, meta), late(rv, &reference)),
+        own,
+        ask,
+        declared,
+    ) {
+        return stop(why, STEP);
+    }
     if cut {
         if ref_pts.is_empty() {
             return stop(
@@ -1016,6 +1062,10 @@ pub fn sound_scope(
     };
     let lead_of = |s: &Value, m: &Value| (num(&s["start_time"]) - num(&m["start_time"])).max(0.0);
     let ref_lead = lead_of(ra, &ref_meta);
+    if let Some(why) = moved("sound", (lead_of(a, meta), ref_lead), own, ask, declared) {
+        not_compared(row, NAME, &why, want, STEP);
+        return None;
+    }
     let removed: Vec<(f64, f64)> = ask
         .removed
         .iter()

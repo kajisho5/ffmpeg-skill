@@ -8,7 +8,7 @@ use crate::checkrows::Rows;
 use crate::decision::truthy;
 use crate::py::g;
 use crate::round_to;
-use crate::runner::{classify_ffmpeg_failure, require_tool, run_quiet};
+use crate::runner::{classify_ffmpeg_failure, incomplete_input, require_tool, run_quiet};
 use crate::state::{DieOpts, die_with, warn};
 use serde_json::{Value, json};
 
@@ -251,15 +251,43 @@ fn total(s: &Spans) -> f64 {
     s.iter().fold(0.0, |t, (a, b)| t + (b - a).max(0.0))
 }
 
+/// The time a track does not fill, as spans like the ones measured in it.
+fn with_ends(mut all: Spans, meta: &Value, track: &str, end: f64) -> Spans {
+    const LEAST: f64 = 0.5;
+    let t = &meta[track];
+    let start = |v: &Value| v["start_time"].as_f64().unwrap_or(0.0);
+    let from = start(t) - crate::decision::file_origin(meta);
+    if t.is_null() || end <= 0.0 {
+        return all;
+    }
+    if from > LEAST {
+        all.push((0.0, from.min(end)));
+    }
+    if let Some(length) = crate::analysis::own_length(t)
+        && end - (from + length) > LEAST
+    {
+        all.push(((from + length).max(0.0), end));
+    }
+    all.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut out: Spans = vec![];
+    for (a, b) in all {
+        match out.last_mut() {
+            Some(l) if a <= l.1 + 0.05 => l.1 = l.1.max(b),
+            _ => out.push((a, b)),
+        }
+    }
+    out
+}
+
 /// `: 0.00-1.50s, ...` on the file's clock, the first five.
-fn at(s: &Spans, origin: f64) -> String {
+fn at(s: &Spans) -> String {
     if s.is_empty() {
         return String::new();
     }
     let shown: Vec<String> = s
         .iter()
         .take(5)
-        .map(|(a, b)| format!("{:.2}-{:.2}s", a - origin, b - origin))
+        .map(|(a, b)| format!("{a:.2}-{b:.2}s"))
         .collect();
     format!(": {}{}", shown.join(", "), more(s.len()))
 }
@@ -361,6 +389,67 @@ fn frame_timing(path: &str, v: &Value, origin: f64, row: &mut Rows) {
     row.measured(odd.len(), json!({"max": 0}), "gaps");
 }
 
+/// A row for a file that is not whole, judged by what its decode said in `log`; none for one that is.
+fn damage(path: &str, has_v: bool, dur: f64, log: &str, row: &mut Rows) {
+    const LOST: [&str; 5] = [
+        "Invalid data found when processing input",
+        "no frame!",
+        "error while decoding",
+        "corrupt decoded frame",
+        "concealing",
+    ];
+    let said: Vec<&str> = log.split(['\r', '\n']).collect();
+    // what a decoder says begins with its name; a title or a file's name does not
+    let decoder = || {
+        said.iter()
+            .filter(|l| l.starts_with('[') || l.starts_with("Error "))
+    };
+    let last = |name: &str| {
+        let line = said
+            .iter()
+            .rfind(|l| l.contains("time=") && l.contains(name))?;
+        line.split(name).nth(1)?.split_whitespace().next()
+    };
+    let (want, name) = ("every picture and all of the sound decodes", "whole file");
+    let why =
+        "a player stops, jumps or shows a broken picture there, whatever length the file states";
+    if decoder().any(|l| incomplete_input(l).is_some()) {
+        let to = last("time=").unwrap_or("?");
+        return row.add(
+            name,
+            "FAIL",
+            json!(format!("cut short: {dur:.2}s stated, there is something up to {to}")),
+            want,
+            "copy or download it again from its source; ffmpeg-skill export --preset copy --repair writes the part that is there",
+            why,
+        );
+    }
+    let bad = decoder()
+        .filter(|l| LOST.iter().any(|b| l.contains(b)))
+        .count();
+    if bad == 0 {
+        return;
+    }
+    let shown = last("frame=").and_then(|n| n.parse::<usize>().ok());
+    let all = if has_v {
+        presentation_times(path, 0.0).len()
+    } else {
+        0
+    };
+    let lost = shown.map_or(0, |n| all.saturating_sub(n));
+    row.add(
+        name,
+        if lost * 100 > all { "FAIL" } else { "WARN" },
+        json!(match lost {
+            0 => format!("damaged: {bad} errors while decoding"),
+            _ => format!("damaged: {lost} of {all} frames do not decode"),
+        }),
+        want,
+        "copy or download it again from its source; a recording that was joined in the middle loses only its first moment: ffmpeg-skill cut it away",
+        why,
+    );
+}
+
 /// The --content rows of `path`, `dur` its length (0 when it states none).
 pub fn rows(path: &str, meta: &Value, dur: f64, row: &mut Rows) {
     let v = &meta["video"];
@@ -392,10 +481,14 @@ pub fn rows(path: &str, meta: &Value, dur: f64, row: &mut Rows) {
         failed("content", &o.stderr);
     }
     let end = dur.max(0.0);
+    damage(path, has_v, end, &o.stderr, row);
     let close = |x: f64| if end != 0.0 { x.min(end) } else { x };
     let black = black_spans(&o.stderr, &close);
     let frozen = spans(&o.stderr, "lavfi.freezedetect.freeze", &|x| x, Some(end));
     let silence = spans(&o.stderr, "silence", &close, Some(end));
+    // what lies before a track begins and after it ends is heard and seen too
+    let frozen = with_ends(frozen, meta, "video", end);
+    let silence = with_ends(silence, meta, "audio", end);
     let gaps = if has_a {
         dropouts(path, meta, end)
     } else {
@@ -430,7 +523,7 @@ pub fn rows(path: &str, meta: &Value, dur: f64, row: &mut Rows) {
         row.add(
             "black",
             grade(share, 0.10, 0.95),
-            json!(format!("{:.0}% black{}", share * 100.0, at(&black, origin))),
+            json!(format!("{:.0}% black{}", share * 100.0, at(&black))),
             "<= 10% black",
             "ffmpeg-skill look --at a time in the black spans listed; trim them with ffmpeg-skill cut or re-export from the master",
             "an all-black or mostly black picture is usually a failed render or a missing clip",
@@ -445,7 +538,7 @@ pub fn rows(path: &str, meta: &Value, dur: f64, row: &mut Rows) {
         row.add(
             "frozen",
             grade(longest, limit, 0.95 * end),
-            json!(format!("longest {longest:.1}s{}", at(&frozen, origin))),
+            json!(format!("longest {longest:.1}s{}", at(&frozen))),
             &format!("<= {limit:.1}s frozen"),
             "ffmpeg-skill look --at a time in the frozen spans listed: a still title card is fine, a stuck decode is not",
             "a picture that never changes is usually a stuck frame, not the edit",
@@ -530,7 +623,7 @@ pub fn rows(path: &str, meta: &Value, dur: f64, row: &mut Rows) {
             json!(format!(
                 "{:.0}% silent{}",
                 share * 100.0,
-                at(&silence, origin)
+                at(&silence)
             )),
             &format!("<= 50% below {} dBFS", g(SILENT_DBFS)),
             "ffmpeg-skill silence to cut the gaps, or ffmpeg-skill audio --replace when the track is empty",

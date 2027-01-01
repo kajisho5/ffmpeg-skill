@@ -373,7 +373,6 @@ struct Report<'a> {
 
 /// `needs_choice`: the clip would be too long, and which words matter is not for a program to say.
 fn ask(
-    (input, only): (&str, Option<&str>),
     h: &Heard,
     kept: &[(f64, f64)],
     most: f64,
@@ -388,12 +387,7 @@ fn ask(
     let long: f64 = kept.iter().map(|k| k.1 - k.0).sum();
     let own =
         |s: &sentences::Sentence| pace::moved_near(s.end, kept) - pace::moved_near(s.start, kept);
-    let next = format!(
-        "ffmpeg-skill make short {}{} --keep NUMBERS",
-        ffskill::py::shell_quote(input),
-        // the numbers count what is said in these stretches
-        only.map_or(String::new(), |o| format!(" --only {o}")),
-    );
+    let next = format!("{} --keep NUMBERS", same_call());
     let why = format!(
         "without its pauses this is {long:.1} s and may be {most:.0} s: name the sentences to keep"
     );
@@ -438,7 +432,7 @@ fn ask(
         if part.is_some() {
             doc.insert("of".into(), json!(all));
         } else if all > LONG {
-            doc.insert("share".into(), json!(shared(input, only)));
+            doc.insert("share".into(), json!(shared()));
         }
         println!("{}", Value::Object(doc));
     } else {
@@ -451,19 +445,48 @@ fn ask(
             eprintln!("{why}\n{next}");
         }
         if part.is_none() && all > LONG {
-            eprintln!("{}", shared(input, only));
+            eprintln!("{}", shared());
         }
     }
     std::process::exit(if only_list { 0 } else { NEEDS_CHOICE });
 }
 
 /// How several agents read a long list.
-fn shared(input: &str, only: Option<&str>) -> String {
+fn shared() -> String {
     format!(
-        "four agents can read a quarter each: ffmpeg-skill make short {}{} --sentences --part 1/4 (to 4/4); the numbers are the same",
-        ffskill::py::shell_quote(input),
-        only.map_or(String::new(), |o| format!(" --only {o}")),
+        "four agents can read a quarter each: {} --sentences --part 1/4 (to 4/4); the numbers are the same",
+        same_call()
     )
+}
+
+/// This call again, without what the next one says anew: the sentences are counted in what these captions and
+/// stretches leave, and the clip is made as it was asked for.
+fn same_call() -> String {
+    let mut out = String::from("ffmpeg-skill make short");
+    let mut words = ffskill::args::argv().into_iter();
+    while let Some(w) = words.next() {
+        match w.split_once('=').map_or(w.as_str(), |p| p.0) {
+            "--sentences" | "--json" | "--json-brief" | "--dry-run" | "--raw-words" => {}
+            // what follows are files, and options are going to be put after them
+            "--" => {
+                for file in words.by_ref() {
+                    let named = if file.starts_with('-') {
+                        format!("./{file}")
+                    } else {
+                        file
+                    };
+                    out.push_str(&format!(" {}", ffskill::py::shell_quote(&named)));
+                }
+            }
+            "--keep" | "--part" => {
+                if !w.contains('=') {
+                    words.next();
+                }
+            }
+            _ => out.push_str(&format!(" {}", ffskill::py::shell_quote(&w))),
+        }
+    }
+    out
 }
 
 /// The sentences of part `k` of `n`, each with about as much to read.
@@ -533,11 +556,8 @@ pub fn main() {
 
     // what will be done
     let kept = plan::kept(&src, &h, &e);
-    let only = text("only");
-    let asked = (a.input.as_str(), only.as_deref());
     if a.flag("sentences") {
         ask(
-            asked,
             &h,
             &kept,
             e.most(),
@@ -553,7 +573,6 @@ pub fn main() {
     if long > e.most() + 0.05 {
         if h.sentences.len() > 1 {
             ask(
-                asked,
                 &h,
                 &kept,
                 e.most(),
@@ -603,6 +622,14 @@ pub fn main() {
         })
     });
     let left: Vec<Word> = left.collect();
+    if !st().dry_run {
+        // asked before the work, not after it
+        let stem = ffskill::captions::splitext_root(&output);
+        let beside = [("png", !a.flag("no_picture")), ("html", a.flag("page"))];
+        let beside = beside.iter().filter(|b| b.1);
+        let all: Vec<String> = beside.map(|b| format!("{stem}.{}", b.0)).collect();
+        ffskill::runner::refuse_existing_outputs(&all);
+    }
     let made = render::render(
         &src,
         &plan,

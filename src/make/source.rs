@@ -72,7 +72,7 @@ impl Source {
     pub fn any(path: &str) -> Source {
         let meta = probe(path, Role::Input);
         let v = &meta["video"];
-        let seconds = meta["duration"].as_f64().or(v["duration"].as_f64());
+        let seconds = ffskill::probe::played(&meta).or(v["duration"].as_f64());
         let clip = Clip {
             shown: if v.is_null() { (0, 0) } else { display_size(v) },
             rate: if v.is_null() { (30, 1) } else { rate_of(v) },
@@ -118,8 +118,7 @@ impl Source {
             die("this file has no picture; make needs a video");
         }
         let shown = display_size(v);
-        let seconds = meta["duration"]
-            .as_f64()
+        let seconds = ffskill::probe::played(&meta)
             .or(v["duration"].as_f64())
             .unwrap_or(0.0);
         if shown.0 < 16 || shown.1 < 16 || seconds < 0.5 {

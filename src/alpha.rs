@@ -432,9 +432,14 @@ impl Stats {
 
 /// None when no frame can be read.
 pub fn stats(path: &str, codec: Option<&str>) -> Option<Stats> {
+    stats_after(path, codec, "")
+}
+
+/// [`stats`] of what is left after `before`, filters that end in a comma.
+pub fn stats_after(path: &str, codec: Option<&str>, before: &str) -> Option<Stats> {
     let vp9 = codec == Some("vp9") && vp9_can_be_read();
     let decoder: &[&str] = if vp9 { &["-c:v", "libvpx-vp9"] } else { &[] };
-    frame_means(decoder, path, "format=rgba,alphaextract")
+    frame_means(decoder, path, &format!("{before}format=rgba,alphaextract"))
 }
 
 /// The mean of every frame's grey after `chain`. `reading`: the options in front of its `-i`.

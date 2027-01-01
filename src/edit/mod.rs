@@ -20,6 +20,7 @@ use crate::make::cache::short as few;
 use crate::make::checks::Condition;
 use crate::make::level;
 use crate::make::sound as track;
+use crate::make::source::by_clock;
 use ffskill::analysis::{guard_sidecar, write_sidecar};
 use ffskill::probe::{Role, probe};
 use ffskill::runner::{
@@ -269,6 +270,12 @@ fn make(
         return finish(cmd, work);
     }
     if picture {
+        // such a file is given its start anew from the streams that are taken: without its sound, a picture that
+        // comes after it would begin with it
+        let late = ffskill::decision::late_picture(&work.parts[0].src.meta);
+        if made.is_some() && late > 0.0 && by_clock(&work.parts[0].src.meta) {
+            say(&mut cmd, &["-itsoffset", &format!("{late:.6}")]);
+        }
         say(&mut cmd, &["-i", path]);
         if let Some((file, ready)) = &made {
             say(
@@ -361,7 +368,9 @@ fn make(
     }
     let crf = Quality::Crf(crf);
     let Some(most) = w.most_bytes else {
-        return finish(encode(&crf, &preset, &track), work);
+        finish(encode(&crf, &preset, &track), work);
+        smaller::compare(w.smaller && w.crf.is_none(), work);
+        return;
     };
     small(
         w,

@@ -187,6 +187,23 @@ pub struct Letters {
     shapes: SwashCache,
 }
 
+/// What makes a sign of the text before it an emoji.
+const IN_COLOUR: char = '\u{fe0f}';
+
+/// A text in stretches, and which of them are signs that are asked for in colour.
+fn runs(text: &str) -> Vec<(&str, bool)> {
+    use unicode_segmentation::UnicodeSegmentation;
+    let mut out: Vec<(usize, usize, bool)> = vec![];
+    for (at, g) in text.grapheme_indices(true) {
+        let sign = g.contains(IN_COLOUR);
+        match out.last_mut() {
+            Some(o) if o.2 == sign => o.1 = at + g.len(),
+            _ => out.push((at, at + g.len(), sign)),
+        }
+    }
+    out.into_iter().map(|(a, b, s)| (&text[a..b], s)).collect()
+}
+
 impl Letters {
     /// `language`: a code like `ja`; it decides which country's form a Chinese character takes.
     /// `more`: folders with fonts of the caller's own.
@@ -222,6 +239,38 @@ impl Letters {
         })
     }
 
+    /// Whether a face has pictures in colour, as its table of contents says. One without draws an emoji as an
+    /// outline, like any letter.
+    fn in_colour(&self, id: fontdb::ID) -> bool {
+        let tables = |data: &[u8], index: u32| {
+            let int = |at: usize| Some(u32::from_be_bytes(data.get(at..at + 4)?.try_into().ok()?));
+            let from = match data.get(..4)? {
+                b"ttcf" => int(12 + 4 * index as usize)? as usize,
+                _ => 0,
+            };
+            let count = int(from + 4)? >> 16;
+            (0..count as usize)
+                .filter_map(|i| data.get(from + 12 + 16 * i..from + 16 + 16 * i))
+                .any(|t| [b"COLR", b"CBDT", b"sbix", b"SVG "].iter().any(|c| t == *c))
+                .then_some(())
+        };
+        let found = self.fonts.db().with_face_data(id, tables);
+        found.flatten().is_some()
+    }
+
+    /// The installed face that has the emoji in colour, and its weight: it is found by that alone.
+    fn emoji_face(&self) -> Option<(String, Weight)> {
+        let named = |f: &fontdb::FaceInfo| Some((f.families.first()?.0.clone(), f.weight));
+        let all = self
+            .fonts
+            .db()
+            .faces()
+            .filter(|f| self.is_emoji_face(f.id) && self.in_colour(f.id));
+        let mut names: Vec<_> = all.filter_map(named).collect();
+        names.sort_by_key(|n| !n.0.contains("Color"));
+        names.into_iter().next()
+    }
+
     /// `words` in a row, each with the space it carries, shaped as one line.
     pub fn line(&mut self, words: &[&str], style: &Style) -> Line {
         self.shaped(words, style, &[], false)
@@ -248,6 +297,11 @@ impl Letters {
         faces: &[Option<&str>],
         down: bool,
     ) -> Line {
+        let colours = words
+            .iter()
+            .any(|w| w.contains(IN_COLOUR))
+            .then(|| self.emoji_face())
+            .flatten();
         let family = Family::Name(&style.family);
         let attrs = Attrs::new()
             .family(family)
@@ -266,12 +320,31 @@ impl Letters {
         buffer.set_wrap(Wrap::None);
         buffer.set_size(None, None);
         buffer.set_rich_text(
-            words.iter().enumerate().map(|(i, w)| {
+            words.iter().enumerate().flat_map(|(i, w)| {
                 let mut own = attrs.clone().metadata(i);
                 if let Some(Some(face)) = faces.get(i) {
                     own = own.family(Family::Name(face));
                 }
-                (*w, own)
+                // U+FE0F asks for the colours, which a face for text that has the sign does not give
+                match &colours {
+                    Some((face, weight)) if w.contains(IN_COLOUR) => {
+                        let own = own.clone().family(Family::Name(face)).weight(*weight);
+                        runs(w)
+                            .into_iter()
+                            .map(|(s, sign)| {
+                                (
+                                    s,
+                                    if sign {
+                                        own.clone()
+                                    } else {
+                                        attrs.clone().metadata(i)
+                                    },
+                                )
+                            })
+                            .collect()
+                    }
+                    _ => vec![(*w, own)],
+                }
             }),
             &attrs,
             Shaping::Advanced,
@@ -330,13 +403,17 @@ impl Letters {
     /// An emoji in its own colours, `side` pixels square, as an installed colour face draws it; None
     /// where no face does.
     pub fn emoji(&mut self, cluster: &str, side: u32) -> Option<Pixmap> {
+        // a face for text may have the sign, too, but not its colours
+        let face = self.emoji_face();
         let style = Style {
+            weight: face.as_ref().map_or(400, |f| f.1.0),
             edge: 0.0,
             soft: 0.0,
             drop: 0.0,
             ..Style::caption(side as f32)
         };
-        let line = self.line(&[cluster], &style);
+        let named = face.as_ref().map(|f| f.0.as_str());
+        let line = self.shaped(&[cluster], &style, &[named], false);
         let drawn = !line.glyphs.is_empty() && line.glyphs.iter().all(|g| g.picture);
         if !drawn || !line.missing.is_empty() {
             return None;
@@ -628,6 +705,18 @@ impl Measure for Letters {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_face_of_outlines_is_not_one_in_colour() {
+        let l = Letters::new("en", &[]);
+        let of = |name: &str| {
+            let mut all = l.fonts.db().faces();
+            all.find(|f| f.families.iter().any(|n| n.0 == name))
+                .map(|f| l.in_colour(f.id))
+        };
+        assert_eq!(of(OWN), Some(false));
+        assert!(of("Noto Color Emoji") != Some(false) && of("Segoe UI Emoji") != Some(false));
+    }
 
     #[test]
     fn a_word_has_its_own_place_on_the_line() {

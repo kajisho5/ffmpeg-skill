@@ -197,7 +197,12 @@ fn read(data: &Value, language: Option<&str>) -> Option<(Vec<Word>, String)> {
             .filter(|w| !w.text.is_empty() && w.start.is_finite() && w.end.is_finite())
             .collect()
     };
-    data.is_object().then_some((words, language))
+    // an object that names none of these is a line of a log, and not a transcript in which nobody speaks
+    let tells = ["words", "segments", "sentences", "transcription"]
+        .iter()
+        .any(|k| data[k].is_array())
+        || data["text"] == "";
+    (data.is_object() && tells).then_some((words, language))
 }
 
 /// What a program left in its folder, or else what it printed.
@@ -219,12 +224,29 @@ fn answer(folder: &str, printed: &str, language: Option<&str>) -> Option<(Vec<Wo
     let json = json.map(|b| String::from_utf8_lossy(&b).into_owned());
     // a program may talk before it answers
     let from = printed.find('{').map(|i| printed[i..].to_string());
+    // what says that nothing was said is the answer only where nothing else says more
+    let mut silent = None;
     for text in [json, from].into_iter().flatten() {
-        if let Some(found) = parse_written(&text).ok().and_then(|v| read(&v, language)) {
-            return Some(found);
+        match parse_written(&text).ok().and_then(|v| read(&v, language)) {
+            Some(found) if !found.0.is_empty() => return Some(found),
+            found => silent = silent.or(found),
         }
     }
-    let cues = parse_srt(&of("srt").or_else(|| of("vtt"))?.to_string_lossy());
+    // and after it, with braces of its own
+    for (i, _) in printed.match_indices('{') {
+        let mut all = serde_json::Deserializer::from_str(&printed[i..]).into_iter::<Value>();
+        let Some(Ok(v)) = all.next() else {
+            continue;
+        };
+        match read(&v, language) {
+            Some(found) if !found.0.is_empty() => return Some(found),
+            found => silent = silent.or(found),
+        }
+    }
+    let Some(subtitles) = of("srt").or_else(|| of("vtt")) else {
+        return silent;
+    };
+    let cues = parse_srt(&subtitles.to_string_lossy());
     let all: String = cues.iter().map(|c| c.2.as_str()).collect();
     let spoken = language.unwrap_or(match breaks::script_of(&all) {
         "" => "en",
@@ -350,5 +372,16 @@ mod tests {
         let lines = json!({"segments": [{"start": 1.0, "end": 3.0, "text": "one two"}]});
         assert_eq!(words(lines), ("one@1.0 two@2.0".into(), "en".into()));
         assert!(read(&json!([1, 2]), None).is_none());
+        // nobody speaks, and what is no transcript
+        for silent in [
+            json!({"words": []}),
+            json!({"text": ""}),
+            json!({"transcription": []}),
+        ] {
+            assert!(read(&silent, None).unwrap().0.is_empty());
+        }
+        for log in [json!({"event": "done"}), json!({"text": "loading"})] {
+            assert!(read(&log, None).is_none());
+        }
     }
 }

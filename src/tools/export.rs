@@ -1370,6 +1370,8 @@ struct KeyFill<'a> {
     subs: &'a [Value],
     data: &'a [Value],
     mode: &'a str,
+    /// Only so much of it.
+    seconds: Option<f64>,
 }
 
 /// runner._reserve(d, stem, ext, tag): `.<stem>.ffskill-<tag>-<pid><ext>` created exclusively.
@@ -1427,7 +1429,9 @@ fn key_fill(k: &KeyFill) {
     cmd.extend([
         "-filter_complex".into(),
         format!(
-            "[0:V:0]{}split[f][k];[f]{}[fill];[k]{}[key]",
+            "[0:V:0]{}{}split[f][k];[f]{}[fill];[k]{}[key]",
+            k.seconds
+                .map_or(String::new(), |d| format!("trim=end={d:.3},")),
             if conform.is_empty() {
                 String::new()
             } else {
@@ -1459,6 +1463,9 @@ fn key_fill(k: &KeyFill) {
         cmd.extend(k.p.audio.iter().cloned());
     } else {
         cmd.push("-an".into());
+    }
+    if let Some(d) = k.seconds {
+        cmd.extend(["-t".into(), format!("{d:.3}")]);
     }
     cmd.push(fill_tmp.clone().unwrap_or_else(|| output.to_string()));
     cmd.extend(sv(&["-map", "[key]"]));
@@ -1816,7 +1823,10 @@ fn png_sequence(
             .is_some_and(|n| n.len() == 6 && n.chars().all(|c| c.is_ascii_digit()))
     });
     frames.sort();
-    let fps = if truthy(&v["r_frame_rate"]) {
+    let conform = crate::decision::cfr_filter(meta, None);
+    let fps = if let Some(rate) = conform.strip_prefix("fps=") {
+        rate.to_string()
+    } else if truthy(&v["r_frame_rate"]) {
         py_str(&v["r_frame_rate"])
     } else if truthy(&v["fps"]) {
         py_str(&v["fps"])
@@ -2118,7 +2128,15 @@ pub fn main() {
         let has_alpha_plane = alpha::in_pixels(pix) || alpha::in_vp9(&input);
         dec_args = alpha::decoder_args(&meta, &input);
         if !dry {
-            source_alpha = alpha::stats(&input, v["codec"].as_str());
+            // of the frames that are written: only so long, and at the rate they are written at
+            let mut before = duration
+                .filter(|d| *d != 0.0)
+                .map_or(String::new(), |d| format!("trim=end={d:.3},"));
+            let conform = crate::decision::cfr_filter(&meta, None);
+            if !conform.is_empty() {
+                before += &format!("{conform},");
+            }
+            source_alpha = alpha::stats_after(&input, v["codec"].as_str(), &before);
         }
         if !has_alpha_plane && (dry || source_alpha.as_ref().is_none_or(|s| !s.seen_through())) {
             die(format!(
@@ -2248,6 +2266,9 @@ pub fn main() {
         cmd.extend(sv(&REPAIR_INPUT_ARGS));
     }
     cmd.extend(dec_args.iter().cloned());
+    if let Some(d) = duration.filter(|d| *d != 0.0 && (gif || p.sequence)) {
+        cmd.extend(["-t".into(), format!("{d:.3}")]);
+    }
     cmd.extend(["-i".into(), input.clone()]);
     let subs: Vec<Value> = crate::probe::subtitles(&meta);
     let data: Vec<Value> = if truthy(&meta["stream_counts"]["data"]) {
@@ -2325,6 +2346,7 @@ pub fn main() {
             subs: &subs,
             data: &data,
             mode: &mode,
+            seconds: duration.filter(|d| *d != 0.0),
         });
         return;
     }
@@ -2609,6 +2631,8 @@ pub fn main() {
                 let name = format!(".{stem}.normalize-{}{suffix}", std::process::id());
                 let tmp = crate::py::path_with_name(&output, &name);
                 let _ = parent;
+                // whatever ends this run takes it along
+                st().temp_files.push(tmp.clone());
                 let mut targs: Vec<String> = vec![
                     output.clone(),
                     "-I".into(),
@@ -2694,6 +2718,7 @@ pub fn main() {
                         Default::default(),
                     );
                 }
+                st().temp_files.retain(|t| t != &tmp);
                 drop(lock);
                 m = measure_loudness(&output);
                 let ok2;

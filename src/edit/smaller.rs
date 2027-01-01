@@ -57,6 +57,24 @@ pub fn strength(work: &Work, preset: &str, dir: &str) -> Option<Found> {
     Some(Found { strength, tried })
 }
 
+/// Say so where what was made is not smaller than as much of its source is.
+pub fn compare(asked: bool, work: &Work) {
+    let [part] = &work.parts[..] else { return };
+    if !asked || ffskill::state::st().dry_run || part.src.still {
+        return;
+    }
+    let bytes = |p: &str| std::fs::metadata(p).map_or(0.0, |m| m.len() as f64);
+    let share = (work.seconds() / part.src.clip.seconds.max(0.01)).min(1.0);
+    let (now, was) = (bytes(&work.output), bytes(&part.src.path) * share);
+    if now > 0.0 && was > 0.0 && now >= was {
+        ffskill::state::note(format!(
+            "this is no smaller than the source ({:.0} KB, and that much of the source has {:.0} KB): it is compressed as far already, or by a stronger codec; --codec hevc or a smaller --size takes it further",
+            now / 1e3,
+            was / 1e3
+        ));
+    }
+}
+
 /// The highest that held before the first that broke.
 fn held(tried: &BTreeMap<i64, f64>) -> Option<i64> {
     let good = tried.iter().take_while(|t| *t.1 >= SAME);

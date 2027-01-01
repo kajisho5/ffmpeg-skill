@@ -311,7 +311,14 @@ fn make_plan(path: &str, p: &Profile, protect: Option<&str>) -> Plan {
     let wanted = sound.at(end_ms);
     let short = (sound.rate * 0.001).round_ties_even() as i64;
     if sound.len() < wanted - short || (whole - wanted as f64).abs() > sound.rate * 0.05 {
-        die("source audio and picture durations differ");
+        die_hint(
+            format!(
+                "source audio and picture durations differ: {:.3} s of sound and {:.3} s of picture",
+                whole / sound.rate,
+                end_ms / 1000.0
+            ),
+            "ffmpeg-skill cut IN --start 0 --accurate -o OUT writes both equally long",
+        );
     }
     let (levels, duration) = envelope(path, &p.detection, &sound.alignment);
     let protected = protected(protect, end_ms);

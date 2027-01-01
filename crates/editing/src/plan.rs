@@ -159,9 +159,13 @@ fn timed(src: &Clip, h: &Heard, e: &Edit, pauses: bool) -> Spans {
     } else {
         plain
     };
-    let chosen = chosen(h, e);
+    let mut chosen = chosen(h, e);
     if !h.words.is_empty() && !chosen.contains(&true) {
-        return vec![];
+        if e.keep.is_some() {
+            return vec![];
+        }
+        // no caption lies in the stretch that is asked for: what is said there stays all the same
+        chosen.fill(true);
     }
     let ums: &[(f64, f64)] = if e.ums { &[] } else { &h.ums };
     let speech = pace::without(&h.speech, ums);
@@ -174,15 +178,18 @@ fn timed(src: &Clip, h: &Heard, e: &Edit, pauses: bool) -> Spans {
             ..e.clone()
         };
         let spans: Spans = match e.keep.is_some() && !h.words.is_empty() {
-            true => parts(&self::chosen(h, &by_number), &h.words, src.seconds)
-                .iter()
-                .fold(vec![], |mut all: Spans, p| {
+            true => {
+                let mut found = parts(&self::chosen(h, &by_number), &h.words, src.seconds);
+                // the words of captions that overlap are not in the order of their times
+                found.sort_by(|a, b| a.start.total_cmp(&b.start));
+                found.iter().fold(vec![], |mut all: Spans, p| {
                     match all.last_mut() {
                         Some(o) if p.start <= o.1 => o.1 = o.1.max(p.end),
                         _ => all.push((p.start, p.end)),
                     }
                     all
-                }),
+                })
+            }
             false => vec![(0.0, src.seconds)],
         };
         pace::without(&spans, ums)
@@ -202,11 +209,12 @@ fn timed(src: &Clip, h: &Heard, e: &Edit, pauses: bool) -> Spans {
             &parts(&chosen, &h.words, src.seconds),
         )
     };
+    // a word that `cut` takes out does not hold back the edges of that cut
     let staying: Vec<&Word> = h
         .words
         .iter()
         .zip(&chosen)
-        .filter(|(_, c)| **c)
+        .filter(|(w, c)| **c && !middle_in(&e.cut, w))
         .map(|(w, _)| w)
         .collect();
     in_time(said, &staying, e)
@@ -273,6 +281,11 @@ fn merge_kept(out: Spans) -> Spans {
     once
 }
 
+fn middle_in(all: &[(f64, f64)], w: &Word) -> bool {
+    let middle = (w.start + w.end) / 2.0;
+    all.iter().any(|r| r.0 <= middle && middle < r.1)
+}
+
 /// Which words stay.
 pub fn chosen(h: &Heard, e: &Edit) -> Vec<bool> {
     let mut stays = vec![e.keep.is_none(); h.words.len()];
@@ -281,12 +294,8 @@ pub fn chosen(h: &Heard, e: &Edit) -> Vec<bool> {
             stays[s.from..s.to].fill(true);
         }
     }
-    let within = |all: &[(f64, f64)], w: &Word| {
-        let middle = (w.start + w.end) / 2.0;
-        all.iter().any(|r| r.0 <= middle && middle < r.1)
-    };
     for (stay, w) in stays.iter_mut().zip(&h.words) {
-        *stay &= (e.only.is_empty() || within(&e.only, w)) && !within(&e.cut, w);
+        *stay &= (e.only.is_empty() || middle_in(&e.only, w)) && !middle_in(&e.cut, w);
     }
     stays
 }
@@ -294,7 +303,14 @@ pub fn chosen(h: &Heard, e: &Edit) -> Vec<bool> {
 /// The word an edit's correction is for: the one said at that moment, or right beside it.
 fn at(words: &[Word], t: f64) -> Option<usize> {
     let far = |w: &Word| (w.start - t).max(t - w.end).max(0.0);
-    let near = (0..words.len()).min_by(|a, b| far(&words[*a]).total_cmp(&far(&words[*b])))?;
+    // of two that are said at the same time, the one it was the middle of
+    let middle = |w: &Word| ((w.start + w.end) / 2.0 - t).abs();
+    let near = (0..words.len()).min_by(|a, b| {
+        let (a, b) = (&words[*a], &words[*b]);
+        far(a)
+            .total_cmp(&far(b))
+            .then(middle(a).total_cmp(&middle(b)))
+    })?;
     (far(&words[near]) < 0.3).then_some(near)
 }
 
@@ -311,19 +327,21 @@ fn parts(stays: &[bool], words: &[Word], seconds: f64) -> Vec<Part> {
         while i < words.len() && stays[i] {
             i += 1;
         }
-        let (first, last) = (&words[from], &words[i - 1]);
+        let run = &words[from..i];
+        let first = run.iter().map(|w| w.start).fold(f64::MAX, f64::min);
+        let last = run.iter().map(|w| w.end).fold(0.0, f64::max);
         let before = if from > 0 { words[from - 1].end } else { 0.0 };
         let after = words.get(i).map_or(seconds, |w| w.start);
         // a word's own edges are known to a few hundredths: the middle of the gap is safe. Captions may
         // overlap: a word that stays is whole all the same
         out.push(Part {
             start: if from > 0 {
-                ((before + first.start) / 2.0).clamp(first.start - 0.1, first.start)
+                ((before + first) / 2.0).clamp(first - 0.1, first)
             } else {
                 0.0
             },
             end: if i < words.len() {
-                ((last.end + after) / 2.0).clamp(last.end, last.end + 0.25)
+                ((last + after) / 2.0).clamp(last, last + 0.25)
             } else {
                 seconds
             },
@@ -575,9 +593,14 @@ pub fn plan(
         .enumerate()
         .filter(|(i, x)| {
             stays[*i]
-                && kept
+                && (kept
                     .iter()
                     .any(|k| x.start < k.1 && k.0 < x.end.max(x.start + 0.01))
+                    // a cue has one time for all of its words: one that is guessed to lie in a pause is said beside it
+                    || !h.cue_starts.is_empty()
+                        && pause_gaps
+                            .iter()
+                            .any(|g| x.start < g.1 && g.0 < x.end.max(x.start + 0.01)))
         })
         .filter_map(|(i, x)| {
             let fixed = right.iter().rfind(|f| f.0 == i).map(|f| f.1.clone());
@@ -787,21 +810,29 @@ mod tests {
             end,
             sure: 1.0,
         };
-        let words = vec![one("One.", 0.0, 2.0), one("Two.", 1.0, 3.0)];
-        let h = Heard::new(words, vec![], "en".into(), String::new(), true);
-        let of = |n| {
-            let keep = Some(vec![n]);
+        let of = |words: &[(f64, f64)], keep: &[usize]| {
+            let words = words.iter().map(|(a, b)| one("Word.", *a, *b)).collect();
+            let keep = Some(keep.to_vec());
             kept(
                 &c,
-                &h,
+                &Heard::new(words, vec![], "en".into(), String::new(), true),
                 &Edit {
                     keep,
                     ..Edit::default()
                 },
             )
         };
-        assert_eq!(of(1), [(0.0, 2.0)]);
-        assert_eq!(of(2), [(1.0, 10.0)]);
+        let two = [(0.0, 2.0), (1.0, 3.0)];
+        assert_eq!(of(&two, &[1]), [(0.0, 2.0)]);
+        assert_eq!(of(&two, &[2]), [(1.0, 10.0)]);
+        // the first of them ends last
+        assert_eq!(
+            of(&[(0.0, 5.0), (1.0, 2.0), (3.0, 4.0)], &[1, 2]),
+            [(0.0, 5.0)]
+        );
+        // the later sentence is said earlier
+        let mixed = [(0.0, 5.0), (5.0, 10.0), (1.0, 2.0), (3.0, 4.0)];
+        assert_eq!(of(&mixed, &[2, 4]), [(2.9, 10.0)]);
     }
 
     #[test]

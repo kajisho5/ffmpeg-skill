@@ -235,7 +235,10 @@ pub fn main() {
                 ]);
             }
             cmd.extend(["-i".into(), reference.clone()]);
-            if head_trim > 0.0 {
+            // opened before its late picture, such a file gives nothing until that picture comes
+            let from_start =
+                head_trim > 0.0 && head_trim < crate::decision::late_picture(&second_meta);
+            if head_trim > 0.0 && !from_start {
                 cmd.extend(["-ss".into(), format!("{head_trim:.4}")]);
             }
             if !second_clock.is_empty() {
@@ -255,6 +258,9 @@ pub fn main() {
                 vec![]
             };
             let mut af_parts = second_clock.clone();
+            if from_start && second_clock.is_empty() {
+                af_parts.push(format!("atrim=start={head_trim:.6},asetpts=PTS-STARTPTS"));
+            }
             af_parts.extend(drift_af.clone());
             af_parts.extend(lead);
             af_parts.push("apad".into());
@@ -322,7 +328,7 @@ pub fn main() {
             let mut out_seek: Vec<String> = vec![];
             if head_trim > 0.0 {
                 let m = seek_margin(&second_meta, head_trim);
-                cmd.extend(["-ss".into(), format!("{:.6}", head_trim - m)]);
+                cmd.extend(crate::decision::seek_args(&second_meta, head_trim - m));
                 if m > 0.0 {
                     let r = if drift_af.is_empty() {
                         1.0

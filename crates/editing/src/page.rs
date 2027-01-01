@@ -128,6 +128,7 @@ pub fn about(clip: &Clip, h: Option<&Heard>, seen: &Seen) -> Value {
     if let Some(h) = h {
         let word = |w: &Word| json!([w.text, few(w.start), few(w.end), few(w.sure as f64)]);
         v["words"] = h.words.iter().map(word).collect();
+        v["cues"] = json!(h.cue_starts);
         v["sentences"] = h.sentences.iter().map(|s| json!([s.from, s.to])).collect();
         v["rows"] = json!(review_rows(h));
         v["speech"] = h.speech.iter().map(pair).collect();
@@ -182,6 +183,8 @@ pub fn read(v: &Value) -> Option<(Clip, Heard, Seen)> {
         v["known"].as_bool().unwrap_or(false),
     );
     heard.ums = list("ums").iter().map(two).collect::<Option<_>>()?;
+    let count = |n: &Value| Some(n.as_u64()? as usize);
+    heard.cue_starts = list("cues").iter().map(count).collect::<Option<_>>()?;
     let seen = Seen {
         looks: list("faces").iter().map(look).collect::<Option<_>>()?,
         cuts: list("cuts")
@@ -312,7 +315,8 @@ mod tests {
             .chunks(3)
             .map(|c| (c[0].start, c[c.len() - 1].end))
             .collect();
-        let h = Heard::new(words, speech, "en".into(), "a test".into(), true);
+        let mut h = Heard::new(words, speech, "en".into(), "a test".into(), true);
+        h.cue_starts = vec![0, 4, 9];
         let clip = Clip {
             shown: (1920, 1080),
             rate: (30000, 1001),
@@ -347,6 +351,7 @@ mod tests {
             read(&serde_json::from_str(&text).unwrap()).unwrap()
         };
         let (c1, h1, s1) = through(&clip, &h, &seen);
+        assert_eq!(h1.cue_starts, h.cue_starts);
         let (c2, h2, s2) = through(&c1, &h1, &s1);
         let e = Edit::from_json(&json!({"cut": [[2.4, 2.9]], "title": "What we say"})).unwrap();
         let one = drawn(&plan(&c1, &h1, &s1, &e, &mut Even).unwrap(), &e);

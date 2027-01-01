@@ -210,6 +210,36 @@ pub fn held(o: &mut OpenOptions) -> &mut OpenOptions {
     o
 }
 
+/// Mark an output lock's file as in use, through the system's own lock on it, which ends with the process however
+/// that ends. On Windows such a lock would keep others from reading who holds it.
+pub fn keep_locked(file: &std::fs::File) {
+    #[cfg(unix)]
+    let _ = file.try_lock();
+    #[cfg(not(unix))]
+    let _ = file;
+}
+
+/// Whether a process that is still there marked it so; also where the system cannot tell.
+pub fn kept_locked(path: &str) -> bool {
+    #[cfg(unix)]
+    let free = std::fs::File::open(path).is_ok_and(|f| f.try_lock().is_ok());
+    // a lock's file is open without leave to delete it, see `held`: who asks for that is refused
+    #[cfg(windows)]
+    let free = {
+        use std::os::windows::fs::OpenOptionsExt;
+        const DELETE: u32 = 0x0001_0000;
+        let mut asks = OpenOptions::new();
+        asks.access_mode(DELETE).share_mode(1 | 2 | 4);
+        asks.open(path).is_ok()
+    };
+    #[cfg(not(any(unix, windows)))]
+    let free = {
+        let _ = path;
+        false
+    };
+    !free
+}
+
 /// os.mkdir(path, 0o700)
 fn make_private_dir(path: &str) -> std::io::Result<()> {
     #[allow(unused_mut)]
