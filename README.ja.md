@@ -41,6 +41,8 @@ npx ffmpeg-skill setup
 
 聞き取り以外は、これがなくても全部使えます。
 
+**新しいバージョンにする：** `ffmpeg-skill update`。エージェントに頼んでも同じです。本体と説明書はまとめて入れ替わり、途中で失敗したら全部元のままです。`update --rollback` で前のバージョンに戻せます。`update --auto on` にすると、1日1回自動で新しくなります（自分でオンにするまでは動きません）。
+
 <details>
 <summary>シェルを持たないアプリで使うとき（MCP サーバー）</summary>
 

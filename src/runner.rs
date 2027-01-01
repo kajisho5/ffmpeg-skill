@@ -3674,9 +3674,7 @@ pub fn child_limit() -> Option<f64> {
 
 /// The command that starts the tool `name`: this program again, whatever name it was started by.
 pub fn sibling_tool(name: &str) -> Vec<String> {
-    let me = std::env::current_exe()
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_else(|_| std::env::args().next().unwrap_or_default());
+    let me = crate::os::own_program().to_string_lossy().into_owned();
     vec![me, crate::tools::BY_NAME.into(), name.into()]
 }
 

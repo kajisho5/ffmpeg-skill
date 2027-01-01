@@ -371,7 +371,7 @@ impl Server {
         job: &Job,
         step: impl Fn(&str),
     ) -> Result<(String, String, i64), String> {
-        let me = std::env::current_exe().map_err(|e| e.to_string())?;
+        let me = ffskill::os::own_program();
         let mut child = Command::new(me)
             .args(words)
             .env(ffskill::state::STEPS_ENV, "1")

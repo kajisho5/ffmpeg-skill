@@ -565,7 +565,7 @@ impl Session {
         let start = || -> Result<std::process::Child, String> {
             let file = format!("{}/edit.json", self.work);
             ffskill::files::own(&file, e.to_json().to_string()).map_err(|e| e.to_string())?;
-            let me = std::env::current_exe().map_err(|e| e.to_string())?;
+            let me = ffskill::os::own_program();
             let mut c = Command::new(me);
             c.args([
                 "make",

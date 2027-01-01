@@ -36,7 +36,7 @@ fn home() -> PathBuf {
 }
 
 /// Where the program itself lives once it is set up.
-fn own_place() -> PathBuf {
+pub fn own_place() -> PathBuf {
     listen::own_folder()
         .join("bin")
         .join(ffskill::os::program(NAME))
@@ -343,6 +343,20 @@ fn skill_text(program: &Path) -> String {
     SKILL.replacen(FIND_IT, &format!("(when it is not found: `{call}`)"), 1)
 }
 
+/// Out of the way of its successor. What an earlier run had to leave there goes now that nobody runs it.
+fn aside(program: &Path) -> io::Result<PathBuf> {
+    let folder = program.parent().unwrap_or(Path::new("."));
+    for e in std::fs::read_dir(folder)?.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.starts_with(&format!("{NAME}.old-")) {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+    let old = folder.join(format!("{NAME}.old-{}.exe", std::process::id()));
+    std::fs::rename(program, &old)?;
+    Ok(old)
+}
+
 /// Copy this program to `to`, also over one that is running.
 fn put_program(to: &Path) -> io::Result<()> {
     let me = std::env::current_exe()?;
@@ -361,8 +375,7 @@ fn put_program(to: &Path) -> io::Result<()> {
     }
     let put = std::fs::rename(&new, to).or_else(|_| {
         // Windows gives a running program another name, but does not replace it
-        let old = folder.join(format!("{NAME}.old-{}.exe", std::process::id()));
-        std::fs::rename(to, &old)?;
+        let old = aside(to)?;
         let put = std::fs::rename(&new, to);
         if put.is_err() {
             let _ = std::fs::rename(&old, to);
@@ -401,7 +414,10 @@ fn put_on_path(program: &Path) -> Option<PathBuf> {
     if at.symlink_metadata().is_ok() && !is_our_link(&at, program) {
         return None;
     }
-    let _ = std::fs::remove_file(&at);
+    if std::fs::remove_file(&at).is_err() && at.exists() {
+        // Windows keeps the file of a program that runs, but gives it another name
+        aside(&at).ok()?;
+    }
     #[cfg(unix)]
     let made = std::os::unix::fs::symlink(program, &at);
     #[cfg(not(unix))]
@@ -559,18 +575,41 @@ pub fn installed() -> (Vec<String>, Vec<String>) {
         })
 }
 
-pub fn run(a: &Parsed) {
-    // where only some folders may be touched, a home folder and the system's own programs are not among them
+/// Where only some folders may be touched, a home folder and the system's own programs are not among them.
+pub fn writes_outside(command: &str) {
     let limit = std::env::var(ffskill::bounds::ROOTS_ENV).unwrap_or_default();
     if !limit.trim().is_empty() && !st().dry_run {
         die_hint(
             format!(
-                "setup puts files outside the folders {} allows",
+                "{command} puts files outside the folders {} allows",
                 ffskill::bounds::ROOTS_ENV
             ),
-            "run ffmpeg-skill setup yourself, in a terminal, without that variable",
+            format!("run ffmpeg-skill {command} yourself, in a terminal, without that variable"),
         );
     }
+}
+
+/// The agents that have the skill from `setup`: their names, the option of `setup` that means them, and the folder.
+/// One that is a link belongs to whoever made the link.
+pub fn agents_with_it() -> Vec<(&'static str, &'static str, PathBuf)> {
+    let own = var("CLAUDE_CONFIG_DIR").unwrap_or_else(|| home().join(".claude"));
+    [
+        ("Claude Code", "--claude", own),
+        ("Cursor", "--cursor", home().join(".cursor")),
+        (
+            "the agents that read ~/.agents/skills",
+            "--codex",
+            home().join(".agents"),
+        ),
+    ]
+    .into_iter()
+    .map(|(name, flag, d)| (name, flag, d.join("skills").join(NAME)))
+    .filter(|(_, _, d)| is_ours(d) && !d.is_symlink())
+    .collect()
+}
+
+pub fn run(a: &Parsed) {
+    writes_outside("setup");
     let all = targets(a);
     for t in &all {
         if let Some(backup) = interrupted(&t.folder) {
@@ -739,6 +778,7 @@ pub fn run(a: &Parsed) {
     if ready {
         lines.push(String::new());
         lines.push("Done. Ask your agent for something like: make this video vertical and put captions on it.".into());
+        lines.push(format!("Later, for a new version: {NAME} update (or by itself, once a day: {NAME} update --auto on)"));
         if listen::model(None).is_none() {
             lines.push(format!(
                 "For captions from what is said, once: {NAME} setup speech (250 MB)"
@@ -813,6 +853,7 @@ fn uninstall(a: &Parsed, all: &[Target]) {
             take(&at);
         }
         take(&program);
+        crate::update::leftovers().iter().for_each(|p| take(p));
         // A caller-selected model root can be shared with unrelated programs.
         // Only the default application directory belongs to setup.
         if var("FFMPEG_SKILL_MODELS").is_none() {

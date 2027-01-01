@@ -489,6 +489,18 @@ pub fn program(name: &str) -> String {
     format!("{name}{}", std::env::consts::EXE_SUFFIX)
 }
 
+/// This program's own file, to start it again. Where another version was put in its place meanwhile, Linux says
+/// "(deleted)" behind the name; the one that is there now is the one to start.
+pub fn own_program() -> std::path::PathBuf {
+    let me = std::env::current_exe()
+        .unwrap_or_else(|_| std::env::args_os().next().unwrap_or_default().into());
+    let name = me.to_string_lossy();
+    match name.strip_suffix(" (deleted)") {
+        Some(now) if !me.exists() => now.into(),
+        _ => me,
+    }
+}
+
 /// How a child ended, as subprocess's returncode: minus the signal that ended it, and on Windows
 /// the unsigned code the system gives (ffmpeg's -2 is 4294967294 there).
 pub fn exit_code(status: std::process::ExitStatus) -> i64 {

@@ -52,7 +52,7 @@ const MODELS: &[Model] = &[
 ];
 
 /// Fetch `url` into `file` with what the system has; what went wrong, otherwise.
-fn fetch(url: &str, file: &Path) -> Result<(), String> {
+pub fn fetch(url: &str, file: &Path) -> Result<(), String> {
     use std::io::IsTerminal;
     let to = file.to_string_lossy().into_owned();
     let show = std::io::stderr().is_terminal();

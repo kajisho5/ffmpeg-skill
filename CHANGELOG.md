@@ -1,5 +1,17 @@
 # Changelog
 
+## 5.12.0
+
+- **Updates in one command.** `ffmpeg-skill update` puts the newest release in the place of the one `setup` put there, the
+  program and the instructions of every agent together. If any part of it cannot be done, all of it stays as it was.
+  `--check` only looks, `--rollback` goes back to the version before, and once more returns. Run `setup` once to get 5.12.0;
+  it can update itself from then on.
+- **By itself, for those who ask for it.** `update --auto on` looks about once a day, when ffmpeg-skill is used, and takes a new
+  version when no edit is running. It is off unless you turn it on. The next run says what happened. A version you rolled back is
+  not taken again by itself.
+- An edit that is running is never changed under way: the update waits for it, or says so.
+- A folder given with `setup --dir` or `--project`, a linked folder, a plugin and an npm installation are left alone: each is updated the way it was put there.
+
 ## 5.11.0
 
 - **A black video is never passed.** `check --platform`, `edit` and `make short` look at the picture itself: where nothing of it
