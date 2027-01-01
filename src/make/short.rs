@@ -110,6 +110,16 @@ fn options() -> Vec<Opt> {
         },
         flag("--keep-pauses", "keep_pauses", "leave the pauses in"),
         flag(
+            "--no-pauses",
+            "no_pauses",
+            "take the pauses out, as it does by itself",
+        ),
+        flag(
+            "--no-ums",
+            "no_ums",
+            "take every um and uh out, as it does by itself",
+        ),
+        flag(
             "--keep-ums",
             "keep_ums",
             "leave every um and uh in; they are taken out where a speech model listens",
@@ -122,7 +132,7 @@ fn options() -> Vec<Opt> {
         text(
             "--captions",
             "captions",
-            "a cue file (.srt, .vtt) to use instead of listening, or off",
+            "a cue file (.srt, .vtt) to use instead of listening, auto to listen, as it does by itself, or off",
         ),
         Opt {
             choices: Some(edit::Old::NAMES.to_vec()),
@@ -530,6 +540,22 @@ pub fn main() {
     }
     a.vals.insert("crf", Val::Int(18));
     apply_common(TOOL, &opts, &mut a);
+    for (no, keep, named) in [
+        ("no_pauses", "keep_pauses", "--no-pauses and --keep-pauses"),
+        ("no_ums", "keep_ums", "--no-ums and --keep-ums"),
+    ] {
+        if a.flag(no) && a.flag(keep) {
+            die_hint(
+                format!("{named} ask for opposite things"),
+                "say one of them",
+            );
+        }
+    }
+    // auto is what it does by itself, as in edit
+    if a.str("captions").as_deref() == Some("auto") && !std::path::Path::new("auto").exists() {
+        a.vals.remove("captions");
+        a.given.retain(|k| *k != "captions");
+    }
     let text = |k: &str| a.str(k).filter(|v| !v.is_empty());
     let mut clock = Clock::start();
     let former = record::Former::open(&a);
@@ -689,7 +715,17 @@ pub fn main() {
     let conditions = if st().dry_run {
         vec![]
     } else {
-        checks::conditions(&probe(&output, Role::Output), &plan, &made, &e, src.sound)
+        let got = probe(&output, Role::Output);
+        let mut all = checks::conditions(&got, &plan, &made, &e, src.sound);
+        if ffskill::dark::all_black(&output, &got).is_some() {
+            all.push(checks::Condition {
+                name: "picture",
+                want: json!("something to see"),
+                got: json!("black all the way"),
+                ok: false,
+            });
+        }
+        all
     };
     let did = did(&src, &h, &e, &plan, &made);
     let not_done = not_done(&src, &h, &e, &plan, &made);

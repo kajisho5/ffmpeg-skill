@@ -18,6 +18,17 @@ const SHARED: [&str; 9] = [
     "--output",
 ];
 
+/// What people and agents write that no tool has, and the whole call that does it: the tool, the options, the call.
+#[rustfmt::skip]
+const SAID: &[(&str, &[&str], &str)] = &[
+    ("redact", &["--region", "--area", "--rect", "--box"], "ffmpeg-skill redact IN -o OUT --x 0 --y 0 --width 300 --height 80"),
+    ("redact", &["--mute", "--no-audio"], "ffmpeg-skill audio IN -o OUT --mute"),
+    ("caption", &["--burn", "--burn-in", "--hard"], "ffmpeg-skill caption IN --srt WORDS.srt -o OUT"),
+    ("caption", &["--auto"], "ffmpeg-skill caption IN --transcribe -o OUT"),
+    ("check", &["--for", "--place", "--preset"], "ffmpeg-skill check IN --platform shorts"),
+    ("make short", &["--text-vertical", "--text", "--logo", "--music", "--speed"], "ffmpeg-skill edit CLIP -o OUT --text \"ANNA\" --text-vertical --logo LOGO.png (on the clip that is made)"),
+];
+
 /// Words a caller uses for one of a choice's levels.
 fn other_word(word: &str) -> Option<&'static str> {
     match word {
@@ -109,6 +120,11 @@ pub fn teach(
         if known.iter().any(|o| o.starts_with(flag)) {
             continue;
         }
+        if let Some((_, _, call)) = SAID.iter().find(|s| s.0 == tool && s.1.contains(&flag)) {
+            out.tips.push(format!("write: {call}"));
+            fix.push((flag.to_string(), None));
+            continue;
+        }
         let word = if flag.len() > 5 && flag != "--from" {
             &flag[2..]
         } else {
@@ -178,10 +194,18 @@ pub fn teach(
             .split(',')
             .map(|c| c.trim_matches([' ', '\'']))
             .collect();
+        // a place is not guessed: the rules of LinkedIn are not those of LINE
+        let place = choices.contains(&"youtube");
+        let near = if place { 0.8 } else { 0.6 };
         let answer = match other_word(&value.to_lowercase()) {
             Some(w) if choices.contains(&w) => Some(w.to_string()),
-            _ => close_matches(value, &choices, 1, 0.6).pop(),
+            _ => close_matches(value, &choices, 1, near).pop(),
         };
+        if place && answer.is_none() {
+            out.tips.push(format!(
+                "there are no rules of {value:?} here. Leave --platform out and say what it asks for: --max-mb 10, --aspect 9:16, --max-duration 60"
+            ));
+        }
         fix.retain(|(k, _)| k != value);
         fix.push((value.to_string(), answer));
     }

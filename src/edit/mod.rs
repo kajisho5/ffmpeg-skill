@@ -760,6 +760,16 @@ fn checked(w: &Wish, work: &Work) -> Vec<Condition> {
             got <= most && got > 0.0,
         );
     }
+    if matches!(work.kind, Kind::Video | Kind::Gif)
+        && ffskill::dark::all_black(&work.output, &got).is_some()
+    {
+        out.push(Condition {
+            name: "picture",
+            want: json!("something to see"),
+            got: json!("black all the way"),
+            ok: false,
+        });
+    }
     about::checked(w, work, &got, &mut out);
     out.append(&mut words);
     out

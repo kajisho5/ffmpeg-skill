@@ -234,12 +234,17 @@ fn joined(work: &Work, g: &mut Graph) -> String {
 pub(super) fn logo_box(w: &Wish, work: &Work) -> (f64, f64, f64) {
     let f = &work.frame;
     let least = f.width.min(f.height) as f64;
+    let edge = (least * 0.03).round();
+    if let Some(part) = w.logo_size {
+        // the width says it; what is too high for the frame is as high as the frame
+        return (
+            even(f.width as f64 * part),
+            even(f.height as f64 - 2.0 * edge),
+            edge,
+        );
+    }
     let short = least * if w.logo_at == "center" { 2.8 } else { 1.0 };
-    (
-        even(short * 0.26),
-        even(short * 0.12),
-        (least * 0.03).round(),
-    )
+    (even(short * 0.26), even(short * 0.12), edge)
 }
 
 fn logo(w: &Wish, work: &Work, path: &str, g: &mut Graph) -> Over {

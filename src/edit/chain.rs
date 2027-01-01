@@ -50,6 +50,7 @@ const DRAWN: &[&str] = &[
     "downwards",
     "logo",
     "logo_at",
+    "logo_size",
 ];
 const FADE: &[&str] = &["fade", "fade_in", "fade_out"];
 const SOUND: &[&str] = &[

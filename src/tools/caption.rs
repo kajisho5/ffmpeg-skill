@@ -2767,7 +2767,10 @@ pub fn main() {
     // a subtitle file and nothing else
     let alone = own_cues && nonempty("output").is_some_and(|o| o.to_lowercase().ends_with(".srt"));
     if srt_list.is_empty() && ass_arg.is_none() && !own_cues && parts.is_none() {
-        die("give one of --srt, --ass, --text or --transcribe");
+        die_hint(
+            "give one of --srt, --ass, --text or --transcribe",
+            "--transcribe writes what is said; --srt WORDS.srt takes captions that are there",
+        );
     }
     let behind = match alone {
         true if a.str("captions_only").is_some() => die_hint(

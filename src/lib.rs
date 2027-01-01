@@ -29,6 +29,7 @@ pub mod color;
 pub mod contentcheck;
 pub mod cuetimes;
 pub mod cutting;
+pub mod dark;
 pub mod decision;
 pub mod emit;
 pub mod emoji;

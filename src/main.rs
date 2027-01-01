@@ -93,24 +93,54 @@ fn end_with_the_reader() {
 /// Names people try for a tool that is called something else, and the call that does it.
 #[rustfmt::skip]
 const MEANT: &[(&[&str], &str)] = &[
-    (&["blur", "blur-area", "pixelate", "mosaic", "censor", "hide"], "redact IN -o OUT --x 300 --y 400 --width 120 --height 40"),
+    (&["blur", "blur-area", "pixelate", "mosaic", "censor", "hide"], "redact IN -o OUT --x 0 --y 0 --width 300 --height 80"),
     (&["faces", "hide-faces", "blur-faces", "blur-face", "anonymize", "anonymise"], "redact IN -o OUT --faces"),
     (&["bleep", "beep", "mute-words", "censor-words"], "redact IN -o OUT --words \"A NAME, ANOTHER\""),
     (&["slowmo", "slow-motion", "slowmotion", "slow"], "speedramp IN -o OUT --speed 0.5 --start 4 --end 6"),
     (&["timelapse", "time-lapse", "hyperlapse"], "edit IN -o OUT --speed 8 (photos instead of a video: sequence --dir PHOTOS --pattern \"*.jpg\" -o OUT --fps 24)"),
     (&["pip", "picture-in-picture", "facecam"], "overlay MAIN -o OUT --video SMALL --position bottom-right --scale-percent 25"),
     (&["chromakey", "greenscreen", "green-screen", "key"], "edit IN -o OUT --behind PHOTO_OR_VIDEO"),
+    (&["short", "shorts", "reel", "reels"], "make short IN -o OUT --for shorts"),
+    (&["fix", "correct", "replace-word"], "make short IN -o OUT --fix \"HEARD=RIGHT\""),
+    (&["sample-rate", "samplerate", "ar"], "loudness IN -o OUT --sample-rate 48000"),
+    (&["details", "verbose"], "look IN (it shows what is in the picture; edit says all it did with --json)"),
+    (&["transparent", "captions-only"], "caption IN --srt WORDS.srt --captions-only -o OUT.mov"),
     (&["repeat"], "loop IN -o OUT --times 3"),
     (&["backwards", "rewind"], "reverse IN -o OUT"),
     (&["steady", "stabilise", "deshake", "stabilization"], "stabilize IN -o OUT"),
     (&["transcribe", "transcript"], "edit IN -o OUT.txt"),
     (&["info", "inspect"], "check IN"),
-    (&["split-screen", "side-by-side", "collage", "stack", "hstack", "xstack"], "grid A B C -o OUT --cols 2 --rows 2"),
+    (&["split-screen", "side-by-side", "collage", "stack", "hstack", "xstack"], "grid A B C D -o OUT --cols 2 --rows 2"),
     (&["split", "segment", "segments", "chunks", "every"], "edit IN -o part1.mp4 --from 0:00 --to 1:00 (one call for each part)"),
     (&["slideshow", "photos"], "edit a.jpg@0-3 b.jpg@0-3 -o OUT.mp4 --crossfade 0.5"),
     (&["remove-bars", "no-bars", "crop-bars", "crop-black", "black-bars", "auto-crop", "autocrop"], "cropdetect IN (it writes out the call that takes them off)"),
     (&["audio-track", "audio-stream"], "audio IN -o OUT --audio-stream 1 (0 is the first)"),
 ];
+
+/// What only some work needs to know: the pages SKILL.md names, from the program, so that it is there wherever the
+/// program is.
+#[rustfmt::skip]
+const GUIDES: &[(&str, &str, &str)] = &[
+    ("takes", "choose between several takes together with the person, and cut by a plan", include_str!("guides/takes.md")),
+    ("agents", "a long video or a folder: several agents at the same time", include_str!("guides/agents.md")),
+];
+
+fn guide() {
+    let words = ffskill::args::argv();
+    let asked = words.first().map(String::as_str);
+    if let Some(g) = GUIDES.iter().find(|g| Some(g.0) == asked) {
+        print!("{}", g.2);
+        return;
+    }
+    let list = GUIDES
+        .iter()
+        .map(|g| format!("ffmpeg-skill guide {}: {}", g.0, g.1));
+    let list: Vec<String> = list.collect();
+    match asked {
+        None | Some("-h" | "--help") => println!("{}", list.join("\n")),
+        Some(other) => ffskill::args::refused(&format!("there is no guide {other:?}"), &list, None),
+    }
+}
 
 fn main() {
     end_with_the_reader();
@@ -162,6 +192,7 @@ fn main() {
         "doctor" => Some(setup::doctor as fn()),
         "tools" => Some(tools as fn()),
         "mcp" => Some(mcp::main as fn()),
+        "guide" => Some(guide as fn()),
         _ => None,
     };
     // `ffmpeg-skill trim in.mp4 ...`: a wish said as a verb
@@ -183,6 +214,7 @@ fn main() {
                 .map(|(n, _)| *n)
                 .chain([
                     "edit", "make", "review", "record", "prove", "setup", "doctor", "tools", "mcp",
+                    "guide",
                 ])
                 .collect::<Vec<_>>(),
         );

@@ -197,6 +197,8 @@ pub struct Wish {
     /// What a green or blue screen is replaced with.
     pub behind: Option<String>,
     pub logo_at: String,
+    /// How wide the logo is, as a part of the frame's width.
+    pub logo_size: Option<f64>,
     pub fade: (f64, f64),
     pub mute: bool,
     pub gain: f64,
@@ -306,6 +308,7 @@ pub const WISHES: &[(&[&str], &str, Takes, &str)] = &[
     (&["--text-vertical", "--vertical-text", "--tategaki"], "downwards", No, "write --title and --text from top to bottom, as Japanese is on a sign; captions stay as they are"),
     (&["--logo", "--watermark", "--overlay"], "logo", One, "a picture laid into a corner"),
     (&["--logo-at", "--position", "--corner"], "logo_at", One, "top-left, top-right (default), bottom-left, bottom-right, center"),
+    (&["--logo-size", "--logo-width", "--logo-scale"], "logo_size", One, "how wide the logo is: 15% of the picture's width. --size is for the whole video"),
     (&["--behind", "--background", "--replace-background", "--green-screen", "--greenscreen", "--chromakey", "--chroma-key"], "behind", One, "a photo or a video in place of the green or blue screen somebody stands before"),
     (&["--fade"], "fade", One, "seconds of fading in from black and out to black, sound too"),
     (&["--fade-in"], "fade_in", One, "only at the beginning"),
@@ -379,7 +382,7 @@ pub fn help() -> String {
 fn input(word: &str) -> Input {
     if !std::path::Path::new(word).exists()
         && let Some((path, part)) = word.rsplit_once('@')
-        && let Ok(only) = ranges(part)
+        && let Some(only) = stretches(part)
     {
         return Input {
             path: path.into(),
@@ -390,6 +393,20 @@ fn input(word: &str) -> Input {
         path: word.into(),
         only: vec![],
     }
+}
+
+/// `3-8`, and `3-` for all from there on; `-3` is the first three seconds.
+fn stretches(part: &str) -> Option<Vec<(f64, f64)>> {
+    let t = part.trim();
+    let open = |c| t.strip_suffix(c).filter(|a| !a.contains(','));
+    if let Some(from) = open('-').or_else(|| open('–')).and_then(time) {
+        return Some(vec![(from, f64::INFINITY)]);
+    }
+    let first = t.strip_prefix(['-', '–']).and_then(time);
+    if let Some(to) = first.filter(|to| *to > 0.0) {
+        return Some(vec![(0.0, to)]);
+    }
+    ranges(part).ok()
 }
 
 fn number(text: &str) -> Option<f64> {
@@ -889,7 +906,12 @@ pub fn read() -> Wish {
             other => other,
         };
         place(v)
-            .unwrap_or_else(|| wrong("place", v, "reels, shorts, tiktok, x, linkedin or youtube"))
+            .unwrap_or_else(|| {
+                misread(
+                    format!("there are no rules of a place called {v:?} here"),
+                    "--for reels, shorts, tiktok, x, linkedin or youtube. For any other place leave --for out and say what it asks for: --max-mb 10, --frame 9:16, --duration 60",
+                )
+            })
     });
     let fit = match (
         text("fit").map(|f| f.to_lowercase()).as_deref(),
@@ -1021,6 +1043,27 @@ pub fn read() -> Wish {
             wrong("logo_at", &v, "top-right")
         }
     });
+    let logo_size = text("logo_size").map(|v| {
+        let part = v.trim().strip_suffix('%').and_then(number);
+        part.filter(|p| (1.0..=100.0).contains(p)).map_or_else(
+            || wrong("logo_size", &v, "15% (of the picture's width)"),
+            |p| p / 100.0,
+        )
+    });
+    if logo_size.is_none()
+        && text("logo").is_some()
+        && text("size").is_some_and(|s| s.contains('%'))
+    {
+        ffskill::state::note(
+            "--size makes the whole video smaller; how large the logo is says --logo-size 10%",
+        );
+    }
+    if logo_size.is_some() && text("logo").is_none() {
+        misread(
+            "--logo-size needs --logo",
+            "--logo logo.png --logo-size 15%",
+        );
+    }
     let caption_source = text("caption_clock").map_or(inputs.len() == 1, |v| {
         if captions.iter().chain(&more_captions).all(|c| c == "auto") {
             misread(
@@ -1123,6 +1166,7 @@ pub fn read() -> Wish {
         logo: text("logo"),
         behind: text("behind"),
         logo_at,
+        logo_size,
         fade: (
             positive("fade_in", "1").or(fades).unwrap_or(0.0),
             positive("fade_out", "1").or(fades).unwrap_or(0.0),
