@@ -136,7 +136,11 @@ ffmpeg-skill edit talk.mp4 -o out.mp4 --from 0:15 --to 0:25 \
 `ffmpeg-skill edit --help` has all of them.
 
 To find something in a long video, `ffmpeg-skill look talk.mp4 --strip` puts all of it into one picture and names the moments at
-which something changes.
+which something changes. `look talk.mp4 --lines talk.srt` shows what is seen while each line is said, with the words under it.
+
+To finish the captions in another editor, `ffmpeg-skill caption talk.mp4 --srt talk.srt --captions-only` writes them alone, on
+nothing (`.mov`, `.webm`) or on a green screen (`--captions-only green`). If you have the script that was read out, `caption
+talk.mp4 --script talk.txt` spells them as it does and times them by the voice.
 
 ### `make short`: a talk becomes a clip
 

@@ -85,7 +85,7 @@ def main() -> int:
         check("nothing new in an old answer", "resultType" not in r and "ttlMs" not in r, r)
         # ---- each tool
         schema = {t["name"]: t["inputSchema"]["properties"] for t in r["tools"]}
-        check("look range schema", set(schema["look"]) == {"input", "at", "strip", "from", "to", "part"}, schema["look"])
+        check("look range schema", set(schema["look"]) == {"input", "at", "strip", "from", "to", "part", "lines"}, schema["look"])
         call = lambda name, a, **meta: c.ask("tools/call", {"name": name, "arguments": a, **meta})["result"]  # noqa: E731
         r = call("edit", {"inputs": ["a.mp4"], "output": "o.mp4", "wishes": {"from": 1, "to": "0:03", "frame": "1:1", "mute": True}})
         check("edit", not r["isError"] and "360x360, 2.0 s" in r["content"][0]["text"] and (d / "o.mp4").exists(), r)

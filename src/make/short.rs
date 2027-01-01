@@ -464,8 +464,10 @@ fn shared() -> String {
 fn same_call() -> String {
     let mut out = String::from("ffmpeg-skill make short");
     let mut words = ffskill::args::argv().into_iter();
+    let known = options();
     while let Some(w) = words.next() {
-        match w.split_once('=').map_or(w.as_str(), |p| p.0) {
+        let name = w.split_once('=').map_or(w.as_str(), |p| p.0);
+        match ffskill::args::full_name(&known, name).as_str() {
             "--sentences" | "--json" | "--json-brief" | "--dry-run" | "--raw-words" => {}
             // what follows are files, and options are going to be put after them
             "--" => {

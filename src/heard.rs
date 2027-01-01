@@ -68,7 +68,16 @@ impl Heard {
         };
         pages(&self.words, &self.language, &shape, |t| width(t) as f32)
             .into_iter()
-            .map(|p| (p.start, p.end, p.text().replace('\n', gap)))
+            .map(|p| {
+                let text = if gap.is_empty() {
+                    // a space that was written at the end of a line is still one
+                    let all: String = p.units().map(|u| u.text.as_str()).collect();
+                    all.trim().to_string()
+                } else {
+                    p.text().replace('\n', gap)
+                };
+                (p.start, p.end, text)
+            })
             .collect()
     }
 }

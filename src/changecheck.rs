@@ -620,14 +620,10 @@ pub fn picture_scope(
     let cut = !ask.removed.is_empty();
     let origin = start(&reference);
     let late = |s: &Value, m: &Value| (start(s) - start(m)).max(0.0);
-    let own = num(&meta["duration"]);
-    if let Some(why) = moved(
-        "picture",
-        (late(v, meta), late(rv, &reference)),
-        own,
-        ask,
-        declared,
-    ) {
+    let begins = (late(v, meta), late(rv, &reference));
+    // the file's length counts from its own beginning, and not from where the pictures begin
+    let own = num(&meta["duration"]) - begins.0.min(begins.1);
+    if let Some(why) = moved("picture", begins, own, ask, declared) {
         return stop(why, STEP);
     }
     if cut {

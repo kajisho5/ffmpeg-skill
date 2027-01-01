@@ -28,6 +28,8 @@ use crate::state::{die, die_hint, info, note, record_fallback, st};
 use crate::strip;
 use serde_json::{Value, json};
 
+mod lines;
+
 const TOOL: &str = "look";
 const IMAGE_EXTS: [&str; 4] = [".png", ".jpg", ".jpeg", ".webp"];
 const FONT: &str = "fontcolor=white:fontsize=h/18:box=1:boxcolor=black@0.55:boxborderw=6:x=8:y=8";
@@ -64,6 +66,13 @@ pub fn options() -> Vec<Opt> {
             Ty::Flag,
             "the whole video, or the part, as one picture with time from left to right, and the moments at which something changes",
             Val::Bool(false),
+        ),
+        opt(
+            &["--lines"],
+            "lines",
+            Ty::Optional("auto"),
+            "one picture for every line that is spoken, with its words under it: of this subtitle file, or as they are heard (auto, the default; needs setup speech)",
+            Val::None,
         ),
         opt(
             &["--width"],
@@ -435,6 +444,18 @@ pub fn main() {
     if !compare_at.is_empty() && compare_at.len() != at.len() {
         die("give one --compare-at TIME per --at TIME");
     }
+    let said = a.str("lines");
+    if said.is_some() {
+        let other = [
+            ("--at", !at.is_empty()),
+            ("--compare", compare.is_some()),
+            ("--strip", a.flag("strip")),
+            ("--ink", a.flag("ink")),
+        ];
+        if let Some((o, _)) = other.iter().find(|o| o.1) {
+            die(format!("--lines makes a sheet of its own: drop {o}"));
+        }
+    }
     let meta = probe(&input, Role::Input);
     if !truthy(&meta["video"]) {
         die("input has no video stream");
@@ -558,6 +579,7 @@ pub fn main() {
         tc = format!(",{tm}{tc}");
     }
     let mut outputs: Vec<String> = vec![];
+    let mut spoken = None;
     let mut comparisons: Vec<Value> = vec![];
     let lab = comma(&bt709_label_filter(&meta).unwrap_or_default());
     let square = square_pixels(&meta["video"]);
@@ -723,6 +745,83 @@ pub fn main() {
             run_ffmpeg(cmd, true);
             outputs.push(out);
         }
+    } else if let Some(said) = &said {
+        let file = meta["file"].as_str().unwrap_or("the input").to_string();
+        let long = input_length(&meta, &file);
+        if long == 0.0 {
+            die("--lines needs a video of a known length");
+        }
+        let fps = meta["video"]["fps"].as_f64().unwrap_or(0.0);
+        let within = stretch(&a, long, fps);
+        let tiles = a.str("tiles").filter(|_| a.given.contains(&"tiles"));
+        let grid = tiles.map(|t| {
+            match crate::decision::whole_numbers(&t.to_lowercase(), 'x', 2, false).as_deref() {
+                Some([c, r]) if (1..=40).contains(c) && (1..=200).contains(r) => {
+                    (*c as usize, *r as usize)
+                }
+                _ => die(format!("--tiles must look like 4x3, got {t}")),
+            }
+        });
+        crate::runner::require_filter("ass", "writing the lines under their pictures");
+        let most = grid.map(|g| g.0 * g.1);
+        let found = lines::of(&input, said, truthy(&meta["audio"]), within, most);
+        let size = display_size(&meta["video"]);
+        let sheet = lines::Sheet::of(found.all.len(), width as i64, size, grid.map(|g| g.0));
+        let out = match &output {
+            Some(o) if IMAGE_EXTS.contains(&path_suffix(o).to_lowercase().as_str()) => o.clone(),
+            _ => path_join(&outdir, &format!("{stem_part}_lines.png")),
+        };
+        let frame = if fps > 0.0 { 1.0 / fps } else { 0.04 };
+        let times = match fps < 20.0 {
+            true => pictures(&input, &meta, within.0, within.1),
+            false => vec![],
+        };
+        let at: Vec<f64> = found
+            .all
+            .iter()
+            .map(|l| on_screen(&times, lines::Lines::at(l, within, frame)))
+            .collect();
+        let large = (at.len() as i64 * size.0 * size.1) as f64 / (1920.0 * 1080.0);
+        let (wide, high) = sheet.tile;
+        let marked = tc.replace(&tc_filter, "");
+        let (mut graph, mut each) = (String::new(), String::new());
+        let mut cmd = ffmpeg_base();
+        for (i, sec) in at.iter().enumerate() {
+            let (pre, trim) = picture_seek(&meta, *sec, None);
+            if large > 12.0 {
+                cmd.extend(["-threads", "1"].map(String::from));
+            }
+            cmd.extend(pre);
+            cmd.extend(["-i".into(), input.clone()]);
+            graph += &format!(
+                "[{i}:{PROBED_VIDEO}]{trim}{lab}{sq}scale={wide}:{high}{marked}{},pad=iw:ih+{}:0:0:0x07111C,setsar=1,trim=end_frame=1,setpts=0[t{i}];",
+                stamp_of(*sec),
+                sheet.under()
+            );
+            each += &format!("[t{i}]");
+        }
+        graph += &format!(
+            "{each}concat=n={}:v=1:a=0,tile={}x{}:padding=2:margin=2:color=0x202020,format=rgb24,{}[sheet]",
+            at.len(),
+            sheet.cols,
+            sheet.rows,
+            sheet.words(&found)
+        );
+        cmd.extend(["-filter_complex", &graph, "-map", "[sheet]"].map(String::from));
+        cmd.extend(["-frames:v", "1", "-update", "1", &out].map(String::from));
+        run_ffmpeg(cmd, true);
+        outputs.push(out);
+        info(&format!(
+            "{} lines of {}, a picture for each",
+            at.len(),
+            found.from
+        ));
+        if let Some((from, n)) = found.left {
+            note(format!(
+                "{n} more lines have no room on this sheet: the next one is --from {from:.2}"
+            ));
+        }
+        spoken = Some((found.facts(&at), found.left));
     } else if a.flag("strip") {
         let file = meta["file"].as_str().unwrap_or("the input").to_string();
         let long = input_length(&meta, &file);
@@ -932,6 +1031,15 @@ pub fn main() {
     if a.flag("strip") {
         let all: Vec<Value> = changes.iter().map(|t| crate::cache::short(*t)).collect();
         extra.push(("changes".into(), json!(all)));
+    }
+    if let Some((lines, left)) = spoken {
+        extra.push(("lines".into(), lines));
+        if let Some((from, n)) = left {
+            extra.push((
+                "lines_left".into(),
+                json!({"count": n, "from": round_to(from, 3)}),
+            ));
+        }
     }
     if let Some(i) = ink {
         extra.push(("ink".into(), i));
