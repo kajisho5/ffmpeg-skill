@@ -3995,10 +3995,14 @@ def what_is_finished_stays_when_a_later_file_is_stopped(run):
     assert not [f.name for f in run.at.iterdir() if "ffskill" in f.name]
 
 
+# turning video into RGB the quick way is off by up to two on a PC and by three on ARM, and how far changes with FFmpeg
+EXACT = "accurate_rnd+full_chroma_int+bicubic"
+
+
 def picture(run, name, at, pix="rgba", dec=""):
-    """The picture of `name` at `at` seconds, as bytes. Read exactly: the quick way is off by one on a PC and by three on ARM."""
+    """The picture of `name` at `at` seconds, as bytes."""
     return subprocess.run(["ffmpeg", "-v", "error", *dec.split(), "-ss", str(at), "-i", name, "-frames:v", "1", "-f", "rawvideo",
-                           "-sws_flags", "accurate_rnd+full_chroma_int+bicubic", "-pix_fmt", pix, "-"], cwd=run.at, capture_output=True, check=True).stdout
+                           "-sws_flags", EXACT, "-pix_fmt", pix, "-"], cwd=run.at, capture_output=True, check=True).stdout
 
 
 @case
@@ -4017,7 +4021,7 @@ def the_captions_alone_lie_over_the_video_as_if_they_were_drawn_on_it(run):
         # nothing between the captions, and laid over the video they are what caption draws on it
         assert not any(picture(run, out, 1.7, dec=dec)[3::4]), out
         assert any(picture(run, out, 2.5, dec=dec)[3::4]), out
-        run.make(f"-i plain.mp4 {dec} -i {out} -filter_complex [0:v]format=gbrp[v];[1:v]format=gbrap[c];[v][c]overlay=format=gbrp"
+        run.make(f"-i plain.mp4 {dec} -i {out} -filter_complex sws_flags={EXACT};[0:v]format=gbrp[v];[1:v]format=gbrap[c];[v][c]overlay=format=gbrp"
                  " -map 0:a -c:v ffv1", "laid.mkv")
         laid, drawn = picture(run, "laid.mkv", 2.5, "rgb24"), picture(run, "drawn.mp4", 2.5, "rgb24")
         off = [abs(a - b) for a, b in zip(laid, drawn)]
