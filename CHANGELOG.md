@@ -3,7 +3,7 @@
 ## 5.13.0
 
 - **Lyrics, letter by letter.** `ffmpeg-skill caption song.mp4 --lyrics words.txt --karaoke` puts the words of a song on the
-  video while they are sung, each letter at its own moment. The voice is taken out of the music for it, on your machine.
+  video while they are sung, each letter at its own moment, or in English each word. The voice is taken out of the music for it, on your machine.
   `ffmpeg-skill setup lyrics` fetches the models once (445 MB). [How to write the words, and how exact it is](docs/lyrics.md).
 - **Lines that may be wrong are named.** The song is heard in two ways; a line on which they do not agree is called doubtful.
   Words of another song are refused.

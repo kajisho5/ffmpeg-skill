@@ -1,6 +1,7 @@
 # Lyrics, letter by letter
 
-You have a song and its words. This puts the words on the video while they are sung, each letter at its own moment.
+You have a song and its words. This puts the words on the video while they are sung. Japanese lights up letter by letter, each at its
+own moment; English and other languages with spaces word by word.
 
 ```bash
 ffmpeg-skill setup lyrics        # once: the models, 445 MB
@@ -32,13 +33,13 @@ Each line comes half a second before it is sung, where there is room.
 | You write | You get |
 |---|---|
 | `--karaoke` | the letters fill with colour as they are sung |
-| `--karaoke --karaoke-style word` | the letter that is sung is larger and in colour |
+| `--karaoke --karaoke-style word` | the letter or word that is sung is larger and in colour |
 | `--karaoke --animate beat` | they fill, and all of them swell a little with each beat of the music |
 | neither | each line is there while it is sung |
 
 `--font`, `--size`, `--position`, `--highlight-color` and the rest of `ffmpeg-skill caption --help` work as for any captions.
 For an editor of your own, `--captions-only transparent` makes a clip with nothing but the words, and
-`-o words.srt` writes them as a subtitle file. `--write-words letters.json` has the start and the end of every letter.
+`-o words.srt` writes them as a subtitle file. `--write-words letters.json` has the start and the end of every letter or word.
 
 A song without a picture gets one first, here for 3 minutes: `ffmpeg-skill edit cover.jpg@0-3:00 --audio song.mp3 -o song.mp4`.
 

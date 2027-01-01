@@ -133,7 +133,7 @@ ffmpeg-skill edit talk.mp4 -o out.mp4 --from 0:15 --to 0:25 \
 `caption talk.mp4 --script talk.txt`。表記は台本どおり、タイミングは声に合わせた字幕になります。「ない」が台本か声の
 片方にしかない所は、字幕を声に合わせ、場所を知らせます。`--spoken-only` を付けると、声に出していない言葉は1語でも字幕に出ません。`--write-words words.json` を付けると、聞こえた言葉・台本の言葉・字幕の言葉を1語ずつ残せます。
 
-歌のときは `ffmpeg-skill caption song.mp4 --lyrics words.txt --karaoke`。歌詞が、**歌っている声に合わせて1文字ずつ**光ります。音楽から歌声だけを取り出して
+歌のときは `ffmpeg-skill caption song.mp4 --lyrics words.txt --karaoke`。歌詞が、**歌っている声に合わせて1文字ずつ**光ります（英語は単語ごと）。音楽から歌声だけを取り出して
 合わせるので、ネットには何も送りません。`--animate beat` で文字が拍に合わせて弾みます。時刻がずれているかもしれない行は、名前を挙げて
 知らせます。最初に1回だけ `ffmpeg-skill setup lyrics`（445 MB）が要ります。[書き方と正確さ（英語）](docs/lyrics.md)
 

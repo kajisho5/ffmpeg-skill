@@ -94,7 +94,7 @@ pub fn letters(text: &str) -> Vec<Letter> {
             if c == '《'
                 && let Some(n) = all[i..].iter().position(|c| *c == '》')
             {
-                let reading: Vec<char> = all[i..i + n].iter().copied().collect();
+                let reading: Vec<char> = all[i..i + n].to_vec();
                 i += n + 1;
                 let signs = out[first..].iter().rev();
                 let signs = signs.take_while(|l| l.text.chars().next().is_some_and(is_sign));

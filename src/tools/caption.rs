@@ -411,7 +411,7 @@ pub fn options() -> Vec<Opt> {
             &["--lyrics"],
             "lyrics",
             Ty::Str,
-            "the words of the song that is sung in the video, a plain text file with a line for each line: each is shown while it is sung, and with --karaoke it lights up letter by letter. The voice is taken out of the music for it (`ffmpeg-skill setup lyrics` fetches the models once). [Chorus] and the like are left out; a reading can follow a word as 大丈夫《だいじょうぶ》",
+            "the words of the song that is sung in the video, a plain text file with a line for each line: each is shown while it is sung, and with --karaoke it lights up letter by letter (English word by word). The voice is taken out of the music for it (`ffmpeg-skill setup lyrics` fetches the models once). [Chorus] and the like are left out; a reading can follow a word as 大丈夫《だいじょうぶ》",
             Val::None,
         ),
         opt(
