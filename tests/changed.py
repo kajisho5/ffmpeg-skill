@@ -3790,6 +3790,16 @@ def an_update_is_all_of_it_or_nothing(run):
     assert (doc["version"], doc["updated"], len(doc["agents"])) == (v10, True, 5) and {f.read_bytes() for f in places} == {was[1]}, doc
     assert not half.exists() and not gone.exists() and not [p for p in other.parent.iterdir() if ".tmp-" in p.name]
     assert do()["updated"] is False and "stopped_half_way" not in do("--check")
+    # the program had just been taken away as well, and a setup is at work: nothing is done until that one is over
+    stopped_half_way()
+    here.unlink()
+    if os.name != "nt":
+        import fcntl
+        with open(here.parent / "setting-up", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_SH)
+            error = do("--rollback", fails=1)["error"]
+            assert "setup` is running" in error["message"] and (half / "old/1-SKILL.md").is_file(), error
+    assert do()["version"] == v10 == version_at(here) and {f.read_bytes() for f in places} == {was[1]}
     # undone only: each file as it was, the one that was not there gone again
     (other / "LICENSE").write_text("of the new one")
     stopped_half_way()
@@ -5055,6 +5065,20 @@ def letters_of_an_upright_video_stand_clear_of_an_apps_buttons(run):
         return 1 - (white[-1] + 1) / high
 
     assert under("--frame 9:16") >= 0.22
+
+    def block(text):
+        """The first and the last row and column of white letters, as parts of an upright picture."""
+        run(["edit", "tall.mp4", "--text", text, "--text-size", "12%", "-o", "said.mp4", "--no-overwrite"])
+        grey = subprocess.check_output(["ffmpeg", "-v", "error", "-ss", "1", "-i", "said.mp4", "-frames:v", "1",
+                                        "-f", "rawvideo", "-pix_fmt", "gray", "-"], cwd=run.at)
+        (run.at / "said.mp4").unlink()
+        rows = [y for y in range(960) if max(grey[y * 540:(y + 1) * 540]) > 220]
+        columns = [x for x in range(540) if max(grey[x::540]) > 220]
+        return rows[0] / 960, (rows[-1] + 1) / 960, columns[0] / 540, (columns[-1] + 1) / 540
+
+    run.make("-f lavfi -i color=0x204060:size=540x960:rate=10:duration=3 -pix_fmt yuv420p", "tall.mp4")
+    high, low, left, right = block("one\\ntwo\\nthree\\nfour\\nfive\\nsix\\nseven\\neight")
+    assert high >= 0.15 and low <= 0.78 and abs(left + right - 1) < 0.03, (high, low, left, right)
     assert under("--frame 9:16 --for tiktok") >= 0.22
     # no app lays its buttons over these
     for shape in ("4:5", "1:1", "16:9"):
@@ -5086,6 +5110,15 @@ def letters_swell_with_the_beat_of_the_music(run):
         assert why in error["message"] and "--animate pop" in error["hint"], error
     error = run("caption clicks.mp4 --srt line.srt --animate beat --karaoke --karaoke-style word -o x.mp4", fails=1)["error"]
     assert "drop --karaoke-style word" in error["hint"], error
+    # the beat of the track that was asked for
+    run.make("-i quiet.mp4 -i clicks.mp4 -map 1:v -map 0:a -map 1:a -c copy", "both.mkv")
+    assert "no steady beat" in run("caption both.mkv --srt line.srt --animate beat -o x.mp4", fails=1)["error"]["message"]
+    run("caption both.mkv --srt line.srt --animate beat --audio-stream 1 -o second.mp4")
+    assert wide("second.mp4", 3.81) > 1.04 * still, (wide("second.mp4", 3.81), still)
+    # a style that is set for all, where this run draws no letters that could move
+    (run.at / "brand.json").write_text(json.dumps({"caption": {"animate": "beat"}}))
+    run("caption clicks.mp4 --srt line.srt --write-ass own.ass --animate fade -o x.mp4")
+    run("caption quiet.mp4 --ass own.ass --brand brand.json -o ready.mp4")
 
 
 @case
@@ -5095,6 +5128,8 @@ def lyrics_say_what_they_need(run):
     for more in ("", "--dry-run"):
         error = run(f"caption a.mp4 --lyrics words.txt --karaoke -o x.mp4 {more}", fails=None, env=none)["error"]
         assert error["reason"] == "lyrics_model_missing" and "ffmpeg-skill setup lyrics" in error["hint"], error
+    error = run("caption a.mp4 --lyrics words.txt --write-words words.txt -o x.mp4", fails=None, env=none)["error"]
+    assert "words.txt" in error["message"] and "A line that is sung" in (run.at / "words.txt").read_text(), error
     assert "no audio stream" in run("caption mute.mp4 --lyrics words.txt -o x.mp4", fails=1, env=none)["error"]["message"]
     # a song alone: what it takes to have a picture of its length is said, and can be run
     run.make("-f lavfi -i color=navy:s=320x180 -frames:v 1", "COVER.jpg")

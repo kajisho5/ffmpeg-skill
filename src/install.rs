@@ -271,10 +271,11 @@ fn interrupted(folder: &Path) -> Option<PathBuf> {
 /// What a stopped setup moved aside there, where it is no more than what `files` have: it can go.
 pub fn clear_stages(files: &[Was]) {
     let has = |at: &Path, name: &std::ffi::OsStr| {
-        let text = std::fs::read(at).ok();
-        let same =
-            |w: &Was| w.0.file_name() == Some(name) && w.1.as_ref().map(|w| &w.0) == text.as_ref();
-        text.is_some() && files.iter().any(same)
+        let Ok(Some(thing)) = Thing::at(at) else {
+            return false;
+        };
+        let same = |w: &Thing| w.same(&thing);
+        (files.iter()).any(|w| w.0.file_name() == Some(name) && w.1.as_ref().is_some_and(same))
     };
     for folder in files.iter().filter_map(|w| w.0.parent()) {
         let beside = folder.parent().and_then(|p| std::fs::read_dir(p).ok());
@@ -657,8 +658,53 @@ pub fn files_of(folder: &Path) -> [PathBuf; 2] {
     MANAGED.map(|n| folder.join(n))
 }
 
-/// A file: where it is, what is in it and who may read it, or that there is none.
-pub type Was = (PathBuf, Option<(Vec<u8>, std::fs::Permissions)>);
+/// A file: where it is, and what is there, or that there is none.
+pub type Was = (PathBuf, Option<Thing>);
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Thing {
+    /// What is in it and who may read it.
+    File(Vec<u8>, std::fs::Permissions),
+    /// A link, and where it leads.
+    Link(PathBuf),
+}
+
+impl Thing {
+    /// What is at a path now.
+    pub fn at(p: &Path) -> io::Result<Option<Thing>> {
+        let read = || -> io::Result<Thing> {
+            if p.symlink_metadata()?.is_symlink() {
+                return Ok(Thing::Link(std::fs::read_link(p)?));
+            }
+            Ok(Thing::File(
+                std::fs::read(p)?,
+                std::fs::metadata(p)?.permissions(),
+            ))
+        };
+        match read() {
+            Ok(thing) => Ok(Some(thing)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// The same, whoever may read it.
+    fn same(&self, other: &Thing) -> bool {
+        match (self, other) {
+            (Thing::File(a, _), Thing::File(b, _)) => a == b,
+            _ => self == other,
+        }
+    }
+
+    /// Put it where nothing is.
+    pub fn put(&self, at: &Path) -> io::Result<()> {
+        match self {
+            Thing::File(text, who) => ffskill::os::write_private(&at.to_string_lossy(), text)
+                .and_then(|()| std::fs::set_permissions(at, who.clone())),
+            Thing::Link(to) => ffskill::os::link_to(to, at),
+        }
+    }
+}
 
 /// The program and the files as they were: `kept` is a copy of the one.
 pub fn as_before(kept: &Path, files: &[Was]) -> io::Result<()> {
@@ -669,16 +715,19 @@ pub fn as_before(kept: &Path, files: &[Was]) -> io::Result<()> {
         put_program(kept, &own_place())
     };
     for (at, was) in files {
-        if std::fs::read(at).ok().as_deref() == was.as_ref().map(|w| &w.0[..]) {
+        let same = match (Thing::at(at), was) {
+            (Ok(Some(now)), Some(was)) => now.same(was),
+            (Ok(None), None) => true,
+            _ => false,
+        };
+        if same {
             continue;
         }
         let put = match was {
             None => std::fs::remove_file(at),
-            Some((text, who)) => {
+            Some(was) => {
                 let new = at.with_extension(format!("new-{}", std::process::id()));
-                let put = ffskill::os::write_private(&new.to_string_lossy(), text)
-                    .and_then(|()| std::fs::set_permissions(&new, who.clone()))
-                    .and_then(|()| std::fs::rename(&new, at));
+                let put = was.put(&new).and_then(|()| std::fs::rename(&new, at));
                 put.inspect_err(|_| {
                     let _ = std::fs::remove_file(&new);
                 })
@@ -702,6 +751,8 @@ pub fn as_before(kept: &Path, files: &[Was]) -> io::Result<()> {
 
 pub fn run(a: &Parsed) {
     writes_outside("setup");
+    // an update that was stopped is not undone meanwhile
+    let _still = crate::update::sets_up();
     let all = targets(a);
     for t in &all {
         if let Some(backup) = interrupted(&t.folder) {

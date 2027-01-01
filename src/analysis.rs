@@ -284,9 +284,9 @@ fn undecoded(path: &str, stderr: &str) -> ! {
 }
 
 /// The whole sound as it is decoded, two bytes a sample; a file that cannot be decoded ends the run.
-pub fn decode_whole(path: &str, rate: i64) -> Vec<i16> {
+pub fn decode_whole(path: &str, track: &str, rate: i64) -> Vec<i16> {
     let mut all = vec![];
-    let ran = stream_pcm(path, rate, |piece| all.extend_from_slice(piece));
+    let ran = stream_pcm(path, track, rate, |piece| all.extend_from_slice(piece));
     match ran {
         Ok(()) => all,
         Err(stderr) => undecoded(path, &stderr),
@@ -310,7 +310,11 @@ pub fn decode_channel(
     start: f64,
     channel: Option<usize>,
 ) -> Result<Vec<f64>, String> {
-    let out = run_analysis(pcm_call(path, rate, seconds, start, channel), false, false);
+    let out = run_analysis(
+        pcm_call(path, PROBED_AUDIO, rate, seconds, start, channel),
+        false,
+        false,
+    );
     if out.code != 0 || out.raw.is_empty() {
         return Err(out.stderr);
     }
@@ -328,7 +332,7 @@ pub type Reader<'a> = (usize, &'a mut dyn FnMut(&[f64]));
 /// False when the file cannot be decoded: what was handed over is then no measurement.
 pub fn read_pcm_mono(path: &str, rate: i64, readers: &mut [Reader]) -> bool {
     let mut held: Vec<Vec<f64>> = readers.iter().map(|_| vec![]).collect();
-    let ran = stream_pcm(path, rate, |piece| {
+    let ran = stream_pcm(path, PROBED_AUDIO, rate, |piece| {
         let samples: Vec<f64> = piece.iter().map(|s| *s as f64 / 32768.0).collect();
         for ((step, each), held) in readers.iter_mut().zip(&mut held) {
             held.extend_from_slice(&samples);
@@ -345,9 +349,14 @@ pub fn read_pcm_mono(path: &str, rate: i64, readers: &mut [Reader]) -> bool {
     ran.is_ok()
 }
 
-/// The first audio track as mono samples, a piece at a time, or what ffmpeg says when there are none.
-fn stream_pcm(path: &str, rate: i64, mut each: impl FnMut(&[i16])) -> Result<(), String> {
-    let cmd = guard_input_names(pcm_call(path, rate, None, 0.0, None));
+/// An audio track as mono samples, a piece at a time, or what ffmpeg says when there are none.
+fn stream_pcm(
+    path: &str,
+    track: &str,
+    rate: i64,
+    mut each: impl FnMut(&[i16]),
+) -> Result<(), String> {
+    let cmd = guard_input_names(pcm_call(path, track, rate, None, 0.0, None));
     refuse_url_media(&cmd);
     let limit = limit_for(&cmd);
     let mut any = false;
@@ -368,9 +377,10 @@ fn stream_pcm(path: &str, rate: i64, mut each: impl FnMut(&[i16])) -> Result<(),
     }
 }
 
-/// The call that decodes the first audio track to mono samples on the clock of the file.
+/// The call that decodes an audio track (`a:0`) to mono samples on the clock of the file.
 fn pcm_call(
     path: &str,
+    track: &str,
     rate: i64,
     seconds: Option<f64>,
     start: f64,
@@ -403,7 +413,7 @@ fn pcm_call(
     cmd.extend(
         [
             "-map",
-            &format!("0:{PROBED_AUDIO}"),
+            &format!("0:{track}"),
             "-vn",
             "-af",
             &format!("asetpts=PTS-{origin:.6}/TB,aresample=async=1:first_pts=0{pan}"),

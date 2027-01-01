@@ -1933,7 +1933,10 @@ impl Caption {
             let body = ass_escape_markup(text, !self.karaoke);
             let cue_ms = round_int((end - start) * 100.0).max(1) * 10;
             let mut fx = animate_fx(&self.animate, 0, cue_ms, cue_ms, anchor, rise);
-            fx += &beat::pulse(&self.beats, start, end);
+            // an emoji drawn as a picture stays where it is, and so do the words around it
+            if !text.contains(EMOJI_SENTINEL) {
+                fx += &beat::pulse(&self.beats, start, end);
+            }
             let mut size_fx = String::new();
             let own = self
                 .fit_sizes_out
@@ -2986,7 +2989,8 @@ pub fn main() {
         }
     }
     let mut beats = vec![];
-    if animate == "beat" {
+    // only the captions this run draws itself move
+    if animate == "beat" && ass_arg.is_none() && !alone {
         if word {
             die_hint(
                 "--animate beat and --karaoke-style word both change the size of the letters",
@@ -2994,7 +2998,7 @@ pub fn main() {
             );
         }
         match input.as_deref().filter(|_| truthy(&meta["audio"])) {
-            Some(inp) if !st().dry_run => beats = beat::beats(inp),
+            Some(inp) if !st().dry_run => beats = beat::beats(inp, audio_stream),
             Some(_) => {}
             None => die_hint(
                 "--animate beat goes by the music, and there is no input with sound",
@@ -3268,6 +3272,7 @@ pub fn main() {
             brand_path.clone(),
             brand_font_file.clone(),
             script.clone(),
+            lyrics.clone(),
             brand["logo"].as_str().map(str::to_string),
         ];
         v.extend(srt_tracks.iter().map(|t| Some(t.0.clone())));
@@ -3362,8 +3367,15 @@ pub fn main() {
             if let Some(l) = language_of(&text) {
                 c.language.get_or_insert(l.into());
             }
-            cues = c.lay_out(&sung::cues(&song)).0;
-            c.sung = Some(sung::timed(&mut cues, &song, offset));
+            let lines = sung::cues(&song);
+            cues = c.lay_out(&lines).0;
+            let room = sung::Room {
+                offset,
+                gone: sung::gone(&lines, offset),
+                least: min_duration,
+                until: c.picture_end.unwrap_or(f64::INFINITY),
+            };
+            c.sung = Some(sung::timed(&mut cues, &song, room));
             write_srt(&cues, &path);
             info(&format!("wrote {path} ({} cues)", cues.len()));
             if let Some(all) = &write_words {

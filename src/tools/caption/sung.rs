@@ -35,6 +35,23 @@ pub fn cues(song: &Song) -> Vec<Cue> {
     out
 }
 
+/// How many lines at the start of a song are over before its picture begins, and not shown.
+pub fn gone(cues: &[Cue], offset: f64) -> usize {
+    cues.iter().take_while(|c| c.1 + offset <= 0.0).count()
+}
+
+/// Where the cues of a song may be.
+#[derive(Clone, Copy)]
+pub struct Room {
+    /// How much later all of it is.
+    pub offset: f64,
+    /// So many lines at its start are not shown.
+    pub gone: usize,
+    /// How long a cue stays at least, where there is room, and when the picture ends.
+    pub least: f64,
+    pub until: f64,
+}
+
 /// Each cue a little before and after what is sung, and never over its neighbours.
 fn roomy(cues: &mut [Cue]) {
     let mut free = 0.0;
@@ -49,8 +66,9 @@ fn roomy(cues: &mut [Cue]) {
 }
 
 /// The times of the laid out cues from the letters they hold: a long line can have become two. What is sung
-/// in each comes back. `offset`: how much later all of it is.
-pub fn timed(cues: &mut [Cue], song: &Song, offset: f64) -> Vec<Sung> {
+/// in each comes back.
+pub fn timed(cues: &mut [Cue], song: &Song, room: Room) -> Vec<Sung> {
+    let offset = room.offset;
     let many = |l: &Letter| l.text.chars().filter(|c| counts(*c)).count();
     let flat: Vec<(char, usize, bool)> = (song.letters.iter().enumerate())
         .flat_map(|(k, l)| {
@@ -58,7 +76,9 @@ pub fn timed(cues: &mut [Cue], song: &Song, offset: f64) -> Vec<Sung> {
             all.map(move |(i, c)| (c, k, i == 0))
         })
         .collect();
-    let (mut at, mut out) = (0, vec![]);
+    let shown = |f: &(char, usize, bool)| song.letters[f.1].line >= room.gone;
+    let mut at = flat.iter().position(shown).unwrap_or(flat.len());
+    let mut out = vec![];
     let (mut spans, mut which) = (vec![], vec![]);
     for (n, cue) in cues.iter().enumerate() {
         let here: Vec<char> = strip_markup(&cue.2)
@@ -92,8 +112,13 @@ pub fn timed(cues: &mut [Cue], song: &Song, offset: f64) -> Vec<Sung> {
         which.push(n);
     }
     roomy(&mut spans);
-    for (n, s) in which.into_iter().zip(spans) {
-        (cues[n].0, cues[n].1) = (s.0.max(0.0), s.1);
+    for (k, n) in which.into_iter().enumerate() {
+        let next = spans.get(k + 1).map_or(f64::INFINITY, |s| s.0);
+        let start = spans[k].0.max(0.0);
+        let end = spans[k].1.max(next.min(start + room.least));
+        // what begins after the picture's end stays as it is
+        let until = if start < room.until { room.until } else { end };
+        (cues[n].0, cues[n].1) = (start, end.min(until));
     }
     out
 }
@@ -200,6 +225,13 @@ mod tests {
     use super::*;
     use crate::lyrics::Line;
 
+    const ALL: Room = Room {
+        offset: 0.0,
+        gone: 0,
+        least: 0.0,
+        until: f64::INFINITY,
+    };
+
     fn song(lines: &[&str]) -> Song {
         let text = lines.join("\n");
         let letters = senses::sung::letters(&text).into_iter().enumerate();
@@ -225,7 +257,7 @@ mod tests {
     fn every_letter_fills_at_its_time() {
         let s = song(&["夜、「空」だ", "(oh) I'm here!"]);
         let mut c = cues(&s);
-        let sung = timed(&mut c, &s, 0.0);
+        let sung = timed(&mut c, &s, ALL);
         assert_eq!((c[0].0, c[0].1, c[1].0), (0.5, 3.75, 3.75));
         assert_eq!(
             filling(&c[0].2, c[0].0, &sung[0]),
@@ -238,13 +270,55 @@ mod tests {
     }
 
     #[test]
+    fn a_line_over_before_the_picture_is_not_taken_for_the_next() {
+        let s = song(&["la la la", "la la la"]);
+        let mut c = cues(&s);
+        let gone = gone(&c, -4.0);
+        c.remove(0);
+        let sung = timed(
+            &mut c,
+            &s,
+            Room {
+                offset: -4.0,
+                gone,
+                ..ALL
+            },
+        );
+        assert_eq!((gone, c[0].0, c[0].1), (1, 0.0, 2.9));
+        assert_eq!(sung[0].letters[1], (2, 1.0, 1.5));
+    }
+
+    #[test]
+    fn a_short_line_stays_as_long_as_it_is_asked_to() {
+        let s = song(&["one", "two"]);
+        let mut c = cues(&s);
+        timed(
+            &mut c,
+            &s,
+            Room {
+                least: 3.0,
+                until: 4.0,
+                ..ALL
+            },
+        );
+        assert_eq!((c[0].0, c[0].1, c[1].0, c[1].1), (0.5, 1.75, 1.75, 4.0));
+    }
+
+    #[test]
     fn a_line_that_became_two_is_shown_when_each_is_sung() {
         let s = song(&["one two three four"]);
         let mut c = vec![
             (0.0, 9.0, "one two".into()),
             (0.0, 9.0, "three four".into()),
         ];
-        let sung = timed(&mut c, &s, 10.0);
+        let sung = timed(
+            &mut c,
+            &s,
+            Room {
+                offset: 10.0,
+                ..ALL
+            },
+        );
         assert_eq!((c[0].0, c[0].1), (10.5, 12.75));
         assert_eq!(c[1].0, 12.75);
         let look = |t: &str, how: i8| format!("<{how}{t}>");

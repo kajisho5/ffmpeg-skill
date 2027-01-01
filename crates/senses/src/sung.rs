@@ -7,6 +7,7 @@ use rten_tensor::NdTensor;
 use rten_tensor::prelude::*;
 use std::collections::HashMap;
 use std::path::Path;
+use unicode_segmentation::UnicodeSegmentation;
 
 /// Samples a second of the voice.
 pub const RATE: usize = 16000;
@@ -87,18 +88,25 @@ pub fn letters(text: &str) -> Vec<Letter> {
         let first = out.len();
         let (mut space, mut word, mut mark) = (false, false, String::new());
         let all: Vec<char> = of.chars().collect();
+        // for each character whether it is drawn on the one before it: an accent, a tone, a joined Hindi letter
+        let drawn = of
+            .graphemes(true)
+            .flat_map(|g| (0..g.chars().count()).map(|n| n > 0));
+        let drawn: Vec<bool> = drawn.collect();
         let mut i = 0;
         while i < all.len() {
             let c = all[i];
             i += 1;
+            if drawn[i - 1] && !space && mark.is_empty() && out.len() > first {
+                out.last_mut().unwrap().text.push(c);
+                continue;
+            }
             if c == '《'
                 && let Some(n) = all[i..].iter().position(|c| *c == '》')
             {
                 let reading: Vec<char> = all[i..i + n].to_vec();
                 i += n + 1;
-                let signs = out[first..].iter().rev();
-                let signs = signs.take_while(|l| l.text.chars().next().is_some_and(is_sign));
-                let many = signs.count();
+                let many = read(&out[first..]);
                 let from = out.len() - many;
                 // each sign has its part of the reading
                 for (k, l) in out[from..].iter_mut().enumerate() {
@@ -140,6 +148,28 @@ pub fn letters(text: &str) -> Vec<Letter> {
         }
     }
     out
+}
+
+/// How many letters at the end a reading behind them is for: the signs of one word. Another word begins after a
+/// space, a mark or a word with a reading of its own.
+fn read(line: &[Letter]) -> usize {
+    let mut many = 0;
+    for l in line.iter().rev() {
+        let sign = l
+            .text
+            .chars()
+            .find(|c| c.is_alphanumeric())
+            .is_some_and(is_sign);
+        let closed = many > 0 && l.text.ends_with(|c: char| !c.is_alphanumeric());
+        if !sign || closed || l.sung.is_some() {
+            break;
+        }
+        many += 1;
+        if l.space || l.text.starts_with(|c: char| !c.is_alphanumeric()) {
+            break;
+        }
+    }
+    many
 }
 
 fn is_sign(c: char) -> bool {
@@ -315,7 +345,8 @@ fn together(
             all += 1.0;
             off += f64::from((a.start - b.start).abs() > APART);
         }
-        off > MANY * all
+        let known = signs.whose.iter().any(|k| text[*k].line == n);
+        off > MANY * all || !known
     });
     Song {
         doubtful: doubtful.collect(),
@@ -341,14 +372,24 @@ fn timed(chances: &[Vec<f32>], signs: &Signs, loud: &[f32], text: &[Letter]) -> 
     for (k, l) in text.iter().enumerate() {
         let begins = |k: usize| from[k].map(|t| (second(t) - LATE).max(0.0));
         let start = begins(k).unwrap_or_else(|| {
-            // not known to the model: between the ones that are
+            // not known to the model: between the ones of its line that are, and close to them at the line's end
             let before = (0..k).rev().find_map(|i| Some((i, begins(i)?)));
             let after = (k + 1..text.len()).find_map(|i| Some((i, begins(i)?)));
+            let here = |x: &(usize, f64)| text[x.0].line == l.line;
+            let between = |(i, a): (usize, f64), (j, b): (usize, f64)| {
+                a + (b - a) * (k - i) as f64 / (j - i) as f64
+            };
             match (before, after) {
-                (Some((i, a)), Some((j, b))) => a + (b - a) * (k - i) as f64 / (j - i) as f64,
-                (Some((i, a)), None) => a + 0.2 * (k - i) as f64,
-                (None, Some((j, b))) => (b - 0.2 * (j - k) as f64).max(0.0),
-                (None, None) => 0.0,
+                (Some(a), Some(b)) if here(&a) == here(&b) => between(a, b),
+                (Some(a), b) if here(&a) || b.is_none() => {
+                    let next = b.map_or(f64::INFINITY, |b| between(a, b));
+                    (a.1 + 0.2 * (k - a.0) as f64).min(next)
+                }
+                (a, Some(b)) => {
+                    let last = a.map_or(0.0, |a| between(a, b));
+                    (b.1 - 0.2 * (b.0 - k) as f64).max(last)
+                }
+                _ => 0.0,
             }
         });
         if let Some(b) = out.last_mut() {
@@ -471,11 +512,52 @@ mod tests {
             ["大=だい", "丈=じょ", "夫=うぶ", "さ"]
         );
         assert_eq!(shown("사랑 해"), ["사", "랑", "_해"]);
+        assert_eq!(shown("नमस्ते जी"), ["नमस्ते", "_जी"]);
+        assert_eq!(shown("e\u{301}lan ก้าว"), ["e\u{301}lan", "_ก้าว"]);
         assert_eq!(letters("a\n\n...\nb")[1].line, 1);
         assert_eq!(
             shown("［Verse 1］\n夜\n[Chorus]\n【サビ】\n[a] b"),
             ["夜", "[a]", "_b"]
         );
+    }
+
+    #[test]
+    fn a_reading_is_for_the_word_before_it() {
+        assert_eq!(shown("夜 空《そら》"), ["夜", "空=そら"]);
+        assert_eq!(
+            shown("今日《きょう》空《そら》"),
+            ["今=き", "日=ょう", "空=そら"]
+        );
+        assert_eq!(shown("夜、空《そら》"), ["夜、", "空=そら"]);
+        assert_eq!(shown("「恋《こい》」と"), ["「恋」=こい", "と"]);
+        assert_eq!(
+            shown("「大丈夫《だいじょうぶ》」"),
+            ["「大=だい", "丈=じょ", "夫」=うぶ"]
+        );
+    }
+
+    #[test]
+    fn a_letter_the_model_does_not_know_stays_with_its_line() {
+        let text = letters("あ龘\n龘い龘う\n龘");
+        // the model knows あ in step 50, い in 1000 and う in 1020
+        let signs = Signs {
+            wanted: vec![0, 1, 2, 3],
+            signs: vec![1, 2, 3],
+            whose: vec![0, 3, 5],
+        };
+        let mut c = vec![vec![-0.1, -9.0, -9.0, -9.0]; 1100];
+        for (t, s) in [(50, 1), (1000, 2), (1020, 3)] {
+            c[t] = vec![-9.0; 4];
+            c[t][s] = -0.1;
+        }
+        let song = timed(&c, &signs, &[0.0; 1100], &text);
+        let begins: Vec<f64> = song
+            .iter()
+            .map(|l| (l.start * 100.0).round() / 100.0)
+            .collect();
+        assert_eq!(begins, [0.97, 1.17, 19.77, 19.97, 20.17, 20.37, 20.57]);
+        let heard = together(&c, &c, &signs, &[0.1; 1100 * STEP], &text);
+        assert_eq!(heard.doubtful, [false, false, true]);
     }
 
     #[test]

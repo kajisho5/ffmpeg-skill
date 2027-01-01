@@ -512,6 +512,13 @@ pub fn over(w: &Wish, work: &Work, dir: &str, said: Option<&mut Said>, g: &mut G
                 (middle.0, y * fh - tall / 2.0)
             }
         };
+        // without a named place they stand in the middle as the captions do, clear of the buttons of any app
+        let middle = matches!(w.letters_at, None | Some(At::Side(0.5, _)));
+        let x = if w.place.is_none() && middle {
+            (fw - wide) / 2.0
+        } else {
+            x
+        };
         filled.push(Filled {
             high: (y / fh, (y + tall) / fh),
             span,
@@ -605,6 +612,8 @@ fn laid(w: &Wish, f: &Frame, l: &Wanted, room: f64) -> drawn::Block {
         None => f.width.min(f.height) as f64 * 0.075,
     } as f32;
     let block = draw(size);
-    let k = (widest / block.width.max(1.0)).min(f.height as f32 * 0.9 / block.height.max(1.0));
+    let edges = safe(w, f);
+    let highest = f.height as f32 * (1.0 - edges.top - edges.bottom) as f32;
+    let k = (widest / block.width.max(1.0)).min(highest / block.height.max(1.0));
     if k < 1.0 { draw(size * k) } else { block }
 }

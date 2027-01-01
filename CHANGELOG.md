@@ -11,6 +11,10 @@
 - Words on an upright video stay clear of the buttons of TikTok, Reels and Shorts also when no place is named with `--for`.
 - A face that is followed is not lost for another one beside it where the picture was without a face for a moment, and it is
   followed in videos with one picture a second.
+- **A Chinese script meets the words at the right moment.** Speech models often write 識別 for 识别, or another sign of the same
+  sound; `caption --script` now lays them side by side by their sound as well, also where English names stand between them.
+- `edit --text` without a place stands in the middle of the picture, however many lines it has.
+- `setup` and `update` wait for each other, and an update puts a program back that has gone missing.
 
 ## 5.12.0
 

@@ -12,9 +12,9 @@ const LARGE: i64 = 107;
 const UP: i64 = 50;
 const DOWN: i64 = 230;
 
-/// When the beats of this file's sound fall; refused where it has none to go by.
-pub fn beats(path: &str) -> Vec<f64> {
-    let pcm = decode_whole(path, RATE);
+/// When the beats of one of this file's sound tracks fall; refused where it has none to go by.
+pub fn beats(path: &str, stream: i128) -> Vec<f64> {
+    let pcm = decode_whole(path, &format!("a:{stream}"), RATE);
     let loud: Vec<f64> = (pcm.chunks(STEP))
         .map(|p| {
             let all: f64 = p.iter().map(|s| (*s as f64 / 32768.0).powi(2)).sum();

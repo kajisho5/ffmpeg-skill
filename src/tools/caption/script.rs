@@ -5,6 +5,7 @@
 
 use crate::heard::Word;
 use editing::breaks;
+use pinyin::ToPinyin;
 use std::collections::HashMap;
 use std::ops::{Range, RangeInclusive};
 
@@ -121,13 +122,30 @@ fn anchors(a: &[char], b: &[char], k: usize) -> Vec<(usize, usize)> {
     out
 }
 
-/// For every letter of `b` the letter of `a` it stands for, and whether it is the same one. `begins`: where
-/// in all of `a` a word begins, and in all of `b` a piece; of two equal ways the one that leaves out whole ones.
+/// All of one side's letters: where a word begins, or a piece, and how each sounds (0: nothing is known).
+struct Side {
+    begins: Vec<bool>,
+    sounds: Vec<u32>,
+}
+
+/// How each Chinese sign is said, without its tone. The model often writes 識別 for 识别, or another sign of the
+/// same sound: those belong together. Signs of any other language are not said like this.
+fn sounds(of: &[char], language: &str) -> Vec<u32> {
+    let chinese = matches!(language.split('-').next(), Some("zh" | "yue"));
+    let one = |c: &char| {
+        let said = c.to_pinyin().filter(|_| chinese)?.plain();
+        Some(said.bytes().fold(0, |n, b| n * 31 + u32::from(b)))
+    };
+    of.iter().map(|c| one(c).unwrap_or(0)).collect()
+}
+
+/// For every letter of `b` the letter of `a` it stands for, and whether it is the same one. Of two equal ways
+/// the one that leaves out whole words.
 fn beside(
     a: &[char],
     b: &[char],
     from: (usize, usize),
-    begins: (&[bool], &[bool]),
+    sides: (&Side, &Side),
     out: &mut [Option<(usize, bool)>],
 ) {
     if a.is_empty() || b.is_empty() {
@@ -148,7 +166,7 @@ fn beside(
                     &a[last.0..i],
                     &b[last.1..j],
                     (from.0 + last.0, from.1 + last.1),
-                    begins,
+                    sides,
                     out,
                 );
                 for n in 0..k {
@@ -160,7 +178,7 @@ fn beside(
                 &a[last.0..],
                 &b[last.1..],
                 (from.0 + last.0, from.1 + last.1),
-                begins,
+                sides,
                 out,
             );
         }
@@ -171,7 +189,7 @@ fn beside(
         while i < a.len() && j < b.len() {
             let (to_a, to_b) = ((i + size).min(a.len()), (j + size).min(b.len()));
             let here = (from.0 + i, from.1 + j);
-            beside(&a[i..to_a], &b[j..to_b], here, begins, out);
+            beside(&a[i..to_a], &b[j..to_b], here, sides, out);
             if to_a == a.len() && to_b == b.len() {
                 return;
             }
@@ -186,7 +204,7 @@ fn beside(
         }
         return;
     }
-    // The same letter +8, another one -4; a run of letters of one side only -8 and -4 for each, so that
+    // The same letter +8, another of the same sound +6, any other -4; a run of letters of one side only -8 and -4 for each, so that
     // what belongs together stays together, and +1 where a run begins or ends with a whole word or piece. Three ways to come to a place: a pair, one of `a`, one of `b`.
     const FAR: i32 = i32::MIN / 2;
     let wide = b.len() + 1;
@@ -202,8 +220,8 @@ fn beside(
     };
     let mut row: Vec<[i32; 3]> = vec![[FAR; 3]; wide];
     row[0][0] = 0;
-    let word = |i: usize| i32::from(begins.0[from.0 + i - 1]);
-    let whole = |j: usize| i32::from(begins.1[from.1 + j - 1]);
+    let word = |i: usize| i32::from(sides.0.begins[from.0 + i - 1]);
+    let whole = |j: usize| i32::from(sides.1.begins[from.1 + j - 1]);
     // the run of `b` begins at letter j
     let opens = |j: usize, [x, y, z]: [i32; 3]| alone(2, [x + whole(j), y + whole(j), z]);
     for j in 1..wide {
@@ -219,7 +237,12 @@ fn beside(
         for j in 1..wide {
             let (pair, of_pair) = best([corner[0], corner[1] + word(i), corner[2] + whole(j)]);
             corner = row[j];
-            let same = if a[i - 1] == b[j - 1] { 8 } else { -4 };
+            let sound = sides.0.sounds[from.0 + i - 1];
+            let same = match a[i - 1] == b[j - 1] {
+                true => 8,
+                false if sound != 0 && sound == sides.1.sounds[from.1 + j - 1] => 6,
+                false => -4,
+            };
             let [x, y, z] = row[j];
             let (of_a, from_a) = alone(1, [x + word(i), y, z + word(i)]);
             let (of_b, from_b) = opens(j, row[j - 1]);
@@ -1067,8 +1090,15 @@ fn beside_each_other(heard: &[Word], script: &str, language: &str, spoken_only: 
         }
     }
     let first = |i: usize| i == 0 || of_a[i].0 != of_a[i - 1].0;
-    let words_begin: Vec<bool> = (0..a.len()).map(first).collect();
-    beside(&a, &b, (0, 0), (&words_begin, &begins), &mut met);
+    let of_heard = Side {
+        begins: (0..a.len()).map(first).collect(),
+        sounds: sounds(&a, language),
+    };
+    let of_script = Side {
+        begins,
+        sounds: sounds(&b, language),
+    };
+    beside(&a, &b, (0, 0), (&of_heard, &of_script), &mut met);
     let mut word = vec![false; b.len()];
     for span in spans.iter().filter(|s| !s.is_empty()) {
         word[span.start] = true;
@@ -1077,17 +1107,22 @@ fn beside_each_other(heard: &[Word], script: &str, language: &str, spoken_only: 
 
     // a piece of which next to nothing was heard was not said
     let count = pieces.last().map_or(0, |p| p.1 + 1);
-    let mut each = vec![(0usize, 0usize); count];
+    let mut each = vec![(0f64, 0usize); count];
+    // another sign of the same sound is half of one: two texts that have nothing to do with each other share many
+    let share = |n: usize| match met[n] {
+        Some((_, true)) => 1.0,
+        Some((i, _)) if of_script.sounds[n] != 0 => {
+            f64::from(u8::from(of_script.sounds[n] == of_heard.sounds[i])) / 2.0
+        }
+        _ => 0.0,
+    };
     for ((_, p), span) in pieces.iter().zip(&spans) {
-        each[*p].0 += met[span.clone()]
-            .iter()
-            .filter(|m| matches!(m, Some((_, true))))
-            .count();
+        each[*p].0 += span.clone().map(share).sum::<f64>();
         each[*p].1 += span.len();
     }
     // letters of an alphabet meet by chance far more often than the signs of Chinese or Japanese
     let least = if breaks::unspaced(language) { 0.2 } else { 0.5 };
-    let said = |p: usize| each[p].1 > 0 && each[p].0 as f64 >= least * each[p].1 as f64;
+    let said = |p: usize| each[p].1 > 0 && each[p].0 >= least * each[p].1 as f64;
     // whose letters are left: the words nobody has a use for so far
     let mut free: Vec<bool> = heard.iter().map(|w| !letters(&w.text).is_empty()).collect();
     // where each piece is in what was heard: its first and its last word
@@ -1698,7 +1733,7 @@ fn beside_each_other(heard: &[Word], script: &str, language: &str, spoken_only: 
 
     // letters that met by chance in what was not said do not count
     let same = (0..count).filter(|p| said(*p)).map(|p| each[p].0);
-    let same = same.sum::<usize>() as f64;
+    let same = same.sum::<f64>();
     Spelled {
         rows,
         words,
@@ -1921,6 +1956,48 @@ mod tests {
             .unwrap();
         assert_eq!(at.start, 0.5);
         assert!(s.unsaid.is_empty());
+    }
+
+    #[test]
+    fn chinese_with_other_signs_for_the_same_sound() {
+        let heard = [
+            "語音", "識", "別,", "到", "初", "歐", "時", "又", "還", "能",
+        ];
+        let heard: Vec<Word> = heard
+            .iter()
+            .enumerate()
+            .map(|(n, w)| Word {
+                start: n as f64,
+                end: n as f64 + 1.0,
+                text: w.to_string(),
+                sure: 1.0,
+            })
+            .collect();
+        let s = spelled(&heard, "语音识别，导出OTIO还能", "zh", false);
+        let at = |sign: &str| {
+            let row = s.rows.iter().find(|r| r.script.contains(sign));
+            let row = row.expect("every word of the script has a row");
+            (row.start, row.end)
+        };
+        assert_eq!(at("识"), (1.0, 3.0), "识别 is 識別");
+        assert_eq!(at("导"), (3.0, 5.0), "导出 is 到初");
+        assert_eq!(at("OTIO"), (5.0, 8.0));
+        assert_eq!(at("还").0, 8.0);
+
+        // all of it in the other signs is the same text, and another text is not
+        let long = said("這個 視頻 說的是 怎樣 讓 觀眾 聽懂 複雜的 問題 請 訂閱 頻道");
+        let share = |script: &str| {
+            let s = spelled(&long, script, "zh", false);
+            s.heard.max(s.written)
+        };
+        assert!(share("这个视频说的是怎样让观众听懂复杂的问题，请订阅频道。") > 0.6);
+        for other in [
+            "今天天气很好，我们去公园散步，然后在湖边喝茶。",
+            "做红烧肉要先把肉切成小块，放进锅里用小火慢慢炖。",
+            "火车晚点了两个小时，大家都坐在候车室里看手机。",
+        ] {
+            assert!(share(other) < 0.3, "{other}: {}", share(other));
+        }
     }
 
     #[test]
