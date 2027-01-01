@@ -529,12 +529,16 @@ fn moved(
         .collect();
     whole.sort_by(|a, b| a.0.total_cmp(&b.0));
     // how far they reach without a gap, from where the earlier of the two begins
-    let reach = whole
-        .iter()
-        .fold(own.min(other) + AUDIO_WINDOW, |to, (start, end)| {
-            if *start <= to { to.max(*end) } else { to }
-        });
-    let all = reach >= own.min(other) + length - AUDIO_WINDOW;
+    let begin = own.min(other);
+    let reach = whole.iter().fold(begin, |to, (start, end)| {
+        let late = if to > begin { 1e-6 } else { AUDIO_WINDOW };
+        if *start <= to + late {
+            to.max(*end)
+        } else {
+            to
+        }
+    });
+    let all = reach > begin && reach >= begin + length - AUDIO_WINDOW;
     ((own - other).abs() > AUDIO_WINDOW && !all).then(|| {
         format!("the {what} starts {own:.2} s into this file and {other:.2} s into the reference")
     })

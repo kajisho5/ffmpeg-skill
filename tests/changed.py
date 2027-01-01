@@ -3486,6 +3486,13 @@ def a_copy_shows_nothing_from_before_the_cut(run):
     run.make("-i numbered.mp4 -c copy", "numbered.ts")
     run("cut numbered.ts --start 1.4 --end 3 --smart -o x.mp4")
     assert abs(brightness(run, "x.mp4")[0] - (16 + 42 * .8)) < .7, brightness(run, "x.mp4")[:4]
+    # and its sound is where it was in the picture, in one piece and in two
+    run.make("-f lavfi -i testsrc2=s=160x90:r=25:d=5 -f lavfi -i \"sine=2000:r=48000:d=5,volume=0:enable='not(between(t,2,2.4))'\" "
+             "-c:v libx264 -preset ultrafast -g 25 -pix_fmt yuv420p -c:a aac", "marked.ts")
+    for call, at in (("--start 1.5 --end 4", .5), ("--start 1.5 --end 4 --accurate", .5), ("--segments 0.5-1,1.7-3", .8)):
+        run(f"cut marked.ts {call} -o x.mp4")
+        first, last = heard(run, "x.mp4", 2000)
+        assert abs(first - at) < .08 and abs(last - at - .4) < .08, (call, first, last)
     # what lies before the beginning of such a cut is not played by a loop of it either
     run("cut numbered.mp4 --start 1.4 --end 4 -o piece.mp4")
     run("loop piece.mp4 --count 2 -o x.mp4")
@@ -3520,6 +3527,12 @@ def a_track_out_of_step_is_no_unchanged_one(run):
         got = rows(run("check moved.mov --compare ref.mov --expect-changed none --expect-audio-changed " + said))
         assert "into this file" not in str(got["audio_change_scope"]), got["audio_change_scope"]
     run("check ref.mov --compare ref.mov --expect-changed none --expect-audio-changed none")
+    # nor is a sound that is over in two tenths of a second
+    run.make("-i a.mp4 -t 0.2 -map 0:v -map 0:a -c:v libx264 -preset ultrafast -c:a pcm_s16le", "blip.mov")
+    run.make("-i a.mp4 -itsoffset 1 -i blip.mov -map 0:v -map 1:a -c:v libx264 -preset ultrafast -c:a copy", "blip-late.mov")
+    run.make("-i a.mp4 -i blip.mov -map 0:v -map 1:a -c:v libx264 -preset ultrafast -c:a copy", "blip-ref.mov")
+    got = rows(run("check blip-late.mov --compare blip-ref.mov --expect-audio-changed none", fails=1))
+    assert "1.00 s into this file" in str(got["audio_change_scope"]), got["audio_change_scope"]
 
 
 @case
@@ -3715,7 +3728,14 @@ def a_look_shows_what_stands_on_the_screen_then(run):
     assert luma(run, "dark.png")[0] < 60 < 180 < luma(run, "light.png")[0], (luma(run, "dark.png"), luma(run, "light.png"))
     doc = run("look a.mp4 --at 1 --at 2 -o two.png")
     assert doc["verified"], doc
-    assert run("verify a.mp4 --quick --out tried")["verified"]
+    # the steps that only read have no file of their own to find good, and the rest is verified all the same
+    quick = ["probe", "cut copy", "cut accurate", "fit 9:16", "caption", "export x"]
+    whole = ["probe", "cut copy", "cut accurate", "fit 9:16", "caption", "overlay text", "look sheet", "probe analyze", "export x",
+             "loudness measure", "silence list"]
+    for more, wanted in (("--quick", quick), ("", whole)):
+        doc = run(f"verify a.mp4 {more} --out tried --overwrite")
+        names = [s["step"] for s in doc["files"][0]["steps"]]
+        assert doc["verified"] and names == wanted, (names, doc)
 
 
 @case

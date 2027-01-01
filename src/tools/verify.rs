@@ -274,6 +274,9 @@ fn write_cues(path: &str, overwrite: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// The steps that write no file: `verified: false` says of them that there was none to look at.
+const READS: [&str; 2] = ["loudness measure", "silence list"];
+
 /// step(name, argv, timeout): one step run as its tool and what it said.
 fn step(name: &str, argv: &[String], timeout: f64, overwrite: bool, fast: bool) -> Value {
     if argv[0] == CHECK_HDR {
@@ -863,7 +866,8 @@ pub fn main() {
             .flat_map(|f| f["steps"].as_array().cloned().unwrap_or_default())
             .map(|mut s| {
                 // a step that ran to its end, and then did not find its own file to be what was asked for
-                if s["verified"] == false {
+                let writes = !s["step"].as_str().is_some_and(|n| READS.contains(&n));
+                if writes && s["verified"] == false {
                     s["ok"] = json!(false);
                 }
                 s

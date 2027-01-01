@@ -21,7 +21,9 @@ pub fn put(from: &str, to: &str) -> io::Result<()> {
         return Err(first);
     }
     copy(from, to)?;
-    std::fs::remove_file(from)
+    // the whole file is at `to` now, and a name left over at `from` does not take that back
+    let _ = std::fs::remove_file(from);
+    Ok(())
 }
 
 /// The bytes of `from` at `to`, whole. Not its mode: `to` is a new file of this run.

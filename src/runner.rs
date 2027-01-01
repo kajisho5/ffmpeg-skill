@@ -647,7 +647,7 @@ fn interrupted(cmd: &[String]) -> ! {
     if !cmd.is_empty() {
         cleanup_partial_output(cmd);
     }
-    give_back();
+    undo();
     let signum = crate::signals::pending();
     let (kept, clause) = kept_clause();
     die_with(
@@ -744,7 +744,7 @@ pub fn limit_for(cmd: &[String]) -> Option<f64> {
 
 pub fn timed_out(cmd: &[String], seconds: f64) -> ! {
     cleanup_partial_output(cmd);
-    give_back();
+    undo();
     let advice = if is_ffmpeg(cmd) || seconds < PROBE_TIMEOUT {
         "Raise --timeout (or FFMPEG_SKILL_TIMEOUT) if the job is genuinely that long, or check the input for a stall".to_string()
     } else {
@@ -2203,7 +2203,9 @@ pub fn drop_earlier_pass() {
     let earlier = st().earlier_pass.take();
     if let Some(earlier) = earlier {
         let key = realpath(&earlier);
-        let _ = std::fs::remove_file(&earlier);
+        if crate::bounds::is_as_left(&earlier) {
+            let _ = std::fs::remove_file(&earlier);
+        }
         st().written.remove(&key);
         put_back(&earlier);
     }
@@ -2238,7 +2240,9 @@ pub fn make_again(output: &str) {
 }
 
 /// The run was stopped before it could say that what it wrote is good: the files it took the place of are back.
-fn give_back() {
+/// A pass that was to be made again goes first: afterwards its name stands for the file that came back.
+fn undo() {
+    drop_earlier_pass();
     let old: Vec<String> = {
         let s = st();
         let done = |o: &String| s.delivered.iter().any(|(d, _)| realpath(d) == realpath(o));
@@ -3907,4 +3911,35 @@ pub fn default_selection_maps(meta: &Value, dst: &str) -> Vec<String> {
         ]);
     }
     maps
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_run_stopped_between_two_passes_gives_the_old_file_back() {
+        let dir = tempfile_dir();
+        let path = dir.join("out.mp4").to_string_lossy().into_owned();
+        crate::files::own(&path, "old").unwrap();
+        keep_old(&path);
+        // a file of its own, as each pass is: the old one has a second name
+        let pass = format!("{path}.pass");
+        crate::files::own(&pass, "the first pass").unwrap();
+        crate::files::put(&pass, &path).unwrap();
+        remember(&path);
+        make_again(&path);
+        undo();
+        // what ends the run asks for the same again
+        drop_earlier_pass();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "old");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn tempfile_dir() -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("ffskill-two-passes-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
 }
