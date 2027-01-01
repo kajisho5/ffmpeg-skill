@@ -20,6 +20,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import traceback
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -3896,10 +3897,15 @@ def no_edit_is_changed_under_way_by_an_update(run):
     env, here, all_of_it, site = a_home_with_it(run, "under way")
     v10 = newer(here, 1)
     release(run, site, says_it_is(run, run.program, v10), v10)
-    with subprocess.Popen([here, "edit", "long.mp4", "-o", "slow.mp4", "--size", "3840x2160", "--overwrite"],
-                          cwd=run.at, env=dict(os.environ, **env), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as edit:
-        time.sleep(1)
-        assert edit.poll() is None, "the edit has ended too early to be of use"
+    # one that lasts for a minute, in a folder of its own: it is stopped below, and what it may leave is for no other case to find
+    at_work = run.at / "an edit at work"
+    at_work.mkdir()
+    with subprocess.Popen([here, "edit", run.at / "long.mp4", "-o", "slow.mp4", "--size", "7680x4320"],
+                          cwd=at_work, env=dict(os.environ, **env), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as edit:
+        end = time.time() + 60
+        while not any(p.name.startswith(".slow.ffskill-") for p in at_work.iterdir()) and edit.poll() is None and time.time() < end:
+            time.sleep(.05)
+        assert edit.poll() is None and time.time() < end, "the edit never began, or has ended too early to be of use"
         was = all_of_it()
         doc = run("update --no-overwrite", env=env, fails=1)
         assert "is working on something" in doc["error"]["message"] and all_of_it() == was, doc
@@ -3914,8 +3920,8 @@ def no_edit_is_changed_under_way_by_an_update(run):
         while time.time() < end and "another update" in run("update --no-overwrite", env=env, fails=1)["error"]["message"]:
             time.sleep(.2)
         assert time.time() < end and edit.poll() is None and all_of_it() == was
-        edit.kill()
-    for _ in range(50): # ffmpeg, which it had started, may hold on for a moment
+        edit.terminate()
+    for _ in range(50): # on Windows ffmpeg, which it had started, may hold on for a moment
         if run("update --no-overwrite", env=env, fails=None).get("updated"):
             break
     assert version_at(here) == v10
@@ -5049,8 +5055,7 @@ def make_short_takes_the_words_edit_has_for_what_it_does_by_itself(run):
 
 @case
 def letters_of_an_upright_video_stand_clear_of_an_apps_buttons(run):
-    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=0x204060:size=640x360:rate=10:duration=3",
-                    "-pix_fmt", "yuv420p", "wide.mp4"], cwd=run.at, check=True)
+    run.make("-f lavfi -i color=0x204060:size=640x360:rate=10:duration=3 -pix_fmt yuv420p", "wide.mp4")
     (run.at / "low.srt").write_text("1\n00:00:00,000 --> 00:00:03,000\nWords down here\n")
 
     def under(more):
@@ -5174,7 +5179,8 @@ def main() -> int:
                     print(f"ok    {name}", flush=True)
                 except Exception as e:
                     failed += 1
-                    said = str(e) if isinstance(e, AssertionError) else f"{type(e).__name__}: {e}"
+                    line = [t.lineno for t in traceback.extract_tb(e.__traceback__) if t.filename == __file__][-1]
+                    said = str(e) if isinstance(e, AssertionError) else f"line {line}: {type(e).__name__}: {e}"
                     print(f"FAIL  {name}\n      " + said[:1500].replace("\n", "\n      "), flush=True)
             return failed
         finally:
