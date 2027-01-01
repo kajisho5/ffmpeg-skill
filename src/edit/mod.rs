@@ -660,7 +660,7 @@ fn checked(w: &Wish, work: &Work) -> Vec<Condition> {
         let mut said = std::collections::HashSet::new();
         let videos = work.parts.iter().map(|p| &p.src).filter(|s| !s.still);
         for s in videos.filter(|s| said.insert(&s.path)) {
-            s.seen_through();
+            s.had_alpha();
         }
     }
     let mut out = vec![];

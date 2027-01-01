@@ -2,7 +2,7 @@
 
 ## 5.13.1
 
-- `ffmpeg-skill edit` says so when the video was transparent and what was made of it is not.
+- `ffmpeg-skill edit` says so when the video had an alpha channel and what was made of it has none.
 - A picture with a sound under it: the length to write for the whole sound is right with `--sound-delay` too, and `--from` and
   `--to`, which cannot stand beside it, are named as what to leave out.
 - Lyrics with `--offset` and `--fit-size-scope cue`: each line keeps the size that was found for it also where a line before it

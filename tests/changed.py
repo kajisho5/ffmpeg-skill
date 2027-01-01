@@ -5146,14 +5146,18 @@ def lyrics_say_what_they_need(run):
 
 
 @case
-def an_edit_says_when_what_was_transparent_is_filled(run):
+def an_edit_says_when_an_alpha_channel_is_gone(run):
     run.make("-f lavfi -i color=red@0.5:s=320x180:r=25:d=2,format=yuva444p10le -c:v prores_ks -profile:v 4444", "clear.mov")
     run.make("-f lavfi -i color=red@0.5:s=320x180:r=25:d=2,format=yuva420p -c:v libvpx-vp9 -auto-alt-ref 0 -b:v 200k", "clear.webm")
     def said(words):
-        return [n for n in run(words + " --overwrite").get("notes") or [] if "transparent" in n]
+        return [n for n in run(words + " --overwrite").get("notes") or [] if "alpha" in n]
     for clip in ("clear.mov", "clear.webm"):
         # twice in it, said once
         assert len(said(f"edit {clip} {clip} --speed 2 -o filled.mp4")) == 1, clip
+    # stored with such a channel and opaque all over: that it is transparent is not claimed
+    run.make("-f lavfi -i testsrc2=s=320x180:r=25:d=2 -pix_fmt bgra -c:v ffv1", "screen.mkv")
+    note = said("edit screen.mkv --speed 2 -o filled.mp4")
+    assert len(note) == 1 and "has an alpha channel" in note[0] and "is transparent and" not in note[0], note
     # its picture taken over as it is: nothing is lost, and nothing is said
     assert not said("edit clear.mov --tag title=Clear -o kept.mov") and not said("edit a.mp4 --speed 2 -o filled.mp4")
     assert "yuva" in subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "stream=pix_fmt", "-of", "csv=p=0", "kept.mov"], cwd=run.at, text=True)
