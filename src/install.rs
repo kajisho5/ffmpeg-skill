@@ -657,7 +657,14 @@ pub fn as_before(kept: &Path, files: &[(PathBuf, Option<Vec<u8>>)]) -> io::Resul
     }
     // a second name of the same file, on Windows, is the one that was put there last
     if !same && !cfg!(unix) {
-        put_on_path(&own_place());
+        let program = own_place();
+        let named = path_folder().map(|d| d.join(ffskill::os::program(NAME)));
+        if let Some(at) = named.filter(|at| is_our_link(at, &program))
+            && put_on_path(&program).is_none()
+        {
+            let why = format!("{} is another version's", at.display());
+            all = all.and(Err(io::Error::other(why)));
+        }
     }
     all
 }
@@ -806,8 +813,8 @@ pub fn run(a: &Parsed) {
             files.join(", ")
         ));
     }
-    if a.str("dir").is_some() {
-        crate::update::remember(&all[all.len() - 1].folder);
+    if let Some(d) = a.str("dir") {
+        crate::update::remember(&PathBuf::from(d).join(NAME));
     }
     lines.push(match &on_path {
         Some(at) => format!("program: {NAME}, by {}", at.display()),

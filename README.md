@@ -45,7 +45,8 @@ To caption what is said, and to take the ums out, it needs something to listen w
 Everything else works without it.
 
 **A new version:** `ffmpeg-skill update`, or ask your agent to do it. The program and its instructions change together or not at
-all, `update --rollback` goes back, and `update --auto on` does it once a day without being asked. That is off until you turn it on.
+all, `update --rollback` goes back, and `update --auto on` lets it do so by itself, about once a day, when ffmpeg-skill is used. That is off until you turn
+it on, and it never happens in CI or where `FFMPEG_SKILL_ROOTS` limits the folders.
 
 <details>
 <summary>For an app without a shell: the same as an MCP server</summary>

@@ -180,7 +180,12 @@ impl Cache {
 
     /// Where that answer is kept.
     pub fn place(&self, what: &str, depends: &Value) -> Option<PathBuf> {
-        let name = sha256_hex(format!("{EDITION}|{}|{what}|{depends}", self.about).as_bytes());
+        // what somebody did is theirs in every version; what was found out is found out again by another
+        let edition = match what {
+            "edit" | "made" | "question" => "theirs".to_string(),
+            _ => EDITION.to_string(),
+        };
+        let name = sha256_hex(format!("{edition}|{}|{what}|{depends}", self.about).as_bytes());
         Some(
             self.folder
                 .as_ref()?

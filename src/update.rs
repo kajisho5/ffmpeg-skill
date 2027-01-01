@@ -14,6 +14,7 @@ use ffskill::state::{die_hint, st};
 use miniz_oxide::inflate::decompress_to_vec_with_limit;
 use serde_json::{Value, json};
 use std::fs::{File, TryLockError};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, PoisonError};
@@ -345,31 +346,40 @@ fn before() -> PathBuf {
 fn switch(new: &Path, work: &Path) -> Result<Vec<String>, Wrong> {
     let agents = agents_with_it(&named());
     let folders: Vec<&Path> = agents.iter().map(|a| a.1.as_path()).collect();
-    let files: Vec<_> = folders
-        .iter()
-        .flat_map(|d| files_of(d))
-        .map(|f| {
-            let was = std::fs::read(&f).ok();
-            (f, was)
-        })
-        .collect();
+    let unchanged = |what: String| (what, "nothing was changed".to_string());
+    let mut files = vec![];
+    for f in folders.iter().flat_map(|d| files_of(d)) {
+        let was = match std::fs::read(&f) {
+            Ok(text) => Some(text),
+            Err(e) if e.kind() == ErrorKind::NotFound => None,
+            Err(e) => {
+                return Err(unchanged(format!("{} cannot be read: {e}", f.display())));
+            }
+        };
+        files.push((f, was));
+    }
     let old = work.join("old");
     let kept = old.join(ffskill::os::program("ffmpeg-skill"));
-    let copied = std::fs::create_dir_all(&old).and_then(|()| std::fs::copy(own_place(), &kept));
-    copied.and_then(|_| executable(&kept)).map_err(|e| {
-        (
-            format!("the version that is here could not be kept: {e}"),
-            "nothing was changed".to_string(),
-        )
-    })?;
+    std::fs::create_dir_all(&old)
+        .and_then(|()| std::fs::copy(own_place(), &kept))
+        .and_then(|_| executable(&kept))
+        .and_then(|()| written_down(&old, &files))
+        .map_err(|e| unchanged(format!("the version that is here could not be kept: {e}")))?;
     if let Err(why) = place(new, &folders, work) {
         return Err((
             format!("the new version could not be put in place: {why}"),
             match as_before(&kept, &files) {
                 Ok(()) => "everything is as it was before".into(),
-                Err(e) => format!(
-                    "not everything could be put back ({e}). `npx -y ffmpeg-skill@latest setup` writes all of it again"
-                ),
+                Err(e) => {
+                    let safe = own_folder().join(format!("before-update-{}", now()));
+                    let at = match std::fs::rename(&old, &safe) {
+                        Ok(()) => format!("What was here before is in {}", safe.display()),
+                        Err(e) => format!("What was here before could not be kept either: {e}"),
+                    };
+                    format!(
+                        "not everything could be put back ({e}). {at}; `npx -y ffmpeg-skill@latest setup` writes the program and the instructions again"
+                    )
+                }
             },
         ));
     }
@@ -379,6 +389,21 @@ fn switch(new: &Path, work: &Path) -> Result<Vec<String>, Wrong> {
         eprintln!("warning: the version before could not be kept for --rollback: {e}");
     }
     Ok(agents.into_iter().map(|a| a.0).collect())
+}
+
+/// The files as they are, in `folder`, each with a number, and where they were in PLACES.txt: should they not come
+/// back by themselves, somebody can put them back.
+fn written_down(folder: &Path, files: &[(PathBuf, Option<Vec<u8>>)]) -> std::io::Result<()> {
+    let mut places = String::new();
+    for (i, (at, was)) in files.iter().enumerate() {
+        if let Some(text) = was {
+            let name = at.file_name().unwrap_or_default().to_string_lossy();
+            let name = format!("{}-{name}", i + 1);
+            std::fs::write(folder.join(&name), text)?;
+            places += &format!("{name}: {}\n", at.display());
+        }
+    }
+    std::fs::write(folder.join("PLACES.txt"), places)
 }
 
 fn notes() -> PathBuf {
@@ -396,10 +421,19 @@ fn known() -> Value {
 }
 
 fn note(changes: &[(&str, Value)]) -> std::io::Result<()> {
+    change(|all| {
+        for (name, v) in changes {
+            all[*name] = v.clone();
+        }
+    })
+}
+
+/// One at a time, from reading to writing: a run that notes when to look again must not undo `--auto off`.
+fn change(f: impl FnOnce(&mut Value)) -> std::io::Result<()> {
+    let turn = lock_file("notes");
+    let _ = turn.as_ref().map(File::lock); // a file system without locks goes on as it did
     let mut all = known();
-    for (name, v) in changes {
-        all[*name] = v.clone();
-    }
+    f(&mut all);
     let new = notes().with_extension(format!("{}.part", std::process::id()));
     std::fs::write(&new, format!("{all}\n"))?;
     std::fs::rename(&new, notes()).inspect_err(|_| {
@@ -408,7 +442,10 @@ fn note(changes: &[(&str, Value)]) -> std::io::Result<()> {
 }
 
 fn named() -> Vec<PathBuf> {
-    let all = known();
+    places(&known())
+}
+
+fn places(all: &Value) -> Vec<PathBuf> {
     let all = all["places"].as_array().into_iter().flatten();
     all.filter_map(Value::as_str).map(PathBuf::from).collect()
 }
@@ -419,16 +456,22 @@ pub fn remember(folder: &Path) {
         return;
     };
     let real = |d: &Path| std::fs::canonicalize(d).unwrap_or_else(|_| d.into());
-    let mut all = named();
-    // not the folders every update looks into, and not what an update has for itself
-    if folder.starts_with(real(&own_folder()))
-        || agents_with_it(&all).iter().any(|(_, d)| real(d) == folder)
+    // not what an update has for itself, and not the folders every update looks into
+    let of_an_update = (works().map(|e| real(&e.path()))).any(|d| folder.starts_with(d));
+    if of_an_update
+        || agents_with_it(&named())
+            .iter()
+            .any(|(_, d)| real(d) == folder)
     {
         return;
     }
-    all.retain(|d| d.is_dir());
-    all.push(folder);
-    if let Err(e) = note(&[("places", json!(all))]) {
+    let noted = change(|all| {
+        let mut others = places(all);
+        others.retain(|d| d.is_dir() && *d != folder);
+        others.push(folder);
+        all["places"] = json!(others);
+    });
+    if let Err(e) = noted {
         eprintln!(
             "warning: {} cannot be written, so `ffmpeg-skill update` will not know this folder: {e}",
             notes().display()
@@ -732,6 +775,7 @@ pub fn leftovers() -> Vec<PathBuf> {
         notes(),
         bin.join("in-use"),
         bin.join("updating"),
+        bin.join("notes"),
     ];
     all.extend(works().map(|e| e.path()));
     all

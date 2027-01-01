@@ -3629,10 +3629,20 @@ def uninstall_takes_what_setup_wrote(run):
     assert not folder.exists()
 
 
+def chip_of(program):
+    """What the program was built for, out of its own head: on a Mac with an Apple chip the one for Intel runs too."""
+    head = program.read_bytes()[:20]
+    if head[:4] == b"\xcf\xfa\xed\xfe":
+        return {0x01000007: "x64", 0x0100000c: "arm64"}[int.from_bytes(head[4:8], "little")]
+    if head[:4] == b"\x7fELF":
+        return {62: "x64", 183: "arm64"}[int.from_bytes(head[18:20], "little")]
+    return "x64" # Windows has one
+
+
 def release(run, folder, program, version, wrong=False):
     """A release as npm/release.py makes one, for this system alone, in a folder that stands for the website."""
     system = {"Linux": "linux", "Darwin": "darwin", "Windows": "win32"}[platform.system()]
-    chip = "x64" if os.name == "nt" or platform.machine().lower() in ("x86_64", "amd64") else "arm64"
+    chip = chip_of(run.program)
     name = "ffmpeg-skill.exe" if os.name == "nt" else "ffmpeg-skill"
     at, last = folder / "download" / f"v{version}", folder / "latest/download"
     for d in (at, last):
@@ -3720,14 +3730,23 @@ def an_update_is_all_of_it_or_nothing(run):
     (other / "LICENSE").unlink()
     (other / "LICENSE").mkdir()
     (other / "LICENSE/mine").write_text("keep")
-    assert "put in place" in do(fails=1)["error"]["message"] and all_of_it() == was
+    assert "cannot be read" in do(fails=1)["error"]["message"] and all_of_it() == was
     assert (other / "LICENSE/mine").read_text() == "keep" and version_at(here) == first
     shutil.rmtree(other / "LICENSE")
+    # the second agent fails after the first one has it: an earlier setup was stopped there
+    half = other.parent / "ffmpeg-skill.tmp-1"
+    (half / "original").mkdir(parents=True)
+    (half / "original/SKILL.md").write_text("mine")
+    error = do(fails=1)["error"]
+    assert "put in place" in error["message"] and "as it was before" in error["hint"], error
+    assert all_of_it() == was and version_at(here) == first
+    shutil.rmtree(half)
     was = plain
     # a folder that was given by hand is known too, and so is ~/.claude where CLAUDE_CONFIG_DIR leads elsewhere
-    run(["setup", "--dir", "team skills", "--no-ffmpeg", "--no-overwrite"], env=env)
+    run(["setup", "--dir", "team skills", "--claude", "--no-ffmpeg", "--no-overwrite"], env=env)
+    run(["setup", "--dir", str(here.parent.parent / "own"), "--no-ffmpeg", "--no-overwrite"], env=env)
     run(["setup", "--claude", "--no-ffmpeg", "--no-overwrite"], env=dict(env, CLAUDE_CONFIG_DIR=str(Path(env["HOME"]) / ".claude")))
-    places = [run.at / "team skills/ffmpeg-skill/SKILL.md", *(Path(env["HOME"]) / d / "skills/ffmpeg-skill/SKILL.md" for d in ("", ".claude", ".cursor"))]
+    places = [run.at / "team skills/ffmpeg-skill/SKILL.md", here.parent.parent / "own/ffmpeg-skill/SKILL.md", *(Path(env["HOME"]) / d / "skills/ffmpeg-skill/SKILL.md" for d in ("", ".claude", ".cursor"))]
     for f in places:
         f.write_bytes(b"---\nname: ffmpeg-skill\n---\nold")
     # one that was stopped half way leaves a folder, and another program of the name can be the first on PATH
@@ -3738,7 +3757,7 @@ def an_update_is_all_of_it_or_nothing(run):
     first_on_path.mkdir()
     shutil.copy(run.program, first_on_path)
     doc = run("update --no-overwrite", env=dict(env, PATH=f"{first_on_path}{os.pathsep}{os.environ['PATH']}"))
-    assert (doc["from"], doc["version"], doc["updated"]) == (first, v10, True) and len(doc["agents"]) == 4, doc
+    assert (doc["from"], doc["version"], doc["updated"]) == (first, v10, True) and len(doc["agents"]) == 5, doc
     assert "another place" in doc["warnings"][0], doc
     assert version_at(here) == v10 and {f.read_bytes() for f in places} == {was[1]} == {was[2]}
     # back, and forth again
@@ -3756,6 +3775,7 @@ def an_update_is_all_of_it_or_nothing(run):
                 fcntl.flock(lock, fcntl.LOCK_UN)
                 assert "duration" in p.stdout.read().decode()
     # nothing of it stays behind
+    shutil.rmtree(here.parent.parent / "own")
     (here.parent / "ffmpeg-skill.old-1.exe").write_bytes(b"")
     run("setup --claude --uninstall --no-overwrite", env=dict(env, CLAUDE_CONFIG_DIR=str(Path(env["HOME"]) / ".claude")))
     run("setup --uninstall --no-overwrite", env=env)
@@ -4966,6 +4986,9 @@ def main() -> int:
     ap.add_argument("--only", default="")
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 1, help="cases at the same time (default: one for each processor)")
     args = ap.parse_args()
+    program = args.program.resolve()
+    if os.name == "nt" and not program.suffix:
+        program = program.with_suffix(".exe")
     cases = queue.SimpleQueue()
     stopped = []
     checked = 0
@@ -4979,7 +5002,7 @@ def main() -> int:
         at = Path(tempfile.mkdtemp(prefix="ffskill-changed-"))
         failed = 0
         try:
-            run = Box(args.program.resolve(), at.resolve())
+            run = Box(program, at.resolve())
             while not stopped:
                 try:
                     f = cases.get_nowait()
