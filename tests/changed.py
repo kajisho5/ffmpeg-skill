@@ -4590,6 +4590,22 @@ def the_guides_come_from_the_program(run):
 
 
 @case
+def the_result_has_the_call_that_puts_a_word_right(run):
+    env = listener(run, [("Say", .2, .5), ("nice", .5, .8), ("things", .8, 1.2), ("about", 1.2, 1.6), ("Mona.", 1.6, 2.0)])
+    for more, name in (("", "it's a clip.mp4"), ("--record", "b.mp4")):
+        argv = f'make short a.mp4 --for reels --title "On air" {more} -o "{name}"'
+        got = run(argv, env=env)
+        call = got["to_fix_a_word"]
+        assert call.startswith("ffmpeg-skill make short ") and "--fix" in call and name[:-4] in call, call
+        words = shlex.split(call.replace("HEARD=RIGHT", "nice=kind"))
+        now = run(shlex.join(words[1:]) + " --details", env=env)
+        said = " ".join(c[2].replace("\n", " ") for c in now["captions"])
+        assert said == "Say kind things about Mona." and now["output"] == name[:-4] + "-fixed.mp4", (said, now["output"])
+        assert abs(now["probe"]["duration"] - got["seconds"]) < .1 and now["edit"]["title"] == "On air", now["edit"]
+    assert "to_fix_a_word" not in run("make short a.mp4 --no-captions -o none.mp4", env=env)
+
+
+@case
 def make_short_takes_the_words_edit_has_for_what_it_does_by_itself(run):
     (run.at / "w.srt").write_text("1\n00:00:00,500 --> 00:00:01,500\nhello\n")
     run("make short a.mp4 --captions w.srt --no-pauses --no-ums -o s.mp4 --dry-run")

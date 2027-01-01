@@ -98,14 +98,15 @@ When the person has the script that was read out, `caption IN --script script.tx
 and timed by the voice; say what the result lists under `not_said` and `not_in_script`, and have each time under `opposite`
 listened to: there the script may say the opposite of the voice. `--spoken-only` leaves out single words nobody said, too.
 `--write-words words.json` keeps every word of both, and what the captions did with it.
-Use that file with `edit` or `make short`.
+Use the `.srt` with `edit` or `make short --captions talk.srt`.
 To have them in another look: `--size 24 --color yellow --box` (see `caption --help`).
 For captions to lay over the video in another program, `caption IN --srt talk.srt --captions-only -o captions.mov` (transparent;
 also `.webm`), or `--captions-only green -o captions.mp4` where the program takes no transparency.
 
 ## Change one thing later
 
-With `--record`, `make short` writes `NAME.record.json` beside the clip. To correct that clip, do not make it anew:
+A word of the captions is wrong: call `make short` again with `--fix "HEARD=RIGHT"` and another `-o`; its result has the whole
+call. Do not edit subtitle files by hand for that. With `--record`, `make short` writes `NAME.record.json` beside the clip. To correct that clip, do not make it anew:
 `make short TALK --from-record NAME.record.json --fix "HEARD=RIGHT" -o fixed.mp4` (also `--cut`, `--title`, `--style`) leaves the
 cuts, the sound and the other captions as they were. `ffmpeg-skill record FILE` says what was cut, why, and what failed.
 The record holds what is said and where faces are: say so before it is shared.

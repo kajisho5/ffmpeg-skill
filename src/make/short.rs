@@ -407,7 +407,7 @@ fn ask(
     let long: f64 = kept.iter().map(|k| k.1 - k.0).sum();
     let own =
         |s: &sentences::Sentence| pace::moved_near(s.end, kept) - pace::moved_near(s.start, kept);
-    let next = format!("{} --keep NUMBERS", same_call());
+    let next = format!("{} --keep NUMBERS", same_call(&["--keep", "--part"]));
     let why = format!(
         "without its pauses this is {long:.1} s and may be {most:.0} s: name the sentences to keep"
     );
@@ -475,13 +475,13 @@ fn ask(
 fn shared() -> String {
     format!(
         "four agents can read a quarter each: {} --sentences --part 1/4 (to 4/4); the numbers are the same",
-        same_call()
+        same_call(&["--keep", "--part"])
     )
 }
 
-/// This call again, without what the next one says anew: the sentences are counted in what these captions and
+/// This call again, without what the next one says `anew`: the sentences are counted in what these captions and
 /// stretches leave, and the clip is made as it was asked for.
-fn same_call() -> String {
+fn same_call(anew: &[&str]) -> String {
     let mut out = String::from("ffmpeg-skill make short");
     let mut words = ffskill::args::argv().into_iter();
     let known = options();
@@ -500,7 +500,7 @@ fn same_call() -> String {
                     out.push_str(&format!(" {}", ffskill::py::shell_quote(&named)));
                 }
             }
-            "--keep" | "--part" => {
+            name if anew.contains(&name) => {
                 if !w.contains('=') {
                     words.next();
                 }
@@ -823,6 +823,7 @@ pub fn main() {
     });
     clock.lap("check and picture");
     let told = Told {
+        input: &a.input,
         record,
         output: &output,
         plan: &plan,
@@ -967,6 +968,7 @@ fn not_done(
 
 /// What the caller is told.
 struct Told<'a> {
+    input: &'a str,
     output: &'a str,
     plan: &'a plan::Plan,
     did: Vec<String>,
@@ -1042,6 +1044,9 @@ impl Told<'_> {
                     doc.insert(k.into(), json!(v));
                 }
             }
+            if let Some(call) = self.another_word() {
+                doc.insert("to_fix_a_word".into(), json!(call));
+            }
             return crate::again::told(&Value::Object(doc).to_string(), "", &self.files());
         }
         let checks = match (dry, odd.len()) {
@@ -1068,6 +1073,9 @@ impl Told<'_> {
         if let Some(p) = &self.record {
             said.push(format!("how it was made: {p}"));
         }
+        if let Some(call) = self.another_word() {
+            said.push(format!("a word of the captions is wrong: {call}"));
+        }
         if let Some(p) = &self.page {
             let how = if self
                 .page_media
@@ -1081,6 +1089,24 @@ impl Told<'_> {
             said.push(format!("review page: {p} ({how}, finished clip separate)"));
         }
         crate::again::told(self.output, &said.join("\n"), &self.files());
+    }
+
+    /// The call that writes one word of the captions differently and leaves the rest: nobody has to look for it.
+    fn another_word(&self) -> Option<String> {
+        if st().dry_run || self.plan.pages.is_empty() {
+            return None;
+        }
+        let call = match &self.record {
+            Some(r) => format!(
+                "ffmpeg-skill make short {} --from-record {}",
+                ffskill::py::shell_quote(self.input),
+                ffskill::py::shell_quote(r)
+            ),
+            None => same_call(&["-o", "--output"]),
+        };
+        let (stem, ext) = self.output.rsplit_once('.')?;
+        let to = ffskill::py::shell_quote(&format!("{stem}-fixed.{ext}"));
+        Some(format!("{call} --fix \"HEARD=RIGHT\" -o {to}"))
     }
 
     /// The files the call writes.
