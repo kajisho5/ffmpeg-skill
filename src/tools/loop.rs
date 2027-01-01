@@ -145,7 +145,13 @@ fn there(v: &Value, rate: f64, src_dur: f64) -> i64 {
 
 fn boomerang_graph(meta: &Value, src_dur: f64, times: Option<i128>) -> String {
     let v = &meta["video"];
-    let frames = there(v, nz(&v["fps"]).unwrap_or(30.0), src_dur);
+    let uneven = truthy(&v["variable_frame_rate_suspected"]);
+    // the frames the filter gets: an uneven clip is put on the nominal rate first
+    let counted = match uneven {
+        true => fraction(&nominal_rate(v)),
+        false => nz(&v["fps"]),
+    };
+    let frames = there(v, counted.unwrap_or(30.0), src_dur);
     if frames < 3 {
         die(format!(
             "--boomerang needs a clip of at least 3 frames, got {frames}"
@@ -176,7 +182,7 @@ fn boomerang_graph(meta: &Value, src_dur: f64, times: Option<i128>) -> String {
     };
     let rate = nominal_rate(v);
     // on one rate before it is turned round, or every picture would be shown equally long
-    let steady = match truthy(&v["variable_frame_rate_suspected"]) {
+    let steady = match uneven {
         true => format!("fps={rate},"),
         false => String::new(),
     };

@@ -223,10 +223,19 @@ pub fn keep_locked(file: &std::fs::File) {
 pub fn kept_locked(path: &str) -> bool {
     #[cfg(unix)]
     let free = std::fs::File::open(path).is_ok_and(|f| f.try_lock().is_ok());
-    #[cfg(not(unix))]
+    // a lock's file is open without leave to delete it, see `held`: who asks for that is refused
+    #[cfg(windows)]
+    let free = {
+        use std::os::windows::fs::OpenOptionsExt;
+        const DELETE: u32 = 0x0001_0000;
+        let mut asks = OpenOptions::new();
+        asks.access_mode(DELETE).share_mode(1 | 2 | 4);
+        asks.open(path).is_ok()
+    };
+    #[cfg(not(any(unix, windows)))]
     let free = {
         let _ = path;
-        true
+        false
     };
     !free
 }

@@ -239,10 +239,33 @@ impl Letters {
         })
     }
 
-    /// The installed face that has the emoji, and its weight: it is found by that alone.
+    /// Whether a face has pictures in colour, as its table of contents says. One without draws an emoji as an
+    /// outline, like any letter.
+    fn in_colour(&self, id: fontdb::ID) -> bool {
+        let tables = |data: &[u8], index: u32| {
+            let int = |at: usize| Some(u32::from_be_bytes(data.get(at..at + 4)?.try_into().ok()?));
+            let from = match data.get(..4)? {
+                b"ttcf" => int(12 + 4 * index as usize)? as usize,
+                _ => 0,
+            };
+            let count = int(from + 4)? >> 16;
+            (0..count as usize)
+                .filter_map(|i| data.get(from + 12 + 16 * i..from + 16 + 16 * i))
+                .any(|t| [b"COLR", b"CBDT", b"sbix", b"SVG "].iter().any(|c| t == *c))
+                .then_some(())
+        };
+        let found = self.fonts.db().with_face_data(id, tables);
+        found.flatten().is_some()
+    }
+
+    /// The installed face that has the emoji in colour, and its weight: it is found by that alone.
     fn emoji_face(&self) -> Option<(String, Weight)> {
         let named = |f: &fontdb::FaceInfo| Some((f.families.first()?.0.clone(), f.weight));
-        let all = self.fonts.db().faces().filter(|f| self.is_emoji_face(f.id));
+        let all = self
+            .fonts
+            .db()
+            .faces()
+            .filter(|f| self.is_emoji_face(f.id) && self.in_colour(f.id));
         let mut names: Vec<_> = all.filter_map(named).collect();
         names.sort_by_key(|n| !n.0.contains("Color"));
         names.into_iter().next()
@@ -682,6 +705,18 @@ impl Measure for Letters {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_face_of_outlines_is_not_one_in_colour() {
+        let l = Letters::new("en", &[]);
+        let of = |name: &str| {
+            let mut all = l.fonts.db().faces();
+            all.find(|f| f.families.iter().any(|n| n.0 == name))
+                .map(|f| l.in_colour(f.id))
+        };
+        assert_eq!(of(OWN), Some(false));
+        assert!(of("Noto Color Emoji") != Some(false) && of("Segoe UI Emoji") != Some(false));
+    }
 
     #[test]
     fn a_word_has_its_own_place_on_the_line() {

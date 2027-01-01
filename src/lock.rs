@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use std::fs::{File, OpenOptions, TryLockError, remove_file};
 use std::io::{self, ErrorKind, Write};
 use std::path::Path;
+use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 
 const HOUR: Duration = Duration::from_secs(3600);
@@ -112,12 +113,14 @@ impl Lock {
             });
             Ok(Lock(Some(path.clone())))
         };
+        let making = Making::of(&path);
         match create(&path) {
-            Ok((file, until)) => return held(file, until),
+            Ok((file, until)) => return held(file, until), // and only then is it not being made any more
             Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
             Err(_) if !say => return Ok(Lock(None)),
             Err(e) => return Ok(without(&path, &abs, &e)),
         }
+        drop(making);
         let mut who = holder(&path);
         if who.stale {
             match take_over(&path, who) {
@@ -133,6 +136,32 @@ impl Lock {
             }
         }
         Err(refusal(&path, &abs, &who))
+    }
+}
+
+/// The locks that the threads of this run are making: one has its name before it is among `locks`, and would
+/// pass for what a dead run left behind.
+static MAKING: Mutex<Vec<String>> = Mutex::new(vec![]);
+
+struct Making(String);
+
+impl Making {
+    fn of(path: &str) -> Making {
+        Making::list().push(path.to_string());
+        Making(path.to_string())
+    }
+
+    fn list() -> std::sync::MutexGuard<'static, Vec<String>> {
+        MAKING.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+impl Drop for Making {
+    fn drop(&mut self) {
+        let mut all = Making::list();
+        if let Some(i) = all.iter().position(|p| *p == self.0) {
+            all.swap_remove(i);
+        }
     }
 }
 
@@ -237,7 +266,8 @@ fn holder(path: &str) -> Holder {
     }
     // the PID of this very run, which has no such lock: in a container every first program has the same one
     let own = u32::try_from(pid).is_ok_and(|p| p == std::process::id());
-    if own && !st().locks.iter().any(|l| l.path == path) && !os::kept_locked(path) {
+    let making = Making::list().iter().any(|p| p == path); // asked first: it ends after the lock is in the list
+    if own && !making && !st().locks.iter().any(|l| l.path == path) && !os::kept_locked(path) {
         (out.alive, out.why) = (Some(false), "pid_dead");
         return out;
     }
@@ -522,6 +552,18 @@ mod tests {
             drop(got);
             std::fs::remove_file(&path).unwrap();
         }
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn a_lock_that_another_thread_is_making_is_held() {
+        let d = folder("making");
+        let path = format!("{d}/.e.mp4.ffskill-lock");
+        std::fs::write(&path, std::process::id().to_string()).unwrap();
+        let making = Making::of(&path);
+        assert!(!holder(&path).stale);
+        drop(making);
+        assert!(holder(&path).stale);
         std::fs::remove_dir_all(d).unwrap();
     }
 

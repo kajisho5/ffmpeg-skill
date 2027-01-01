@@ -861,6 +861,13 @@ pub fn main() {
         let steps: Vec<Value> = files_v
             .iter()
             .flat_map(|f| f["steps"].as_array().cloned().unwrap_or_default())
+            .map(|mut s| {
+                // a step that ran to its end, and then did not find its own file to be what was asked for
+                if s["verified"] == false {
+                    s["ok"] = json!(false);
+                }
+                s
+            })
             .collect();
         extra.push(("verification".into(), json!(steps)));
         let read: Vec<String> = files_v

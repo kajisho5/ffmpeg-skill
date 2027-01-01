@@ -149,6 +149,15 @@ fn is_empty(folder: &Path) -> bool {
     std::fs::read_dir(folder).is_ok_and(|mut d| d.next().is_none())
 }
 
+/// Nothing in the folder has the name of a file that setup writes: it is empty, or an uninstall left somebody's
+/// own files in it, and those stay beside the skill.
+fn has_room(folder: &Path) -> bool {
+    folder.is_dir()
+        && MANAGED
+            .iter()
+            .all(|n| folder.join(n).symlink_metadata().is_err())
+}
+
 /// Take a folder or a link away; what a link points to stays.
 fn remove(p: &Path) -> io::Result<()> {
     match p.symlink_metadata() {
@@ -579,7 +588,7 @@ pub fn run(a: &Parsed) {
     }
     if let Some(t) = all
         .iter()
-        .find(|t| t.folder.exists() && !is_ours(&t.folder) && !is_empty(&t.folder))
+        .find(|t| t.folder.exists() && !is_ours(&t.folder) && !has_room(&t.folder))
     {
         die_hint(
             format!(

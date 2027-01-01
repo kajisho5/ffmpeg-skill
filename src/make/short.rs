@@ -466,7 +466,18 @@ fn same_call() -> String {
     let mut words = ffskill::args::argv().into_iter();
     while let Some(w) = words.next() {
         match w.split_once('=').map_or(w.as_str(), |p| p.0) {
-            "--sentences" | "--json" | "--json-brief" | "--dry-run" => {}
+            "--sentences" | "--json" | "--json-brief" | "--dry-run" | "--raw-words" => {}
+            // what follows are files, and options are going to be put after them
+            "--" => {
+                for file in words.by_ref() {
+                    let named = if file.starts_with('-') {
+                        format!("./{file}")
+                    } else {
+                        file
+                    };
+                    out.push_str(&format!(" {}", ffskill::py::shell_quote(&named)));
+                }
+            }
             "--keep" | "--part" => {
                 if !w.contains('=') {
                     words.next();

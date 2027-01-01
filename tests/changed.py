@@ -3514,6 +3514,11 @@ def a_track_out_of_step_is_no_unchanged_one(run):
         run.make(f"-i ref.mov -itsoffset 1 -i ref.mov {tracks} -c copy", "moved.mov")
         got = rows(run("check moved.mov --compare ref.mov --expect-changed none --expect-audio-changed none", fails=1))
         assert got[row]["status"] == "FAIL" and "1.00 s into this file" in str(got[row]), got[row]
+    # all of the sound was meant to change, said in one piece or in two
+    for said in ("0-9", "0-2.5 --expect-audio-changed 2.5-9"):
+        run.make("-i ref.mov -itsoffset 1 -i ref.mov -map 0:v -map 1:a -c copy", "moved.mov")
+        got = rows(run("check moved.mov --compare ref.mov --expect-changed none --expect-audio-changed " + said))
+        assert "into this file" not in str(got["audio_change_scope"]), got["audio_change_scope"]
     run("check ref.mov --compare ref.mov --expect-changed none --expect-audio-changed none")
 
 
@@ -3580,6 +3585,14 @@ def uninstall_takes_what_setup_wrote(run):
     (folder / "notes.md").write_text("mine")
     run("setup --dir skills --uninstall --no-overwrite", env=env)
     assert [p.name for p in folder.iterdir()] == ["notes.md"]
+    run("setup --dir skills --uninstall --no-overwrite", env=env)
+    # the skill goes back beside what is the user's own, and never over it
+    run("setup --dir skills --no-ffmpeg --no-overwrite", env=env)
+    assert (folder / "SKILL.md").is_file() and (folder / "notes.md").read_text() == "mine"
+    run("setup --dir skills --uninstall --no-overwrite", env=env)
+    (folder / "LICENSE").write_text("another program's")
+    assert "not this skill" in json.dumps(run("setup --dir skills --no-ffmpeg --no-overwrite", env=env, fails=1))
+    (folder / "LICENSE").unlink()
     (folder / "notes.md").unlink()
     run("setup --dir skills --no-ffmpeg --no-overwrite", env=env)
     run("setup --dir skills --uninstall --no-overwrite", env=env)
@@ -3728,7 +3741,7 @@ def a_title_breaks_where_it_is_told_to(run):
 
 @case
 def signs_that_ask_for_colour_get_it(run):
-    if not subprocess.run(["fc-list", ":family=Noto Color Emoji"], capture_output=True, text=True).stdout.strip():
+    if not shutil.which("fc-list") or not subprocess.run(["fc-list", ":family=Noto Color Emoji"], capture_output=True, text=True).stdout.strip():
         return
     run.make("-f lavfi -i color=gray:s=640x360:r=5:d=1 -c:v libx264 -preset ultrafast", "grey.mp4")
     run(["edit", "grey.mp4", "--text", "I \u2764\ufe0f you", "-o", "heart.mp4"])
@@ -3788,7 +3801,6 @@ def a_sound_above_what_can_be_measured_is_levelled(run):
 def what_stops_a_run_leaves_the_file_that_was_there(run):
     if os.name == "nt":
         return
-    import signal
     (run.at / "path").mkdir(exist_ok=True)
     count, real = run.at / "path" / "n", shutil.which("ffmpeg")
     (run.at / "path" / "ffmpeg").write_text(
@@ -3800,8 +3812,8 @@ def what_stops_a_run_leaves_the_file_that_was_there(run):
     before = (run.at / "was.mp4").read_bytes()
     p = subprocess.run([run.program, "loudness", "a.mp4", "-o", "was.mp4", "--overwrite"], cwd=run.at, capture_output=True, text=True,
                        env=dict(os.environ, PATH=f"{run.at / 'path'}{os.pathsep}{os.environ['PATH']}"))
-    if p.returncode == 128 + signal.SIGTERM:
-        assert (run.at / "was.mp4").read_bytes() == before, p.stderr[-400:]
+    assert p.returncode == 128 + signal.SIGTERM, (p.returncode, p.stderr[-400:])
+    assert (run.at / "was.mp4").read_bytes() == before, p.stderr[-400:]
 
 
 @case
@@ -3820,6 +3832,9 @@ def a_name_with_a_second_line_goes_from_the_table_into_the_picture(run):
     doc = doc.get("result", doc)
     run(["motion-graphics/run", json.dumps({k: doc[k] for k in ("schema", "video", "output", "elements")}), "--no-overwrite"])
     assert (run.at / "lt.mp4").exists()
+    both = {"input": "a.mp4", "output": "both.mp4", "params": {"name": "Ann", "title": "CEO", "subtitle": "Chair"}}
+    said = json.dumps(run(["motion-graphics/lower_third", json.dumps(both), "--no-overwrite"], fails=2))
+    assert "title and subtitle" in said or "subtitle and title" in said, said
     said = run(["video-editing/trim", json.dumps({"input": "a.mp4", "output": "lt.mp4", "params": {"start": 0, "end": 1}}), "--no-overwrite"],
                fails=2)["error"]["message"]
     assert "--overwrite" not in said and "another output" in said, said
@@ -3886,6 +3901,9 @@ pathlib.Path(sys.argv[2], "sound.srt").write_text("1\\n00:00:00,200 --> 00:00:02
            "FFMPEG_SKILL_MODELS": str(run.at / "no models")}
     run("caption a.mp4 --transcribe --write-srt logs.srt -o o.mp4", env=env)
     assert "Hello from" in " ".join((run.at / "logs.srt").read_text().split()), (run.at / "logs.srt").read_text()
+    # a log without a transcript is none, and not one in which nobody speaks
+    (run.at / "logs.py").write_text("""print('{"event": "load"}'); print('{"event": "done"}')""")
+    run("caption a.mp4 --transcribe -o o.mp4", env=env, fails=1)
 
 
 @case
@@ -3895,6 +3913,32 @@ def an_av1_copy_from_a_late_first_picture_stays_a_copy(run):
     run.make("-itsoffset 0.021 -f lavfi -i testsrc2=s=160x90:r=25:d=4 -f lavfi -i sine=d=4 -c:v libsvtav1 -preset 12 -g 50 -c:a libopus", "av1late.mkv")
     doc = run("cut av1late.mkv --start 0 --end 3 -o av1late.mp4")
     assert doc["lossless"], doc
+
+
+@case
+def the_next_call_has_its_options_before_the_files(run):
+    (run.at / "many.srt").write_text("".join(f"{i+1}\n00:00:{i//10:02},{i%10}00 --> 00:00:{i//10:02},{i%10}90\nLine {i+1}.\n\n" for i in range(210)))
+    run("make short --no-overwrite --sentences --captions many.srt -- long.mp4", json_=False)
+    assert "--captions many.srt long.mp4 --sentences --part 1/4" in run.said, run.said[-600:]
+
+
+@case
+def what_another_run_wrote_is_not_taken_away(run):
+    if os.name == "nt":
+        return
+    (run.at / "path2").mkdir(exist_ok=True)
+    count, real = run.at / "path2" / "n", shutil.which("ffmpeg")
+    # while the first result is measured, somebody else's file takes its place, and the run is stopped
+    (run.at / "path2" / "ffmpeg").write_text(
+        f"#!/bin/sh\nfor a; do case \"$a\" in *print_format=json*) echo x >> '{count}'; [ $(wc -l < '{count}') -ge 2 ] && "
+        f"{{ echo theirs > new.tmp; mv new.tmp theirs.mp4; kill -TERM $PPID; sleep 5; }};; esac; done\nexec '{real}' \"$@\"\n")
+    (run.at / "path2" / "ffmpeg").chmod(0o755)
+    shutil.copy(run.at / "b.mp4", run.at / "theirs.mp4")
+    p = subprocess.run([run.program, "loudness", "a.mp4", "-o", "theirs.mp4", "--overwrite"], cwd=run.at, capture_output=True, text=True,
+                       env=dict(os.environ, PATH=f"{run.at / 'path2'}{os.pathsep}{os.environ['PATH']}"))
+    assert p.returncode == 128 + signal.SIGTERM, (p.returncode, p.stderr[-400:])
+    assert (run.at / "theirs.mp4").read_bytes() == b"theirs\n"
+    assert not [f.name for f in run.at.iterdir() if "ffskill" in f.name]
 
 
 @case

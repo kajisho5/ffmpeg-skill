@@ -1569,7 +1569,12 @@ fn render_pack(names: &[String], a: &Parsed) {
         // a folder that is there, or a name that ends as one
         Some(o) if o.ends_with(std::path::is_separator) || Path::new(&o).is_dir() => {
             let bare = o.trim_end_matches(std::path::is_separator);
-            if bare.is_empty() { o } else { bare.to_string() }
+            // the root of a disk is not named without its separator: `C:` is where one stands on it
+            if bare.is_empty() || bare.ends_with(':') {
+                o
+            } else {
+                bare.to_string()
+            }
         }
         Some(o) => path_parent(&o),
         None => dirname(&realpath(input)),

@@ -2259,6 +2259,11 @@ fn put_back(output: &str) {
     };
     let (_, hidden) = s.kept_old.remove(i);
     drop(s);
+    if Path::new(output).exists() && !crate::bounds::is_as_left(output) {
+        // another run has put its own file there since: that one is newer than both
+        let _ = std::fs::remove_file(&hidden);
+        return;
+    }
     if crate::files::put(&hidden, output).is_ok() {
         // two names of one file: giving the one to the other leaves both
         let _ = std::fs::remove_file(&hidden);

@@ -522,12 +522,20 @@ fn moved(
 ) -> Option<String> {
     let before = |(s, e): &(f64, f64)| (e.min(other) - s.min(other)).max(0.0);
     let other = other - ask.removed.iter().map(before).sum::<f64>();
-    let all = |d: &Declared| {
-        d.rect.is_none()
-            && d.start <= own.min(other) + AUDIO_WINDOW
-            && d.end >= own.min(other) + length - AUDIO_WINDOW
-    };
-    ((own - other).abs() > AUDIO_WINDOW && !declared.iter().any(all)).then(|| {
+    let mut whole: Vec<(f64, f64)> = declared
+        .iter()
+        .filter(|d| d.rect.is_none())
+        .map(|d| (d.start, d.end))
+        .collect();
+    whole.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // how far they reach without a gap, from where the earlier of the two begins
+    let reach = whole
+        .iter()
+        .fold(own.min(other) + AUDIO_WINDOW, |to, (start, end)| {
+            if *start <= to { to.max(*end) } else { to }
+        });
+    let all = reach >= own.min(other) + length - AUDIO_WINDOW;
+    ((own - other).abs() > AUDIO_WINDOW && !all).then(|| {
         format!("the {what} starts {own:.2} s into this file and {other:.2} s into the reference")
     })
 }

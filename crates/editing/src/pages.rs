@@ -39,13 +39,14 @@ impl Page {
         self.lines.iter().map(line).collect::<Vec<_>>().join("\n")
     }
 
-    /// The unit being said at `t`: the last one that has begun.
+    /// The unit being said at `t`: the one that has begun last. Its place says little: two captions that are up
+    /// at the same time are one page, the second below the first.
     pub fn active(&self, t: f64) -> Option<usize> {
         self.units()
             .enumerate()
             .filter(|(_, u)| u.start <= t + 1e-6)
+            .max_by(|a, b| a.1.start.total_cmp(&b.1.start))
             .map(|(i, _)| i)
-            .last()
     }
 }
 
@@ -477,6 +478,22 @@ mod tests {
     };
     fn letters(t: &str) -> f32 {
         t.chars().count() as f32
+    }
+
+    #[test]
+    fn what_began_last_is_being_said_wherever_it_stands() {
+        let unit = |start: f64| Unit {
+            text: "a ".into(),
+            start,
+            end: start + 0.3,
+        };
+        let page = Page {
+            start: 0.0,
+            end: 3.0,
+            lines: vec![vec![unit(0.0), unit(1.3)], vec![unit(0.5), unit(0.8)]],
+        };
+        let said = [0.1, 0.6, 1.0, 1.5].map(|t| page.active(t));
+        assert_eq!(said, [Some(0), Some(2), Some(3), Some(1)]);
     }
 
     #[test]

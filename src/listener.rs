@@ -197,7 +197,12 @@ fn read(data: &Value, language: Option<&str>) -> Option<(Vec<Word>, String)> {
             .filter(|w| !w.text.is_empty() && w.start.is_finite() && w.end.is_finite())
             .collect()
     };
-    data.is_object().then_some((words, language))
+    // an object that names none of these is a line of a log, and not a transcript in which nobody speaks
+    let tells = ["words", "segments", "sentences", "transcription"]
+        .iter()
+        .any(|k| data[k].is_array())
+        || data["text"] == "";
+    (data.is_object() && tells).then_some((words, language))
 }
 
 /// What a program left in its folder, or else what it printed.
@@ -367,5 +372,16 @@ mod tests {
         let lines = json!({"segments": [{"start": 1.0, "end": 3.0, "text": "one two"}]});
         assert_eq!(words(lines), ("one@1.0 two@2.0".into(), "en".into()));
         assert!(read(&json!([1, 2]), None).is_none());
+        // nobody speaks, and what is no transcript
+        for silent in [
+            json!({"words": []}),
+            json!({"text": ""}),
+            json!({"transcription": []}),
+        ] {
+            assert!(read(&silent, None).unwrap().0.is_empty());
+        }
+        for log in [json!({"event": "done"}), json!({"text": "loading"})] {
+            assert!(read(&log, None).is_none());
+        }
     }
 }
