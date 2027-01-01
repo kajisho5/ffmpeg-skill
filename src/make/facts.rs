@@ -248,7 +248,7 @@ fn from_json(v: &Value) -> Option<Heard> {
     Some(h)
 }
 
-fn seen_to_json(s: &Seen) -> Value {
+pub(super) fn seen_to_json(s: &Seen) -> Value {
     let face = |f: &Face| -> Value {
         let mut n = vec![f.score, f.x, f.y, f.w, f.h];
         n.extend(f.marks.iter().flat_map(|m| [m.0, m.1]));
@@ -263,7 +263,7 @@ fn seen_to_json(s: &Seen) -> Value {
     })
 }
 
-fn seen_from_json(v: &Value) -> Option<Seen> {
+pub(super) fn seen_from_json(v: &Value) -> Option<Seen> {
     let face = |f: &Value| -> Option<Face> {
         let n: Vec<f32> = f
             .as_array()?

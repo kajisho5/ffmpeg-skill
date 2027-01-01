@@ -5,6 +5,7 @@ docs/changes-5.0.md lists them for a reader.
     python3 tests/changed.py --program target/release/ffmpeg-skill [--only WORD]
 """
 import argparse
+import hashlib
 import itertools
 import json
 import os
@@ -4273,6 +4274,61 @@ def words_nobody_is_to_hear_are_gone(run):
     run("redact a.mp4 --x 40 --y 40 --width 60 --height 60 --mode solid -o black.mp4")
     frame = picture(run, "black.mp4", 1, "gray")
     assert max(frame[y * 320 + x] for y in range(46, 94) for x in range(46, 94)) < 30
+
+
+@case
+def one_word_is_corrected_and_the_rest_stays(run):
+    env = listener(run, [("Say", .2, .5), ("nice", .5, .8), ("things", .8, 1.2), ("about", 1.2, 1.6), ("Mona.", 1.6, 2.0),
+                         ("Then", 2.9, 3.1), ("go", 3.1, 3.3), ("home.", 3.3, 3.8)])
+    run("make short a.mp4 -o plain.mp4", env=env)
+    first = run("make short a.mp4 --record -o a_short.mp4", env=env)
+    assert first["record"] == "a_short.record.json" and not (run.at / "plain.record.json").exists(), first
+    assert (run.at / "plain.mp4").read_bytes() == (run.at / "a_short.mp4").read_bytes()
+    read = lambda name: json.loads((run.at / name).read_text(encoding="utf-8"))
+    sha = lambda name: hashlib.sha256((run.at / name).read_bytes()).hexdigest()
+    was = read("a_short.record.json")
+    assert was["source"]["sha256"] == sha("a.mp4") and was["result"]["sha256"] == sha("a_short.mp4") and was["passed"], was
+    assert str(run.at) not in json.dumps(was) and run.at.name not in json.dumps(was)
+    # nobody listens again: this one would say something else
+    other = listener(run, [("Nothing", .2, .9)])
+    base = "make short a.mp4 --from-record a_short.record.json"
+    run(f"{base} -o same.mp4", env=other)
+    assert (run.at / "same.mp4").read_bytes() == (run.at / "plain.mp4").read_bytes()
+    run(f"{base} --fix Mona=MMMMMMMMMMM -o wide.mp4", env=other)
+    now = read("wide.record.json")
+    assert now["corrects"] == {"record": "a_short.record.json", "sha256": sha("a_short.record.json")}, now["corrects"]
+    assert all(now[k] == was[k] for k in ("kept", "cut")) and now["result"]["seconds"] == was["result"]["seconds"], now
+    # every caption without that word is there as it was
+    old = [c for c in was["captions"] if "Mona" not in c[2]]
+    assert old and len(old) < len(was["captions"]) and all(c in now["captions"] for c in old), (was["captions"], now["captions"])
+    assert "MMMMMMMMMMM" in " ".join(c[2] for c in now["captions"]), now["captions"]
+    sound = [subprocess.check_output(["ffmpeg", "-v", "error", "-i", n, "-map", "0:a", "-c", "copy", "-f", "md5", "-"], cwd=run.at)
+             for n in ("plain.mp4", "wide.mp4")]
+    assert sound[0] == sound[1]
+    # a correction of a correction keeps the first; what is there is not written over
+    run("make short a.mp4 --from-record wide.record.json --fix home=back --cut 0-0.5 -o wide.mp4 --overwrite", env=other)
+    third = read("wide.record-2.json")
+    said = " ".join(c[2].replace("\n", " ") for c in third["captions"])
+    assert read("wide.record.json") == now and "MMMMMMMMMMM" in said and "back" in said and "Say" not in said, said
+    assert any("asked" in c["why"] for c in third["cut"]), third["cut"]
+    assert third["again"]["edit"]["fix"][0][1].startswith("MMM") and len(third["again"]["edit"]["fix"]) == 2, third["again"]["edit"]
+    told = run("record wide.record-2.json --no-overwrite", env=other)
+    assert told["kind"] == "ffmpeg-skill record" and "again" not in told, told
+    text = run("record wide.record-2.json --no-overwrite", env=other, json_=False)
+    assert "corrects wide.record.json" in text and "asked" in text and "checks passed" in text, text
+    # a clip that fails a check has its record as well
+    (run.at / "silent.srt").write_text("1\n00:00:00,300 --> 00:00:01,500\nNobody hears this\n")
+    run("make short quiet.mp4 --captions silent.srt --record --no-picture -o silent.mp4", fails=None, env=env)
+    silent = read("silent.record.json")
+    assert silent["passed"] is False and any(c["result"] == "not measured" for c in silent["conditions"]), silent["conditions"]
+    (run.at / "longer.mp4").write_bytes((run.at / "a.mp4").read_bytes() + b"x")
+    (run.at / "half.json").write_text(json.dumps({**was, "again": {}}))
+    for call, says in ((base.replace("a.mp4", "longer.mp4"), "is not the file this record is about"), (f"{base} --keep 1", "--keep does not go"),
+                       (f"{base} --captions a.srt", "--captions FILE"), ("make short a.mp4 --from-record half.json", "is not whole"),
+                       ("make short a.mp4 --from-record a.mp4", "not a record")):
+        error = run(f"{call} -o o.mp4", fails=None, env=other)["error"]
+        assert error and says in error["message"], (call, error)
+    assert not (run.at / "o.mp4").exists()
 
 
 def main() -> int:

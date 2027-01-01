@@ -157,6 +157,7 @@ fn main() {
         "make" => Some(make::main as fn()),
         "review" => Some(make::page::main as fn()),
         "prove" => Some(prove::main as fn()),
+        "record" => Some(make::record::main as fn()),
         "setup" => Some(setup::setup as fn()),
         "doctor" => Some(setup::doctor as fn()),
         "tools" => Some(tools as fn()),
@@ -181,7 +182,7 @@ fn main() {
                 .iter()
                 .map(|(n, _)| *n)
                 .chain([
-                    "edit", "make", "review", "prove", "setup", "doctor", "tools", "mcp",
+                    "edit", "make", "review", "record", "prove", "setup", "doctor", "tools", "mcp",
                 ])
                 .collect::<Vec<_>>(),
         );

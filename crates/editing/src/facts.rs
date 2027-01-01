@@ -156,6 +156,8 @@ pub struct Heard {
     pub sentences: Vec<Sentence>,
     /// First word index of each imported cue for transcript display only.
     pub cue_starts: Vec<usize>,
+    /// The caption each word is on, where that is settled already.
+    pub on: Vec<usize>,
 }
 
 /// One that goes on for longer is divided, so there is something to choose from.
@@ -179,6 +181,7 @@ impl Heard {
             ums: vec![],
             sentences,
             cue_starts: vec![],
+            on: vec![],
         }
     }
 }

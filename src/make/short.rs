@@ -9,7 +9,7 @@ use super::facts::{self, Ask};
 use super::render::{self, How};
 use super::source::Source;
 use super::terms::Glossary;
-use super::{page, picture};
+use super::{page, picture, record};
 use editing::edit::{self, Edit};
 use editing::facts::{Heard, Word};
 use editing::places::{FRAMES, PLACES};
@@ -166,6 +166,16 @@ fn options() -> Vec<Opt> {
             "write review HTML beside the clip. It needs the original if over 300 s or if preview encoding fails",
         ),
         flag(
+            "--record",
+            "record",
+            "write beside the clip how it was made: NAME.record.json has what was cut and why, the captions and every check. It has what is said and where faces are, and no folders",
+        ),
+        text(
+            "--from-record",
+            "from_record",
+            "take the cuts, the words and the faces from this record and change only what this call says (--fix, --cut, --title, --style, ...); writes a record of its own",
+        ),
+        flag(
             "--no-picture",
             "no_picture",
             "do not write the before and after picture",
@@ -211,11 +221,11 @@ pub fn upright(e: &mut Edit, src: &Source) {
 }
 
 /// The edit file, with what is on the command line laid over it.
-fn wanted(a: &Parsed) -> Edit {
+fn wanted(a: &Parsed, former: Option<Edit>) -> Edit {
     let text = |k: &str| a.str(k).filter(|v| !v.is_empty());
     let mut e = match text("edit") {
         Some(f) => super::edit_in(&f),
-        None => Edit::default(),
+        None => former.unwrap_or_default(),
     };
     let given = |k: &str| a.given.contains(&k);
     if let Some(v) = text("place") {
@@ -522,8 +532,12 @@ pub fn main() {
     apply_common(TOOL, &opts, &mut a);
     let text = |k: &str| a.str(k).filter(|v| !v.is_empty());
     let mut clock = Clock::start();
-    let mut e = wanted(&a);
+    let former = record::Former::open(&a);
+    let mut e = wanted(&a, former.as_ref().map(|f| f.edit.clone()));
     let src = Source::open(&a.input);
+    if let Some(f) = &former {
+        f.same(&src);
+    }
     src.first_track_only();
     upright(&mut e, &src);
     let output = text("output").unwrap_or_else(|| super::output_for(&a.input, &e));
@@ -551,7 +565,10 @@ pub fn main() {
         model: text("model"),
         within: facts::hull(&e, &src),
     };
-    let (h, seen) = facts::both(&src, &hearing, &cache, raw.as_mut());
+    let (h, seen) = match &former {
+        Some(f) => (f.heard(), Some(f.seen.clone())),
+        None => facts::both(&src, &hearing, &cache, raw.as_mut()),
+    };
     let suggestions = glossary.as_ref().map(|list| list.check(&h));
     clock.lap("listen and look");
     named(&mut e, &a, &h);
@@ -632,6 +649,12 @@ pub fn main() {
         let all: Vec<String> = beside.map(|b| format!("{stem}.{}", b.0)).collect();
         ffskill::runner::refuse_existing_outputs(&all);
     }
+    // all of the source is read for it: beside the encode nobody waits for that
+    let wants_record = (a.flag("record") || former.is_some()) && !st().dry_run;
+    let about = wants_record.then(|| {
+        let path = src.path.clone();
+        std::thread::spawn(move || record::source(&path))
+    });
     let made = render::render(
         &src,
         &plan,
@@ -720,17 +743,42 @@ pub fn main() {
         ));
         html = Some(name);
     }
+    let whole = former.as_ref().map_or(e.clone(), |f| f.whole(&e));
     if !st().dry_run {
         let full = std::fs::canonicalize(&src.path)
             .map_or(src.path.clone(), |p| p.to_string_lossy().into());
         Cache::about(&output, !a.flag("no_cache")).put(
             "made",
             &Value::Null,
-            &json!({"source": full, "edit": e.to_json()}),
+            &json!({"source": full, "edit": whole.to_json()}),
         );
     }
+    let record = about.map(|about| {
+        let passed = |c: &Condition| c.result() == "pass";
+        record::write(record::Work {
+            src: &src,
+            source: about
+                .join()
+                .unwrap_or_else(|why| std::panic::resume_unwind(why)),
+            former: former.as_ref(),
+            h: &h,
+            seen: &seen,
+            e: &e,
+            whole: &whole,
+            plan: &plan,
+            output: &output,
+            did: &did,
+            not_done: not_done
+                .iter()
+                .map(|n| (n.0.as_str(), n.1.as_str()))
+                .collect(),
+            passed: !conditions.is_empty() && conditions.iter().all(passed),
+            conditions: &conditions,
+        })
+    });
     clock.lap("check and picture");
     let told = Told {
+        record,
         output: &output,
         plan: &plan,
         did,
@@ -880,6 +928,7 @@ struct Told<'a> {
     not_done: Vec<(String, String, Option<String>)>,
     conditions: Vec<Condition>,
     sheet: Option<String>,
+    record: Option<String>,
     page: Option<String>,
     page_media: Option<Value>,
 }
@@ -939,7 +988,11 @@ impl Told<'_> {
             if let Some(media) = &self.page_media {
                 doc.insert("page_media".into(), media.clone());
             }
-            for (k, v) in [("picture", &self.sheet), ("page", &self.page)] {
+            for (k, v) in [
+                ("picture", &self.sheet),
+                ("page", &self.page),
+                ("record", &self.record),
+            ] {
                 if let Some(v) = v {
                     doc.insert(k.into(), json!(v));
                 }
@@ -967,6 +1020,9 @@ impl Told<'_> {
         if let Some(p) = &self.sheet {
             said.push(format!("before and after: {p}"));
         }
+        if let Some(p) = &self.record {
+            said.push(format!("how it was made: {p}"));
+        }
         if let Some(p) = &self.page {
             let how = if self
                 .page_media
@@ -984,7 +1040,9 @@ impl Told<'_> {
 
     /// The files the call writes.
     fn files(&self) -> Vec<String> {
-        let more = [&self.sheet, &self.page].into_iter().flatten();
+        let more = [&self.sheet, &self.page, &self.record]
+            .into_iter()
+            .flatten();
         let more = more.map(|p| p.to_string());
         std::iter::once(self.output.to_string())
             .chain(more)
@@ -1013,6 +1071,9 @@ impl Told<'_> {
             ),
             ("kept".into(), self.plan.kept.iter().map(pair).collect()),
         ];
+        if let Some(r) = &self.record {
+            extra.push(("record".into(), json!(r)));
+        }
         if let Some(items) = suggestions {
             extra.push(("suggestions".into(), json!(items)));
         }

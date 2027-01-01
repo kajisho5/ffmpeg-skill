@@ -154,6 +154,13 @@ and timed by the voice; say what the result lists under `not_said` and `not_in_s
 For captions to lay over the video in another program, `caption IN --srt talk.srt --captions-only -o captions.mov` (transparent;
 also `.webm`), or `--captions-only green -o captions.mp4` where the program takes no transparency.
 
+## Change one thing later
+
+With `--record`, `make short` writes `NAME.record.json` beside the clip. To correct that clip, do not make it anew:
+`make short TALK --from-record NAME.record.json --fix "HEARD=RIGHT" -o fixed.mp4` (also `--cut`, `--title`, `--style`) leaves the
+cuts, the sound and the other captions as they were. `ffmpeg-skill record FILE` says what was cut, why, and what failed.
+The record holds what is said and where faces are: say so before it is shared.
+
 ## Before it goes out
 
 `redact IN -o OUT --faces` hides all faces. To keep somebody, `redact IN --list-faces` first: show the person the numbered

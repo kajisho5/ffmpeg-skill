@@ -80,15 +80,17 @@ pub fn size_for(frame: &Frame, unspaced: bool) -> f32 {
     frame.width.min(frame.height) as f32 * if unspaced { 0.068 } else { 0.072 }
 }
 
-/// The words as pages. `room`: the part of the frame's width the letters may take.
+/// The words as pages, and the page of each word. `room`: the part of the frame's width the letters may take.
+/// `held`: the page of each word, where that is settled already.
 pub fn pages(
     words: &[Word],
     language: &str,
     frame: &Frame,
     look: &Look,
     room: f64,
+    held: &[usize],
     letters: &mut impl Measure,
-) -> Vec<Page> {
+) -> (Vec<Page>, Vec<usize>) {
     let shape = Shape {
         // a line across a wide frame is read more slowly than a short one
         widest: (frame.width as f64 * room).min(frame.height as f64 * 0.9) as f32,
@@ -99,7 +101,7 @@ pub fn pages(
         marks: false,
     };
     let mut wide = spaced(letters, &look.style);
-    pages::pages(words, language, &shape, |t| wide(t))
+    pages::pages_held(words, language, &shape, held, |t| wide(t))
 }
 
 /// How wide a text is with the space it ends with, which whoever draws it may leave out.

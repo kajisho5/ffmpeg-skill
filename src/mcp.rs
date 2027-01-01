@@ -312,7 +312,7 @@ fn command(name: &str, a: &Value) -> Result<Vec<String>, String> {
                 }
             } else if find(&n).is_none()
                 && !crate::features::built_in(&n)
-                && !["prove", "doctor", "setup", "tools", "review"].contains(&n.as_str())
+                && !["prove", "record", "doctor", "setup", "tools", "review"].contains(&n.as_str())
             {
                 return Err(format!(
                     "there is no tool {n:?}; the description of `tool` lists them"

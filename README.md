@@ -183,6 +183,16 @@ For originals over 300 seconds or a failed preview, the page needs the original 
 `page_media.required_source`. Keep the same relative layout. An absolute file link works only where
 that path exists. The finished export always stays separate. [What the page can reveal](PRIVACY.md).
 
+To be able to change one thing later, add `--record`. It writes how the clip was made beside it: what was cut and why, the
+captions, every check. `ffmpeg-skill record talk_short.record.json` reads it in plain words, and
+
+```bash
+ffmpeg-skill make short talk.mp4 --from-record talk_short.record.json --fix "HEARD=RIGHT" -o fixed.mp4
+```
+
+corrects that word and leaves the cuts, the sound and every other caption as they were. The record has no folders in it, but it
+does have what is said and where faces are.
+
 Your agent can use the browser to ask you. When it cannot decide how the clip should begin, it puts two or three openings
 on one screen (`review --ask`). You play them, pick one, and it goes on from your answer. Nothing is rendered before that,
 and "You decide" is always an answer.

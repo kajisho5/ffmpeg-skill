@@ -25,6 +25,8 @@ pub struct Plan {
     /// The faces as they stand in the finished frame, by its frame number.
     pub faces: Vec<(u64, Face)>,
     pub pages: Vec<Page>,
+    /// The caption each written word is on, before those that are up together were put together.
+    pub on: Vec<usize>,
     pub look: captions::Look,
     /// Heights of the captions' and the title's middle, in parts of the frame.
     pub captions_at: f64,
@@ -86,6 +88,9 @@ impl Plan {
 /// The stretches of the source an edit keeps, before they are put on whole frames. None at all when
 /// everything was taken out.
 pub fn kept(src: &Clip, h: &Heard, e: &Edit) -> Vec<(f64, f64)> {
+    if !e.exact.is_empty() {
+        return settled(h, e);
+    }
     if e.restore_pauses.is_empty() || e.pauses {
         return timed(src, h, e, e.pauses);
     }
@@ -93,6 +98,18 @@ pub fn kept(src: &Clip, h: &Heard, e: &Edit) -> Vec<(f64, f64)> {
 }
 
 type Spans = Vec<(f64, f64)>;
+
+/// What an edit says is to stay as it was, without what is taken out of it now.
+fn settled(h: &Heard, e: &Edit) -> Spans {
+    let chosen = chosen(h, e);
+    let staying: Vec<&Word> = h
+        .words
+        .iter()
+        .zip(&chosen)
+        .filter_map(|(w, c)| c.then_some(w))
+        .collect();
+    in_time(e.exact.clone(), &staying, e)
+}
 
 /// Share the exact millisecond endpoints used for the browser controls.
 fn gap_times(src: &Clip, (a, b): (f64, f64)) -> (f64, f64) {
@@ -110,6 +127,9 @@ fn restored(e: &Edit, (a, b): (f64, f64)) -> bool {
 /// Only restore intervals that survive the identical edit with global pause
 /// shortening disabled. This excludes manual cuts, fillers and unselected speech.
 fn with_pauses(src: &Clip, h: &Heard, e: &Edit) -> (Spans, Spans) {
+    if !e.exact.is_empty() {
+        return (settled(h, e), vec![]);
+    }
     let mut kept = timed(src, h, e, e.pauses);
     if e.pauses || h.speech.is_empty() {
         return (kept, vec![]);
@@ -551,6 +571,39 @@ pub fn framed(
     )
 }
 
+/// The words the captions are made of, as they should be written, at their times in the source.
+/// With the place of each among all words.
+pub fn written(
+    h: &Heard,
+    e: &Edit,
+    kept: &[(f64, f64)],
+    pause_gaps: &[(f64, f64)],
+) -> Vec<(usize, Word)> {
+    let stays = chosen(h, e);
+    let right: Vec<(usize, &String)> = e
+        .fix
+        .iter()
+        .filter_map(|(t, text)| Some((at(&h.words, *t)?, text)))
+        .collect();
+    let in_one = |all: &[(f64, f64)], x: &Word| {
+        all.iter()
+            .any(|k| x.start < k.1 && k.0 < x.end.max(x.start + 0.01))
+    };
+    h.words
+        .iter()
+        .enumerate()
+        .filter(|(i, x)| {
+            // a cue has one time for all of its words: one that is guessed to lie in a pause is said beside it
+            stays[*i] && (in_one(kept, x) || !h.cue_starts.is_empty() && in_one(pause_gaps, x))
+        })
+        .filter_map(|(i, x)| {
+            let fixed = right.iter().rfind(|f| f.0 == i).map(|f| f.1.clone());
+            let text = fixed.unwrap_or_else(|| x.text.clone());
+            (!text.trim().is_empty()).then(|| (i, Word { text, ..x.clone() }))
+        })
+        .collect()
+}
+
 /// The plan, or why there is none.
 pub fn plan(
     src: &Clip,
@@ -581,38 +634,17 @@ pub fn plan(
     let (window, faces) = framed(src, &pieces, seen, e, (w, hh));
 
     // the words on the finished clip's clock, as they should be written
-    let stays = chosen(h, e);
-    let right: Vec<(usize, &String)> = e
-        .fix
-        .iter()
-        .filter_map(|(t, text)| Some((at(&h.words, *t)?, text)))
-        .collect();
-    let words: Vec<Word> = h
-        .words
-        .iter()
-        .enumerate()
-        .filter(|(i, x)| {
-            stays[*i]
-                && (kept
-                    .iter()
-                    .any(|k| x.start < k.1 && k.0 < x.end.max(x.start + 0.01))
-                    // a cue has one time for all of its words: one that is guessed to lie in a pause is said beside it
-                    || !h.cue_starts.is_empty()
-                        && pause_gaps
-                            .iter()
-                            .any(|g| x.start < g.1 && g.0 < x.end.max(x.start + 0.01)))
+    let (places, words): (Vec<usize>, Vec<Word>) = written(h, e, &kept, &pause_gaps)
+        .into_iter()
+        .map(|(i, w)| {
+            let word = Word {
+                start: pace::moved_near(w.start, &kept),
+                end: pace::moved_near(w.end, &kept),
+                ..w
+            };
+            (i, word)
         })
-        .filter_map(|(i, x)| {
-            let fixed = right.iter().rfind(|f| f.0 == i).map(|f| f.1.clone());
-            let text = fixed.unwrap_or_else(|| x.text.clone());
-            (!text.trim().is_empty()).then(|| Word {
-                text,
-                start: pace::moved_near(x.start, &kept),
-                end: pace::moved_near(x.end, &kept),
-                sure: x.sure,
-            })
-        })
-        .collect();
+        .unzip();
     let safe = e.safe();
     let unspaced = breaks::unspaced(&h.language);
     let size = captions::size_for(&frame, unspaced);
@@ -627,10 +659,15 @@ pub fn plan(
         (Some(_), _) if e.captions => OldText::Instead,
         _ => OldText::Stays,
     };
-    let mut pages = if e.captions && !words.is_empty() && old != OldText::Instead {
-        captions::pages(&words, &h.language, &frame, &look, room(&safe), letters)
+    let held: Vec<usize> = places
+        .iter()
+        .filter_map(|i| h.on.get(*i).copied())
+        .collect();
+    let (mut pages, on) = if e.captions && !words.is_empty() && old != OldText::Instead {
+        let room = room(&safe);
+        captions::pages(&words, &h.language, &frame, &look, room, &held, letters)
     } else {
-        vec![]
+        (vec![], vec![])
     };
     // A caption normally lingers after the word. The last frame is the
     // latest it can remain visible, including on a cut through the final cue.
@@ -689,6 +726,7 @@ pub fn plan(
         window,
         faces,
         pages,
+        on,
         look,
         captions_at,
         title,

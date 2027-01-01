@@ -12,6 +12,7 @@ pub mod page;
 mod picture;
 mod pieces;
 mod question;
+pub mod record;
 pub(crate) mod render;
 mod server;
 mod short;
