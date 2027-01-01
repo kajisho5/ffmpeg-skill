@@ -64,8 +64,13 @@ fn roomy(cues: &mut [Cue]) {
 }
 
 /// The times of the laid out cues from the letters they hold: a long line can have become two. What is sung
-/// in each comes back. What is over before the picture begins is taken out.
-pub fn timed(cues: &mut Vec<Cue>, song: &Song, room: Room) -> Vec<Sung> {
+/// in each comes back. What is over before the picture begins is taken out, and its size of its own, if it has one.
+pub fn timed(
+    cues: &mut Vec<Cue>,
+    mut sizes: Option<&mut Vec<Option<i64>>>,
+    song: &Song,
+    room: Room,
+) -> Vec<Sung> {
     let offset = room.offset;
     let many = |l: &Letter| l.text.chars().filter(|c| counts(*c)).count();
     // each with its letter or word, and where in that it stands
@@ -128,6 +133,9 @@ pub fn timed(cues: &mut Vec<Cue>, song: &Song, room: Room) -> Vec<Sung> {
     for n in over.into_iter().rev() {
         cues.remove(n);
         out.remove(n);
+        if let Some(s) = sizes.as_deref_mut().filter(|s| n < s.len()) {
+            s.remove(n);
+        }
     }
     out
 }
@@ -266,7 +274,7 @@ mod tests {
     fn every_letter_fills_at_its_time() {
         let s = song(&["夜、「空」だ", "(oh) I'm here!"]);
         let mut c = cues(&s);
-        let sung = timed(&mut c, &s, ALL);
+        let sung = timed(&mut c, None, &s, ALL);
         assert_eq!((c[0].0, c[0].1, c[1].0), (0.5, 3.75, 3.75));
         assert_eq!(
             filling(&c[0].2, c[0].0, &sung[0]),
@@ -286,6 +294,7 @@ mod tests {
         c.remove(0);
         let sung = timed(
             &mut c,
+            None,
             &s,
             Room {
                 offset: -4.0,
@@ -303,6 +312,7 @@ mod tests {
         let mut c = cues(&s);
         timed(
             &mut c,
+            None,
             &s,
             Room {
                 least: 3.0,
@@ -322,6 +332,7 @@ mod tests {
         ];
         let sung = timed(
             &mut c,
+            None,
             &s,
             Room {
                 offset: 10.0,
@@ -341,7 +352,7 @@ mod tests {
         let mut s = song(&["abcd"]);
         (s.letters[0].start, s.letters[0].end) = (1.0, 3.0);
         let mut c = vec![(0.0, 9.0, "ab".into()), (0.0, 9.0, "cd".into())];
-        let sung = timed(&mut c, &s, ALL);
+        let sung = timed(&mut c, None, &s, ALL);
         assert_eq!((c[0].0, c[0].1, c[1].0, c[1].1), (0.5, 2.0, 2.0, 3.4));
         assert_eq!(filling("ab", c[0].0, &sung[0]), "{\\k50}{\\kf100}ab");
         assert_eq!(filling("cd", c[1].0, &sung[1]), "{\\kf100}cd");
@@ -354,12 +365,19 @@ mod tests {
         let cut = |offset: f64| {
             let mut c = vec![part("one two"), part("three four")];
             let room = Room { offset, ..ALL };
-            let sung = timed(&mut c, &s, room);
+            // each keeps the size that was found for it
+            let mut sizes = vec![Some(13), Some(24)];
+            let sung = timed(&mut c, Some(&mut sizes), &s, room);
             assert_eq!(c.len(), sung.len());
-            c.into_iter().map(|c| c.2).collect::<Vec<_>>()
+            (c.into_iter()
+                .map(|c| c.2)
+                .zip(sizes)
+                .map(|(t, s)| (t, s.unwrap())))
+            .collect::<Vec<_>>()
         };
-        assert_eq!(cut(-2.0), ["one two", "three four"]);
-        assert_eq!(cut(-2.5), ["three four"]);
+        let (one, two) = (("one two".to_string(), 13), ("three four".to_string(), 24));
+        assert_eq!(cut(-2.0), [one, two.clone()]);
+        assert_eq!(cut(-2.5), [two]);
         assert!(cut(-60.0).is_empty());
     }
 }

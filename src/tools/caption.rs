@@ -3375,7 +3375,12 @@ pub fn main() {
                 least: min_duration,
                 until: c.picture_end.unwrap_or(f64::INFINITY),
             };
-            c.sung = Some(sung::timed(&mut cues, &song, room));
+            c.sung = Some(sung::timed(
+                &mut cues,
+                c.fit_sizes_out.as_mut(),
+                &song,
+                room,
+            ));
             if cues.is_empty() {
                 die_with(
                     "input",

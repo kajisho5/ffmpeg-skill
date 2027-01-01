@@ -213,16 +213,51 @@ pub fn held(o: &mut OpenOptions) -> &mut OpenOptions {
 /// Mark an output lock's file as in use, through the system's own lock on it, which ends with the process however
 /// that ends. On Windows such a lock would keep others from reading who holds it.
 pub fn keep_locked(file: &std::fs::File) {
+    // one that is just looking, see `kept_locked`, has its own lock on it for a moment
     #[cfg(unix)]
-    let _ = file.try_lock();
+    for _ in 0..1000 {
+        match file.try_lock() {
+            Err(std::fs::TryLockError::WouldBlock) => {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            _ => break,
+        }
+    }
     #[cfg(not(unix))]
     let _ = file;
 }
 
+/// Give the written lock `tmp` the name `path`, which must be free, and have it open and marked as in use. Where
+/// the system can, it is marked before it has the name: nobody ever sees it without.
+pub fn name_lock(file: std::fs::File, tmp: &str, path: &str) -> std::io::Result<std::fs::File> {
+    #[cfg(unix)]
+    {
+        keep_locked(&file);
+        std::fs::hard_link(tmp, path)?;
+        Ok(file)
+    }
+    #[cfg(not(unix))]
+    {
+        drop(file); // Windows links and removes only a closed file
+        std::fs::hard_link(tmp, path)?;
+        const SHARING_VIOLATION: i32 = 32; // one that is just looking has it open, see `kept_locked`
+        for _ in 0..1000 {
+            match held(OpenOptions::new().write(true)).open(path) {
+                Err(e) if e.raw_os_error() == Some(SHARING_VIOLATION) => {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                other => return other,
+            }
+        }
+        held(OpenOptions::new().write(true)).open(path)
+    }
+}
+
 /// Whether a process that is still there marked it so; also where the system cannot tell.
 pub fn kept_locked(path: &str) -> bool {
+    // shared: several that look at once do not take one another for the one that has it
     #[cfg(unix)]
-    let free = std::fs::File::open(path).is_ok_and(|f| f.try_lock().is_ok());
+    let free = std::fs::File::open(path).is_ok_and(|f| f.try_lock_shared().is_ok());
     // a lock's file is open without leave to delete it, see `held`: who asks for that is refused
     #[cfg(windows)]
     let free = {

@@ -100,6 +100,20 @@ impl Source {
         }
     }
 
+    /// Say so where the picture has an alpha channel and what was made of it has none. Whether anything in it is
+    /// transparent is not looked at, and not said.
+    pub fn had_alpha(&self) {
+        let v = &self.meta["video"];
+        // FFmpeg reads every GIF as if it had one, and a palette seldom holds a colour one can see through
+        let none = v["codec"] == "gif" || v["pix_fmt"] == "pal8";
+        if !none && ffskill::alpha::in_file(&self.meta, &self.path) {
+            note(format!(
+                "{} has an alpha channel and what was made of it has none: where it is transparent, it is filled now (a video whose picture is not edited keeps the channel, and so does ffmpeg-skill export --preset prores4444)",
+                self.path
+            ));
+        }
+    }
+
     /// How many channels its first sound track has.
     pub fn channels(&self) -> i64 {
         self.meta["audio"]["channels"].as_i64().unwrap_or(0)
