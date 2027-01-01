@@ -20,9 +20,6 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, mpsc};
 
-mod follow;
-pub use follow::Sung;
-
 /// The files a model's folder holds.
 pub const FILES: [&str; 5] = [
     "encoder_model_quantized.onnx",
@@ -819,9 +816,10 @@ impl Listener {
         m
     }
 
-    /// The characters of a window's tokens: a Japanese one can take three tokens, and one token can hold four.
-    fn letters(&self, t: &Tokens) -> Vec<Sung> {
-        let mut letters = vec![];
+    /// The words of a window's tokens, on the window's clock.
+    fn words(&self, t: &Tokens, language: &str) -> Vec<Word> {
+        // characters first: a Japanese one can take three tokens, and one token can hold four
+        let mut letters: Vec<(char, f64, f64, f32)> = vec![];
         let (mut bytes, mut begin, mut sure) = (vec![], 0.0, 1f32);
         for (i, id) in t.ids.iter().enumerate() {
             if bytes.is_empty() {
@@ -839,22 +837,11 @@ impl Listener {
             let n = text.chars().count().max(1) as f64;
             for (k, c) in text.chars().enumerate() {
                 let at = |k: usize| begin + (end - begin) * k as f64 / n;
-                letters.push(Sung {
-                    text: c,
-                    start: at(k),
-                    end: at(k + 1),
-                    sure,
-                });
+                letters.push((c, at(k), at(k + 1), sure));
             }
             bytes.clear();
         }
-        letters
-    }
-
-    /// The words of a window's tokens, on the window's clock.
-    fn words(&self, t: &Tokens, language: &str) -> Vec<Word> {
-        let letters = self.letters(t);
-        let text: String = letters.iter().map(|l| l.text).collect();
+        let text: String = letters.iter().map(|l| l.0).collect();
         let mut out = vec![];
         let mut at = 0;
         for piece in breaks::words(&text, language) {
@@ -866,16 +853,16 @@ impl Listener {
                 continue;
             }
             // a mark is looked for in the silence after its word: the word ends with its last letter
-            let letter = |l: &&Sung| l.text.is_alphanumeric();
+            let letter = |l: &&(char, f64, f64, f32)| l.0.is_alphanumeric();
             let mut real: Vec<_> = of.iter().filter(letter).collect();
             if real.is_empty() {
-                real = of.iter().filter(|l| !l.text.is_whitespace()).collect();
+                real = of.iter().filter(|l| !l.0.is_whitespace()).collect();
             }
             out.push(Word {
                 text: shown.to_string(),
-                start: real[0].start,
-                end: real[real.len() - 1].end,
-                sure: real.iter().map(|l| l.sure).sum::<f32>() / real.len() as f32,
+                start: real[0].1,
+                end: real[real.len() - 1].2,
+                sure: real.iter().map(|l| l.3).sum::<f32>() / real.len() as f32,
             });
         }
         out
