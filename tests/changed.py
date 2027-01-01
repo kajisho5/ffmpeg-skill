@@ -8,6 +8,7 @@ import argparse
 import itertools
 import json
 import os
+import queue
 import re
 import shlex
 import shutil
@@ -16,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 CASES = []
@@ -4140,22 +4142,39 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--program", type=Path, required=True)
     ap.add_argument("--only", default="")
+    ap.add_argument("--jobs", type=int, default=os.cpu_count() or 1, help="cases at the same time (default: one for each processor)")
     args = ap.parse_args()
-    at = Path(tempfile.mkdtemp(prefix="ffskill-changed-"))
-    checked = failed = 0
-    run = Box(args.program.resolve(), at.resolve())
+    cases = queue.SimpleQueue()
+    checked = 0
     for f in CASES:
-        name = f.__name__.replace("_", " ")
-        if args.only not in name:
-            continue
-        checked += 1
+        if args.only in f.__name__.replace("_", " "):
+            cases.put(f)
+            checked += 1
+
+    def work(_):
+        """One folder of its own, so no case sees what one beside it makes."""
+        at = Path(tempfile.mkdtemp(prefix="ffskill-changed-"))
+        failed = 0
         try:
-            f(run)
-            print(f"ok    {name}")
-        except AssertionError as e:
-            failed += 1
-            print(f"FAIL  {name}\n      " + str(e)[:1500].replace("\n", "\n      "))
-    shutil.rmtree(at, ignore_errors=True)
+            run = Box(args.program.resolve(), at.resolve())
+            while True:
+                try:
+                    f = cases.get_nowait()
+                except queue.Empty:
+                    return failed
+                name = f.__name__.replace("_", " ")
+                try:
+                    f(run)
+                    print(f"ok    {name}", flush=True)
+                except Exception as e:
+                    failed += 1
+                    said = str(e) if isinstance(e, AssertionError) else f"{type(e).__name__}: {e}"
+                    print(f"FAIL  {name}\n      " + said[:1500].replace("\n", "\n      "), flush=True)
+        finally:
+            shutil.rmtree(at, ignore_errors=True)
+
+    with ThreadPoolExecutor(max(1, min(args.jobs, checked))) as pool:
+        failed = sum(pool.map(work, range(max(1, min(args.jobs, checked)))))
     print(f"{checked - failed} of {checked} hold")
     return 1 if failed or not checked else 0
 
