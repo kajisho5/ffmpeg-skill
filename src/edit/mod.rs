@@ -656,6 +656,13 @@ fn checked(w: &Wish, work: &Work) -> Vec<Condition> {
     if got["audio_streams"].as_array().map_or(0, Vec::len) == 1 && w.audio.is_none() {
         work.parts.iter().for_each(|p| p.src.first_track_only());
     }
+    if work.kind == Kind::Video && !ffskill::alpha::in_file(&got, &work.output) {
+        let mut said = std::collections::HashSet::new();
+        let videos = work.parts.iter().map(|p| &p.src).filter(|s| !s.still);
+        for s in videos.filter(|s| said.insert(&s.path)) {
+            s.seen_through();
+        }
+    }
     let mut out = vec![];
     let mut say = |name, want: Value, got: Value, ok: bool| {
         out.push(Condition {

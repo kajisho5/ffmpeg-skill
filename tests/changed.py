@@ -5146,6 +5146,20 @@ def lyrics_say_what_they_need(run):
 
 
 @case
+def an_edit_says_when_what_was_transparent_is_filled(run):
+    run.make("-f lavfi -i color=red@0.5:s=320x180:r=25:d=2,format=yuva444p10le -c:v prores_ks -profile:v 4444", "clear.mov")
+    run.make("-f lavfi -i color=red@0.5:s=320x180:r=25:d=2,format=yuva420p -c:v libvpx-vp9 -auto-alt-ref 0 -b:v 200k", "clear.webm")
+    def said(words):
+        return [n for n in run(words + " --overwrite").get("notes") or [] if "transparent" in n]
+    for clip in ("clear.mov", "clear.webm"):
+        # twice in it, said once
+        assert len(said(f"edit {clip} {clip} --speed 2 -o filled.mp4")) == 1, clip
+    # its picture taken over as it is: nothing is lost, and nothing is said
+    assert not said("edit clear.mov --tag title=Clear -o kept.mov") and not said("edit a.mp4 --speed 2 -o filled.mp4")
+    assert "yuva" in subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "stream=pix_fmt", "-of", "csv=p=0", "kept.mov"], cwd=run.at, text=True)
+
+
+@case
 def what_somebody_who_asked_for_the_wrong_thing_is_told(run):
     # a picture and a song: the refusal has the call that makes a video as long as the song, and it can be run
     run.make("-f lavfi -i color=navy:s=180x320 -frames:v 1", "my cover.jpg")
@@ -5166,6 +5180,12 @@ def what_somebody_who_asked_for_the_wrong_thing_is_told(run):
     assert "'my cover.jpg'@0-16" in said and "stands for 1.5 s" in said and abs(long("cover.mp4") - 1.5) < .1, said
     run('edit "my cover.jpg@0-16" --audio song.wav --speed 2 -o cover.mp4 --overwrite')
     assert abs(long("cover.mp4") - 8) < .1, long("cover.mp4")
+    # a sound that begins later ends later, music does not; and what cannot stand beside a named stretch is to go
+    later = lambda more: " ".join(run(f'edit "my cover.jpg" --speed 2 --sound-delay 2 {more} -o cover.mp4 --overwrite', fails=None).get("notes") or [])
+    assert "'my cover.jpg'@0-20" in later("--audio song.wav"), later("--audio song.wav")
+    assert "'my cover.jpg'@0-16" in later("--music song.wav"), later("--music song.wav")
+    said = " ".join(run('edit "my cover.jpg" --from 1 --audio song.wav -o cover.mp4 --overwrite')["notes"])
+    assert "'my cover.jpg'@0-8 and leave out --from" in said and "--to" not in said, said
     # two sounds or a video with one: nothing of that kind is meant
     assert "under a video with --audio" in run("edit a.mp4 one.wav -o clip2.mp4", fails=1)["error"]["hint"]
     # an upright video of three minutes at most becomes a Short on YouTube, which has other rules; a wide one does not

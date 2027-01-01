@@ -100,6 +100,17 @@ impl Source {
         }
     }
 
+    /// Say so where one could see through the picture and cannot in what was made of it.
+    pub fn seen_through(&self) {
+        // FFmpeg reads every GIF as if one could
+        if self.meta["video"]["codec"] != "gif" && ffskill::alpha::in_file(&self.meta, &self.path) {
+            note(format!(
+                "{} is transparent and what was made of it is not: what was transparent is filled (a video whose picture is not edited keeps it, and so does ffmpeg-skill export --preset prores4444)",
+                self.path
+            ));
+        }
+    }
+
     /// How many channels its first sound track has.
     pub fn channels(&self) -> i64 {
         self.meta["audio"]["channels"].as_i64().unwrap_or(0)

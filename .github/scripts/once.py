@@ -5,6 +5,7 @@
                           the one before found
     once.py ask NAME...   todo=true if one of them has to run, todo=false if none has; nothing is run
     once.py check         whether this file still says the truth about the repository
+    once.py parts         key=..., what the compiled packages of others are kept under: .github/actions/parts
 
 What a check depends on is its command, the system, the files behind it, as git knows them, and for a comparison the
 version that is out, which it compares with (REFERENCE, its tag). The single tools are a library (src/lib.rs) that cannot use the program's other commands (the modules of
@@ -153,6 +154,15 @@ def all_pairs():
     return git("rev-parse", "-q", "--verify", f"{tag}:{chain}").stdout.strip() != tracked(chain)[chain]
 
 
+def parts():
+    """What decides how the packages others wrote are compiled: which they are, how the manifests ask for them, and Rust."""
+    rust = subprocess.run(["rustc", "-vV"], capture_output=True, text=True, check=True).stdout
+    had = tracked("Cargo.toml", "Cargo.lock", "crates/*/Cargo.toml", ".cargo", "rust-toolchain.toml")
+    had.update({f: but_its_version(f) for f in ("Cargo.toml", "Cargo.lock")})
+    whole = hashlib.sha256(json.dumps([rust, sorted(had.items())]).encode()).hexdigest()
+    return f"parts-{platform.system()}-{platform.machine()}-{whole[:32]}"
+
+
 def key(name, every=None):
     whole = [name, platform.system(), platform.machine(), os.environ.get("REFERENCE", "") if CHECKS[name][1] is MEANT else "", told(name, every), sorted(files(name).items())]
     return hashlib.sha256(json.dumps(whole).encode()).hexdigest()
@@ -250,6 +260,9 @@ if __name__ == "__main__":
     what, names = (sys.argv[1:2] or [""])[0], sys.argv[2:]
     if what == "check":
         sys.exit(check())
+    if what == "parts":
+        print(f"key={parts()}")
+        sys.exit(0)
     if what not in ("run", "ask") or not names or set(names) - set(CHECKS):
         sys.exit(__doc__)
     if what == "ask":

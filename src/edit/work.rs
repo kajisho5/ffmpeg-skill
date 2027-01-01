@@ -691,11 +691,19 @@ pub fn plan(w: &Wish) -> Work {
                 && i.only.is_empty()
                 && let Some(f) = w.audio.as_ref().or(w.music.as_ref())
             {
-                let sound = Source::any(f).seconds;
+                // a sound in the place of the picture's own begins later or earlier when asked; music does not
+                let late = if w.audio.is_some() { w.delay } else { 0.0 };
+                let sound = Source::any(f).seconds + late;
                 let stands = long / w.speed;
                 if sound > stands + 0.5 {
+                    let ends = [("--from", w.from.is_some()), ("--to", w.to.is_some())];
+                    let ends: Vec<&str> = ends.iter().filter(|e| e.1).map(|e| e.0).collect();
+                    let without = match ends.is_empty() {
+                        true => String::new(),
+                        false => format!(" and leave out {}", ends.join(" and ")),
+                    };
                     note(format!(
-                        "{} stands for {} s and the sound goes on to {}: for all of it write {}@0-{}",
+                        "{} stands for {} s and the sound goes on to {}: for all of it write {}@0-{}{without}",
                         i.path,
                         ffskill::py::g((stands * 10.0).round() / 10.0),
                         clock(sound),

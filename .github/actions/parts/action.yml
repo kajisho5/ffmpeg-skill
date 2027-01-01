@@ -1,0 +1,34 @@
+name: parts
+description: The packages others wrote, as they were compiled in an earlier round with the same Cargo.lock and the same Rust.
+outputs:
+  key:
+    description: what they are kept under
+    value: ${{ steps.key.outputs.key }}
+  path:
+    description: where they lie
+    value: ${{ steps.key.outputs.path }}
+  keep:
+    description: '"true" when there were none, so that a job that has compiled them all keeps them'
+    value: ${{ steps.keep.outputs.keep }}
+runs:
+  using: composite
+  steps:
+    - id: key
+      shell: bash
+      run: |
+        python .github/scripts/once.py parts >> "$GITHUB_OUTPUT"
+        echo "everything=$EVERYTHING" >> "$GITHUB_OUTPUT"
+        printf 'path<<END\ntarget/release\n~/.cargo/registry/cache\n~/.cargo/registry/index\nEND\n' >> "$GITHUB_OUTPUT"
+    - id: kept
+      # a round that leaves nothing out compiles these too
+      if: ${{ steps.key.outputs.everything != 'true' }}
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.key.outputs.path }}
+        key: ${{ steps.key.outputs.key }}
+    - id: keep
+      shell: bash
+      env:
+        HIT: ${{ steps.kept.outputs.cache-hit }}
+      run: |
+        if [ "$EVERYTHING" != true ] && [ "$HIT" != true ]; then echo keep=true; else echo keep=false; fi >> "$GITHUB_OUTPUT"

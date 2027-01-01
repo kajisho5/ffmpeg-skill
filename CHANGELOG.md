@@ -1,5 +1,14 @@
 # Changelog
 
+## 5.13.1
+
+- `ffmpeg-skill edit` says so when the video was transparent and what was made of it is not.
+- A picture with a sound under it: the length to write for the whole sound is right with `--sound-delay` too, and `--from` and
+  `--to`, which cannot stand beside it, are named as what to leave out.
+- Lyrics with `--offset` and `--fit-size-scope cue`: each line keeps the size that was found for it also where a line before it
+  is over before the picture begins.
+- [The page about lyrics](docs/lyrics.md) says to which kanji a reading in 《 》 belongs.
+
 ## 5.13.0
 
 - **Lyrics, letter by letter.** `ffmpeg-skill caption song.mp4 --lyrics words.txt --karaoke` puts the words of a song on the

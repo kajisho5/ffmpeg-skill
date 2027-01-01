@@ -7,6 +7,8 @@ name: tests
 # GitHub shows a pull request what was remembered in itself and on main, and nothing from another pull request: so main
 # has a round of its own after each merge, which leaves out what passed there before. A job looks for its own memory and
 # for no other job's: what it finds in the pull request hides what main has.
+# The packages others wrote are compiled once for each Cargo.lock and version of Rust, and kept (.github/actions/parts);
+# this repository's own code is compiled in every round, and the weekly round and a release compile everything.
 on:
   push:
     branches: [main]
@@ -37,6 +39,8 @@ jobs:
       - run: python .github/scripts/once.py check
       - run: rustup target add wasm32-unknown-unknown # the review page's planner
       - run: cargo fmt --check
+      - id: parts
+        uses: ./.github/actions/parts
       - run: cargo build --release
         env:
           FFMPEG_SKILL_IN_PAGE: needed
@@ -76,6 +80,9 @@ jobs:
         if: ${{ steps.ask.outputs.todo == 'true' }}
       - run: rustup target add wasm32-unknown-unknown
         if: ${{ steps.ask.outputs.todo == 'true' }}
+      - id: parts
+        uses: ./.github/actions/parts
+        if: ${{ steps.ask.outputs.todo == 'true' }}
       - run: cargo build --release
         if: ${{ steps.ask.outputs.todo == 'true' }}
         env:
@@ -87,6 +94,14 @@ jobs:
         with:
           path: .passed
           key: passed-linux-rust-${{ github.run_id }}-${{ github.run_attempt }}
+      # what others wrote, compiled, for the next round; of this repository's own code nothing is kept
+      - run: cargo clean --release --package ffmpeg-skill-rs --package editing --package senses --package in-page
+        if: ${{ steps.parts.outputs.keep == 'true' }}
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ steps.parts.outputs.keep == 'true' }}
+        with:
+          path: ${{ steps.parts.outputs.path }}
+          key: ${{ steps.parts.outputs.key }}
 
   checks:
     needs: linux
@@ -186,7 +201,9 @@ jobs:
       matrix:
         os: ${{ fromJSON(github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'every system') && '["windows-latest"]' || '["windows-latest", "macos-latest"]') }}
         part:
-          - { name: tests, checks: clippy-program test changed edit-sample mcp stale npm }
+          # of about the same length, when all of them have to run
+          - { name: tests, checks: clippy-program test edit-sample mcp stale npm }
+          - { name: changed, checks: changed }
           - { name: compare-1, checks: compare-sample, shard: 1 }
           - { name: compare-2, checks: compare-sample, shard: 2 }
     name: ${{ matrix.os }} (${{ matrix.part.name }})
@@ -215,6 +232,9 @@ jobs:
         run: python .github/scripts/once.py ask ${{ matrix.part.checks }} >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/ffmpeg
         if: ${{ steps.ask.outputs.todo == 'true' }}
+      - id: parts
+        uses: ./.github/actions/parts
+        if: ${{ steps.ask.outputs.todo == 'true' }}
       - run: cargo build --release
         if: ${{ steps.ask.outputs.todo == 'true' }}
       # each of these is run whatever the one before found: one round says all there is to say about a system
@@ -225,3 +245,11 @@ jobs:
         with:
           path: .passed
           key: passed-${{ matrix.os }}-${{ matrix.part.name }}-${{ github.run_id }}-${{ github.run_attempt }}
+      # what others wrote, compiled, for the next round, by the one job that has all of it: see the job `rust`
+      - run: cargo clean --release --package ffmpeg-skill-rs --package editing --package senses --package in-page
+        if: ${{ steps.parts.outputs.keep == 'true' && matrix.part.name == 'tests' }}
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ steps.parts.outputs.keep == 'true' && matrix.part.name == 'tests' }}
+        with:
+          path: ${{ steps.parts.outputs.path }}
+          key: ${{ steps.parts.outputs.key }}
