@@ -1,5 +1,22 @@
 # Changelog
 
+## 5.11.0
+
+- **A black video is never passed.** `check`, `edit` and `make short` look at the picture itself. Where nothing of it can be
+  seen, `make short` and `check --platform` say FAIL, and `edit` and a plain `check` warn.
+- **What a refusal says to write can be run.** A wrong option is answered with the whole call that does it, and each of those
+  calls is run in the tests. Mistakes that were seen: `redact --region`, `caption --burn`, `check --for`, `make short --text`,
+  `grid` with too few inputs.
+- **The result has the next call.** `make short` ends with the call that puts one word of the captions right and leaves the
+  rest as it is (`to_fix_a_word`).
+- **Parts without knowing the length.** `edit a.mp4@3- b.mp4` is a clip without its first 3 seconds, `a.mp4@-3` only those.
+  The result says what was taken of each clip and what was left out.
+- **The logo has a size of its own.** `edit --logo logo.png --logo-size 10%` (of the width of the picture); `--size 50%` with a
+  logo says that it makes the whole picture smaller.
+- `make short` takes the words `edit` has for what it does by itself (`--no-pauses`, `--no-ums`, `--captions auto`).
+- `ffmpeg-skill guide takes` and `ffmpeg-skill guide agents`: two longer pages that came out of `SKILL.md`, which is a fifth
+  shorter for it and says first what setup the speech model needs.
+
 ## 5.10.0
 
 - **How a clip was made, in a file beside it.** `make short talk.mp4 --record` also writes `talk_short.record.json`: what was

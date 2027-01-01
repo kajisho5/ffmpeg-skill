@@ -4632,11 +4632,11 @@ def the_result_has_the_call_that_puts_a_word_right(run):
         argv = f'make short a.mp4 --for reels --title "On air" {more} -o "{name}"'
         got = run(argv, env=env)
         call = got["to_fix_a_word"]
-        assert call.startswith("ffmpeg-skill make short ") and "--fix" in call and name[:-4] in call, call
+        assert call.startswith("ffmpeg-skill make short ") and shlex.split(call)[-4:] == ["--fix", "HEARD=RIGHT", "-o", name[:-4] + "-fixed.mp4"], call
         words = shlex.split(call.replace("HEARD=RIGHT", "nice=kind"))
         now = run(shlex.join(words[1:]) + " --details", env=env)
         said = " ".join(c[2].replace("\n", " ") for c in now["captions"])
-        assert said == "Say kind things about Mona." and now["output"] == name[:-4] + "-fixed.mp4", (said, now["output"])
+        assert said == "Say kind things about Mona" and now["output"] == name[:-4] + "-fixed.mp4", (said, now["output"])
         assert abs(now["probe"]["duration"] - got["seconds"]) < .1 and now["edit"]["title"] == "On air", now["edit"]
     assert "to_fix_a_word" not in run("make short a.mp4 --no-captions -o none.mp4", env=env)
 
