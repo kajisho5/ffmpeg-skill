@@ -4047,7 +4047,7 @@ def the_captions_alone_lie_over_the_video_as_if_they_were_drawn_on_it(run):
 def listener(run, said):
     """What a speech program of one's own says: (word, start, end), ..."""
     words = [{"word": w, "start": a, "end": b} for w, a, b in said]
-    (run.at / "reads.py").write_text("import json\nprint(json.dumps(%r))\n" % {"language": "en", "words": words})
+    (run.at / "reads.py").write_text("import json\nprint(json.dumps(%a))\n" % {"language": "en", "words": words})
     return {"FFMPEG_SKILL_LISTENER": f"'{sys.executable}' '{run.at / 'reads.py'}' {{wav}}", "FFMPEG_SKILL_CACHE": "off"}
 
 
