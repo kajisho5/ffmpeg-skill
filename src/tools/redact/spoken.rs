@@ -38,6 +38,58 @@ fn markup(text: &str) -> Option<usize> {
     }
 }
 
+/// The character written by name or number that begins here (`&nbsp;`, `&#233;`, `&eacute;`), and how long its
+/// name is. An accent may be left out.
+fn by_name(text: &str) -> Option<(char, usize)> {
+    let end = text.char_indices().take(12).find(|(_, c)| *c == ';')?.0;
+    let name = &text[1..end];
+    let number = |n: &str| match n.strip_prefix(['x', 'X']) {
+        Some(hex) => u32::from_str_radix(hex, 16).ok(),
+        None => n.parse().ok(),
+    };
+    const ACCENTS: [&str; 9] = [
+        "acute", "grave", "circ", "tilde", "uml", "ring", "cedil", "caron", "slash",
+    ];
+    let c = match name {
+        "amp" => '&',
+        "lt" => '<',
+        "gt" => '>',
+        "quot" => '"',
+        "apos" => '\'',
+        "nbsp" => '\u{a0}',
+        "shy" => '\u{ad}',
+        "lrm" => '\u{200e}',
+        "rlm" => '\u{200f}',
+        "szlig" => 'ß',
+        "ntilde" => 'ñ',
+        _ => match name.strip_prefix('#') {
+            Some(n) => char::from_u32(number(n)?)?,
+            None => {
+                let (first, rest) = (name.chars().next()?, name.get(1..)?);
+                (first.is_ascii_alphabetic() && ACCENTS.contains(&rest)).then_some(first)?
+            }
+        },
+    };
+    Some((c, end + 1))
+}
+
+/// A letter as it is compared: a wide or a half-wide one as the usual one, and without the accent that may be a
+/// sign of its own (`é` and `e` with one behind it are the same). The marks of kana are no accents.
+fn plain(c: char) -> char {
+    use unicode_normalization::char::{decompose_canonical, decompose_compatible};
+    let mut first = None;
+    let mut take = |d: char| {
+        first.get_or_insert(d);
+    };
+    match c {
+        '\u{ff01}'..='\u{ff5e}' => return char::from_u32(c as u32 - 0xfee0).unwrap_or(c),
+        '\u{ff61}'..='\u{ffdc}' => decompose_compatible(c, &mut take),
+        '\u{3040}'..='\u{30ff}' | '\u{ac00}'..='\u{d7af}' => return c,
+        c => decompose_canonical(c, &mut take),
+    }
+    first.unwrap_or(c)
+}
+
 /// The letters of a text, `at` bytes into another one.
 fn letters(text: &str, at: usize) -> Vec<Letter> {
     let mut out: Vec<Letter> = vec![];
@@ -51,13 +103,30 @@ fn letters(text: &str, at: usize) -> Vec<Letter> {
             skip = i + end;
             continue;
         }
-        let plain = match c {
-            '\u{ff01}'..='\u{ff5e}' => char::from_u32(c as u32 - 0xfee0).unwrap_or(c),
-            c => c,
-        };
+        let named = (c == '&').then(|| by_name(&text[i..])).flatten();
+        let (c, long) = named.unwrap_or((c, c.len_utf8()));
+        skip = i + long;
+        // a sign that belongs to the letter before it: が and a Korean syllable in parts are the letters they make
+        let own = out.last_mut().filter(|l| l.to == at + i);
+        let sign = plain(c);
+        if let Some(l) = own.filter(|l| joined_up(l.c))
+            && let Some(both) = unicode_normalization::char::compose(l.c, sign)
+        {
+            (l.c, l.to) = (both, at + skip);
+            continue;
+        }
+        let plain = sign;
+        if crate::chars::combining(plain)
+            || matches!(plain, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{2060}')
+        {
+            // an accent on its own, and what nobody sees, stand in the middle of a word
+            if let Some(l) = out.last_mut().filter(|l| l.to == at + i) {
+                l.to = at + skip;
+            }
+            continue;
+        }
         if !(plain.is_alphanumeric() || plain == 'ー') {
-            // an accent on its own stands in the middle of a word
-            gap |= !crate::chars::combining(c);
+            gap = true;
             continue;
         }
         let before = out.last().is_some_and(|l| joined_up(l.c));
@@ -68,7 +137,7 @@ fn letters(text: &str, at: usize) -> Vec<Letter> {
             out.push(Letter {
                 c,
                 from: at + i,
-                to: at + i + text[i..].chars().next().map_or(0, char::len_utf8),
+                to: at + skip,
                 begins: gap || before || joined_up(c),
             });
             gap = false;
@@ -195,7 +264,7 @@ pub fn filters(gone: &[(f64, f64)], tone: bool) -> String {
 /// as they were. A name that goes on in the next cue is found too.
 pub fn starred_file(file: &str, wanted: &[String]) -> (String, usize) {
     let lines: Vec<&str> = file.split_inclusive('\n').collect();
-    let times = |l: &str| l.contains("-->");
+    let times = |l: &str| crate::captions::cue_shape(l, |c| c.is_ascii_digit());
     let mut all = vec![];
     // the piece of text each letter is in: a cue
     let mut of = vec![];
@@ -318,6 +387,15 @@ mod tests {
     }
 
     #[test]
+    fn an_arrow_in_what_is_said_is_no_time() {
+        let srt = "1\n00:00:01,000 --> 00:00:02,000\nAnn --> office\n\n2\n00:00:03,000 --> 00:00:04,000\nBob\n";
+        assert_eq!(
+            stars(srt, "Ann,Bob"),
+            srt.replace("Ann", "***").replace("Bob", "***")
+        );
+    }
+
+    #[test]
     fn a_name_is_found_through_markup_cues_and_languages() {
         assert_eq!(
             stars("<i>New</i> <i>York</i>", "New York"),
@@ -339,6 +417,22 @@ mod tests {
             stars("planning a < b with Ann", "Ann,b"),
             "planning a < *** with ***"
         );
-        assert_eq!(stars("Jose\u{301} and Jose", "Jose"), "***\u{301} and ***");
+        // two ways to write one letter, and a name without its accent
+        for name in ["Jose", "Jos\u{e9}", "Jose\u{301}"] {
+            let text = "Jose\u{301}, Jose, Jos\u{e9}, Jos&eacute;, Jos&#xe9; and Josef";
+            assert_eq!(stars(text, name), "***, ***, ***, ***, *** and Josef");
+        }
+        assert_eq!(
+            stars("Ann&nbsp;Lee, A&shy;nn &amp; Bob", "Ann Lee,Ann,Bob"),
+            "***, *** &amp; ***"
+        );
+        assert_eq!(stars("AT&T; Ann", "Ann"), "AT&T; ***");
+        // the marks of kana make another letter, in one sign or in two, wide or not
+        assert_eq!(
+            stars("かき か\u{3099}き がき ｶﾞｷ", "がき"),
+            "かき *** *** ｶﾞｷ"
+        );
+        assert_eq!(stars("ヤマダ ﾔﾏﾀﾞ ヤマタ", "ヤマダ"), "*** *** ヤマタ");
+        assert_eq!(stars("\u{1100}\u{1175}\u{11b7} 김", "김"), "*** ***");
     }
 }

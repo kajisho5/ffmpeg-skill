@@ -167,7 +167,7 @@ The record holds what is said and where faces are: say so before it is shared.
 
 `redact IN -o OUT --faces` hides all faces. To keep somebody, `redact IN --list-faces` first: show the person the numbered
 picture, then `--except N`. `--words "NAME, NUMBER"` takes words out of the sound, with `--captions talk.srt` out of the subtitles too.
-Open the picture named under `faces.picture`, look at the times under `unsure`, read what was heard under `words.heard` for a name
+Open the picture named under `faces.picture`, look at the times under `faces.unsure`, read what was heard under `words.heard` for a name
 spelled another way, and say that faces from behind or in profile, number plates and text in the picture are not found.
 
 ## Look

@@ -582,7 +582,7 @@ pub fn splitext_root(p: &str) -> String {
 
 /// _SRT_CUE_SHAPE: ^\s*\d+:\d+[\d:.,]*\s*-->\s*\d+:\d+[\d:.,]*(\s|$) -- no backtracking
 /// changes where any part of it ends: the class holds no space and no '-'.
-fn cue_shape(line: &str, digit: fn(char) -> bool) -> bool {
+pub(crate) fn cue_shape(line: &str, digit: fn(char) -> bool) -> bool {
     let s: Vec<char> = line.chars().collect();
     let n = s.len();
     let clock = |i: usize| -> Option<usize> {
