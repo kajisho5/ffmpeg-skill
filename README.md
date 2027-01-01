@@ -141,7 +141,7 @@ which something changes. `look talk.mp4 --lines talk.srt` shows what is seen whi
 To finish the captions in another editor, `ffmpeg-skill caption talk.mp4 --srt talk.srt --captions-only` writes them alone, on
 nothing (`.mov`, `.webm`) or on a green screen (`--captions-only green`). If you have the script that was read out, `caption
 talk.mp4 --script talk.txt` spells them as it does and times them by the voice. Where one of the two
-says "not" and the other does not, the captions follow the voice and the place is named. `--spoken-only` leaves out every word of the script that nobody said.
+says "not" and the other does not, the captions follow the voice and the place is named. `--spoken-only` leaves out every word of the script that nobody said. `--write-words words.json` keeps the whole comparison, word by word.
 
 Before a video goes out, `ffmpeg-skill redact talk.mp4 --faces` covers every face and follows it, and writes a picture of what
 was hidden to look over. `--list-faces` shows them with numbers, `--except 2` leaves that one. `--words "Ann Example, 090"`

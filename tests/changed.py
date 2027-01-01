@@ -4167,6 +4167,55 @@ def a_word_nobody_said_goes_when_asked(run):
 
 
 @case
+def every_word_of_the_voice_and_the_script_is_kept(run):
+    def told(said, script, language="en", more=""):
+        (run.at / "said.txt").write_text(script, encoding="utf-8")
+        words = [(w, .2 + .3 * i, .45 + .3 * i) for i, w in enumerate(said)]
+        got = run(f"caption a.mp4 --script said.txt --write-words kept.json -o o.srt {more}", env=listener(run, words, language))
+        kept = json.loads((run.at / "kept.json").read_text(encoding="utf-8"))
+        assert kept["language"] == language and kept["script"] == "said.txt" and got["transcription"]["script"]["words"] == "kept.json", kept
+        rows = kept["words"]
+        # each word of both is there once, in its order, and the captions are what the rows say
+        joined = lambda key: "".join("".join(r[key].split()) for r in rows if r[key])
+        assert joined("heard") == "".join(said) and joined("script") == "".join(script.split()), rows
+        text = re.sub(r"\d+\n\S+ --> \S+\n", "", (run.at / "o.srt").read_text(encoding="utf-8"))
+        assert joined("caption").rstrip("\u3002") == "".join(text.split()).rstrip("\u3002"), (rows, text)
+        assert all(a["start"] <= b["start"] and a["start"] <= a["end"] for a, b in zip(rows, rows[1:])), rows
+        return {r["heard"] or r["script"]: (r["caption"], r["why"]) for r in rows}
+    got = told("We we um met Mona lease a in Parris not today".split(), "We met Mona Lisa in Paris today!")
+    assert got == {"We": ("We", "same"), "we": (None, "said_twice"), "um": (None, "hesitation"), "met": ("met", "same"), "Mona": ("Mona", "same"),
+                   "lease a": ("Lisa", "as_written"), "in": ("in", "same"), "Parris": ("Paris", "as_written"), "not": ("not", "not_in_script"),
+                   "today": ("today!", "same")}, got
+    got = told("And then it costs twenty five dollars for one".split(), "Buy our knives today. And then it costs $25 for one.")
+    assert got["twenty five dollars"] == ("$25", "as_written") and got["knives"] == (None, "not_said"), got
+    # an um is not the word that was skipped, least of all a "not"
+    got = told("The door will um open on Monday".split(), "The door will not open on Monday.")
+    assert got["not"] == (None, "not_said") and got["um"] == (None, "hesitation"), got
+    got = told("The door will never never open".split(), "The door will never open.")
+    assert sum(v == (None, "said_twice") for v in got.values()) + sum(v[1] == "same" for v in got.values()) == len(got), got
+    got = told("The red door opens".split(), "The heavy red door opens.")
+    assert got["heavy"] == ("heavy", "not_heard"), got
+    got = told(["\u4eca\u65e5", "\u306f", "\u3048\u30fc\u3068", "\u30ab\u30e1\u30e9", "\u3092", "\u8a66\u3057", "\u307e\u3059"],
+               "\u4eca\u65e5\u306f\u65b0\u3057\u3044\u30ab\u30e1\u30e9\u3092\u8a66\u3057\u307e\u3059\u3002", "ja", "--spoken-only")
+    assert got["\u65b0\u3057\u3044"] == (None, "not_said") and got["\u3048\u30fc\u3068"] == (None, "hesitation"), got
+    got = told(["\u6211", "\u660e\u5929", "\u4f1a", "\u6765"], "\u6211\u660e\u5929\u4e0d\u4f1a\u6765\u3002", "zh")
+    assert got["\u4f1a"] == ("\u4f1a", "as_heard"), got
+    # words that came without a length, all at one moment, stay in their order
+    (run.at / "said.txt").write_text("The door is open.")
+    run("caption a.mp4 --script said.txt --write-words kept.json -o o.srt",
+        env=listener(run, [("The", .2, .4), ("door", .5, .9), ("is", 1., 1.), ("not", 1., 1.), ("open", 1., 1.)]))
+    assert "The door is not open." in " ".join((run.at / "o.srt").read_text().split()), (run.at / "o.srt").read_text()
+    assert [r["heard"] for r in json.loads((run.at / "kept.json").read_text())["words"]] == "The door is not open".split()
+    said = run("caption a.mp4 --transcribe --write-words kept.json -o o.srt", fails=None)["error"]
+    assert "add --script" in said["message"], said
+    said = run("caption a.mp4 --script said.txt --write-words said.txt -o o.srt", fails=None)["error"]
+    assert said and (run.at / "said.txt").read_text(encoding="utf-8").startswith("The door"), said
+    (run.at / "kept.json").unlink()
+    run("caption a.mp4 --script said.txt --write-words kept.json -o o.srt --dry-run")
+    assert not (run.at / "kept.json").exists()
+
+
+@case
 def every_spoken_line_has_its_picture(run):
     (run.at / "three.srt").write_text("".join(f"{i}\n00:00:0{i - 1},100 --> 00:00:0{i - 1},900\nLine {i} {{x}} <b>bold</b>\n\n" for i in (1, 2, 3)))
     got = run("look a.mp4 --lines three.srt -o lines.png")

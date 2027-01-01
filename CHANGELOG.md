@@ -18,6 +18,11 @@
   "won't" too) is listed under `opposite`, to be listened to. Found and measured by Jace Li.
 - `caption --script FILE --spoken-only` leaves out every word of the script that nobody said, a single one in the middle of
   a sentence too.
+- `caption --script FILE --write-words words.json` keeps everything: each word of the voice and of the script once, with when it
+  was said, what was heard, what the script has, what the captions have, and why (`same`, `as_written`, `as_heard`, `not_heard`,
+  `not_said`, `not_in_script`, `said_twice`, `hesitation`).
+- An "um" is no longer taken for the word of the script that was skipped there, and a word said twice is not put into the
+  captions a second time.
 
 ## 5.9.0
 

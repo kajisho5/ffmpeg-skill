@@ -33,7 +33,22 @@ pub struct Opposite {
     pub as_heard: bool,
 }
 
+/// One word of the two, or the few that stand for each other.
+pub struct Row {
+    /// Which of the words that were heard it is, or the one before it: several can have the same time.
+    at: usize,
+    pub start: f64,
+    pub end: f64,
+    pub heard: String,
+    pub script: String,
+    /// What the captions have of it; empty: nothing.
+    pub caption: String,
+    pub why: &'static str,
+}
+
 pub struct Spelled {
+    /// Every word of the script and of the voice, in the order of time.
+    pub rows: Vec<Row>,
     pub words: Vec<Word>,
     /// What the script has and nobody said.
     pub unsaid: Vec<String>,
@@ -403,8 +418,119 @@ fn marks(text: &str) -> &str {
     &text[bare.len()..]
 }
 
+fn in_order(x: (f64, usize), y: (f64, usize)) -> std::cmp::Ordering {
+    x.0.total_cmp(&y.0).then(x.1.cmp(&y.1))
+}
+
+fn only_heard(at: usize, w: &Word, shown: bool, why: &'static str) -> Row {
+    let text = w.text.trim().to_string();
+    Row {
+        at,
+        start: w.start,
+        end: w.end,
+        caption: if shown { text.clone() } else { String::new() },
+        heard: text,
+        script: String::new(),
+        why,
+    }
+}
+
+/// A piece of the script, the words that were heard of it (the first and the last), and its word in the captions.
+type Piece<'a> = (&'a str, Option<(usize, usize)>, Option<usize>);
+
+/// The words of the script beside what was heard of them. Those that share a word are in one row.
+fn in_both(
+    heard: &[Word],
+    free: &[bool],
+    words: &[Word],
+    gap: &str,
+    pieces: Vec<Piece>,
+) -> Vec<Row> {
+    let mut groups: Vec<(Vec<Piece>, Option<(usize, usize)>)> = vec![];
+    for p in pieces {
+        let (_, its, shows) = p;
+        let sign = letters(p.0).is_empty();
+        match groups.last_mut() {
+            Some((all, _)) if sign && shows == all[all.len() - 1].2 => {
+                all.push(p);
+            }
+            Some((all, Some(whole))) if its.is_some_and(|i| i.0 <= whole.1) => {
+                whole.1 = whole.1.max(its.map_or(0, |i| i.1));
+                all.push(p);
+            }
+            _ => groups.push((vec![p], its)),
+        }
+    }
+    let mut rows: Vec<Row> = vec![];
+    for (all, whole) in groups {
+        let join = |words: Vec<&str>| {
+            let words: Vec<&str> = words.iter().map(|w| w.trim()).collect();
+            words.join(gap)
+        };
+        let script = join(all.iter().map(|p| p.0).collect());
+        let mut its: Vec<usize> = all.iter().filter_map(|p| p.2).collect();
+        its.dedup();
+        let caption = join(its.iter().map(|n| words[*n].text.as_str()).collect());
+        let sound: Vec<&Word> = whole
+            .map(|(a, b)| (a..=b).filter(|n| !free[*n]).map(|n| &heard[n]).collect())
+            .unwrap_or_default();
+        let sound_text = join(sound.iter().map(|w| w.text.as_str()).collect());
+        let before = rows.last().map_or(0.0, |r| r.end);
+        let (start, end) = match (&sound[..], &its[..]) {
+            ([a, ..], _) => (a.start, sound.iter().map(|w| w.end).fold(a.end, f64::max)),
+            (_, [a, ..]) => (words[*a].start, words[its[its.len() - 1]].end),
+            _ => (before, before),
+        };
+        let why = match (sound.is_empty(), its.is_empty()) {
+            (_, true) => "not_said",
+            (true, false) => "not_heard",
+            _ if letters(&sound_text) == letters(&script) => "same",
+            _ if letters(&sound_text) == letters(&caption) => "as_heard",
+            _ => "as_written",
+        };
+        let at = whole.map(|w| w.0).or(rows.last().map(|r| r.at));
+        rows.push(Row {
+            at: at.unwrap_or(0),
+            start,
+            end,
+            heard: sound_text,
+            script,
+            caption,
+            why,
+        });
+    }
+    rows
+}
+
 /// `script` at the times of `heard`. `spoken_only`: every word nobody said is left out, however few they are.
 pub fn spelled(heard: &[Word], script: &str, language: &str, spoken_only: bool) -> Spelled {
+    // an um is no word of the script, wrongly heard, unless the script has it
+    let ums = crate::heard::ums(language);
+    let whole = |t: &str| letters(t).iter().collect::<String>();
+    let its: Vec<String> = pieces(script, language)
+        .iter()
+        .map(|p| whole(&p.0))
+        .collect();
+    let is_um = |w: &&Word| {
+        let w = whole(&w.text);
+        ums.contains(&w.as_str()) && !its.contains(&w)
+    };
+    let (out, rest): (Vec<_>, Vec<_>) = heard.iter().enumerate().partition(|w| is_um(&w.1));
+    let (at, rest): (Vec<usize>, Vec<Word>) = rest.into_iter().map(|w| (w.0, w.1.clone())).unzip();
+    let mut all = beside_each_other(&rest, script, language, spoken_only);
+    for r in &mut all.rows {
+        r.at = at.get(r.at).copied().unwrap_or(0);
+    }
+    all.rows.extend(
+        out.into_iter()
+            .map(|w| only_heard(w.0, w.1, false, "hesitation")),
+    );
+    all.rows
+        .sort_by(|x, y| in_order((x.start, x.at), (y.start, y.at)));
+    all
+}
+
+fn beside_each_other(heard: &[Word], script: &str, language: &str, spoken_only: bool) -> Spelled {
     // every letter that was heard: whose it is, and its share of that word's time
     let (mut a, mut of_a) = (vec![], vec![]);
     for (n, w) in heard.iter().enumerate() {
@@ -590,8 +716,10 @@ pub fn spelled(heard: &[Word], script: &str, language: &str, spoken_only: bool) 
     let mut unsaid: Vec<String> = vec![];
     let mut last = None;
     let mut words: Vec<(Word, usize, bool)> = vec![];
+    let mut whose = vec![]; // the word that was heard each of them stands for, or the one before it
     let gap = if breaks::unspaced(language) { "" } else { " " };
     let mut unbroken = false; // the word before this one was not said either
+    let mut shows = vec![None; pieces.len()]; // the word of the captions each piece is in
     let mut behind = 0; // letters of a piece that came before, for one that has its time as a whole
     for (n, (((text, p), span), read)) in pieces.iter().zip(&spans).zip(&read).enumerate() {
         if skipped[n] || gone.contains(p) && instead[*p].is_none() {
@@ -617,6 +745,7 @@ pub fn spelled(heard: &[Word], script: &str, language: &str, spoken_only: bool) 
             // a dash, a quotation mark: it belongs to the word before it
             if let Some((w, ..)) = words.last_mut() {
                 w.text = format!("{}{gap}{text}", w.text);
+                shows[n] = Some(words.len() - 1);
             }
             continue;
         }
@@ -640,6 +769,9 @@ pub fn spelled(heard: &[Word], script: &str, language: &str, spoken_only: bool) 
             }
         };
         last = Some(*p);
+        let its = met[span.clone()].iter().flatten().map(|m| of_a[m.0].0);
+        let its = instead[*p].map(|x| x.0).or(read.map(|x| x.0)).or(its.min());
+        whose.push(its.unwrap_or(whose.last().copied().unwrap_or(0)));
         let (start, end) = time.unwrap_or_default();
         let word = Word {
             text: text.clone(),
@@ -647,34 +779,53 @@ pub fn spelled(heard: &[Word], script: &str, language: &str, spoken_only: bool) 
             end,
             sure: 1.0,
         };
+        shows[n] = Some(words.len());
         words.push((word, span.len(), time.is_some()));
     }
     for u in &mut unsaid {
         u.truncate(u.trim_end().len());
     }
-    let mut words = filled(words);
+    let words = filled(words);
+    let mut rows = in_both(
+        heard,
+        &free,
+        &words,
+        gap,
+        (0..pieces.len())
+            .map(|n| {
+                let p = pieces[n].1;
+                let its = met[spans[n].clone()].iter().flatten().map(|m| of_a[m.0].0);
+                let met = its.clone().min().zip(its.max());
+                let gone = skipped[n] || gone.contains(&p) && instead[p].is_none();
+                let heard = instead[p].or(read[n]).or(met).filter(|_| !gone);
+                (written[n].as_str(), heard, shows[n])
+            })
+            .collect(),
+    );
+
+    let mut words: Vec<(usize, Word)> = whose.into_iter().zip(words).collect();
 
     // what was said between the lines
-    let ums = crate::heard::ums(language);
-    let is_um = |w: &Word| ums.contains(&letters(&w.text).iter().collect::<String>().as_str());
     let mut added = vec![];
     let mut besides = vec![false; heard.len()]; // in none of the script's words, and news
     let mut i = 0;
     while i < heard.len() {
         let to = (i..heard.len()).find(|n| !free[*n]).unwrap_or(heard.len());
         if to > i {
-            // an um in it is no word of it
-            let run: Vec<&Word> = heard[i..to].iter().filter(|w| !is_um(w)).collect();
+            let run: Vec<&Word> = heard[i..to].iter().collect();
             let from = run.first().map_or(0.0, |w| w.start);
             let end = run.last().map_or(0.0, |w| w.end);
             let bare = |w: &Word| letters(&w.text);
             // said twice, as one does who starts again
-            let again = heard.len() >= to + run.len()
-                && run
-                    .iter()
-                    .zip(&heard[to..])
-                    .all(|(x, y)| bare(x) == bare(y));
-            if !again && !run.is_empty() {
+            let same = |x: &[Word]| {
+                x.len() == run.len() && x.iter().zip(&run).all(|(x, y)| bare(x) == bare(y))
+            };
+            let again = same(&heard[to..heard.len().min(to + run.len())])
+                || i.checked_sub(run.len()).is_some_and(|n| same(&heard[n..i]));
+            if again {
+                rows.extend((i..to).map(|n| only_heard(n, &heard[n], false, "said_twice")));
+            }
+            if !again {
                 let text: Vec<&str> = run.iter().map(|w| w.text.trim()).collect();
                 let not = negations(&text, language) > 0;
                 let shown = end - from >= ADDED.0 || run.len() >= ADDED.1 || not;
@@ -685,14 +836,16 @@ pub fn spelled(heard: &[Word], script: &str, language: &str, spoken_only: bool) 
                     text: text.join(gap),
                     shown,
                 });
+                rows.extend((i..to).map(|n| only_heard(n, &heard[n], shown, "not_in_script")));
                 if shown {
-                    words.extend(run.into_iter().cloned());
+                    words.extend((i..to).map(|n| (n, heard[n].clone())));
                 }
             }
         }
         i = to + 1;
     }
-    words.sort_by(|x, y| x.start.total_cmp(&y.start));
+    words.sort_by(|x, y| in_order((x.1.start, x.0), (y.1.start, y.0)));
+    let mut words: Vec<Word> = words.into_iter().map(|w| w.1).collect();
     for i in 1..words.len() {
         let before = words[i - 1].end;
         if words[i].start < before {
@@ -746,6 +899,7 @@ pub fn spelled(heard: &[Word], script: &str, language: &str, spoken_only: bool) 
     }
 
     Spelled {
+        rows,
         words,
         unsaid,
         added,
