@@ -5044,6 +5044,50 @@ def letters_of_an_upright_video_stand_clear_of_an_apps_buttons(run):
         assert 0.05 <= under(f"--frame {shape}") < 0.15, shape
 
 
+@case
+def letters_swell_with_the_beat_of_the_music(run):
+    # a click every half second from 0.25 s on
+    run.make("-f lavfi -i color=black:s=640x360:r=50:d=8 -f lavfi -i "
+             "aevalsrc='sin(2*PI*900*t)*exp(-40*mod(t+0.25\\,0.5))':d=8 -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac", "clicks.mp4")
+    (run.at / "line.srt").write_text("1\n00:00:01,000 --> 00:00:07,000\nSwell with me\n")
+
+    def wide(name, at):
+        """How many columns of the picture have something of the letters."""
+        grey = subprocess.check_output(["ffmpeg", "-v", "error", "-ss", str(at), "-i", name, "-frames:v", "1",
+                                        "-f", "rawvideo", "-pix_fmt", "gray", "-"], cwd=run.at)
+        on = [x for x in range(640) if max(grey[x::640]) > 100]
+        return on[-1] - on[0]
+
+    run("caption clicks.mp4 --srt line.srt --animate beat -o beat.mp4")
+    run("caption clicks.mp4 --srt line.srt -o plain.mp4")
+    still = wide("plain.mp4", 3)
+    for beat in (2.25, 3.75, 5.25):
+        assert wide("beat.mp4", beat + 0.06) > 1.04 * still, (beat, wide("beat.mp4", beat + 0.06), still)
+        assert abs(wide("beat.mp4", beat + 0.4) - still) <= 2, (beat, wide("beat.mp4", beat + 0.4), still)
+    for name, why in (("quiet.mp4", "no steady beat"), ("mute.mp4", "no input with sound")):
+        error = run(f"caption {name} --srt line.srt --animate beat -o x.mp4", fails=1)["error"]
+        assert why in error["message"] and "--animate pop" in error["hint"], error
+    error = run("caption clicks.mp4 --srt line.srt --animate beat --karaoke --karaoke-style word -o x.mp4", fails=1)["error"]
+    assert "drop --karaoke-style word" in error["hint"], error
+
+
+@case
+def lyrics_say_what_they_need(run):
+    (run.at / "words.txt").write_text("[Verse]\nA line that is sung\nand one more\n")
+    none = {"FFMPEG_SKILL_MODELS": str(run.at / "no models")}
+    for more in ("", "--dry-run"):
+        error = run(f"caption a.mp4 --lyrics words.txt --karaoke -o x.mp4 {more}", fails=None, env=none)["error"]
+        assert error["reason"] == "lyrics_model_missing" and "ffmpeg-skill setup lyrics" in error["hint"], error
+    assert "no audio stream" in run("caption mute.mp4 --lyrics words.txt -o x.mp4", fails=1, env=none)["error"]["message"]
+    # a song alone: what it takes to have a picture of its length is said, and can be run
+    run.make("-f lavfi -i color=navy:s=320x180 -frames:v 1", "COVER.jpg")
+    error = run("caption one.wav --lyrics words.txt -o x.mp4", fails=1, env=none)["error"]
+    line = error["hint"].split("ffmpeg-skill ", 1)[1]
+    run(line)
+    long = float(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", "song.mp4"], cwd=run.at))
+    assert abs(long - 20) < 0.2, (line, long)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--program", type=Path, required=True)

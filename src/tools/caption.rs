@@ -48,6 +48,7 @@ use crate::text_tables::SHAPING_SCRIPTS;
 use serde_json::{Map, Value, json};
 use std::path::Path;
 
+mod beat;
 mod canvas;
 mod parts;
 mod script;
@@ -361,7 +362,7 @@ pub fn options() -> Vec<Opt> {
         ),
         choice(&["--wrap"], "wrap", &["phrase", "measured"], "phrase"),
         Opt {
-            choices: Some(vec!["none", "fade", "pop", "slide"]),
+            choices: Some(vec!["none", "fade", "pop", "slide", "beat"]),
             ..opt(&["--animate"], "animate", Ty::Str, "", Val::None)
         },
         opt(&["--karaoke"], "karaoke", Ty::Flag, "", Val::Bool(false)),
@@ -1497,6 +1498,8 @@ struct Caption {
     min_duration: f64,
     wrap: String,
     animate: String,
+    /// When the music beats, with --animate beat.
+    beats: Vec<f64>,
     karaoke: bool,
     karaoke_style: String,
     highlight_color: String,
@@ -1892,7 +1895,7 @@ impl Caption {
             "ScriptType: v4.00+".into(),
             format!("PlayResX: {play_w}"),
             format!("PlayResY: {play_h}"),
-            format!("WrapStyle: {}", if word_style { 2 } else { 0 }),
+            format!("WrapStyle: {}", if word_style || !self.beats.is_empty() { 2 } else { 0 }),
             "ScaledBorderAndShadow: yes".into(),
             "YCbCr Matrix: None".into(),
             String::new(),
@@ -1930,6 +1933,7 @@ impl Caption {
             let body = ass_escape_markup(text, !self.karaoke);
             let cue_ms = round_int((end - start) * 100.0).max(1) * 10;
             let mut fx = animate_fx(&self.animate, 0, cue_ms, cue_ms, anchor, rise);
+            fx += &beat::pulse(&self.beats, start, end);
             let mut size_fx = String::new();
             let own = self
                 .fit_sizes_out
@@ -2935,6 +2939,16 @@ pub fn main() {
     if let Some(inp) = &input {
         meta = probe(inp, Role::Input);
         if !truthy(&meta["video"]) {
+            if lyrics.is_some() {
+                die_hint(
+                    "input has no video stream",
+                    format!(
+                        "put a picture to the song first: ffmpeg-skill edit COVER.jpg@0-{} --audio {} -o song.mp4",
+                        meta["duration"].as_f64().unwrap_or(180.0).ceil(),
+                        crate::py::shell_quote(inp)
+                    ),
+                );
+            }
             die("input has no video stream");
         }
         let n_audio = meta["audio_streams"].as_array().map(Vec::len).unwrap_or(0) as i128;
@@ -2969,6 +2983,23 @@ pub fn main() {
                 },
                 "burning captions",
             );
+        }
+    }
+    let mut beats = vec![];
+    if animate == "beat" {
+        if word {
+            die_hint(
+                "--animate beat and --karaoke-style word both change the size of the letters",
+                "drop --karaoke-style word: the letters fill with colour and swell with the beat",
+            );
+        }
+        match input.as_deref().filter(|_| truthy(&meta["audio"])) {
+            Some(inp) if !st().dry_run => beats = beat::beats(inp),
+            Some(_) => {}
+            None => die_hint(
+                "--animate beat goes by the music, and there is no input with sound",
+                "--animate pop needs none",
+            ),
         }
     }
     let fps_flag = a.rate("fps").map(|r| r.value);
@@ -3067,6 +3098,7 @@ pub fn main() {
         min_duration,
         wrap: wrap.clone(),
         animate,
+        beats,
         karaoke,
         karaoke_style,
         highlight_color,

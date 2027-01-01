@@ -1,5 +1,17 @@
 # Changelog
 
+## 5.13.0
+
+- **Lyrics, letter by letter.** `ffmpeg-skill caption song.mp4 --lyrics words.txt --karaoke` puts the words of a song on the
+  video while they are sung, each letter at its own moment. The voice is taken out of the music for it, on your machine.
+  `ffmpeg-skill setup lyrics` fetches the models once (445 MB). [How to write the words, and how exact it is](docs/lyrics.md).
+- **Lines that may be wrong are named.** The song is heard in two ways; a line on which they do not agree is called doubtful.
+  Words of another song are refused.
+- **Letters that swell with the beat.** `--animate beat` follows the music, for any captions.
+- Words on an upright video stay clear of the buttons of TikTok, Reels and Shorts also when no place is named with `--for`.
+- A face that is followed is not lost for another one beside it where the picture was without a face for a moment, and it is
+  followed in videos with one picture a second.
+
 ## 5.12.0
 
 - **Updates in one command.** `ffmpeg-skill update` puts the newest release in the place of the one `setup` put there, the

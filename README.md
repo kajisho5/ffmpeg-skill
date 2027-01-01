@@ -148,6 +148,10 @@ nothing (`.mov`, `.webm`) or on a green screen (`--captions-only green`). If you
 talk.mp4 --script talk.txt` spells them as it does and times them by the voice. Where one of the two
 says "not" and the other does not, the captions follow the voice and the place is named. `--spoken-only` leaves out every word of the script that nobody said. `--write-words words.json` keeps the whole comparison, word by word.
 
+For a song, `ffmpeg-skill caption song.mp4 --lyrics words.txt --karaoke` lights up its words **letter by letter as they are sung**.
+The voice is taken out of the music for it, on your machine; `--animate beat` lets the letters swell with the music, and lines that
+may be at a wrong time are named. `ffmpeg-skill setup lyrics` fetches the models once (445 MB). [How exact it is](docs/lyrics.md).
+
 Before a video goes out, `ffmpeg-skill redact talk.mp4 --faces` covers every face and follows it, and writes a picture of what
 was hidden to look over. `--list-faces` shows them with numbers, `--except 2` leaves that one. `--words "Ann Example, 090"`
 puts a beep over these words, and `--captions talk.srt` writes the subtitles again without them. A face from behind, in
