@@ -55,11 +55,16 @@ struct Open {
     near: bool,
 }
 
-/// How far apart two faces are, in their own sizes; None where they are not the same one.
+/// How far apart two faces are, in their own sizes.
+fn distance(a: &Face, b: &Face) -> f32 {
+    ((a.cx() - b.cx()) / a.w.max(1e-6)).hypot((a.cy() - b.cy()) / a.h.max(1e-6))
+}
+
+/// The same, and None where they are not the same one.
 fn apart(a: &Face, b: &Face) -> Option<f32> {
     let size = (a.w * a.h).sqrt().max(1e-6);
     let grown = ((b.w * b.h).sqrt() / size).max(1e-6);
-    let far = ((a.cx() - b.cx()) / a.w.max(1e-6)).hypot((a.cy() - b.cy()) / a.h.max(1e-6));
+    let far = distance(a, b);
     (far < 0.9 && (0.5..2.0).contains(&grown)).then_some(far)
 }
 
@@ -170,8 +175,11 @@ pub fn people(looks: &[Look], cuts: &[f64], end: f64) -> Vec<Person> {
             })
             .collect();
         let mut pairs: Vec<(f32, usize, usize)> = vec![];
+        // farther away than anybody gets from one picture to the next, but not in the time between these two
+        let mut all: Vec<(f32, usize, usize)> = vec![];
         for (i, o) in open.iter().enumerate() {
             for (j, f) in l.faces.iter().enumerate() {
+                all.push((distance(&o.seen[o.seen.len() - 1].1, f), i, j));
                 if let Some(d) = apart(&o.seen[o.seen.len() - 1].1, f) {
                     pairs.push((d, i, j));
                 }
@@ -182,10 +190,10 @@ pub fn people(looks: &[Look], cuts: &[f64], end: f64) -> Vec<Person> {
         let mut with = vec![None; l.faces.len()];
         let mut taken = vec![false; open.len()];
         for &(d, i, j) in &pairs {
-            let mut rivals = pairs.iter().filter(|p| (p.2 == j) != (p.1 == i));
+            let rival = |p: &&(f32, usize, usize)| (p.2 == j) != (p.1 == i);
             if with[j].is_none() && !taken[i] {
-                let doubt = moved && rivals.clone().any(|r| r.0 < 2.0 * d + clear);
-                with[j] = Some((i, rivals.next().is_some(), doubt));
+                let doubt = moved && all.iter().filter(rival).any(|r| r.0 < 2.0 * d + clear);
+                with[j] = Some((i, pairs.iter().any(|p| rival(&p)), doubt));
                 taken[i] = true;
             }
         }
@@ -520,7 +528,15 @@ mod tests {
         }
         // two who change places from one picture to the next, where these are far apart in time or one stays long
         let w = face(0., 0.).w;
-        for (every, near) in [(0.1, 0.5), (0.2, 0.8), (2.0, 0.8)] {
+        for (every, near) in [
+            (0.1, 0.5),
+            (0.2, 0.8),
+            (2.0, 0.8),
+            (0.2, 1.0),
+            (0.5, 1.5),
+            (2.0, 1.0),
+            (2.0, 2.5),
+        ] {
             let looks: Vec<Look> = (0..8)
                 .map(|i| {
                     let (a, b) = if i < 4 { (0.0, near) } else { (near, 0.0) };

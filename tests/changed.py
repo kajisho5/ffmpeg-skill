@@ -4200,7 +4200,7 @@ def every_word_of_the_voice_and_the_script_is_kept(run):
     assert got["not"] == (None, "not_said") and got["um"] == (None, "hesitation"), got
     told("The door will never never open".split(), "The door will never open.")
     assert sorted(why for word, _, why in every[-1] if word == "never") == ["said_twice", "same"], every[-1]
-    assert sum(bool(caption) for word, caption, _ in every[-1] if word == "never") == 1 and len(every[-1]) == 6, every[-1]
+    assert sum(bool(caption) for word, caption, _ in every[-1] if word == "never") == 1 and ("never", None, "said_twice") in every[-1] and len(every[-1]) == 6, every[-1]
     # an um inside a name that was heard wrongly is there once, also where the script has one of its own
     got = told("um we met Mona lease um a yesterday".split(), "Um we met Mona Lisa yesterday.", apart=sorted)
     assert got["lease a"] == ("Lisa", "as_written") and sum(word == "um" for word, _, _ in every[-1]) == 2, every[-1]
