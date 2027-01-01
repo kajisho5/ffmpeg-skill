@@ -58,13 +58,8 @@ fn tools() {
     ffskill::args::only("tools", &["--json"]);
     if !asked.is_empty() {
         let call = |tool: &str| {
-            let me = std::env::current_exe().ok();
-            let help = me.and_then(|me| {
-                Command::new(me)
-                    .args([BY_NAME, tool, "--help"])
-                    .output()
-                    .ok()
-            });
+            let mut me = Command::new(ffskill::os::own_program());
+            let help = me.args([BY_NAME, tool, "--help"]).output();
             let text = help.map_or(String::new(), |h| {
                 String::from_utf8_lossy(&h.stdout).into_owned()
             });
