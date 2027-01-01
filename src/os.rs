@@ -253,12 +253,12 @@ fn make_private_dir(path: &str) -> std::io::Result<()> {
 }
 
 /// A side file in the run's private directory, 0600, its line ends as they are.
-pub fn write_private(path: &str, text: &str) -> std::io::Result<()> {
+pub fn write_private(path: &str, text: impl AsRef<[u8]>) -> std::io::Result<()> {
     use std::io::Write;
     let mut o = OpenOptions::new();
     o.write(true).create(true).truncate(true);
     let mut f = new_file(&mut o, 0o600, false).open(path)?;
-    f.write_all(text.as_bytes())
+    f.write_all(text.as_ref())
 }
 
 /// The folders to a path that are not there yet, for nobody else to look into.

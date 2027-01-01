@@ -647,7 +647,12 @@ pub fn as_before(kept: &Path, files: &[(PathBuf, Option<Vec<u8>>)]) -> io::Resul
             None => std::fs::remove_file(at),
             Some(text) => {
                 let new = at.with_extension(format!("new-{}", std::process::id()));
-                let put = std::fs::write(&new, text).and_then(|()| std::fs::rename(&new, at));
+                let put = ffskill::os::write_private(&new.to_string_lossy(), text)
+                    .and_then(|()| match std::fs::metadata(at) {
+                        Ok(m) => std::fs::set_permissions(&new, m.permissions()),
+                        Err(_) => Ok(()),
+                    })
+                    .and_then(|()| std::fs::rename(&new, at));
                 put.inspect_err(|_| {
                     let _ = std::fs::remove_file(&new);
                 })

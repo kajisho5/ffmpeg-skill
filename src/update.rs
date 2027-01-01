@@ -9,6 +9,7 @@ use crate::install::{agents_with_it, as_before, files_of, own_place, writes_outs
 use crate::make::listen::own_folder;
 use crate::setup::fetch;
 use ffskill::args::{Ty, Val, apply_common, common_of, opt, parse_opts, refused};
+use ffskill::os::private_folders;
 use ffskill::py::sha256_hex;
 use ffskill::state::{die_hint, st};
 use miniz_oxide::inflate::decompress_to_vec_with_limit;
@@ -212,7 +213,8 @@ impl Work {
     fn new() -> Result<Work, Wrong> {
         let d = own_folder().join(format!("update-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).map_err(|e| {
+        // what somebody wrote into their instructions is for nobody else to read
+        private_folders(&d.to_string_lossy()).map_err(|e| {
             (
                 format!("{} cannot be made: {e}", d.display()),
                 "nothing was changed".to_string(),
@@ -360,7 +362,7 @@ fn switch(new: &Path, work: &Path) -> Result<Vec<String>, Wrong> {
     }
     let old = work.join("old");
     let kept = old.join(ffskill::os::program("ffmpeg-skill"));
-    std::fs::create_dir_all(&old)
+    private_folders(&old.to_string_lossy())
         .and_then(|()| std::fs::copy(own_place(), &kept))
         .and_then(|_| executable(&kept))
         .and_then(|()| written_down(&old, &files))
@@ -701,7 +703,6 @@ pub fn main() {
             "`npx -y ffmpeg-skill@latest setup` puts the newest here; installed with npm: `npm install -g ffmpeg-skill@latest`; a plugin is updated by the agent it belongs to",
         );
     }
-    let here = version_of(&program);
     let only = lock_file("updating");
     let busy = only
         .as_ref()
@@ -711,6 +712,8 @@ pub fn main() {
             let _ = std::fs::remove_dir_all(d);
         });
     }
+    // only now: another update could have changed it until here
+    let here = version_of(&program);
     let did = if let Some(w) = wish {
         auto(w == "on", here)
     } else if busy && !a.flag("check") {

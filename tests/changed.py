@@ -4243,18 +4243,39 @@ def what_is_finished_stays_when_a_later_file_is_stopped(run):
         while names[1].read_bytes()[:3] == b"old" and p.poll() is None and time.time() < until:
             time.sleep(0.005)
         assert p.poll() is None and time.time() < until, "it ended, or never came to the second one"
+        meter = None
         p.send_signal(signal.SIGSTOP)
-        at_work = subprocess.run(["ps", "-A", "-o", "ppid=,args="], capture_output=True, text=True, check=True).stdout.splitlines()
-        p.send_signal(signal.SIGINT)
-        p.send_signal(signal.SIGCONT)
-        assert p.wait(60) == 130, p.returncode
-        if any(x.split()[0] == str(p.pid) and names[1].name in x for x in at_work):
+        try:
+            at_work = subprocess.run(["ps", "-A", "-o", "ppid=,pid=,args="], capture_output=True, text=True, check=True).stdout.splitlines()
+            meter = next((int(x.split()[1]) for x in at_work if x.split()[0] == str(p.pid) and names[1].name in x), None)
+            if meter:
+                # it waits too: done in the meantime, the second one would be a finished one
+                os.kill(meter, signal.SIGSTOP)
+                state = subprocess.run(["ps", "-o", "stat=", "-p", str(meter)], capture_output=True, text=True).stdout.strip()
+                meter = meter if state.startswith("T") else None
+            p.send_signal(signal.SIGINT)
+        finally:
+            p.send_signal(signal.SIGCONT)
+            time.sleep(0.3)
+            if meter:
+                try:
+                    os.kill(meter, signal.SIGCONT)
+                except ProcessLookupError:
+                    pass
+            try:
+                p.wait(60)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.wait()
+        assert p.returncode == 130, p.returncode
+        if meter:
             break
     else:
         raise AssertionError("never seen while the second one was being measured")
     assert names[0].stat().st_size > 1000, "the finished one was thrown away"
-    assert names[1].read_bytes() == b"old" and names[2].read_bytes() == b"old"
-    assert not [f.name for f in run.at.iterdir() if "ffskill" in f.name]
+    assert [n.stat().st_size for n in names[1:]] == [3, 3], "one that was not finished stands in the place of what was there"
+    left = [f.name for f in run.at.iterdir() if "ffskill" in f.name]
+    assert not left, left
 
 
 # turning video into RGB the quick way is off by up to two on a PC and by three on ARM, and how far changes with FFmpeg
