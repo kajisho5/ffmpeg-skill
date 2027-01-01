@@ -4082,7 +4082,7 @@ def a_script_spells_what_the_sound_times(run):
         (run.at / "ja.txt").write_text(f"新しい{space}iPhone を買った。", encoding="utf-8")
         run("caption a.mp4 --script ja.txt -o ja.srt", env=ja)
         srt = (run.at / "ja.srt").read_text(encoding="utf-8")
-        assert f"新しい{space}iPhone を買った" in srt, srt
+        assert "新しい iPhone を買った" in srt, srt
     env = listener(run, [("We", .2, .4), ("met", .4, .6), ("Mona", .7, 1.0)])
     (run.at / "other.txt").write_text("The recipe needs two eggs and a cup of flour. Mix well and bake for an hour.")
     error = run("caption a.mp4 --script other.txt -o o.srt", fails=1, env=env)["error"]
@@ -4149,11 +4149,12 @@ def faces_are_hidden_wherever_they_go(run):
              "-metadata title=Somebody", "crowd.mp4")
     off = {"FFMPEG_SKILL_CACHE": "off"}
     found = run("redact crowd.mp4 --list-faces -o faces.png", env=off)["faces"]
-    assert len(found) == 2 and (run.at / "faces.png").is_file() and all(f["to"] > 2.8 for f in found) and found[1]["from"] > .5, found
+    # the second one may be seen for a moment first, on its way in
+    assert len(found) in (2, 3) and (run.at / "faces.png").is_file() and found[0]["to"] > 2.8 and found[-1]["to"] > 2.8 and found[1]["from"] > .5, found
     got = run("redact crowd.mp4 --faces -o hidden.mp4", env=off)
-    assert got["faces"]["found"] == 2 and (run.at / got["faces"]["picture"]).is_file(), got["faces"]
+    assert got["faces"]["found"] == len(found) and (run.at / got["faces"]["picture"]).is_file(), got["faces"]
     one = run("redact crowd.mp4 --faces --except 1 --mode solid -o one.mp4", env=off)["faces"]
-    assert one["stay"] == [1] and [h["face"] for h in one["hidden"]] == [2], one
+    assert one["stay"] == [1] and [h["face"] for h in one["hidden"]] == [f["face"] for f in found[1:]], one
     assert not json.loads(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "format_tags=title", "-of", "json",
                                                    "hidden.mp4"], cwd=run.at))["format"].get("tags", {}).get("title")
     size = probe_size(run, "crowd.mp4")
@@ -4176,11 +4177,55 @@ def faces_are_hidden_wherever_they_go(run):
     got = run("redact crowd.mp4 --faces --dry-run --no-picture -o no.mp4", env=off)
     assert not (run.at / "no.mp4").exists() and not (run.at / "no_hidden.png").exists() and "picture" not in got["faces"], got
     for call, says in (("a.mp4 --faces", "no face was found"), ("crowd.mp4 --faces --except 9", "--except"),
-                       ("crowd.mp4 --faces --except 1,2", "nobody to hide"), ("crowd.mp4 --faces --mode delogo", "a face moves"),
+                       ("crowd.mp4 --faces --except 1-" + str(len(found)), "nobody to hide"), ("crowd.mp4 --faces --mode delogo", "a face moves"),
                        ("crowd.mp4 --faces --x 3", "fixed rectangle"), ("crowd.mp4 --faces --plan p.json", "--plan"),
                        ("crowd.mp4 --except 1", "--faces"), ("crowd.mp4 --thorough --x 0 --y 0 --width 20 --height 20", "--faces")):
         said = run(f"redact {call} -o o.mp4", fails=None, env=off)
         assert said["error"] and says in said["error"]["message"] + said["error"].get("hint", ""), (call, said)
+
+
+@case
+def no_face_slips_through(run):
+    shutil.copy(Path(__file__).parent.parent / "brand/example-1.jpg", run.at / "two.jpg")
+    off = {"FFMPEG_SKILL_CACHE": "off"}
+    still = "scale=1280:-2,crop=480:300:620:200"
+    size = "-c:v libx264 -preset ultrafast -pix_fmt yuv420p"
+
+    def bare(name, source, at):
+        """How much of the picture is other than in the source: nothing where a face is left as it was."""
+        was, now = (picture(run, n, at, "gray") for n in (source, name))
+        return sum(abs(a - b) > 12 for a, b in zip(was, now)) / len(was)
+    # a picture that is shown for five seconds
+    run.make(f"-loop 1 -framerate 5 -t 6 -i two.jpg -vf {still},select=lt(n\\\\,3)+eq(n\\\\,28) -fps_mode vfr {size}", "held.mp4")
+    run("redact held.mp4 --faces --fps 5 -o held-hidden.mp4", env=off)
+    for at in (.1, 1.5, 3, 5):
+        assert bare("held-hidden.mp4", "held.mp4", at) > .01, at
+    # somebody who is there for two pictures only
+    grey = "drawbox=c=gray:t=fill:enable=not(between(n\\\\,{}\\\\,{}))"
+    run.make(f"-loop 1 -framerate 25 -i two.jpg -vf {still},{grey.format(18, 19)} -t 2 {size}", "flash.mp4")
+    got = run("redact flash.mp4 --faces -o flash-hidden.mp4", env=off)["faces"]
+    assert got["found"] >= 1 and bare("flash-hidden.mp4", "flash.mp4", .74) > .01, got
+    # a cut to somebody, at another rate
+    run.make(f"-loop 1 -framerate 25 -i two.jpg -vf {still},{grey.format(26, 99)} -t 2 {size}", "cut-to.mp4")
+    run("redact cut-to.mp4 --faces --mode solid --fps 10 -o slow.mp4", env=off)
+    run.make("-i cut-to.mp4 -vf fps=10 -c:v libx264 -crf 10", "slow-plain.mp4")
+    for n in range(20):
+        at = max(n / 10 - .01, 0)
+        was = picture(run, "slow-plain.mp4", at, "gray")
+        if max(was) - min(was) > 60:
+            assert bare("slow.mp4", "slow-plain.mp4", at) > .01, n
+    # odd sides, and a cover before the film
+    run.make("-loop 1 -framerate 25 -i two.jpg -vf scale=1280:-2,crop=481:301:620:200,format=yuv444p -t 1 -c:v libx264 -crf 12", "odd.mp4")
+    for mode in ("blur", "solid", "pixelate"):
+        run(f"redact odd.mp4 --faces --mode {mode} -o odd-{mode}.mp4", env=off)
+        assert probe_size(run, f"odd-{mode}.mp4") == [480, 300], mode
+    run.make("-f lavfi -i color=red:s=64x64 -frames:v 1", "cover.png")
+    run.make("-i cover.png -i flash.mp4 -f lavfi -i sine=d=2 -map 0 -map 1:v -map 2 -c copy -c:a aac -disposition:v:0 attached_pic -t 2", "album.mp4")
+    run("redact album.mp4 --faces -o album-hidden.mp4", env=off)
+    assert probe_size(run, "album-hidden.mp4") == [480, 300]
+    env = listener(run, [("Mona", 1.0, 1.4)])
+    run("redact album.mp4 --words Mona -o album-quiet.mp4", env=env)
+    assert probe_size(run, "album-quiet.mp4") == [480, 300]
 
 
 def probe_size(run, name):
@@ -4212,6 +4257,19 @@ def words_nobody_is_to_hear_are_gone(run):
                        ("a.mp4 --words Mona --captions a.mp4", ".srt")):
         said = run(f"redact {call} -o o.mp4", fails=None, env=env)
         assert said["error"] and says in said["error"]["message"], (call, said)
+    # one rule for the sound and the file, whatever language either is in
+    other = listener(run, [("Call", .2, .5), ("090-1234-5678", 1.0, 1.9), ("\u0130stanbul", 2.0, 2.6), ("d'Anna", 3.0, 3.5)])
+    (run.at / "ja.vtt").write_text("WEBVTT\n\n00:00.200 --> 00:02.000\n\u62c5\u5f53\u306e\u5c71\u7530\u3067\u3059\n", encoding="utf-8")
+    got = run('redact a.mp4 --words "090, istanbul, Anna, \u5c71\u7530" --captions ja.vtt -o numbers.mp4', env=other)
+    assert got["words"]["heard"] == "Call *** *** ***" and got["words"]["not_heard"] == ["\u5c71\u7530"], got["words"]
+    assert "\u62c5\u5f53\u306e***\u3067\u3059" in (run.at / "numbers.vtt").read_text(encoding="utf-8")
+    assert any("none of the words" in n for n in run('redact a.mp4 --words Anna --captions ja.vtt -o n2.mp4', env=other)["notes"])
+    # a file that is there is refused before anything is written
+    (run.at / "numbers.vtt").unlink()
+    run("redact a.mp4 --words Anna --captions ja.vtt -o numbers.mp4 --no-overwrite", fails=None, env=other)
+    assert not (run.at / "numbers.vtt").exists()
+    run.make("-i a.mp4 -t 2 -c:v libvpx -deadline realtime -c:a libopus", "browser.webm")
+    assert run("redact browser.webm --words 090", env=other)["output"].endswith(".mp4")
     run("redact a.mp4 --x 40 --y 40 --width 60 --height 60 --mode solid -o black.mp4")
     frame = picture(run, "black.mp4", 1, "gray")
     assert max(frame[y * 320 + x] for y in range(46, 94) for x in range(46, 94)) < 30

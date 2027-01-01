@@ -3,9 +3,12 @@
 //! file. Nothing else of the source goes along: a title, a chapter or a track of subtitles may say the name.
 
 use super::TOOL;
-use super::people::{Hidden, Person, cells, hide, mask, people, shots};
+use super::people::{Hidden, Person, cells, hide, lasting, mask, people, renumbered, shots};
 use super::spoken;
-use crate::analysis::{display_size, guard_sidecar, input_length, read_text_or_die, square_pixels};
+use crate::analysis::{
+    PROBED_VIDEO, display_size, guard_sidecar, input_length, read_text_or_die, square_pixels,
+    write_sidecar,
+};
 use crate::args::{Opt, Parsed, refuse_unread};
 use crate::cache::{Cache, short};
 use crate::captions::splitext_root;
@@ -176,37 +179,56 @@ fn around(f: &Face, (w, h): (i64, i64)) -> (i64, i64, i64, i64) {
 }
 
 /// Everybody in the file. Where somebody was lost for a moment, or everywhere if it is to be thorough, it is
-/// looked at a second time and closer, and whoever is found then is hidden as well.
+/// looked at a second time and closer, and whoever is found then is hidden as well, with a number behind the
+/// others: a number means the same one whether it is thorough or not.
 fn everyone(
     path: &str,
     shown: (i64, i64),
     long: f64,
     thorough: bool,
 ) -> Result<Vec<Person>, String> {
-    let mut seen = look(path, shown, (0.0, long + 1.0), thorough)?;
-    let all = people(&seen.looks, &shots(&seen), long);
-    if thorough {
-        return Ok(all);
-    }
+    let mut seen = look(path, shown, (0.0, long + 1.0), false)?;
+    let count = |seen: &Seen| people(&lasting(&seen.looks, long), &shots(seen), long);
+    let mut all = count(&seen);
     let lost = hide(&all.iter().collect::<Vec<_>>(), long).unsure;
-    if lost.is_empty() {
-        return Ok(all);
+    let mut closer: Vec<(Vec<(f64, f64)>, Vec<Look>)> = vec![];
+    if thorough {
+        let looks = look(path, shown, (0.0, long + 1.0), true)?.looks;
+        closer.push((lost, looks.clone()));
+        closer.push((vec![(0.0, f64::INFINITY)], looks));
+    } else if !lost.is_empty() {
+        let mut looks = vec![];
+        for at in &lost {
+            looks.extend(look(path, shown, *at, true)?.looks);
+        }
+        closer.push((lost, looks));
     }
-    for (from, to) in lost {
-        let closer = look(path, shown, (from, to), true)?;
-        for l in closer.looks {
-            let same = |o: &&mut Look| (o.t - l.t).abs() < 1e-3;
-            let Some(o) = seen.looks.iter_mut().find(same) else {
+    for (when, looks) in closer {
+        let inside = |l: &&Look| when.iter().any(|w| l.t >= w.0 - 1e-3 && l.t <= w.1 + 1e-3);
+        for l in looks.iter().filter(inside) {
+            let n = seen.looks.partition_point(|o| o.t < l.t - 1e-3);
+            let Some(o) = seen.looks.get_mut(n).filter(|o| o.t < l.t + 1e-3) else {
                 continue;
             };
-            for f in l.faces {
-                if o.faces.iter().all(|k| k.overlap(&f) < 0.3) {
-                    o.faces.push(f);
+            for f in &l.faces {
+                if o.faces.iter().all(|k| k.overlap(f) < 0.3) {
+                    o.faces.push(f.clone());
                 }
             }
         }
+        all = renumbered(&all, count(&seen));
     }
-    Ok(people(&seen.looks, &shots(&seen), long))
+    Ok(all)
+}
+
+/// Whether a file of this kind takes the picture as it is.
+fn holds(output: &str, codec: &str) -> bool {
+    match ext_of(output).to_lowercase().as_str() {
+        ".mp4" | ".m4v" => ["h264", "hevc", "av1", "vp9", "mpeg4"].contains(&codec),
+        ".mov" => ["h264", "hevc", "mpeg4", "prores", "mjpeg", "dnxhd"].contains(&codec),
+        ".mkv" => true,
+        _ => false,
+    }
 }
 
 pub fn main(a: &Parsed, opts: &[Opt], crf: i64, preset: &str) {
@@ -284,7 +306,9 @@ pub fn main(a: &Parsed, opts: &[Opt], crf: i64, preset: &str) {
         die("--words: the input has no sound");
     }
     let output = a.str("output").filter(|o| !o.is_empty());
-    let size = display_size(video);
+    // an encoder takes no odd side: the last row or column goes
+    let shown = display_size(video);
+    let size = (shown.0.max(2) & !1, shown.1.max(2) & !1);
     let square = square_pixels(video);
     let long = input_length(&meta, &a.input);
     let dry = st().dry_run;
@@ -292,7 +316,7 @@ pub fn main(a: &Parsed, opts: &[Opt], crf: i64, preset: &str) {
     let mut everybody: Vec<Person> = vec![];
     if faces || listing {
         info("looking for faces in every picture");
-        everybody = everyone(&a.input, size, long, a.flag("thorough"))
+        everybody = everyone(&a.input, shown, long, a.flag("thorough"))
             .unwrap_or_else(|why| die(format!("the pictures could not be looked at: {why}")));
     }
     let told = |p: &Person| json!({"face": p.number, "from": short(p.from()), "to": short(p.to())});
@@ -365,9 +389,13 @@ pub fn main(a: &Parsed, opts: &[Opt], crf: i64, preset: &str) {
         out
     });
 
+    if !dry {
+        crate::runner::refuse_existing_outputs(std::slice::from_ref(&output));
+    }
     // the words first: where there are none of them nothing has to be written
     let mut extra: Vec<(String, Value)> = vec![];
     let mut gone = vec![];
+    let mut starred = None;
     if speaks {
         let ask = Ask {
             stream,
@@ -375,7 +403,14 @@ pub fn main(a: &Parsed, opts: &[Opt], crf: i64, preset: &str) {
             ..Default::default()
         };
         let heard = heard::words(&a.input, &ask);
-        let found = spoken::said(&heard.words, &wanted, &heard.language);
+        let gap = match editing::breaks::unspaced(&heard.language) {
+            true => "",
+            false => " ",
+        };
+        let spoken::Said {
+            times: found,
+            heard: all,
+        } = spoken::said(&heard.words, &wanted, gap);
         gone = spoken::stretches(&found);
         let missing: Vec<&String> = wanted
             .iter()
@@ -383,10 +418,6 @@ pub fn main(a: &Parsed, opts: &[Opt], crf: i64, preset: &str) {
             .filter(|f| f.1.is_empty())
             .map(|f| f.0)
             .collect();
-        let spaced = !editing::breaks::unspaced(&heard.language);
-        let gap = if spaced { " " } else { "" };
-        let all: Vec<&str> = heard.words.iter().map(|w| w.text.trim()).collect();
-        let all = spoken::starred(&all.join(gap), &wanted, spaced).0;
         if gone.is_empty() && !faces {
             die_hint(
                 format!("--words: none of them was heard, by {}", heard.from),
@@ -410,18 +441,21 @@ pub fn main(a: &Parsed, opts: &[Opt], crf: i64, preset: &str) {
                 "heard": all, "model": heard.from, "language": heard.language}),
         ));
         if let Some((text, out)) = &written {
-            let (text, n) = spoken::starred_file(text, &wanted, spaced);
-            if !dry {
-                crate::files::whole_text(out, &text)
-                    .unwrap_or_else(|e| crate::files::not_placed(out, &e));
+            let (text, n) = spoken::starred_file(text, &wanted);
+            if n == 0 {
+                note(format!(
+                    "none of the words stands in {}: nothing was hidden there",
+                    captions.as_deref().unwrap_or("")
+                ));
             }
             extra.push(("captions".into(), json!({"file": out, "hidden": n})));
+            starred = Some((out.clone(), text));
         }
     }
 
-    let stay: Vec<usize> = a
-        .str("except")
-        .map_or(vec![], |e| numbers(&e, everybody.len()));
+    let stay: Vec<usize> = a.str("except").map_or(vec![], |e| {
+        numbers(&e, everybody.iter().map(|p| p.number).max().unwrap_or(0))
+    });
     let (stay, go): (Vec<&Person>, Vec<&Person>) =
         everybody.iter().partition(|p| stay.contains(&p.number));
     if faces && go.is_empty() && gone.is_empty() {
@@ -435,19 +469,32 @@ pub fn main(a: &Parsed, opts: &[Opt], crf: i64, preset: &str) {
     let mut cmd = ffmpeg_base();
     cmd.extend(["-i".into(), a.input.clone()]);
     let covered = !covers.is_empty();
+    // a picture of an album is no film, and is not the one that was looked at
+    let source = format!("[0:{PROBED_VIDEO}]");
+    let mut first = match square.as_str() {
+        "" => String::new(),
+        s => format!("{s},"),
+    };
+    if size != shown {
+        first += &format!("crop={}:{}:0:0,", size.0, size.1);
+    }
+    let mut graph = None;
     let mut dir = None;
     if covered {
         // each picture of the mask has all that is covered until the next, so thirty a second do for any video
         let rate = video["fps"].as_f64().filter(|f| *f > 0.0).unwrap_or(30.0);
         let rate = (rate.clamp(10.0, 30.0) * 1000.0).round() / 1000.0;
         let small = cells(size.0, size.1);
+        // where the rate changes a picture is moved by up to half of one
+        let given = fps.as_ref().map_or(rate, |f| f.value).clamp(0.5, rate);
+        let moved = 0.5 / given + 0.001;
         let folder = make_temp_dir("ffmpeg-skill-hidden-");
         let file = path_join(&folder, "mask.gray");
         if !dry {
             let write = || -> std::io::Result<()> {
                 let mut out = std::io::BufWriter::new(crate::files::own_file(&file)?);
                 for n in 0..((long + 1.0) * rate).ceil() as u64 {
-                    let at = (n as f64 / rate, (n + 1) as f64 / rate);
+                    let at = (n as f64 / rate - moved, (n + 1) as f64 / rate + moved);
                     out.write_all(&mask(&covers, at, small))?;
                 }
                 out.flush()
@@ -478,18 +525,18 @@ pub fn main(a: &Parsed, opts: &[Opt], crf: i64, preset: &str) {
                 (h / side).max(1)
             ),
         };
-        let sq = if square.is_empty() {
-            String::new()
-        } else {
-            format!("{square},")
-        };
-        let graph = format!(
-            "[0:v]{sq}split=2[base][whole];[whole]{over}[over];\
+        graph = Some(format!(
+            "{source}{first}split=2[base][whole];[whole]{over}[over];\
              [1:v]scale={w}:{h}:flags=bilinear,format=gray,lut=y='if(gte(val,128),255,0)',tpad=stop=-1:stop_mode=clone[mask];\
              [over][mask]alphamerge=shortest=1[hidden];[base][hidden]overlay=0:0:shortest=1{}[out]",
             overlay_format(&meta)
-        );
-        let graph = cfr_at_input(&graph, &meta, fps.as_ref(), "[0:v]", None);
+        ));
+    } else if !holds(&output, video["codec"].as_str().unwrap_or("")) {
+        graph = Some(format!("{source}{first}null[out]"));
+    }
+    let encoded = graph.is_some();
+    if let Some(graph) = graph {
+        let graph = cfr_at_input(&graph, &meta, fps.as_ref(), &source, None);
         cmd.extend([
             "-filter_complex".into(),
             graph,
@@ -497,12 +544,12 @@ pub fn main(a: &Parsed, opts: &[Opt], crf: i64, preset: &str) {
             "[out]".into(),
         ]);
     } else {
-        cmd.extend(["-map", "0:v:0"].map(String::from));
+        cmd.extend(["-map".into(), format!("0:{PROBED_VIDEO}")]);
     }
     if streams > 0 {
         cmd.extend(["-map".into(), format!("0:a:{stream}")]);
     }
-    if covered {
+    if encoded {
         cmd.extend(video_args(&meta, crf, preset));
         cmd.extend(cfr_args(&meta, fps.as_ref()));
     } else {
@@ -525,6 +572,9 @@ pub fn main(a: &Parsed, opts: &[Opt], crf: i64, preset: &str) {
     }
     let result = probe(&output, Role::Output);
     result_video(&output, &result);
+    if let Some((out, text)) = starred.filter(|_| !dry) {
+        write_sidecar(&out, &text);
+    }
 
     if faces {
         let mut doc = json!({"found": everybody.len(), "mode": mode,

@@ -60,6 +60,11 @@ impl Finder {
         }
     }
 
+    /// Whether this one is out to hide what it finds.
+    pub fn is_keen(&self) -> bool {
+        self.least < LEAST_SCORE
+    }
+
     /// The same with pictures twice as large: faces half as wide are found, for four times the work.
     pub fn keener() -> Finder {
         Finder {

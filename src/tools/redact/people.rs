@@ -77,6 +77,58 @@ pub fn shots(seen: &editing::facts::Seen) -> Vec<f64> {
     cuts
 }
 
+/// A picture is shown until the next one comes, which in an uneven recording may be seconds later: what was seen
+/// in it is seen all that time.
+pub fn lasting(looks: &[Look], end: f64) -> Vec<Look> {
+    const STEP: f64 = 0.2;
+    let mut out = vec![];
+    for (i, l) in looks.iter().enumerate() {
+        out.push(l.clone());
+        let next = looks.get(i + 1).map_or(end, |n| n.t);
+        let more = ((next - l.t) / STEP - 0.25).ceil().max(1.0) as usize;
+        out.extend((1..more).map(|n| Look {
+            t: l.t + n as f64 * STEP,
+            faces: l.faces.clone(),
+        }));
+    }
+    out
+}
+
+/// The numbers of people who were counted before stay theirs; whoever is new comes behind them.
+pub fn renumbered(before: &[Person], mut now: Vec<Person>) -> Vec<Person> {
+    let mut next = before.iter().map(|p| p.number).max().unwrap_or(0);
+    let together = |a: &Person, b: &Person| {
+        let mut with = b.seen.iter().peekable();
+        let mut n = 0;
+        for (t, f) in &a.seen {
+            while with.next_if(|w| w.0 < t - 1e-6).is_some() {}
+            n += with
+                .peek()
+                .is_some_and(|w| (w.0 - t).abs() < 1e-6 && w.1.overlap(f) > 0.5)
+                as usize;
+        }
+        n
+    };
+    let mut theirs = vec![None; now.len()];
+    for b in before {
+        let free = (0..now.len()).filter(|i| theirs[*i].is_none());
+        let best = free
+            .map(|i| (together(b, &now[i]), i))
+            .max_by_key(|m| (m.0, usize::MAX - m.1));
+        if let Some((_, i)) = best.filter(|m| m.0 > 0) {
+            theirs[i] = Some(b.number);
+        }
+    }
+    for (p, number) in now.iter_mut().zip(theirs) {
+        p.number = number.unwrap_or_else(|| {
+            next += 1;
+            next
+        });
+    }
+    now.sort_by_key(|p| p.number);
+    now
+}
+
 /// Everybody who is seen, each number one face that is surely the same. `cuts`: where a new shot begins.
 pub fn people(looks: &[Look], cuts: &[f64], end: f64) -> Vec<Person> {
     let shot_of = |t: f64| cuts.partition_point(|c| *c <= t + 1e-6);

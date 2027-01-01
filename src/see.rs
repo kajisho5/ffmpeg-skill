@@ -78,7 +78,42 @@ fn between(a: &Face, b: &Face, k: f32) -> Face {
 }
 
 impl Stretch {
-    fn faces(&self, eye: &Eye, (w, h): (usize, usize)) -> Vec<(usize, Vec<Face>)> {
+    /// Whether something stood in a picture between two that neither of them has: a small square that is another
+    /// one in both. Somebody may have come and gone.
+    fn came_and_went(&self, (i, j): (usize, usize), (w, h): (usize, usize)) -> bool {
+        const SIDE: usize = 8;
+        const OTHER: u32 = 14;
+        let end = self.between.len() + 1;
+        let picture = |n: usize| match n {
+            0 => &self.first.picture,
+            n if n == end => &self.last.picture,
+            n => &self.between[n - 1],
+        };
+        let (a, b) = (picture(i), picture(j));
+        let mut apart = vec![(0u32, 0u32); w / SIDE];
+        (i + 1..j).any(|n| {
+            let m = picture(n);
+            (0..h / SIDE).any(|row| {
+                apart.fill((0, 0));
+                for y in row * SIDE..(row + 1) * SIDE {
+                    let line = y * w * 3..(y + 1) * w * 3;
+                    let (a, m, b) = (&a[line.clone()], &m[line.clone()], &b[line]);
+                    for (k, s) in apart.iter_mut().enumerate() {
+                        for x in k * SIDE..(k + 1) * SIDE {
+                            let c = m[3 * x + 1];
+                            s.0 += c.abs_diff(a[3 * x + 1]) as u32;
+                            s.1 += c.abs_diff(b[3 * x + 1]) as u32;
+                        }
+                    }
+                }
+                let most = OTHER * (SIDE * SIDE) as u32;
+                apart.iter().any(|s| s.0 > most && s.1 > most)
+            })
+        })
+    }
+
+    /// `keen`: nobody may be missed, however short.
+    fn faces(&self, eye: &Eye, (w, h): (usize, usize), keen: bool) -> Vec<(usize, Vec<Face>)> {
         let look = |s: &Still| s.faces.get_or_init(|| eye.faces(&s.picture, w, h)).clone();
         let (a, b) = (look(&self.first), look(&self.last));
         let end = self.between.len() + 1;
@@ -94,6 +129,7 @@ impl Stretch {
             let alike = match same(&a, &b) {
                 _ if self.jumps[i..j].contains(&true) => None,
                 Some(_) if a.is_empty() && j - i > NOBODY => None,
+                Some(_) if keen && self.came_and_went((i, j), (w, h)) => None,
                 s => s,
             };
             if let Some(b) = alike {
@@ -195,7 +231,7 @@ fn sample(
             let mut own = vec![];
             let next = || stretches.lock().ok()?.recv().ok();
             while let Some(s) = next() {
-                own.extend(s.faces(&eye, (pw, ph)));
+                own.extend(s.faces(&eye, (pw, ph), finder.is_keen()));
             }
             own
         };
