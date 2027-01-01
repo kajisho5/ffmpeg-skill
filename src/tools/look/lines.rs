@@ -77,7 +77,10 @@ pub fn of(
             text: text.trim().to_string(),
         })
         .collect();
-    all.retain(|l| (from..to).contains(&l.start) || l.start < from && l.end > from);
+    // on from where the last sheet ended, which is where a line begins: what is still being said was on that one
+    let on = from > 0.0 && all.iter().any(|l| (l.start - from).abs() < 0.001);
+    let from_here = from - if on { 0.001 } else { 0.0 };
+    all.retain(|l| (from_here..to).contains(&l.start) || !on && l.start < from && l.end > from);
     if all.is_empty() {
         die_hint(
             format!("--lines: no line of {source} is spoken between {from:.2} s and {to:.2} s"),
@@ -98,7 +101,7 @@ pub fn of(
 impl Lines {
     /// The moment a line is shown by: its middle, inside the part that is looked at.
     pub fn at(line: &Line, (from, to): (f64, f64), frame: f64) -> f64 {
-        let (a, b) = (line.start.max(from), line.end.min(to));
+        let (a, b) = (line.start.clamp(from, to.max(from)), line.end.min(to));
         ((a + b) / 2.0).clamp(0.0, (to - frame).max(0.0))
     }
 

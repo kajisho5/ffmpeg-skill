@@ -9,10 +9,12 @@ use std::collections::HashMap;
 
 /// Letters a match is looked for in at once, by both sides' product.
 const AT_ONCE: usize = 60_000_000;
-/// Said without the script for so long, and in so many words, it gets a caption of its own; in the place of
-/// something the script has, half a second is enough.
-const ADDED: (f64, usize) = (1.0, 3);
-const INSTEAD: f64 = 0.5;
+/// Said without the script, so many words get a caption of their own; a single one where it is so long, in
+/// seconds.
+const ADDED: (f64, usize) = (0.5, 2);
+/// So many words of the script in a row of which no letter was heard were not said; letters, where words
+/// have no space between them.
+const SKIPPED: (usize, usize) = (3, 6);
 
 pub struct Spelled {
     pub words: Vec<Word>,
@@ -127,10 +129,25 @@ fn beside(
                 out,
             );
         }
-        // two long texts without a place of their own: what they begin with in common
-        let same = a.iter().zip(b).take_while(|(x, y)| x == y).count();
-        for i in 0..same {
-            out[from.1 + i] = Some((from.0 + i, true));
+        // two long texts without a place of their own: as much at once as there is room for, of which the last
+        // part is looked at again with what follows
+        let size = (AT_ONCE as f64).sqrt() as usize;
+        let (mut i, mut j) = (0, 0);
+        while i < a.len() && j < b.len() {
+            let (to_a, to_b) = ((i + size).min(a.len()), (j + size).min(b.len()));
+            let here = (from.0 + i, from.1 + j);
+            beside(&a[i..to_a], &b[j..to_b], here, begins, out);
+            if to_a == a.len() && to_b == b.len() {
+                return;
+            }
+            let sure = from.1 + j + (to_b - j) * 3 / 4;
+            let last = (here.1..sure).rev().find_map(|n| Some((n, out[n]?.0)));
+            let (next_b, next_a) = match last {
+                Some((n, m)) => (n + 1, m + 1),
+                None => (sure, here.0 + (to_a - i) * 3 / 4),
+            };
+            out[next_b..from.1 + to_b].fill(None);
+            (i, j) = ((next_a - from.0).max(i + 1), (next_b - from.1).max(j + 1));
         }
         return;
     }
@@ -376,7 +393,6 @@ pub fn spelled(heard: &[Word], script: &str, language: &str) -> Spelled {
     // What stands in the place of a piece that was not met. `$99` and "ninety-nine dollars" have no letter in
     // common, nor have signs and the sounds they are read as: there the script is believed.
     let mut instead: Vec<Option<(usize, usize)>> = vec![None; count];
-    let mut opposite = vec![false; heard.len()];
     let gone: Vec<usize> = (0..count).filter(|p| each[*p].1 > 0 && !said(*p)).collect();
     for p in &gone {
         let before = place[..*p].iter().rev().flatten().next();
@@ -386,9 +402,6 @@ pub fn spelled(heard: &[Word], script: &str, language: &str) -> Spelled {
             after.map_or(heard.len(), |x| x.0),
         );
         let run = from..to.max(from);
-        for n in run.clone() {
-            opposite[n] = true;
-        }
         let alone = place[..*p]
             .iter()
             .rev()
@@ -405,13 +418,37 @@ pub fn spelled(heard: &[Word], script: &str, language: &str) -> Spelled {
         }
     }
 
+    // nor was a part of a sentence of which nothing was heard, the rest of it or not
+    let met_by = |n: usize| met[spans[n].clone()].iter().flatten().count();
+    let mut skipped = vec![false; pieces.len()];
+    let mut n = 0;
+    while n < pieces.len() {
+        let of = pieces[n].1;
+        let silent = |m: &usize| {
+            pieces[*m].1 == of && (spans[*m].is_empty() || met_by(*m) * 3 < spans[*m].len())
+        };
+        let end = (n..pieces.len())
+            .find(|m| !silent(m))
+            .unwrap_or(pieces.len());
+        let words = (n..end).filter(|m| !spans[*m].is_empty()).count();
+        let letters: usize = spans[n..end].iter().map(|s| s.len()).sum();
+        let enough = match breaks::unspaced(language) {
+            true => letters >= SKIPPED.1,
+            false => words >= SKIPPED.0,
+        };
+        if said(of) && enough {
+            skipped[n..end].fill(true);
+        }
+        n = end.max(n + 1);
+    }
+
     let mut unsaid: Vec<String> = vec![];
     let mut last = None;
     let mut words: Vec<(Word, usize, bool)> = vec![];
     let gap = if breaks::unspaced(language) { "" } else { " " };
     let mut behind = 0; // letters of a piece that came before, for one that has its time as a whole
-    for ((text, p), span) in pieces.iter().zip(&spans) {
-        if gone.contains(p) && instead[*p].is_none() {
+    for (((text, p), span), skipped) in pieces.iter().zip(&spans).zip(&skipped) {
+        if *skipped || gone.contains(p) && instead[*p].is_none() {
             match unsaid.last_mut().filter(|_| last == Some(*p)) {
                 Some(u) => *u = format!("{u}{gap}{text}"),
                 None => unsaid.push(text.clone()),
@@ -465,9 +502,15 @@ pub fn spelled(heard: &[Word], script: &str, language: &str) -> Spelled {
         if to > i {
             let run = &heard[i..to];
             let (from, end) = (run[0].start, run[run.len() - 1].end);
-            let long = end - from >= ADDED.0 && run.len() >= ADDED.1;
-            let instead = opposite[i] && end - from >= INSTEAD && !run.iter().all(is_um);
-            if long || instead {
+            let bare = |w: &Word| letters(&w.text);
+            // said twice, as one does who starts again
+            let again = heard.len() >= to + run.len()
+                && run
+                    .iter()
+                    .zip(&heard[to..])
+                    .all(|(x, y)| bare(x) == bare(y));
+            let enough = end - from >= ADDED.0 || run.len() >= ADDED.1;
+            if enough && !again && !run.iter().all(is_um) {
                 let text: Vec<&str> = run.iter().map(|w| w.text.trim()).collect();
                 added.push((from, end, text.join(gap)));
                 words.extend(run.iter().cloned());
@@ -558,6 +601,51 @@ mod tests {
         assert_eq!(
             s.added,
             [(1.5, 4.4, "oh look the cat jumped up".to_string())]
+        );
+    }
+
+    #[test]
+    fn the_rest_of_a_sentence_that_nobody_said_is_left_out_too() {
+        let heard = said("welcome back everyone today we bake bread");
+        let script = "Welcome back everyone today we bake bread and buy a knife.";
+        let s = spelled(&heard, script, "en");
+        assert_eq!(text(&s), "Welcome back everyone today we bake bread");
+        assert_eq!(s.unsaid, ["and buy a knife."]);
+        assert_eq!(s.words[6].end, heard[6].end);
+        let s = spelled(
+            &said("今日は パンを 焼きます"),
+            "今日は新しい道具を買ってパンを焼きます。",
+            "ja",
+        );
+        let all: String = s.words.iter().map(|w| w.text.as_str()).collect();
+        assert_eq!(
+            (all.as_str(), s.unsaid.len()),
+            ("今日はパンを焼きます。", 1)
+        );
+    }
+
+    #[test]
+    fn two_words_the_script_does_not_have_are_kept() {
+        let heard = said("welcome back everyone thank you today we we bake um bread");
+        let s = spelled(&heard, "Welcome back everyone. Today we bake bread.", "en");
+        assert_eq!(
+            text(&s),
+            "Welcome back everyone. thank you Today we bake bread."
+        );
+        assert_eq!(s.added, [(1.5, 2.4, "thank you".to_string())]);
+    }
+
+    #[test]
+    fn the_same_line_a_thousand_times_is_followed_past_a_word_that_is_missing() {
+        let script = "red blue green yellow.\n".repeat(1000);
+        let mut heard = said("red blue green yellow ".repeat(1000).trim_end());
+        heard.remove(400);
+        let s = spelled(&heard, &script, "en");
+        assert!(
+            s.heard > 0.99 && s.written > 0.99,
+            "{} {}",
+            s.heard,
+            s.written
         );
     }
 

@@ -3533,6 +3533,11 @@ def a_track_out_of_step_is_no_unchanged_one(run):
     for said, all_of_it in (("1-4", True), ("1-2.5", False)):
         got = rows(run(f"check from1h.mov --compare from1.mov --expect-changed {said} --expect-audio-changed none", fails=None))
         assert ("into this file" not in str(got["change_scope"])) == all_of_it, (said, got["change_scope"])
+    # what was removed before the pictures begin brings them forward, and it is from there that they are counted
+    run.make("-itsoffset 2 -i ref.mov -i ref.mov -map 0:v -map 1:a -t 5 -c copy", "from2.mov")
+    for said, all_of_it in (("0.5-4", True), ("0.5-3.5", False)):
+        got = rows(run(f"check from1.mov --compare from2.mov --expect-removed 0-1.5 --expect-changed {said}", fails=None))
+        assert ("into this file" not in str(got["change_scope"])) == all_of_it, (said, got["change_scope"])
     # nor is a sound that is over in two tenths of a second
     run.make("-i a.mp4 -t 0.2 -map 0:v -map 0:a -c:v libx264 -preset ultrafast -c:a pcm_s16le", "blip.mov")
     run.make("-i a.mp4 -itsoffset 1 -i blip.mov -map 0:v -map 1:a -c:v libx264 -preset ultrafast -c:a copy", "blip-late.mov")
@@ -4023,6 +4028,15 @@ def the_captions_alone_lie_over_the_video_as_if_they_were_drawn_on_it(run):
     r, g, b = picture(run, "green.mp4", 1.7, "rgb24")[:3]
     assert g > 245 and r < 12 and b < 12, (r, g, b)
     assert "captions.mov" in run("caption plain.mp4 --srt two.srt --captions-only --dry-run")["output"]
+    # a stream that does not say how long it is makes no clip of one frame
+    run.make("-i plain.mp4 -an -c copy", "bare.h264")
+    said = run("caption bare.h264 --srt two.srt --captions-only -o bare.mov", fails=None)
+    assert said.get("error") or said["captions_only"]["frames"] >= 100, said
+    (run.at / "cues.txt").write_text("0-1 Hello\n")
+    for call, says in (("--text cues.txt --captions-only green -o x.mp4", "none is given"),
+                       ("plain.mp4 --srt two.srt --split 2 --captions-only green", "draw nothing")):
+        said = run(f"caption {call}", fails=None)
+        assert said["error"] and says in said["error"]["message"], (call, said)
     for call, says in (("--captions-only -o x.mp4", "holds no transparency"), ("--captions-only two.srt", "is a file"),
                        ("--captions-only --codec hevc -o x.mov", "alpha channel"), ("--captions-only --mux", "draws nothing"),
                        ("--captions-only -o x.srt", "holds no transparency")):
@@ -4055,6 +4069,13 @@ def a_script_spells_what_the_sound_times(run):
     assert "estimate" not in json.dumps(got), got  # the dash took no word's time away
     said = run("caption a.mp4 --script script.txt --write-srt script.txt -o o.mp4", fails=None, env=env)["error"]
     assert said and (run.at / "script.txt").read_text().startswith("# Scene 1"), said
+    # a space the writer left stays one between words that have none
+    ja = listener(run, [("新しい", .2, .6), ("iphone", .6, 1.0), ("を", 1.0, 1.1), ("買った", 1.1, 1.6)])
+    (run.at / "reads.py").write_text((run.at / "reads.py").read_text().replace("'en'", "'ja'"))
+    (run.at / "ja.txt").write_text("新しい iPhone を買った。", encoding="utf-8")
+    run("caption a.mp4 --script ja.txt -o ja.srt", env=ja)
+    assert "新しい iPhone を買った" in (run.at / "ja.srt").read_text(encoding="utf-8"), (run.at / "ja.srt").read_text(encoding="utf-8")
+    env = listener(run, [("We", .2, .4), ("met", .4, .6), ("Mona", .7, 1.0)])
     (run.at / "other.txt").write_text("The recipe needs two eggs and a cup of flour. Mix well and bake for an hour.")
     error = run("caption a.mp4 --script other.txt -o o.srt", fails=1, env=env)["error"]
     assert error["reason"] == "script_not_said", error
@@ -4082,6 +4103,19 @@ def every_spoken_line_has_its_picture(run):
     assert [l["line"] for l in got["lines"]] == [3], got["lines"]
     got = run("look a.mp4 --lines three.srt --tiles 4x3 --dry-run")
     assert got["commands"][0].count("tile=3x1") == 1, got["commands"]
+    # every part has a file of its own
+    names = [run(f"look a.mp4 --lines three.srt --dry-run {part}")["output"] for part in ("", "--part 1/2", "--part 2/2", "--from 1 --to 3")]
+    assert len(set(names)) == 4 and names[0].endswith("a_lines.png"), names
+    # the next sheet goes on where this one ended, though a line is still being said there
+    (run.at / "over.srt").write_text("1\n00:00:00,000 --> 00:00:03,000\nLong\n\n2\n00:00:02,000 --> 00:00:03,500\nOther\n\n")
+    after = run("look a.mp4 --lines over.srt --tiles 1x1 -o lines.png")["lines_left"]["from"]
+    assert [l["line"] for l in run(f"look a.mp4 --lines over.srt --tiles 1x1 --from {after} -o lines.png")["lines"]] == [2]
+    assert [l["line"] for l in run("look a.mp4 --lines over.srt --from 2.5 -o lines.png")["lines"]] == [1, 2]
+    # what is said when the picture is over is shown by the last one there was
+    run.make("-f lavfi -i testsrc2=s=320x180:r=25:d=1 -f lavfi -i sine=d=3 -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac", "short-picture.mp4")
+    (run.at / "late.srt").write_text("1\n00:00:00,200 --> 00:00:00,800\nOne\n\n2\n00:00:01,500 --> 00:00:02,500\nTwo\n\n")
+    got = run("look short-picture.mp4 --lines late.srt -o late.png")
+    assert [l["at"] for l in got["lines"]] == [.5, .96], got["lines"]
     (run.at / "many.srt").write_text("".join(f"{i+1}\n00:00:0{i//5},{i%5*2}00 --> 00:00:0{i//5},{i%5*2+1}90\nLine {i+1}\n\n" for i in range(18)))
     got = run("look a.mp4 --lines many.srt --tiles 4x3 -o lines.png")
     assert (len(got["lines"]), got["lines_left"]["count"]) == (12, 6), got

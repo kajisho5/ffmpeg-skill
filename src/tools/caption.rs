@@ -2710,6 +2710,20 @@ pub fn main() {
         true => None,
         false => canvas::asked(&a, mux, nonempty("output").as_deref()),
     };
+    if behind.is_some() {
+        if input.is_none() {
+            die_hint(
+                "--captions-only takes the size and the length of its clip from a video, and none is given",
+                "ffmpeg-skill caption VIDEO --srt FILE --captions-only transparent",
+            );
+        }
+        if parts.as_ref().is_some_and(|p| !p.merge) {
+            die_hint(
+                "--split and --part write a part of the work down and draw nothing",
+                "drop --captions-only here, and give it with --merge",
+            );
+        }
+    }
     let max_lines = a.int("max_lines").unwrap_or(2) as i64;
     let wrap = a.str("wrap").unwrap();
     if mux {
@@ -4009,7 +4023,10 @@ pub fn main() {
     let film = meta;
     let canvas = behind.map(|b| {
         let end = c.picture_end.filter(|e| e.is_finite() && *e > 0.0);
-        canvas::Canvas::new(b, &film, end.or(film["duration"].as_f64()).unwrap_or(0.0))
+        let long = end.unwrap_or_else(|| {
+            crate::analysis::input_length(&film, input.as_deref().unwrap_or_default())
+        });
+        canvas::Canvas::new(b, &film, long)
     });
     let meta = canvas.as_ref().map_or(&film, |k| &k.meta);
     let clear = canvas.as_ref().and_then(|k| k.behind.line());

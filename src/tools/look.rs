@@ -424,6 +424,19 @@ fn stretch(a: &Parsed, seconds: f64, fps: f64) -> (f64, f64) {
     (from + each * (k - 1) as f64, end)
 }
 
+/// What the name of a sheet says about the part it shows: each has a file of its own, as they may be made at
+/// the same time.
+fn part_name(a: &Parsed, whole: bool, (from, to): (f64, f64)) -> String {
+    match a.str("part").filter(|p| !p.is_empty()) {
+        Some(p) => {
+            let (k, n) = part_of(&p);
+            format!("_{k}of{n}")
+        }
+        None if !whole => format!("_{}-{}s", g(from.round()), g(to.round())),
+        None => String::new(),
+    }
+}
+
 pub fn main() {
     let opts = options();
     let mut a = parse(TOOL, &opts);
@@ -769,9 +782,21 @@ pub fn main() {
         let sheet = lines::Sheet::of(found.all.len(), width as i64, size, grid.map(|g| g.0));
         let out = match &output {
             Some(o) if IMAGE_EXTS.contains(&path_suffix(o).to_lowercase().as_str()) => o.clone(),
-            _ => path_join(&outdir, &format!("{stem_part}_lines.png")),
+            _ => {
+                let whole = within.0 == 0.0 && within.1 == long;
+                let of = part_name(&a, whole, within);
+                path_join(&outdir, &format!("{stem_part}_lines{of}.png"))
+            }
         };
         let frame = if fps > 0.0 { 1.0 / fps } else { 0.04 };
+        // the sound may go on when the picture is over: what is said then is shown by the last one
+        let origin = meta["start_time"].as_f64().unwrap_or(0.0);
+        let over = crate::cutting::own_end(&meta["video"]).map(|e| e - origin);
+        let seen = (
+            within.0,
+            over.filter(|e| *e > 0.0)
+                .map_or(within.1, |e| e.min(within.1)),
+        );
         let times = match fps < 20.0 {
             true => pictures(&input, &meta, within.0, within.1),
             false => vec![],
@@ -779,7 +804,7 @@ pub fn main() {
         let at: Vec<f64> = found
             .all
             .iter()
-            .map(|l| on_screen(&times, lines::Lines::at(l, within, frame)))
+            .map(|l| on_screen(&times, lines::Lines::at(l, seen, frame)))
             .collect();
         let large = (at.len() as i64 * size.0 * size.1) as f64 / (1920.0 * 1080.0);
         let (wide, high) = sheet.tile;
@@ -818,7 +843,7 @@ pub fn main() {
         ));
         if let Some((from, n)) = found.left {
             note(format!(
-                "{n} more lines have no room on this sheet: the next one is --from {from:.2}"
+                "{n} more lines have no room on this sheet: the next one is --from {from:.3}"
             ));
         }
         spoken = Some((found.facts(&at), found.left));
@@ -933,15 +958,7 @@ pub fn main() {
             ) {
             output.clone().unwrap()
         } else {
-            // each part has a file of its own: they may be made at the same time
-            let of = match a.str("part").filter(|p| !p.is_empty()) {
-                Some(p) => {
-                    let (k, n) = part_of(&p);
-                    format!("_{k}of{n}")
-                }
-                None if !whole => format!("_{}-{}s", g(from.round()), g(to.round())),
-                None => String::new(),
-            };
+            let of = part_name(&a, whole, (from, to));
             path_join(&outdir, &format!("{stem_part}_sheet{of}.png"))
         };
         let tile = format!("tile={cols}x{rows}:padding=2:margin=2:color=0x202020");

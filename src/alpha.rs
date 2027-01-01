@@ -188,7 +188,7 @@ pub fn drawn_on_nothing(output: &str) -> Value {
     let drawn = |s: &Stats| s.per_frame.iter().any(|m| *m > 0.0);
     let reason = match &read {
         _ if !plane => Some("no_alpha_plane"),
-        None => Some("alpha_unmeasured"),
+        None => Some("not_measured: the transparency of the file could not be read"),
         Some(s) if !s.seen_through() => Some("opaque_everywhere"),
         Some(s) if !drawn(s) => Some("nothing_drawn"),
         _ => None,

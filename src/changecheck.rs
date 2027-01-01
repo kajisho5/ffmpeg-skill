@@ -511,17 +511,20 @@ fn not_compared(row: &mut Rows, name: &str, why: &str, want: &str, fix: &str) {
 
 const STEP: &str = "write the file again from the reference, or say with --expect-changed and --expect-audio-changed that all of it was meant to change";
 
+/// Where a track of the reference begins once what was removed before it is gone.
+fn closed_up((own, other): (f64, f64), ask: &Asked) -> (f64, f64) {
+    let before = |(s, e): &(f64, f64)| (e.min(other) - s.min(other)).max(0.0);
+    (own, other - ask.removed.iter().map(before).sum::<f64>())
+}
+
 /// Why a track cannot be compared from its first sample or picture on: it starts at another time than the
 /// reference's does, and all of it is out of step with the other track.
 fn moved(
     what: &str,
     (own, other): (f64, f64),
     length: f64,
-    ask: &Asked,
     declared: &[Declared],
 ) -> Option<String> {
-    let before = |(s, e): &(f64, f64)| (e.min(other) - s.min(other)).max(0.0);
-    let other = other - ask.removed.iter().map(before).sum::<f64>();
     let mut whole: Vec<(f64, f64)> = declared
         .iter()
         .filter(|d| d.rect.is_none())
@@ -620,10 +623,10 @@ pub fn picture_scope(
     let cut = !ask.removed.is_empty();
     let origin = start(&reference);
     let late = |s: &Value, m: &Value| (start(s) - start(m)).max(0.0);
-    let begins = (late(v, meta), late(rv, &reference));
+    let begins = closed_up((late(v, meta), late(rv, &reference)), ask);
     // the file's length counts from its own beginning, and not from where the pictures begin
     let own = num(&meta["duration"]) - begins.0.min(begins.1);
-    if let Some(why) = moved("picture", begins, own, ask, declared) {
+    if let Some(why) = moved("picture", begins, own, declared) {
         return stop(why, STEP);
     }
     if cut {
@@ -1058,7 +1061,12 @@ pub fn sound_scope(
     };
     let lead_of = |s: &Value, m: &Value| (num(&s["start_time"]) - num(&m["start_time"])).max(0.0);
     let ref_lead = lead_of(ra, &ref_meta);
-    if let Some(why) = moved("sound", (lead_of(a, meta), ref_lead), own, ask, declared) {
+    if let Some(why) = moved(
+        "sound",
+        closed_up((lead_of(a, meta), ref_lead), ask),
+        own,
+        declared,
+    ) {
         not_compared(row, NAME, &why, want, STEP);
         return None;
     }

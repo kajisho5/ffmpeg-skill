@@ -439,6 +439,10 @@ fn tidy(page: &mut Page, unspaced: bool, kept: bool) {
                     }
                 }
                 t = t.replace(['、', '，'], "\u{2002}");
+                // the writer's own space, where words have none between them
+                if (!end || i + 1 < lines) && u.text.ends_with(' ') && !t.ends_with('\u{2002}') {
+                    t.push(' ');
+                }
             } else {
                 if !kept && end && i + 1 == lines && !t.ends_with("...") && !t.ends_with("..") {
                     t = t.trim_end_matches(['.', ',', ';', ':']).to_string();
