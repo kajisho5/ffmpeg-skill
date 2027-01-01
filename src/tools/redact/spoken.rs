@@ -220,7 +220,12 @@ pub fn said(words: &[Word], wanted: &[String], gap: &str) -> Said {
             Some(_) => heard.push(STARS),
         }
     }
-    let time = |(a, b): &(usize, usize)| (words[*a].start, words[*b].end);
+    // a word can last until after the one behind it
+    let time = |(a, b): &(usize, usize)| {
+        let all = &words[*a..=*b];
+        let start = all.iter().map(|w| w.start).fold(f64::INFINITY, f64::min);
+        (start, all.iter().map(|w| w.end).fold(start, f64::max))
+    };
     Said {
         times: found.iter().map(|f| f.iter().map(time).collect()).collect(),
         heard: heard.join(gap),
