@@ -4123,11 +4123,14 @@ def a_not_the_script_does_not_have_is_never_lost(run):
     # an um and a word said twice are nobody's news
     text, facts, _ = told(at("We will um ship ship on Friday", .2, 2), "We will ship on Friday.")
     assert text == "We will ship on Friday." and not facts["not_in_script"], (text, facts)
-    # one word in the place of another one: the script's stays, and the sentence is named
-    for said, script in (("We won't ship on Friday", "We will ship on Friday."), ("We can ship on Friday", "We can't ship on Friday.")):
+    # one word in the place of another one: a "not" that was heard stays heard. One that is in the script, where nearly the
+    # same word was heard, is believed. The sentence is named either way
+    for said, script, shown in (("We won't ship on Friday", "We will ship on Friday.", "We won't ship on Friday."),
+                                ("We can't ship on Friday", "We can ship on Friday.", "We can't ship on Friday."),
+                                ("We can ship on Friday", "We can't ship on Friday.", "We can't ship on Friday.")):
         text, facts, notes = told(at(said, .3, 0), script)
-        assert text == script and len(facts["opposite"]) == 1 and facts["opposite"][0]["heard"] == said, (text, facts)
-        assert facts["opposite"][0]["captions"] == "script", facts
+        assert text == shown and len(facts["opposite"]) == 1 and facts["opposite"][0]["heard"] == said, (text, facts)
+        assert facts["opposite"][0]["captions"] == ("script" if shown == script else "voice"), facts
         assert "opposite" in notes, notes
     text, facts, _ = told(at("We cannot ship on Friday", .3, 0), "We can't ship on Friday.")
     assert "opposite" not in facts and text == "We can't ship on Friday.", facts

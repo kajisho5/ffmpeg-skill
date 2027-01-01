@@ -15,7 +15,8 @@
   script does not have it, a "not" of under half a second too. A negation now stays in the captions however short it is, and
   one that only the script has is left out of them: they say what was said. Every other word that is left out is named with
   its time (`not_in_script`, `shown`), and each sentence where the script and the voice may say the opposite ("will" and
-  "won't" too) is listed under `opposite`, to be listened to. Found and measured by Jace Li.
+  "won't" too) is listed under `opposite`, to be listened to. Only where nearly the same word was heard ("can" for "can't")
+  the script is believed, and both are named. Found and measured by Jace Li.
 - `caption --script FILE --spoken-only` leaves out every word of the script that nobody said, a single one in the middle of
   a sentence too.
 - `caption --script FILE --write-words words.json` keeps everything: each word of the voice and of the script once, with when it
