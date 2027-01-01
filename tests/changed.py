@@ -4078,9 +4078,11 @@ def a_script_spells_what_the_sound_times(run):
     # a space the writer left stays one between words that have none
     ja = listener(run, [("新しい", .2, .6), ("iphone", .6, 1.0), ("を", 1.0, 1.1), ("買った", 1.1, 1.6)])
     (run.at / "reads.py").write_text((run.at / "reads.py").read_text().replace("'en'", "'ja'"))
-    (run.at / "ja.txt").write_text("新しい iPhone を買った。", encoding="utf-8")
-    run("caption a.mp4 --script ja.txt -o ja.srt", env=ja)
-    assert "新しい iPhone を買った" in (run.at / "ja.srt").read_text(encoding="utf-8"), (run.at / "ja.srt").read_text(encoding="utf-8")
+    for space in " \u3000":
+        (run.at / "ja.txt").write_text(f"新しい{space}iPhone を買った。", encoding="utf-8")
+        run("caption a.mp4 --script ja.txt -o ja.srt", env=ja)
+        srt = (run.at / "ja.srt").read_text(encoding="utf-8")
+        assert "新しい iPhone を買った" in srt, srt
     env = listener(run, [("We", .2, .4), ("met", .4, .6), ("Mona", .7, 1.0)])
     (run.at / "other.txt").write_text("The recipe needs two eggs and a cup of flour. Mix well and bake for an hour.")
     error = run("caption a.mp4 --script other.txt -o o.srt", fails=1, env=env)["error"]
@@ -4138,6 +4140,176 @@ def every_spoken_line_has_its_picture(run):
         assert said["error"] and says in said["error"]["message"], (call, said)
 
 
+@case
+def faces_are_hidden_wherever_they_go(run):
+    # a made-up person, twice: the picture moves, the second one comes in later, and both are gone at the end
+    shutil.copy(Path(__file__).parent.parent / "brand/example-1.jpg", run.at / "two.jpg")
+    run.make("-loop 1 -framerate 25 -i two.jpg -f lavfi -i sine=d=4 -t 4 -vf scale=1280:-2,crop=960:540:80*t:60,"
+             "drawbox=c=gray:t=fill:enable=gte(t\\\\,3) -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac "
+             "-metadata title=Somebody", "crowd.mp4")
+    off = {"FFMPEG_SKILL_CACHE": "off"}
+    found = run("redact crowd.mp4 --list-faces -o faces.png", env=off)["faces"]
+    # the second one may be seen for a moment first, on its way in
+    assert len(found) in (2, 3) and (run.at / "faces.png").is_file() and found[0]["to"] > 2.8 and found[-1]["to"] > 2.8 and found[1]["from"] > .5, found
+    got = run("redact crowd.mp4 --faces -o hidden.mp4", env=off)
+    assert got["faces"]["found"] == len(found) and (run.at / got["faces"]["picture"]).is_file(), got["faces"]
+    one = run("redact crowd.mp4 --faces --except 1 --mode solid -o one.mp4", env=off)["faces"]
+    assert one["stay"] == [1] and [h["face"] for h in one["hidden"]] == [f["face"] for f in found[1:]], one
+    assert not json.loads(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "format_tags=title", "-of", "json",
+                                                   "hidden.mp4"], cwd=run.at))["format"].get("tags", {}).get("title")
+    size = probe_size(run, "crowd.mp4")
+
+    def over(was, now, x, y):
+        """How much of a face with its middle there is other than it was: 40 x 60 points of it."""
+        at = [j * size[0] + i for j in range(y - 30, y + 30) for i in range(x - 20, x + 20)]
+        return sum(abs(was[n] - now[n]) > 6 for n in at) / len(at)
+    for at in (.1, 1.5, 2.8, 3.5):
+        was, now, black = (picture(run, n, at, "gray") for n in ("crowd.mp4", "hidden.mp4", "one.mp4"))
+        off_by = [abs(a - b) for a, b in zip(was, now)]
+        if at > 3.1:
+            assert sum(off_by) / len(off_by) < 2, (at, "what is no face stays")
+            continue
+        # where the two are at 1.5 s, and the picture moves by 80 points a second
+        near, far = (round(x - 80 * (at - 1.5)) for x in (452, 903))
+        assert over(was, now, near, 250) > .6 and over(was, black, near, 250) < .05, (at, "the first one")
+        if at > 1:
+            assert over(was, now, far, 190) > .6 and over(was, black, far, 190) > .9, (at, "the second one")
+        changed = sum(d > 12 for d in off_by) / len(off_by)
+        assert .005 < changed < .12, (at, changed)
+        dark = [i for i, (a, b) in enumerate(zip(was, black)) if b < 22 and a > 60]
+        if at < .5:  # the second one comes in at 0.8 s
+            assert not dark, (at, len(dark))
+            continue
+        assert len(dark) > 200, (at, len(dark))
+        # the black one is round one face, not round both
+        wide = [i % size[0] for i in dark]
+        assert max(wide) - min(wide) < size[0] / 3, (at, min(wide), max(wide))
+    got = run("redact crowd.mp4 --faces --dry-run --no-picture -o no.mp4", env=off)
+    assert not (run.at / "no.mp4").exists() and not (run.at / "no_hidden.png").exists() and "picture" not in got["faces"], got
+    for call, says in (("a.mp4 --faces", "no face was found"), ("crowd.mp4 --faces --except 9", "--except"),
+                       ("crowd.mp4 --faces --except 1-" + str(len(found)), "nobody to hide"), ("crowd.mp4 --faces --mode delogo", "a face moves"),
+                       ("crowd.mp4 --faces --x 3", "fixed rectangle"), ("crowd.mp4 --faces --plan p.json", "--plan"),
+                       ("crowd.mp4 --except 1", "--faces"), ("crowd.mp4 --thorough --x 0 --y 0 --width 20 --height 20", "--faces")):
+        said = run(f"redact {call} -o o.mp4", fails=None, env=off)
+        assert said["error"] and says in said["error"]["message"] + said["error"].get("hint", ""), (call, said)
+
+
+@case
+def no_face_slips_through(run):
+    shutil.copy(Path(__file__).parent.parent / "brand/example-1.jpg", run.at / "two.jpg")
+    off = {"FFMPEG_SKILL_CACHE": "off"}
+    still = "scale=1280:-2,crop=480:300:620:200"
+    size = "-c:v libx264 -preset ultrafast -pix_fmt yuv420p"
+
+    def bare(name, source, at):
+        """How much of the picture is other than in the source: nothing where a face is left as it was."""
+        was, now = (picture(run, n, at, "gray") for n in (source, name))
+        return sum(abs(a - b) > 12 for a, b in zip(was, now)) / len(was)
+    # a picture that is shown for five seconds
+    run.make(f"-loop 1 -framerate 5 -t 6 -i two.jpg -vf {still},select=lt(n\\\\,3)+eq(n\\\\,28) -fps_mode vfr {size}", "held.mp4")
+    run("redact held.mp4 --faces --fps 5 -o held-hidden.mp4", env=off)
+    for at in (.1, 1.5, 3, 5):
+        assert bare("held-hidden.mp4", "held.mp4", at) > .01, at
+    # somebody who is there for two pictures only
+    grey = "drawbox=c=gray:t=fill:enable=not(between(n\\\\,{}\\\\,{}))"
+    run.make(f"-loop 1 -framerate 25 -i two.jpg -vf {still},{grey.format(18, 19)} -t 2 {size}", "flash.mp4")
+    got = run("redact flash.mp4 --faces -o flash-hidden.mp4", env=off)["faces"]
+    assert got["found"] >= 1 and bare("flash-hidden.mp4", "flash.mp4", .74) > .01, got
+    # a cut to somebody, at another rate
+    run.make(f"-loop 1 -framerate 25 -i two.jpg -vf {still},{grey.format(26, 99)} -t 2 {size}", "cut-to.mp4")
+    run("redact cut-to.mp4 --faces --mode solid --fps 10 -o slow.mp4", env=off)
+    run.make("-i cut-to.mp4 -vf fps=10 -c:v libx264 -crf 10", "slow-plain.mp4")
+    for n in range(20):
+        at = max(n / 10 - .01, 0)
+        was = picture(run, "slow-plain.mp4", at, "gray")
+        if max(was) - min(was) > 60:
+            assert bare("slow.mp4", "slow-plain.mp4", at) > .01, n
+    # one picture in five seconds, which is one with somebody in it
+    run.make(f"-loop 1 -framerate 25 -i two.jpg -vf {still},{grey.format(60, 65)} -t 10 {size}", "seldom.mp4")
+    run.make("-i seldom.mp4 -vf fps=0.2 -c:v libx264 -crf 10", "seldom-plain.mp4")
+    run("redact seldom.mp4 --faces --mode solid --fps 0.2 -o seldom-hidden.mp4", env=off)
+    was, now = (picture(run, n, 0, "gray") for n in ("seldom-plain.mp4", "seldom-hidden.mp4"))
+    assert max(was) - min(was) > 60 and sum(a > 60 and b < 22 for a, b in zip(was, now)) > len(was) / 100
+    # odd sides, and a cover before the film
+    run.make("-loop 1 -framerate 25 -i two.jpg -vf scale=1280:-2,crop=481:301:620:200,format=yuv444p -t 1 -c:v libx264 -crf 12", "odd.mp4")
+    for mode in ("blur", "solid", "pixelate"):
+        run(f"redact odd.mp4 --faces --mode {mode} -o odd-{mode}.mp4", env=off)
+        assert probe_size(run, f"odd-{mode}.mp4") == [480, 300], mode
+    run.make("-f lavfi -i color=red:s=64x64 -frames:v 1", "cover.png")
+    run.make("-i cover.png -i flash.mp4 -f lavfi -i sine=d=2 -map 0 -map 1:v -map 2 -c copy -c:a aac -disposition:v:0 attached_pic -t 2", "album.mp4")
+    run("redact album.mp4 --faces -o album-hidden.mp4", env=off)
+    assert probe_size(run, "album-hidden.mp4") == [480, 300]
+    env = listener(run, [("Mona", 1.0, 1.4)])
+    run("redact album.mp4 --words Mona -o album-quiet.mp4", env=env)
+    assert probe_size(run, "album-quiet.mp4") == [480, 300]
+
+
+def probe_size(run, name):
+    return [int(x) for x in subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries",
+            "stream=width,height", "-of", "csv=p=0", name], cwd=run.at, text=True).strip().split(",")]
+
+
+@case
+def words_nobody_is_to_hear_are_gone(run):
+    env = listener(run, [("Call", .2, .5), ("Mona", 1.0, 1.4), ("Lease's", 1.4, 1.9), ("office", 2.0, 2.4), ("Monarch", 3.0, 3.5)])
+    (run.at / "said.srt").write_text("1\n00:00:00,200 --> 00:00:02,400\nCall <i>Mona\nLease</i> at the office\n\n"
+                                     "2\n00:00:03,000 --> 00:00:03,500\nMonarch\n")
+    got = run('redact a.mp4 --words "mona lease, Bob" --over-words silence --captions said.srt -o quiet-name.mp4', env=env)
+    (a, b), = got["words"]["hidden"]
+    assert .7 < a <= .92 and 2 <= b < 2.1 and got["words"]["not_heard"] == ["Bob"], got["words"]
+    assert got["words"]["heard"] == "Call *** office Monarch" and any("Bob" in n for n in got["notes"]), got
+    assert (run.at / "quiet-name.srt").read_text() == (run.at / "said.srt").read_text().replace("Mona\nLease", "***")
+    loud = lambda name, a, b: float(re.search(r"max_volume: (\S+)", subprocess.run(
+        ["ffmpeg", "-ss", str(a), "-t", str(b - a), "-i", name, "-af", "volumedetect", "-f", "null", "-"],
+        cwd=run.at, capture_output=True, text=True).stderr)[1])
+    assert loud("quiet-name.mp4", .98, 1.96) < -60 and loud("quiet-name.mp4", .3, .7) > -25 and loud("quiet-name.mp4", 2.1, 3.9) > -25
+    copied = [subprocess.check_output(["ffmpeg", "-v", "error", "-i", n, "-map", "0:v", "-c", "copy", "-f", "md5", "-"], cwd=run.at)
+              for n in ("a.mp4", "quiet-name.mp4")]
+    assert copied[0] == copied[1]
+    run("redact quiet.mp4 --words Mona -o beep.mp4", env=env)
+    assert loud("beep.mp4", 1.1, 1.3) > -25 and loud("beep.mp4", .2, .7) < -60
+    # a word that lasts until after the next one, and a name in what the tracks say of themselves
+    run.make("-i quiet.mp4 -c copy -metadata:s:v title=Mona -metadata:s:a title=Mona", "titled.mkv")
+    assert b"Mona" in (run.at / "titled.mkv").read_bytes()
+    run('redact titled.mkv --words "Mona Lease" -o long.mkv', env=listener(run, [("Mona", .9, 1.8), ("Lease", 1.0, 1.2)]))
+    assert loud("long.mkv", 1.45, 1.75) > -25 and loud("long.mkv", .2, .7) < -60 and b"Mona" not in (run.at / "long.mkv").read_bytes()
+    # names in a subtitle file, however they are written there
+    (run.at / "ways.vtt").write_text("WEBVTT\n\n00:00.200 --> 00:02.000\nJose\u0301&nbsp;Lee --> Mona\n\n00:03.000 --> 00:03.500\nJos&eacute; Lee\n", encoding="utf-8")
+    run('redact a.mp4 --words "Mona, Jos\u00e9 Lee" --captions ways.vtt -o ways-hidden.mp4', env=env)
+    hidden = (run.at / "ways-hidden.vtt").read_text(encoding="utf-8")
+    assert hidden == "WEBVTT\n\n00:00.200 --> 00:02.000\n*** --> ***\n\n00:03.000 --> 00:03.500\n***\n", hidden
+    # nobody says anything: the faces are hidden all the same
+    silent = listener(run, [])
+    shutil.copy(Path(__file__).parent.parent / "brand/example-1.jpg", run.at / "two.jpg")
+    run.make("-loop 1 -framerate 25 -i two.jpg -f lavfi -i sine=d=1 -t 1 -vf scale=1280:-2,crop=480:300:620:200 -c:v libx264 "
+             "-preset ultrafast -pix_fmt yuv420p -c:a aac", "nobody-speaks.mp4")
+    got = run("redact nobody-speaks.mp4 --faces --words Mona -o nobody-hidden.mp4", env=silent)
+    assert got["words"]["not_heard"] == ["Mona"] and got["faces"]["hidden"], got
+    assert run("redact nobody-speaks.mp4 --words Mona -o o.mp4", fails=None, env=silent)["error"]
+    env = listener(run, [("Mona", 1.0, 1.4)])
+    for call, says in (("a.mp4 --words Bob", "none of them was heard"), ("mute.mp4 --words Mona", "no sound"),
+                       ('a.mp4 --words ", ,"', "no word"), ("a.mp4 --words Mona --mode solid", "--faces"),
+                       ("a.mp4 --words Mona --captions a.mp4", ".srt")):
+        said = run(f"redact {call} -o o.mp4", fails=None, env=env)
+        assert said["error"] and says in said["error"]["message"], (call, said)
+    # one rule for the sound and the file, whatever language either is in
+    other = listener(run, [("Call", .2, .5), ("090-1234-5678", 1.0, 1.9), ("\u0130stanbul", 2.0, 2.6), ("d'Anna", 3.0, 3.5)])
+    (run.at / "ja.vtt").write_text("WEBVTT\n\n00:00.200 --> 00:02.000\n\u62c5\u5f53\u306e\u5c71\u7530\u3067\u3059\n", encoding="utf-8")
+    got = run('redact a.mp4 --words "090, istanbul, Anna, \u5c71\u7530" --captions ja.vtt -o numbers.mp4', env=other)
+    assert got["words"]["heard"] == "Call *** *** ***" and got["words"]["not_heard"] == ["\u5c71\u7530"], got["words"]
+    assert "\u62c5\u5f53\u306e***\u3067\u3059" in (run.at / "numbers.vtt").read_text(encoding="utf-8")
+    assert any("none of the words" in n for n in run('redact a.mp4 --words Anna --captions ja.vtt -o n2.mp4', env=other)["notes"])
+    # a file that is there is refused before anything is written
+    (run.at / "numbers.vtt").unlink()
+    run("redact a.mp4 --words Anna --captions ja.vtt -o numbers.mp4 --no-overwrite", fails=None, env=other)
+    assert not (run.at / "numbers.vtt").exists()
+    run.make("-i a.mp4 -t 2 -c:v libvpx -deadline realtime -c:a libopus", "browser.webm")
+    assert run("redact browser.webm --words 090", env=other)["output"].endswith(".mp4")
+    run("redact a.mp4 --x 40 --y 40 --width 60 --height 60 --mode solid -o black.mp4")
+    frame = picture(run, "black.mp4", 1, "gray")
+    assert max(frame[y * 320 + x] for y in range(46, 94) for x in range(46, 94)) < 30
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--program", type=Path, required=True)
@@ -4145,6 +4317,7 @@ def main() -> int:
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 1, help="cases at the same time (default: one for each processor)")
     args = ap.parse_args()
     cases = queue.SimpleQueue()
+    stopped = []
     checked = 0
     for f in CASES:
         if args.only in f.__name__.replace("_", " "):
@@ -4157,7 +4330,7 @@ def main() -> int:
         failed = 0
         try:
             run = Box(args.program.resolve(), at.resolve())
-            while True:
+            while not stopped:
                 try:
                     f = cases.get_nowait()
                 except queue.Empty:
@@ -4170,11 +4343,16 @@ def main() -> int:
                     failed += 1
                     said = str(e) if isinstance(e, AssertionError) else f"{type(e).__name__}: {e}"
                     print(f"FAIL  {name}\n      " + said[:1500].replace("\n", "\n      "), flush=True)
+            return failed
         finally:
             shutil.rmtree(at, ignore_errors=True)
 
     with ThreadPoolExecutor(max(1, min(args.jobs, checked))) as pool:
-        failed = sum(pool.map(work, range(max(1, min(args.jobs, checked)))))
+        try:
+            failed = sum(pool.map(work, range(max(1, min(args.jobs, checked)))))
+        except KeyboardInterrupt:
+            stopped.append(True)  # no further case: leaving the pool waits for those that run
+            raise
     print(f"{checked - failed} of {checked} hold")
     return 1 if failed or not checked else 0
 

@@ -1,5 +1,20 @@
 # Changelog
 
+## 5.9.0
+
+- **Faces hidden wherever they go.** `redact talk.mp4 --faces` looks for faces in every picture, covers them with a coarse
+  mosaic (`--mode blur`, `--mode solid`) and follows them. A face that is lost for a moment stays covered, and the moment is
+  looked at again with pictures twice as large. `--list-faces` writes one picture with every face and its number,
+  `--except 2,5` leaves these. Somebody who comes back after a cut has a new number and is hidden. A picture of what was
+  hidden is written beside the video.
+- **Words taken out of the sound.** `redact talk.mp4 --words "Ann Example, 090"` listens for when they are said and puts a beep
+  or silence (`--over-words silence`) there; the picture is copied as it is. `--captions talk.srt` writes the subtitles again with
+  stars in their place, with or without the accents of a name. Words that were not heard are named, and the answer has all
+  that was heard.
+- With either of them the file's title, tags, chapters, place, cover picture and subtitle tracks do not go along: they may say
+  what was hidden.
+- `redact --mode solid` fills a rectangle with black.
+
 ## 5.8.0
 
 - **Captions as a clip of their own.** `caption talk.mp4 --srt talk.srt --captions-only` writes the captions and nothing

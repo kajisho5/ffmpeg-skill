@@ -16,11 +16,16 @@ static MODEL: &[u8] = include_bytes!("../assets/faces/yunet-2023mar.onnx");
 pub const LONG_SIDE: usize = 640;
 /// Below this score the model is guessing (a ball, a clock).
 const LEAST_SCORE: f32 = 0.7;
+/// Where a face that is missed is worse than a ball that is taken for one.
+const KEEN_SCORE: f32 = 0.5;
 
 pub struct Finder {
     model: Model,
     input: NodeId,
     outputs: Vec<NodeId>,
+    least: f32,
+    /// Pixels of the long side of the picture it is given.
+    long: usize,
 }
 
 impl Default for Finder {
@@ -42,7 +47,35 @@ impl Finder {
             model,
             input,
             outputs,
+            least: LEAST_SCORE,
+            long: LONG_SIDE,
         }
+    }
+
+    /// One that would rather find too much: for hiding faces.
+    pub fn keen() -> Finder {
+        Finder {
+            least: KEEN_SCORE,
+            ..Finder::new()
+        }
+    }
+
+    /// Whether this one is out to hide what it finds.
+    pub fn is_keen(&self) -> bool {
+        self.least < LEAST_SCORE
+    }
+
+    /// The same with pictures twice as large: faces half as wide are found, for four times the work.
+    pub fn keener() -> Finder {
+        Finder {
+            long: 2 * LONG_SIDE,
+            ..Finder::keen()
+        }
+    }
+
+    /// What a shown picture is scaled and padded to for this one.
+    pub fn sizes(&self, w: i64, h: i64) -> ((usize, usize), (usize, usize)) {
+        sized(w, h, self.long)
     }
 
     /// Somebody who looks at one picture after the other. One core is enough for a picture: several of
@@ -76,6 +109,8 @@ impl Eye<'_> {
             model,
             input,
             outputs,
+            least,
+            ..
         } = self.finder;
         let shown = vec![(*input, ValueOrView::from(picture.view()))];
         let Ok(out) = model.run(shown, outputs, Some(self.on.clone())) else {
@@ -100,7 +135,7 @@ impl Eye<'_> {
             );
             for i in 0..class.len().min(object.len()) {
                 let score = (class[i].clamp(0.0, 1.0) * object[i].clamp(0.0, 1.0)).sqrt();
-                if score < LEAST_SCORE {
+                if score < *least {
                     continue;
                 }
                 let (c, r) = ((i % columns) as f32, (i / columns) as f32);
@@ -132,10 +167,10 @@ impl Eye<'_> {
 }
 
 /// The size a shown picture of `w` x `h` is scaled to for the model, and the size it is padded to.
-pub fn sizes(w: i64, h: i64) -> ((usize, usize), (usize, usize)) {
+fn sized(w: i64, h: i64, long: usize) -> ((usize, usize), (usize, usize)) {
     let (w, h) = (w.max(1) as f64, h.max(1) as f64);
-    let k = LONG_SIDE as f64 / w.max(h);
-    let part = |v: f64| ((v * k / 2.0).round() as usize * 2).clamp(2, LONG_SIDE);
+    let k = long as f64 / w.max(h);
+    let part = |v: f64| ((v * k / 2.0).round() as usize * 2).clamp(2, long);
     let (sw, sh) = (part(w), part(h));
     ((sw, sh), (sw.div_ceil(32) * 32, sh.div_ceil(32) * 32))
 }
@@ -146,9 +181,9 @@ mod tests {
 
     #[test]
     fn a_picture_is_scaled_to_the_model_and_padded_to_whole_cells() {
-        assert_eq!(sizes(1920, 1080), ((640, 360), (640, 384)));
-        assert_eq!(sizes(1080, 1920), ((360, 640), (384, 640)));
-        assert_eq!(sizes(640, 640), ((640, 640), (640, 640)));
+        assert_eq!(sized(1920, 1080, LONG_SIDE), ((640, 360), (640, 384)));
+        assert_eq!(sized(1080, 1920, LONG_SIDE), ((360, 640), (384, 640)));
+        assert_eq!(sized(640, 640, LONG_SIDE), ((640, 640), (640, 640)));
     }
 
     #[test]

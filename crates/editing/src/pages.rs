@@ -440,8 +440,15 @@ fn tidy(page: &mut Page, unspaced: bool, kept: bool) {
                 }
                 t = t.replace(['、', '，'], "\u{2002}");
                 // the writer's own space, where words have none between them
-                if (!end || i + 1 < lines) && u.text.ends_with(' ') && !t.ends_with('\u{2002}') {
-                    t.push(' ');
+                let space = u
+                    .text
+                    .chars()
+                    .next_back()
+                    .filter(|c| matches!(c, ' ' | '\u{3000}'));
+                if let Some(space) = space.filter(|_| !end || i + 1 < lines)
+                    && !t.ends_with('\u{2002}')
+                {
+                    t.push(space);
                 }
             } else {
                 if !kept && end && i + 1 == lines && !t.ends_with("...") && !t.ends_with("..") {
