@@ -5,11 +5,13 @@
 // opens and names files with the system's own means: a lock, a log, the program itself put in place
 #![allow(clippy::disallowed_methods)]
 
-use crate::install::{Was, agents_with_it, as_before, files_of, own_place, writes_outside};
+use crate::install::{
+    Was, agents_with_it, as_before, clear_stages, files_of, own_place, writes_outside,
+};
 use crate::make::listen::own_folder;
 use crate::setup::fetch;
 use ffskill::args::{Ty, Val, apply_common, common_of, opt, parse_opts, refused};
-use ffskill::os::private_folders;
+use ffskill::os::{make_private_dir, private_folders};
 use ffskill::py::sha256_hex;
 use ffskill::state::{die_hint, st};
 use miniz_oxide::inflate::decompress_to_vec_with_limit;
@@ -211,15 +213,22 @@ struct Work(PathBuf);
 
 impl Work {
     fn new() -> Result<Work, Wrong> {
-        // the number of a process comes back: what a stopped update had kept stays
-        let named = |id: u32| own_folder().join(format!("update-{id}"));
-        let mut all = (std::process::id()..).map(named);
-        let d = all.find(|d| !half_done(d)).unwrap_or_default();
-        let _ = std::fs::remove_dir_all(&d);
-        // what somebody wrote into their instructions is for nobody else to read
-        private_folders(&d.to_string_lossy()).map_err(|e| {
+        let own = own_folder();
+        let made = private_folders(&own.to_string_lossy()).and_then(|()| {
+            let mut id = std::process::id();
+            loop {
+                let d = own.join(format!("update-{id}"));
+                // what somebody wrote into their instructions is for nobody else to read
+                match make_private_dir(&d.to_string_lossy()) {
+                    // the number of a process comes back, and another update can be at work there
+                    Err(e) if e.kind() == ErrorKind::AlreadyExists => id = id.wrapping_add(1),
+                    made => return made.map(|()| d),
+                }
+            }
+        });
+        let d = made.map_err(|e| {
             (
-                format!("{} cannot be made: {e}", d.display()),
+                format!("{} cannot be written: {e}", own.display()),
                 "nothing was changed".to_string(),
             )
         })?;
@@ -398,19 +407,57 @@ fn switch(new: &Path, work: &Path) -> Result<Vec<String>, Wrong> {
     Ok(agents.into_iter().map(|a| a.0).collect())
 }
 
-/// The files as they are, in `folder`, each with a number, and where they were in PLACES.txt: should they not come
-/// back by themselves, somebody can put them back.
+/// The files as they are, in `folder`, each with a number, and where they were in PLACES.txt (`-` is one that was not
+/// there): an update that is stopped is undone from it, and should that fail, somebody can put them back.
 fn written_down(folder: &Path, files: &[Was]) -> std::io::Result<()> {
     let mut places = String::new();
     for (i, (at, was)) in files.iter().enumerate() {
-        if let Some((text, _)) = was {
-            let name = at.file_name().unwrap_or_default().to_string_lossy();
-            let name = format!("{}-{name}", i + 1);
+        let mut name = "-".to_string();
+        if let Some((text, who)) = was {
+            let own = at.file_name().unwrap_or_default().to_string_lossy();
+            name = format!("{}-{own}", i + 1);
             std::fs::write(folder.join(&name), text)?;
-            places += &format!("{name}: {}\n", at.display());
+            std::fs::set_permissions(folder.join(&name), who.clone())?;
         }
+        places += &format!("{name}: {}\n", at.display());
     }
     std::fs::write(folder.join("PLACES.txt"), places)
+}
+
+/// An update that was stopped while it put things in place: everything as it was before it began. Done in part, it
+/// is done again the next time.
+fn undone(work: &Path) -> Result<(), Wrong> {
+    let old = work.join("old");
+    let undo = || -> std::io::Result<()> {
+        let mut files: Vec<Was> = vec![];
+        for line in std::fs::read_to_string(old.join("PLACES.txt"))?.lines() {
+            let Some((name, at)) = line.split_once(": ") else {
+                continue;
+            };
+            let at = PathBuf::from(at);
+            // the agent is gone since, and its folder with it
+            if !at.parent().is_some_and(Path::is_dir) {
+                continue;
+            }
+            let kept = old.join(name);
+            files.push(match name {
+                "-" => (at, None),
+                _ => {
+                    let who = std::fs::metadata(&kept)?.permissions();
+                    (at, Some((std::fs::read(&kept)?, who)))
+                }
+            });
+        }
+        as_before(&old.join(ffskill::os::program("ffmpeg-skill")), &files)?;
+        clear_stages(&files);
+        std::fs::remove_dir_all(work)
+    };
+    undo().map_err(|e| {
+        (
+            format!("the last update was stopped half way, and could not be undone: {e}"),
+            format!("what was here before it is in {}", old.display()),
+        )
+    })
 }
 
 fn notes() -> PathBuf {
@@ -523,7 +570,18 @@ pub fn by_itself(speaks: bool) {
 /// What to say, and the same as a document.
 type Answer = (Vec<String>, Value);
 
-fn rollback(here: Option<Version>) -> Result<Answer, Wrong> {
+fn rollback(here: Option<Version>, half: &[PathBuf]) -> Result<Answer, Wrong> {
+    if !half.is_empty() {
+        let _still = nobody_works(false)?;
+        half.iter().try_for_each(|d| undone(d))?;
+        let now = version_of(&own_place());
+        let old = now.map_or("the version before".into(), said);
+        let line = format!(
+            "the last update was stopped half way; ffmpeg-skill {old} is here again, with its instructions"
+        );
+        let doc = json!({"from": here.map(said), "version": now.map(said), "updated": here != now});
+        return Ok((vec![line], doc));
+    }
     let to = before();
     let Some(v) = version_of(&to) else {
         return Err((
@@ -581,7 +639,7 @@ fn told(agents: &[String]) -> Option<String> {
 }
 
 /// `half`: what an update left that was stopped while it put things in place. The program can be the newest then and
-/// the instructions of an agent not: it is done again, all of it.
+/// the instructions of an agent not: all of it is undone, and then done again.
 fn take(
     here: Option<Version>,
     half: &[PathBuf],
@@ -590,7 +648,13 @@ fn take(
 ) -> Result<Answer, Wrong> {
     let work = Work::new()?;
     let (v, archive, sum) = newest(&work.0)?;
-    let doc = |updated: bool| json!({"from": here.map(said), "version": here.map(said), "newest": said(v), "updated": updated});
+    let doc = |updated: bool| {
+        let mut doc = json!({"from": here.map(said), "version": here.map(said), "newest": said(v), "updated": updated});
+        if !half.is_empty() && !updated {
+            doc["stopped_half_way"] = json!(true);
+        }
+        doc
+    };
     let old = here.map_or("a version that does not run".into(), said);
     let again = !half.is_empty() && here == Some(v);
     if here.is_some_and(|h| h >= v) && !again {
@@ -634,13 +698,13 @@ fn take(
         // somebody works for long: it is tried again soon
         let _ = note(&[("next", json!(now() + 3600))]);
     })?;
+    half.iter().try_for_each(|d| undone(d)).inspect_err(tell)?;
     let agents = switch(&new, &work.0).inspect_err(tell)?;
     let _ = note(&[("skip", Value::Null)]);
-    let kept: Vec<PathBuf> = half.iter().map(|d| set_aside(d, again)).collect();
     let mut lines = vec![format!("ffmpeg-skill {old} -> {}", said(v))];
-    lines.extend(kept.iter().map(|d| {
-        format!("the last update was stopped half way; the instructions as they were before it are in {}", d.display())
-    }));
+    if !half.is_empty() {
+        lines.push("the last update was stopped half way: this one did all of it again".into());
+    }
     lines.extend(told(&agents));
     let other = another(v);
     lines.extend(other.clone());
@@ -649,34 +713,10 @@ fn take(
     let mut doc = doc(true);
     doc["version"] = json!(said(v));
     doc["agents"] = json!(agents);
-    if !kept.is_empty() {
-        doc["kept"] = json!(kept);
-    }
     if let Some(w) = other {
         doc["warnings"] = json!([w]);
     }
     Ok((lines, doc))
-}
-
-/// What a stopped update had kept: the instructions stay where somebody finds them. With `goes_back` its program is
-/// the one `--rollback` goes to, for the one that was replaced just now is the same as the new one.
-fn set_aside(half: &Path, goes_back: bool) -> PathBuf {
-    let old = half.join("old");
-    let program = old.join(ffskill::os::program("ffmpeg-skill"));
-    if goes_back {
-        let _ = std::fs::rename(&program, before());
-    } else {
-        let _ = std::fs::remove_file(&program);
-    }
-    let id = half.file_name().unwrap_or_default().to_string_lossy();
-    let safe = own_folder().join(format!("before-{id}-{}", now()));
-    match std::fs::rename(&old, &safe) {
-        Ok(()) => {
-            let _ = std::fs::remove_dir_all(half);
-            safe
-        }
-        Err(_) => old,
-    }
 }
 
 fn auto(on: bool, here: Option<Version>) -> Result<Answer, Wrong> {
@@ -777,7 +817,7 @@ pub fn main() {
             "wait for it, then `ffmpeg-skill update --check`".to_string(),
         ))
     } else if a.flag("rollback") {
-        rollback(here)
+        rollback(here, &half)
     } else {
         take(here, &half, a.flag("check"), alone)
     };

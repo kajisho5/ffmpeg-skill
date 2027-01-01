@@ -268,6 +268,32 @@ fn interrupted(folder: &Path) -> Option<PathBuf> {
     })
 }
 
+/// What a stopped setup moved aside there, where it is no more than what `files` have: it can go.
+pub fn clear_stages(files: &[Was]) {
+    let has = |at: &Path, name: &std::ffi::OsStr| {
+        let text = std::fs::read(at).ok();
+        let same =
+            |w: &Was| w.0.file_name() == Some(name) && w.1.as_ref().map(|w| &w.0) == text.as_ref();
+        text.is_some() && files.iter().any(same)
+    };
+    for folder in files.iter().filter_map(|w| w.0.parent()) {
+        let beside = folder.parent().and_then(|p| std::fs::read_dir(p).ok());
+        for stage in beside.into_iter().flatten().flatten() {
+            let name = stage.file_name().to_string_lossy().into_owned();
+            let id = name.strip_prefix(&format!("{NAME}.tmp-"));
+            let Ok(aside) = std::fs::read_dir(stage.path().join("original")) else {
+                continue;
+            };
+            let mut aside = aside.flatten();
+            if id.is_some_and(|n| n.parse::<u32>().is_ok())
+                && aside.all(|f| has(&f.path(), &f.file_name()))
+            {
+                let _ = std::fs::remove_dir_all(stage.path());
+            }
+        }
+    }
+}
+
 /// A new, empty stage beside the skill. A process id comes back, so an interrupted setup can have left
 /// the name this one would take: that folder is left alone and the next free number is used.
 fn new_stage(parent: &Path) -> io::Result<PathBuf> {
