@@ -343,11 +343,11 @@ fn words(h: &Heard, e: &Edit, p: &Plan) -> Vec<Value> {
     let mut next = p.on.iter();
     let mut on = p.on.first();
     let all = plan::written(h, e, &p.kept, &p.pause_gaps);
-    // in a pause that went: it is written where the next stretch begins, and nobody says it there
+    // in a pause that went: it is written where the next stretch begins, and nobody says it there. Behind the last
+    // one nothing is written, and it stays where it is
     let moved = |w: &Word| {
         let next = p.kept.iter().map(|k| k.0).filter(|k| *k >= w.start);
-        let end = p.kept.iter().map(|k| k.1).fold(0.0, f64::max) - 0.001;
-        (!inside(w)).then(|| next.min_by(f64::total_cmp).unwrap_or(end))
+        next.min_by(f64::total_cmp).filter(|_| !inside(w))
     };
     let moved: Vec<Option<f64>> = all.iter().map(|x| moved(&x.1)).collect();
     all.into_iter()

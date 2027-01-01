@@ -115,7 +115,9 @@ pub fn first_free(names: impl Iterator<Item = String>, bytes: &[u8]) -> io::Resu
         Err(x) if !taken(&x) => {
             // no hard links here: the name is taken empty, and the file put over it
             File::options().write(true).create_new(true).open(name)?;
-            put(&hidden, name)
+            put(&hidden, name).inspect_err(|_| {
+                let _ = std::fs::remove_file(name);
+            })
         }
         done => done,
     };

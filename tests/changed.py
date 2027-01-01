@@ -4452,15 +4452,18 @@ def words_nobody_is_to_hear_are_gone(run):
 def each_word_in_a_pause_is_corrected_by_itself(run):
     # the times of a caption file are guesses: all of a cue can lie in a pause that is cut, and is written behind it
     said = Path(__file__).resolve().parents[1] / "crates/senses/tests/hesitating.s16"
-    run.make(f"""-f s16le -ar 16000 -ac 1 -i {shlex.quote(said.as_posix())} -f lavfi -i testsrc2=s=320x180:r=25:d=8.9 -filter_complex "asplit[a][b];
-             [a]atrim=0:3.2,asetpts=N/SR/TB[x];[b]atrim=0:3.2,asetpts=N/SR/TB[y];aevalsrc=0:d=2.5:s=16000[g];[x][g][y]concat=n=3:v=0:a=1[s]"
+    run.make(f"""-f s16le -ar 16000 -ac 1 -i {shlex.quote(said.as_posix())} -f lavfi -i testsrc2=s=320x180:r=25:d=11.4 -filter_complex "asplit[a][b];
+             [a]atrim=0:3.2,asetpts=N/SR/TB[x];[b]atrim=0:3.2,asetpts=N/SR/TB[y];aevalsrc=0:d=2.5:s=16000,asplit[g][h];[x][g][y][h]concat=n=4:v=0:a=1[s]"
              -map 1:v -map [s] -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac -shortest""", "rest.mp4")
     (run.at / "rest.srt").write_text("1\n00:00:00,300 --> 00:00:01,700\nhello there\n\n2\n00:00:03,700 --> 00:00:04,900\none two three four\n\n"
-                                     "3\n00:00:06,300 --> 00:00:07,500\ngood night\n")
+                                     "3\n00:00:06,300 --> 00:00:07,500\ngood night\n\n4\n00:00:09,600 --> 00:00:10,400\nnever seen\n")
     run("make short rest.mp4 --captions rest.srt --record -o r.mp4")
     was = json.loads((run.at / "r.record.json").read_text())
     said = lambda doc: " ".join(c[2].replace("\n", " ") for c in doc["captions"])
     assert any(c["from"] < 3.7 and c["to"] > 4.9 for c in was["cut"]) and said(was) == "hello there one two three four good night", (was["cut"], said(was))
+    run("make short rest.mp4 --from-record r.record.json -o again.mp4")
+    again = json.loads((run.at / "again.record.json").read_text())["captions"]
+    assert again == was["captions"], (again, was["captions"])
     for word in "one two three four".split():
         run(f"make short rest.mp4 --from-record r.record.json --fix {word}=RIGHT -o {word}.mp4")
         now = json.loads((run.at / f"{word}.record.json").read_text())
