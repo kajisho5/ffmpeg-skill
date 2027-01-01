@@ -261,6 +261,16 @@ fn wanted(a: &Parsed, former: Option<Edit>) -> Edit {
     if a.flag("keep_pauses") {
         e.pauses = true;
     }
+    // what it does by itself, also where a file says otherwise
+    if a.flag("no_ums") {
+        e.ums = false;
+    }
+    if a.flag("no_pauses") {
+        e.pauses = false;
+    }
+    if given("captions_auto") {
+        e.captions = true;
+    }
     if given("style")
         && let Some(v) = text("style")
     {
@@ -555,6 +565,7 @@ pub fn main() {
     if a.str("captions").as_deref() == Some("auto") && !std::path::Path::new("auto").exists() {
         a.vals.remove("captions");
         a.given.retain(|k| *k != "captions");
+        a.given.push("captions_auto");
     }
     let text = |k: &str| a.str(k).filter(|v| !v.is_empty());
     let mut clock = Clock::start();
@@ -717,11 +728,17 @@ pub fn main() {
     } else {
         let got = probe(&output, Role::Output);
         let mut all = checks::conditions(&got, &plan, &made, &e, src.sound);
-        if ffskill::dark::all_black(&output, &got).is_some() {
+        let under = || ffskill::dark::black_in(&src.path, &src.meta, &plan.kept);
+        let nothing = ffskill::dark::all_black(&output, &got);
+        if nothing || under() {
             all.push(checks::Condition {
                 name: "picture",
                 want: json!("something to see"),
-                got: json!("black all the way"),
+                got: json!(if nothing {
+                    "black all the way"
+                } else {
+                    "black all the way under the words"
+                }),
                 ok: false,
             });
         }

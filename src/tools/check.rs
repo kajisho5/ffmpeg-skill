@@ -1019,14 +1019,11 @@ pub fn main() {
     track_rows(&mut r, place, &meta);
     sound_rows(&mut r, &spec, place, &input, &meta, !a.flag("no_loudness"));
 
-    if !dry_run_input_pending(&input)
-        && let Some(n) = crate::dark::all_black(&input, &meta)
-    {
-        let told = format!("black at all {n} moments looked at");
+    if !dry_run_input_pending(&input) && crate::dark::all_black(&input, &meta) {
         r.add(
             "picture",
             if place.is_some() { "FAIL" } else { "WARN" },
-            json!(told),
+            json!("black all the way"),
             "something to see",
             "look at the file this was made from: ffmpeg-skill look FILE. Nothing that changes the sound, the size or the loudness gives it a picture",
             "whoever opens it sees a black picture",

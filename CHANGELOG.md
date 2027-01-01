@@ -2,8 +2,9 @@
 
 ## 5.11.0
 
-- **A black video is never passed.** `check`, `edit` and `make short` look at the picture itself. Where nothing of it can be
-  seen, `make short` and `check --platform` say FAIL, and `edit` and a plain `check` warn.
+- **A black video is never passed.** `check --platform`, `edit` and `make short` look at the picture itself: where nothing of it
+  can be seen, they say so and do not pass it; `make short` also where only its own captions stand on black. Every picture is looked at before
+  a video is called black. A plain `check` warns, and `edit` says it where words on black may be what is wanted.
 - **What a refusal says to write can be run.** A wrong option is answered with the whole call that does it, and each of those
   calls is run in the tests. Mistakes that were seen: `redact --region`, `caption --burn`, `check --for`, `make short --text`,
   `grid` with too few inputs.

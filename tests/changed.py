@@ -1554,7 +1554,7 @@ def framing_follows_source_timestamps_across_cuts_and_gaps(run):
 @case
 def interview_clocks_preserve_source_and_output_cues(run):
     for length in (5, 10):
-        run.make(f"-f lavfi -i color=s=320x180:r=25:d={length} -c:v libx264", f"base{length}.mp4")
+        run.make(f"-f lavfi -i color=c=0x303030:s=320x180:r=25:d={length} -c:v libx264", f"base{length}.mp4")
     (run.at / "joined.srt").write_text(
         "11\n00:00:01,000 --> 00:00:01,800\nOne\n\n22\n00:00:06,000 --> 00:00:06,800\nTwo\n")
     def make(inputs, options=""):
@@ -4548,16 +4548,24 @@ def what_a_refusal_says_to_write_can_be_run(run):
         hint = run(call, fails=2)["error"]["hint"]
         found = re.search(r"ffmpeg-skill ([^(\n]+)", hint)
         assert found, (call, hint)
-        words = [put.get(w, w) for w in shlex.split(found.group(1))]
-        if words[0] == "edit" and "a.jpg@0-3" in words:
-            run.make("-i a.mp4 -frames:v 1", "a.jpg")
-            run.make("-i b.mp4 -frames:v 1", "b.jpg")
-        # a place to go to may say no to this small clip; that is an answer and no refused call
-        run(words, fails=None if words[0] == "check" else 0)
-        assert "unrecognized" not in run.said and " has no --" not in run.said, (call, words, run.said)
+        for step in found.group(1).split(" && ffmpeg-skill "):
+            words = [put.get(w, w) for w in shlex.split(step)]
+            if words[0] == "edit" and "a.jpg@0-3" in words:
+                run.make("-i a.mp4 -frames:v 1", "a.jpg")
+                run.make("-i b.mp4 -frames:v 1", "b.jpg")
+            # a place to go to may say no to this small clip; that is an answer and no refused call
+            run(words, fails=None if words[0] == "check" else 0)
+            assert "unrecognized" not in run.said and " has no --" not in run.said, (call, words, run.said)
+    # what was to be hidden is, also where no sound is wanted
+    hint = run("redact a.mp4 -o x.mp4 --x 0 --y 0 --width 30 --height 30 --mute", fails=2)["error"]["hint"]
+    assert "redact IN -o HIDDEN.mp4" in hint and "audio HIDDEN.mp4 -o OUT --mute" in hint, hint
+    assert "audio IN -o OUT --sample-rate" in run("edit a.mp4 -o x.mp4 --sample-rate 48000", fails=2)["error"]["hint"]
+    for call in ("export a.mp4 -o x.mp4 --preset divx", "overlay a.mp4 -o x.mp4 --text hi --platform divx"):
+        assert "--max-mb" not in json.dumps(run(call, fails=2)), call
     for call, says in (("make short a.mp4 --fix a=b --burn", "make short --help"), ("edit a.mp4 -o x.mp4 --fix a=b", 'make short IN -o OUT --fix "HEARD=RIGHT"'),
                        ("short a.mp4", "make short IN"), ("caption a.mp4 -o x.srt --language ja", "--transcribe"),
-                       ("edit a.mp4 -o x.mp4 --for line", "--max-mb"), ("check a.mp4 --platform line", "--max-mb")):
+                       ("edit a.mp4 -o x.mp4 --for line", "--max-mb"), ("check a.mp4 --platform line", "--max-mb"),
+                       ("make short a.mp4 --for line", "--max-seconds")):
         hint = run(call, fails=None)["error"]["hint"]
         assert says in hint and "linkedin --" not in hint, (call, hint)
 
@@ -4577,6 +4585,23 @@ def a_part_to_the_end_a_first_part_and_what_was_left_out(run):
 
 @case
 def the_logo_has_a_size_of_its_own(run):
+    run.make("-f lavfi -i color=red:s=400x100 -frames:v 1", "flat.png")
+    run.make("-f lavfi -i color=white:s=640x360:r=25:d=1 -c:v libx264 -pix_fmt yuv420p", "white.mp4")
+    # all of it is in the picture, in every corner
+    for corner in ("top-left", "top-right", "bottom-left", "bottom-right"):
+        run(f"edit white.mp4 -o wide.mp4 --logo flat.png --logo-size 100% --logo-at {corner}")
+        frame = picture(run, "wide.mp4", .5, "rgb24")
+        red = [x for y in range(360) for x in range(640) if frame[(y * 640 + x) * 3] > 150 and frame[(y * 640 + x) * 3 + 1] < 90]
+        assert 8 <= min(red) <= 14 and 625 <= max(red) <= 631, (corner, min(red), max(red))
+    # letters that run down stand below a flat one as large as without it
+    def letters(name):
+        frame = picture(run, name, .5, "rgb24")
+        return [(x, y) for y in range(360) for x in range(640) if max(frame[(y * 640 + x) * 3:][:3]) < 90]
+    run("edit white.mp4 -o down.mp4 --title \u6771\u4eac --text-vertical")
+    run("edit white.mp4 -o both.mp4 --title \u6771\u4eac --text-vertical --logo flat.png --logo-size 30%")
+    alone, beside = (letters(n) for n in ("down.mp4", "both.mp4"))
+    wide = lambda p: max(x for x, _ in p) - min(x for x, _ in p)
+    assert beside and abs(wide(alone) - wide(beside)) <= 4, (wide(alone), wide(beside))
     run.make("-f lavfi -i color=red:s=200x100 -frames:v 1", "logo.png")
     run.make("-f lavfi -i color=blue:s=320x180:r=25:d=1 -c:v libx264 -pix_fmt yuv420p", "blue.mp4")
 
@@ -4610,8 +4635,23 @@ def a_black_picture_is_never_passed(run):
     run.make("-i dark.mp4 -vf \"drawbox=c=white:t=fill:enable='between(t,1.9,2.1)'\" -c:v libx264 -an", "blink.mp4")
     run.make("-f lavfi -i color=0x303030:s=320x180:r=25:d=2 -c:v libx264 -pix_fmt yuv420p", "night.mp4")
     run.make("-f lavfi -i color=black@0:s=320x180:r=25:d=2,format=yuva444p10le -c:v prores_ks -profile:v 4", "clear.mov")
-    for name in ("a.mp4", "dot.mp4", "blink.mp4", "night.mp4", "clear.mov"):
+    # a moment between those that are looked at first
+    run.make("-f lavfi -i color=black:s=320x180:r=10:d=90,drawbox=c=white:t=fill:enable='between(t\\,7\\,7.1)' -c:v libx264 -preset ultrafast", "once.mp4")
+    for name in ("a.mp4", "dot.mp4", "blink.mp4", "night.mp4", "clear.mov", "once.mp4"):
         assert "picture" not in rows(run(f"check {name}", fails=None)), name
+    # sound that goes on after the picture, a GIF, and a black picture in a format that could be seen through
+    run.make("-f lavfi -i color=black:s=320x180:r=25:d=2 -f lavfi -i sine=d=6 -c:v libx264 -pix_fmt yuv420p -c:a aac", "long.mkv")
+    run.make("-f lavfi -i color=black:s=320x180:r=25:d=2,format=yuva444p10le -c:v prores_ks -profile:v 4", "solid.mov")
+    for name in ("long.mkv", "solid.mov"):
+        assert "picture" in rows(run(f"check {name} --platform youtube", fails=1)), name
+    assert run("edit dark.mp4 -o dark.gif", fails=None)["passed"] is False
+    assert run("edit a.mp4 -o light.gif")["passed"] is True
+    # words on it are no picture; whoever wants letters on black has them, and is told
+    env = listener(run, [("Say", .2, .5), ("nice", .5, .8), ("things.", .8, 1.2), ("Then", 2.9, 3.1), ("go.", 3.1, 3.3)])
+    doc = run("make short dark.mp4 -o words.mp4", fails=None, env=env)
+    assert doc["passed"] is False and [c["name"] for c in doc["not_passed"]] == ["picture"], doc
+    doc = run("edit dark.mp4 -o title.mp4 --title Hello")
+    assert doc["passed"] is True and any("black all the way" in n for n in doc["notes"]), doc
 
 
 @case
@@ -4638,11 +4678,19 @@ def the_result_has_the_call_that_puts_a_word_right(run):
         said = " ".join(c[2].replace("\n", " ") for c in now["captions"])
         assert said == "Say kind things about Mona" and now["output"] == name[:-4] + "-fixed.mp4", (said, now["output"])
         assert abs(now["probe"]["duration"] - got["seconds"]) < .1 and now["edit"]["title"] == "On air", now["edit"]
-    assert "to_fix_a_word" not in run("make short a.mp4 --no-captions -o none.mp4", env=env)
+    assert "to_fix_a_word" not in run("make short a.mp4 --captions off -o none.mp4", env=env)
 
 
 @case
 def make_short_takes_the_words_edit_has_for_what_it_does_by_itself(run):
+    say = listener(run, [("Say", .2, .5), ("um", .5, .8), ("things.", .8, 1.2), ("Then", 2.9, 3.1), ("go.", 3.1, 3.3)])
+    (run.at / "other.json").write_text('{"ums": true, "pauses": true, "captions": false}')
+    got = [run(f"make short a.mp4 {more} --details -o {n}.mp4", env=say)["edit"] for n, more in enumerate(
+        ("", "--edit other.json --no-ums --no-pauses --captions auto"))]
+    assert got[0] == got[1], got
+    run("make short a.mp4 --record -o kept.mp4 --keep-ums", env=say)
+    for more in ("--no-ums", "--no-pauses", "--captions auto"):
+        assert more in run(f"make short a.mp4 --from-record kept.record.json {more} -o k2.mp4", fails=1, env=say)["error"]["message"]
     (run.at / "w.srt").write_text("1\n00:00:00,500 --> 00:00:01,500\nhello\n")
     run("make short a.mp4 --captions w.srt --no-pauses --no-ums -o s.mp4 --dry-run")
     error = run("make short a.mp4 --no-pauses --keep-pauses", fails=None)["error"]

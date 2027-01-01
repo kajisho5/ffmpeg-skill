@@ -102,7 +102,7 @@ const MEANT: &[(&[&str], &str)] = &[
     (&["chromakey", "greenscreen", "green-screen", "key"], "edit IN -o OUT --behind PHOTO_OR_VIDEO"),
     (&["short", "shorts", "reel", "reels"], "make short IN -o OUT --for shorts"),
     (&["fix", "correct", "replace-word"], "make short IN -o OUT --fix \"HEARD=RIGHT\""),
-    (&["sample-rate", "samplerate", "ar"], "loudness IN -o OUT --sample-rate 48000"),
+    (&["sample-rate", "samplerate", "ar"], "audio IN -o OUT --sample-rate 48000"),
     (&["details", "verbose"], "look IN (it shows what is in the picture; edit says all it did with --json)"),
     (&["transparent", "captions-only"], "caption IN --srt WORDS.srt --captions-only -o OUT.mov"),
     (&["repeat"], "loop IN -o OUT --times 3"),

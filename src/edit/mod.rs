@@ -760,8 +760,7 @@ fn checked(w: &Wish, work: &Work) -> Vec<Condition> {
             got <= most && got > 0.0,
         );
     }
-    if matches!(work.kind, Kind::Video | Kind::Gif)
-        && ffskill::dark::all_black(&work.output, &got).is_some()
+    if matches!(work.kind, Kind::Video | Kind::Gif) && ffskill::dark::all_black(&work.output, &got)
     {
         out.push(Condition {
             name: "picture",
@@ -769,6 +768,16 @@ fn checked(w: &Wish, work: &Work) -> Vec<Condition> {
             got: json!("black all the way"),
             ok: false,
         });
+    } else if work.kind == Kind::Video
+        && !work.parts.is_empty()
+        && (w.captions.is_some() || w.title.is_some() || w.logo.is_some() || !w.letters.is_empty())
+        && (work.parts.iter())
+            .all(|p| ffskill::dark::black_in(&p.src.path, &p.src.meta, &p.stretches()))
+    {
+        // letters on black can be what is wanted
+        note(
+            "the picture under the words is black all the way: nothing else can be seen in this video",
+        );
     }
     about::checked(w, work, &got, &mut out);
     out.append(&mut words);

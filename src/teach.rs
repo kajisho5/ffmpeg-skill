@@ -22,7 +22,7 @@ const SHARED: [&str; 9] = [
 #[rustfmt::skip]
 const SAID: &[(&str, &[&str], &str)] = &[
     ("redact", &["--region", "--area", "--rect", "--box"], "ffmpeg-skill redact IN -o OUT --x 0 --y 0 --width 300 --height 80"),
-    ("redact", &["--mute", "--no-audio"], "ffmpeg-skill audio IN -o OUT --mute"),
+    ("redact", &["--mute", "--no-audio"], "ffmpeg-skill redact IN -o HIDDEN.mp4 --x 0 --y 0 --width 300 --height 80 && ffmpeg-skill audio HIDDEN.mp4 -o OUT --mute"),
     ("caption", &["--burn", "--burn-in", "--hard"], "ffmpeg-skill caption IN --srt WORDS.srt -o OUT"),
     ("caption", &["--auto"], "ffmpeg-skill caption IN --transcribe -o OUT"),
     ("check", &["--for", "--place", "--preset"], "ffmpeg-skill check IN --platform shorts"),
@@ -201,10 +201,18 @@ pub fn teach(
             Some(w) if choices.contains(&w) => Some(w.to_string()),
             _ => close_matches(value, &choices, 1, near).pop(),
         };
-        if place && answer.is_none() {
-            out.tips.push(format!(
-                "there are no rules of {value:?} here. Leave --platform out and say what it asks for: --max-mb 10, --aspect 9:16, --max-duration 60"
-            ));
+        let instead = match tool {
+            "check" => {
+                "Leave --platform out and say what it asks for: --max-mb 10, --aspect 9:16, --max-duration 60"
+            }
+            "make short" => {
+                "Leave --for out and say what it asks for: --frame 9:16, --max-seconds 60"
+            }
+            _ => "",
+        };
+        if place && answer.is_none() && !instead.is_empty() {
+            out.tips
+                .push(format!("there are no rules of {value:?} here. {instead}"));
         }
         fix.retain(|(k, _)| k != value);
         fix.push((value.to_string(), answer));

@@ -19,7 +19,7 @@ const KIND: &str = "ffmpeg-skill record";
 const FORMAT: u64 = 1;
 
 /// Options that find out or choose anew what a record has settled.
-const SETTLED: [(&str, &str); 14] = [
+const SETTLED: [(&str, &str); 17] = [
     ("edit", "--edit"),
     ("keep", "--keep"),
     ("drop", "--drop"),
@@ -32,6 +32,9 @@ const SETTLED: [(&str, &str); 14] = [
     ("model", "--model"),
     ("keep_pauses", "--keep-pauses"),
     ("keep_ums", "--keep-ums"),
+    ("no_pauses", "--no-pauses"),
+    ("no_ums", "--no-ums"),
+    ("captions_auto", "--captions auto"),
     ("who", "--who"),
     ("page", "--page"),
 ];
