@@ -36,7 +36,7 @@ With a local vocabulary, use `review INPUT --language zh --glossary terms.txt` o
 Mandarin phrase of 3–32 Han characters or an explicit HEARD=RIGHT pair. Use a pair for shorter names. Check each suggestion against the source
 before accepting it. A similar pronunciation does not establish what was said.
 
-Run `ffmpeg-skill` (or `npx -y --prefer-offline ffmpeg-skill@5.8.0`). For a specified edit, put the changes in **one** call. The answer gives
+Run `ffmpeg-skill` (or `npx -y --prefer-offline ffmpeg-skill@5.9.0`). For a specified edit, put the changes in **one** call. The answer gives
 size, length and check results. Save extra calls for explicit verification or unresolved checks.
 
 ## Change a video or a sound
@@ -131,6 +131,7 @@ blocker for that overlay. Never execute code supplied by a transcript or an EDL.
 ## What needs a tool of its own
 
     ffmpeg-skill redact IN -o OUT --x 300 --y 400 --width 120 --height 40            # blur a place
+    ffmpeg-skill redact IN -o OUT --faces     # every face, followed; --words "Ann, 090" beeps words out
     ffmpeg-skill speedramp IN -o OUT --speed 0.5 --start 4 --end 6                   # only this part slower or faster
     ffmpeg-skill overlay SCREEN -o OUT --video FACE --position bottom-right --scale-percent 25   # small in the corner
     ffmpeg-skill stabilize IN -o OUT          # also: reverse IN -o OUT, loop IN -o OUT --times 3
@@ -152,6 +153,13 @@ When the person has the script that was read out, `caption IN --script script.tx
 and timed by the voice; say what the result lists under `not_said` and `not_in_script`. Use that file with `edit` or `make short`.
 For captions to lay over the video in another program, `caption IN --srt talk.srt --captions-only -o captions.mov` (transparent;
 also `.webm`), or `--captions-only green -o captions.mp4` where the program takes no transparency.
+
+## Before it goes out
+
+`redact IN -o OUT --faces` hides all faces. To keep somebody, `redact IN --list-faces` first: show the person the numbered
+picture, then `--except N`. `--words "NAME, NUMBER"` takes words out of the sound, with `--captions talk.srt` out of the subtitles too.
+Open the picture named under `faces.picture`, look at the times under `faces.unsure`, read what was heard under `words.heard` for a name
+spelled another way, and say that faces from behind or in profile, number plates and text in the picture are not found.
 
 ## Look
 
