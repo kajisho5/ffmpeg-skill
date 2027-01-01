@@ -1,5 +1,30 @@
 # Changelog
 
+## 5.10.0
+
+- **How a clip was made, in a file beside it.** `make short talk.mp4 --record` also writes `talk_short.record.json`: what was
+  taken out and why, the captions, what could not be done and every check. `ffmpeg-skill record talk_short.record.json` reads
+  it in plain words. The clip is the same as without it, and a clip that fails a check has its record too.
+- **Change one thing and leave the rest.** `make short talk.mp4 --from-record talk_short.record.json --fix "HEARD=RIGHT" -o fixed.mp4` uses
+  the cuts, the words and the faces of the record: nothing is listened to or chosen again. Cuts, length, sound and every
+  other caption stay; a caption comes apart only where the new word does not fit. `--cut`, `--title`, `--style` and the other
+  looks go with it too. It stops when the video is not the one the record is about, and the new clip has a record that names
+  the one it corrects. A record that is there already is never written over.
+- A record has names of files and no folders. It does have what is said in the clip and where faces are.
+- **A "not" the script does not have is never lost.** `caption --script` left a short word out without a word about it when the
+  script does not have it, a "not" of under half a second too. A negation now stays in the captions however short it is, and
+  one that only the script has is left out of them: they say what was said. Every other word that is left out is named with
+  its time (`not_in_script`, `shown`), and each sentence where the script and the voice may say the opposite ("will" and
+  "won't" too) is listed under `opposite`, to be listened to. Only where nearly the same word was heard ("can" for "can't")
+  the script is believed, and both are named. Found and measured by Jace Li.
+- `caption --script FILE --spoken-only` leaves out every word of the script that nobody said, a single one in the middle of
+  a sentence too.
+- `caption --script FILE --write-words words.json` keeps everything: each word of the voice and of the script once, with when it
+  was said, what was heard, what the script has, what the captions have, and why (`same`, `as_written`, `as_heard`, `not_heard`,
+  `not_said`, `not_in_script`, `said_twice`, `hesitation`).
+- An "um" is no longer taken for the word of the script that was skipped there, and a word said twice is not put into the
+  captions a second time.
+
 ## 5.9.0
 
 - **Faces hidden wherever they go.** `redact talk.mp4 --faces` looks for faces in every picture, covers them with a coarse

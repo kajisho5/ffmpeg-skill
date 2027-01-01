@@ -5,6 +5,7 @@ docs/changes-5.0.md lists them for a reader.
     python3 tests/changed.py --program target/release/ffmpeg-skill [--only WORD]
 """
 import argparse
+import hashlib
 import itertools
 import json
 import os
@@ -4050,10 +4051,10 @@ def the_captions_alone_lie_over_the_video_as_if_they_were_drawn_on_it(run):
         assert said["error"] and says in said["error"]["message"], (call, said)
 
 
-def listener(run, said):
+def listener(run, said, language="en"):
     """What a speech program of one's own says: (word, start, end), ..."""
     words = [{"word": w, "start": a, "end": b} for w, a, b in said]
-    (run.at / "reads.py").write_text("import json\nprint(json.dumps(%a))\n" % {"language": "en", "words": words})
+    (run.at / "reads.py").write_text("import json\nprint(json.dumps(%a))\n" % {"language": language, "words": words})
     return {"FFMPEG_SKILL_LISTENER": f"'{sys.executable}' '{run.at / 'reads.py'}' {{wav}}", "FFMPEG_SKILL_CACHE": "off"}
 
 
@@ -4089,6 +4090,143 @@ def a_script_spells_what_the_sound_times(run):
     assert error["reason"] == "script_not_said", error
     for call in ("--script script.txt --srt s.srt", "--script s.srt", "--script nowhere.txt"):
         assert run(f"caption a.mp4 {call} -o o.mp4", fails=None, env=env)["error"], call
+
+
+@case
+def a_not_the_script_does_not_have_is_never_lost(run):
+    def told(words, script, more="", language="en"):
+        (run.at / "said.txt").write_text(script, encoding="utf-8")
+        got = run(f"caption a.mp4 --script said.txt -o o.srt {more}", env=listener(run, words, language))
+        text = re.sub(r"\d+\n\S+ --> \S+\n", "", (run.at / "o.srt").read_text(encoding="utf-8"))
+        return " ".join(text.split()), got["transcription"]["script"], " ".join(got.get("notes", []))
+
+    def at(text, short, n, gap=" "):
+        """The words one behind the other, word n so short."""
+        words, now = [], .2
+        for i, w in enumerate(text.split(gap) if gap else text):
+            long = short if i == n else .3
+            words.append((w, round(now, 3), round(now + long, 3)))
+            now += long
+        return words
+    for long in (.08, .499, .5):
+        for more in ("", "--spoken-only"):
+            text, facts, notes = told(at("We will not ship on Friday", long, 2), "We will ship on Friday.", more)
+            assert text == "We will not ship on Friday.", (long, text)
+            assert [(n["text"], n["shown"]) for n in facts["not_in_script"]] == [("not", True)] and '"not"' in notes, (facts, notes)
+            text, facts, _ = told(at("\u6211\u4eec\u4e0d\u4f1a\u5728\u5468\u4e94\u53d1\u8d27", long, 2, ""),
+                                  "\u6211\u4eec\u4f1a\u5728\u5468\u4e94\u53d1\u8d27\u3002", more, "zh")
+            assert "\u4e0d" in text and facts["not_in_script"][0]["text"] == "\u4e0d", (long, text, facts)
+    # any other short word is left to the script, and named
+    text, facts, notes = told(at("We will just ship on Friday", .2, 2), "We will ship on Friday.")
+    assert text == "We will ship on Friday." and [(n["text"], n["shown"]) for n in facts["not_in_script"]] == [("just", False)], (text, facts)
+    assert "just" in notes, notes
+    # an um and a word said twice are nobody's news
+    text, facts, _ = told(at("We will um ship ship on Friday", .2, 2), "We will ship on Friday.")
+    assert text == "We will ship on Friday." and not facts["not_in_script"], (text, facts)
+    # one word in the place of another one: a "not" that was heard stays heard. One that is in the script, where nearly the
+    # same word was heard, is believed. The sentence is named either way
+    for said, script, shown in (("We won't ship on Friday", "We will ship on Friday.", "We won't ship on Friday."),
+                                ("We can't ship on Friday", "We can ship on Friday.", "We can't ship on Friday."),
+                                ("We can ship on Friday", "We can't ship on Friday.", "We can't ship on Friday.")):
+        text, facts, notes = told(at(said, .3, 0), script)
+        assert text == shown and len(facts["opposite"]) == 1 and facts["opposite"][0]["heard"] == said, (text, facts)
+        assert facts["opposite"][0]["captions"] == ("script" if shown == script else "voice"), facts
+        assert "opposite" in notes, notes
+    text, facts, _ = told(at("We cannot ship on Friday", .3, 0), "We can't ship on Friday.")
+    assert "opposite" not in facts and text == "We can't ship on Friday.", facts
+    # a "not" that only the script has is not in the captions either: they say what was said
+    for more in ("", "--spoken-only"):
+        for said, script, want, gone in (("We will ship on Friday", "We will not ship on Friday.", "We will ship on Friday.", "not"),
+                                         ("We will", "We will not.", "We will.", "not.")):
+            text, facts, notes = told(at(said, .3, 0), script, more)
+            assert text == want and facts["not_said"] == [gone], (text, facts)
+            assert [(o["script"], o["captions"]) for o in facts["opposite"]] == [(script, "voice")] and "opposite" in notes, facts
+        text, facts, _ = told(at("\u6211\u4eec\u4f1a\u5728\u5468\u4e94\u53d1\u8d27", .3, 0, ""),
+                              "\u6211\u4eec\u4e0d\u4f1a\u5728\u5468\u4e94\u53d1\u8d27\u3002", more, "zh")
+        assert "\u4e0d" not in text and facts["not_said"] == ["\u4e0d"] and facts["opposite"][0]["captions"] == "voice", (text, facts)
+    # French leaves its "ne" out when it is spoken
+    text, facts, _ = told(at("Je sais pas quand", .3, 0), "Je ne sais pas quand.", "", "fr")
+    assert text == "Je ne sais pas quand." and "opposite" not in facts, (text, facts)
+
+
+@case
+def a_word_nobody_said_goes_when_asked(run):
+    def told(said, script, more, language="en"):
+        (run.at / "said.txt").write_text(script, encoding="utf-8")
+        words = [(w, .2 + .3 * i, .5 + .3 * i) for i, w in enumerate(said)]
+        got = run(f"caption a.mp4 --script said.txt -o o.srt {more}", env=listener(run, words, language))
+        text = re.sub(r"\d+\n\S+ --> \S+\n", "", (run.at / "o.srt").read_text(encoding="utf-8"))
+        return " ".join(text.split()), got["transcription"]["script"]
+    said, script = "We will ship on Friday".split(), "We will definitely ship on Friday."
+    got = told(said, script, "")
+    assert got[0] == script, got
+    text, facts = told(said, script, "--spoken-only")
+    assert text == "We will ship on Friday." and facts["not_said"] == ["definitely"], (text, facts)
+    said, script = ["\u4eca\u65e5", "\u306f", "\u30ab\u30e1\u30e9", "\u3092", "\u8a66\u3057", "\u307e\u3059"], "\u4eca\u65e5\u306f\u65b0\u3057\u3044\u30ab\u30e1\u30e9\u3092\u8a66\u3057\u307e\u3059\u3002"
+    got = told(said, script, "--spoken-only", "ja")
+    assert got[0] == "\u4eca\u65e5\u306f\u30ab\u30e1\u30e9\u3092\u8a66\u3057\u307e\u3059" and got[1]["not_said"] == ["\u65b0\u3057\u3044"], got
+    said = run("caption a.mp4 --transcribe --spoken-only -o o.srt", fails=None)["error"]
+    assert "add --script" in said["message"], said
+
+
+@case
+def every_word_of_the_voice_and_the_script_is_kept(run):
+    every = []
+
+    def told(said, script, language="en", more="", apart=lambda text: text):
+        (run.at / "said.txt").write_text(script, encoding="utf-8")
+        words = [(w, .2 + .3 * i, .45 + .3 * i) for i, w in enumerate(said)]
+        got = run(f"caption a.mp4 --script said.txt --write-words kept.json -o o.srt {more}", env=listener(run, words, language))
+        kept = json.loads((run.at / "kept.json").read_text(encoding="utf-8"))
+        assert kept["language"] == language and kept["script"] == "said.txt" and got["transcription"]["script"]["words"] == "kept.json", kept
+        rows = kept["words"]
+        # each word of both is there once, in its order, and the captions are what the rows say
+        joined = lambda key: "".join("".join(r[key].split()) for r in rows if r[key])
+        assert apart(joined("heard")) == apart("".join(said)) and joined("script") == "".join(script.split()), rows
+        text = re.sub(r"\d+\n\S+ --> \S+\n", "", (run.at / "o.srt").read_text(encoding="utf-8"))
+        assert joined("caption").rstrip("\u3002") == "".join(text.split()).rstrip("\u3002"), (rows, text)
+        assert all(a["start"] <= b["start"] and a["start"] <= a["end"] for a, b in zip(rows, rows[1:])), rows
+        assert all(r["start"] <= r["end"] for r in rows), rows
+        every.append([(r["heard"] or r["script"], r["caption"], r["why"]) for r in rows])
+        return {r["heard"] or r["script"]: (r["caption"], r["why"]) for r in rows}
+    got = told("We we um met Mona lease a in Parris not today".split(), "We met Mona Lisa in Paris today!")
+    assert got == {"We": ("We", "same"), "we": (None, "said_twice"), "um": (None, "hesitation"), "met": ("met", "same"), "Mona": ("Mona", "same"),
+                   "lease a": ("Lisa", "as_written"), "in": ("in", "same"), "Parris": ("Paris", "as_written"), "not": ("not", "not_in_script"),
+                   "today": ("today!", "same")}, got
+    got = told("And then it costs twenty five dollars for one".split(), "Buy our knives today. And then it costs $25 for one.")
+    assert got["twenty five dollars"] == ("$25", "as_written") and got["knives"] == (None, "not_said"), got
+    # an um is not the word that was skipped, least of all a "not"
+    got = told("The door will um open on Monday".split(), "The door will not open on Monday.")
+    assert got["not"] == (None, "not_said") and got["um"] == (None, "hesitation"), got
+    told("The door will never never open".split(), "The door will never open.")
+    assert sorted(why for word, _, why in every[-1] if word == "never") == ["said_twice", "same"], every[-1]
+    assert sum(bool(caption) for word, caption, _ in every[-1] if word == "never") == 1 and len(every[-1]) == 6, every[-1]
+    # an um inside a name that was heard wrongly is there once, also where the script has one of its own
+    got = told("um we met Mona lease um a yesterday".split(), "Um we met Mona Lisa yesterday.", apart=sorted)
+    assert got["lease a"] == ("Lisa", "as_written") and sum(word == "um" for word, _, _ in every[-1]) == 2, every[-1]
+    # a nail is no "cannot"
+    got = told(["\uadf8\ub294", "\ub098\uc0ac\ub97c", "\ubc15\uc544\uc694"], "\uadf8\ub294 \ubabb\uc744 \ubc15\uc544\uc694.", "ko")
+    assert got["\ub098\uc0ac\ub97c"] == ("\ubabb\uc744", "as_written"), got
+    got = told("The red door opens".split(), "The heavy red door opens.")
+    assert got["heavy"] == ("heavy", "not_heard"), got
+    got = told(["\u4eca\u65e5", "\u306f", "\u3048\u30fc\u3068", "\u30ab\u30e1\u30e9", "\u3092", "\u8a66\u3057", "\u307e\u3059"],
+               "\u4eca\u65e5\u306f\u65b0\u3057\u3044\u30ab\u30e1\u30e9\u3092\u8a66\u3057\u307e\u3059\u3002", "ja", "--spoken-only")
+    assert got["\u65b0\u3057\u3044"] == (None, "not_said") and got["\u3048\u30fc\u3068"] == (None, "hesitation"), got
+    got = told(["\u6211", "\u660e\u5929", "\u4f1a", "\u6765"], "\u6211\u660e\u5929\u4e0d\u4f1a\u6765\u3002", "zh")
+    assert got["\u4f1a"] == ("\u4f1a", "as_heard"), got
+    # words that came without a length, all at one moment, stay in their order
+    (run.at / "said.txt").write_text("The door is open.")
+    run("caption a.mp4 --script said.txt --write-words kept.json -o o.srt",
+        env=listener(run, [("The", .2, .4), ("door", .5, .9), ("is", 1., 1.), ("not", 1., 1.), ("open", 1., 1.)]))
+    assert "The door is not open." in " ".join((run.at / "o.srt").read_text().split()), (run.at / "o.srt").read_text()
+    assert [r["heard"] for r in json.loads((run.at / "kept.json").read_text())["words"]] == "The door is not open".split()
+    said = run("caption a.mp4 --transcribe --write-words kept.json -o o.srt", fails=None)["error"]
+    assert "add --script" in said["message"], said
+    said = run("caption a.mp4 --script said.txt --write-words said.txt -o o.srt", fails=None)["error"]
+    assert said and (run.at / "said.txt").read_text(encoding="utf-8").startswith("The door"), said
+    (run.at / "kept.json").unlink()
+    run("caption a.mp4 --script said.txt --write-words kept.json -o o.srt --dry-run", env=listener(run, [("The", .2, .4), ("door", .5, .9)]))
+    assert not (run.at / "kept.json").exists()
 
 
 @case
@@ -4308,6 +4446,87 @@ def words_nobody_is_to_hear_are_gone(run):
     run("redact a.mp4 --x 40 --y 40 --width 60 --height 60 --mode solid -o black.mp4")
     frame = picture(run, "black.mp4", 1, "gray")
     assert max(frame[y * 320 + x] for y in range(46, 94) for x in range(46, 94)) < 30
+
+
+@case
+def each_word_in_a_pause_is_corrected_by_itself(run):
+    # the times of a caption file are guesses: all of a cue can lie in a pause that is cut, and is written behind it
+    said = Path(__file__).resolve().parents[1] / "crates/senses/tests/hesitating.s16"
+    run.make(f"""-f s16le -ar 16000 -ac 1 -i {shlex.quote(said.as_posix())} -f lavfi -i testsrc2=s=320x180:r=25:d=8.9 -filter_complex "asplit[a][b];
+             [a]atrim=0:3.2,asetpts=N/SR/TB[x];[b]atrim=0:3.2,asetpts=N/SR/TB[y];aevalsrc=0:d=2.5:s=16000[g];[x][g][y]concat=n=3:v=0:a=1[s]"
+             -map 1:v -map [s] -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac -shortest""", "rest.mp4")
+    (run.at / "rest.srt").write_text("1\n00:00:00,300 --> 00:00:01,700\nhello there\n\n2\n00:00:03,700 --> 00:00:04,900\none two three four\n\n"
+                                     "3\n00:00:06,300 --> 00:00:07,500\ngood night\n")
+    run("make short rest.mp4 --captions rest.srt --record -o r.mp4")
+    was = json.loads((run.at / "r.record.json").read_text())
+    said = lambda doc: " ".join(c[2].replace("\n", " ") for c in doc["captions"])
+    assert any(c["from"] < 3.7 and c["to"] > 4.9 for c in was["cut"]) and said(was) == "hello there one two three four good night", (was["cut"], said(was))
+    for word in "one two three four".split():
+        run(f"make short rest.mp4 --from-record r.record.json --fix {word}=RIGHT -o {word}.mp4")
+        now = json.loads((run.at / f"{word}.record.json").read_text())
+        assert said(now) == said(was).replace(word, "RIGHT") and now["kept"] == was["kept"], (word, said(now))
+
+
+@case
+def one_word_is_corrected_and_the_rest_stays(run):
+    env = listener(run, [("Say", .2, .5), ("nice", .5, .8), ("things", .8, 1.2), ("about", 1.2, 1.6), ("Mona.", 1.6, 2.0),
+                         ("Then", 2.9, 3.1), ("go", 3.1, 3.3), ("home.", 3.3, 3.8)])
+    run("make short a.mp4 -o plain.mp4", env=env)
+    first = run("make short a.mp4 --record -o a_short.mp4", env=env)
+    assert first["record"] == "a_short.record.json" and not (run.at / "plain.record.json").exists(), first
+    assert (run.at / "plain.mp4").read_bytes() == (run.at / "a_short.mp4").read_bytes()
+    read = lambda name: json.loads((run.at / name).read_text(encoding="utf-8"))
+    sha = lambda name: hashlib.sha256((run.at / name).read_bytes()).hexdigest()
+    was = read("a_short.record.json")
+    assert was["source"]["sha256"] == sha("a.mp4") and was["result"]["sha256"] == sha("a_short.mp4") and was["passed"], was
+    assert str(run.at) not in json.dumps(was) and run.at.name not in json.dumps(was)
+    # nobody listens again: this one would say something else
+    other = listener(run, [("Nothing", .2, .9)])
+    base = "make short a.mp4 --from-record a_short.record.json"
+    run(f"{base} -o same.mp4", env=other)
+    assert (run.at / "same.mp4").read_bytes() == (run.at / "plain.mp4").read_bytes()
+    run(f"{base} --fix Mona=MMMMMMMMMMM -o wide.mp4", env=other)
+    now = read("wide.record.json")
+    assert now["corrects"] == {"record": "a_short.record.json", "sha256": sha("a_short.record.json")}, now["corrects"]
+    assert all(now[k] == was[k] for k in ("kept", "cut")) and now["result"]["seconds"] == was["result"]["seconds"], now
+    # every caption without that word is there as it was
+    old = [c for c in was["captions"] if "Mona" not in c[2]]
+    assert old and len(old) < len(was["captions"]) and all(c in now["captions"] for c in old), (was["captions"], now["captions"])
+    assert "MMMMMMMMMMM" in " ".join(c[2] for c in now["captions"]), now["captions"]
+    sound = [subprocess.check_output(["ffmpeg", "-v", "error", "-i", n, "-map", "0:a", "-c", "copy", "-f", "md5", "-"], cwd=run.at)
+             for n in ("plain.mp4", "wide.mp4")]
+    assert sound[0] == sound[1]
+    # two at once each have a record
+    with ThreadPoolExecutor(4) as pool:
+        clips = list(pool.map(lambda n: run(f"make short a.mp4 --record -o c.{n}", env=env)["record"], ["mp4", "mov", "m4v", "mkv"]))
+    its = sorted(Path(c).name for c in clips)
+    assert its == ["c.record-2.json", "c.record-3.json", "c.record-4.json", "c.record.json"], clips
+    assert all(read(n)["kind"] == "ffmpeg-skill record" for n in its) and not [p for p in run.at.iterdir() if p.name.startswith(".c")]
+    # a correction of a correction keeps the first; what is there is not written over
+    run("make short a.mp4 --from-record wide.record.json --fix home=back --cut 0-0.5 -o wide.mp4 --overwrite", env=other)
+    third = read("wide.record-2.json")
+    said = " ".join(c[2].replace("\n", " ") for c in third["captions"])
+    assert read("wide.record.json") == now and "MMMMMMMMMMM" in said and "back" in said and "Say" not in said, said
+    assert any("asked" in c["why"] for c in third["cut"]), third["cut"]
+    assert third["again"]["edit"]["fix"][0][1].startswith("MMM") and len(third["again"]["edit"]["fix"]) == 2, third["again"]["edit"]
+    told = run("record wide.record-2.json --no-overwrite", env=other)
+    assert told["kind"] == "ffmpeg-skill record" and "again" not in told, told
+    text = run("record wide.record-2.json --no-overwrite", env=other, json_=False)
+    assert "corrects wide.record.json" in text and "asked" in text and "checks passed" in text, text
+    # a clip that fails a check has its record as well
+    (run.at / "silent.srt").write_text("1\n00:00:00,300 --> 00:00:01,500\nNobody hears this\n")
+    run("make short quiet.mp4 --captions silent.srt --record --no-picture -o silent.mp4", fails=None, env=env)
+    silent = read("silent.record.json")
+    assert silent["passed"] is False and any(c["result"] == "not measured" for c in silent["conditions"]), silent["conditions"]
+    (run.at / "longer.mp4").write_bytes((run.at / "a.mp4").read_bytes() + b"x")
+    (run.at / "half.json").write_text(json.dumps({**was, "again": {}}))
+    for call, says in ((base.replace("a.mp4", "longer.mp4"), "is not the file this record is about"), (f"{base} --keep 1", "--keep does not go"),
+                       (f"{base} --max-seconds 1", "--cut"),
+                       (f"{base} --captions a.srt", "--captions FILE"), ("make short a.mp4 --from-record half.json", "is not whole"),
+                       ("make short a.mp4 --from-record a.mp4", "not a record")):
+        error = run(f"{call} -o never.mp4", fails=None, env=other)["error"]
+        assert error and says in error["message"] + error.get("hint", ""), (call, error)
+    assert not (run.at / "never.mp4").exists()
 
 
 def main() -> int:

@@ -406,6 +406,20 @@ pub fn options() -> Vec<Opt> {
             Val::None,
         ),
         opt(
+            &["--write-words"],
+            "write_words",
+            Ty::Str,
+            "with --script: also write every word of both to this .json file: when it was said, what was heard, what the script has, what the captions have and why",
+            Val::None,
+        ),
+        opt(
+            &["--spoken-only"],
+            "spoken_only",
+            Ty::Flag,
+            "with --script: leave out every word that was not said, a single one in the middle of a sentence too. Without it one or two such words stay as the script has them",
+            Val::Bool(false),
+        ),
+        opt(
             &["--captions-only"],
             "captions_only",
             Ty::Optional("transparent"),
@@ -2389,9 +2403,9 @@ fn read_script(path: &str) -> String {
 }
 
 /// The words that were heard, as the script spells them, and what the result says about it.
-fn as_written(path: &str, heard: &mut heard::Heard) -> Value {
+fn as_written(path: &str, spoken_only: bool, all: Option<&str>, heard: &mut heard::Heard) -> Value {
     let text = read_script(path);
-    let s = script::spelled(&heard.words, &text, &heard.language);
+    let s = script::spelled(&heard.words, &text, &heard.language, spoken_only);
     let share = round_to(s.heard, 3);
     if s.heard.max(s.written) < 0.3 {
         die_with(
@@ -2419,22 +2433,73 @@ fn as_written(path: &str, heard: &mut heard::Heard) -> Value {
             few(s.unsaid.iter().map(|t| short(t)).collect())
         ));
     }
-    if !s.added.is_empty() {
+    for (shown, what) in [
+        (
+            true,
+            "said and not in the script, so spelled as it was heard",
+        ),
+        (
+            false,
+            "short, said and not in the script, so not in the captions",
+        ),
+    ] {
+        let its = s.added.iter().filter(|w| w.shown == shown);
+        let its: Vec<String> = its
+            .map(|w| format!("{} at {:.1} s", short(&w.text), w.start))
+            .collect();
+        if !its.is_empty() {
+            note(format!("{what}: {}", few(its)));
+        }
+    }
+    // the meaning is at stake: every one of them
+    for o in &s.opposite {
+        let who = if o.as_heard { "voice" } else { "script" };
         note(format!(
-            "said and not in the script, so spelled as it was heard: {}",
-            few(s
-                .added
-                .iter()
-                .map(|(a, _, t)| format!("{} at {a:.1} s", short(t)))
-                .collect())
+            "the script may say the opposite of what is said at {:.1} s, listen to it: {} in the script, heard as {}; the captions follow the {who}",
+            o.start,
+            short(&o.script),
+            short(&o.heard)
         ));
     }
+    let time = |x: f64| round_to(x, 3);
     let added = s.added.iter();
     let added: Vec<Value> = added
-        .map(|(a, b, t)| json!({"start": round_to(*a, 3), "end": round_to(*b, 3), "text": t}))
+        .map(|w| json!({"start": time(w.start), "end": time(w.end), "text": w.text, "shown": w.shown}))
         .collect();
+    let opposite = s.opposite.iter();
+    let opposite: Vec<Value> = opposite
+        .map(|o| {
+            json!({"start": time(o.start), "end": time(o.end), "script": o.script, "heard": o.heard,
+            "captions": if o.as_heard { "voice" } else { "script" }})
+        })
+        .collect();
+    if let Some(all) = all {
+        let some = |t: &str| (!t.is_empty()).then(|| t.to_string());
+        let rows = s.rows.iter().map(|r| {
+            json!({"start": time(r.start), "end": time(r.end), "heard": some(&r.heard), "script": some(&r.script),
+                "caption": some(&r.caption), "why": r.why})
+        });
+        // a word in a line: it is read by people too
+        let rows: Vec<String> = rows.map(|r| format!("    {r}")).collect();
+        let text = format!(
+            "{{\n  \"script\": {},\n  \"language\": {},\n  \"words\": [\n{}\n  ]\n}}\n",
+            json!(basename(path)),
+            json!(heard.language),
+            rows.join(",\n")
+        );
+        crate::analysis::write_sidecar(all, &text);
+        info(&format!("wrote {all} ({} words)", s.rows.len()));
+    }
     heard.words = s.words;
-    json!({"file": path, "heard": share, "not_said": s.unsaid, "not_in_script": added})
+    let mut out =
+        json!({"file": path, "heard": share, "not_said": s.unsaid, "not_in_script": added});
+    if let Some(all) = all {
+        out["words"] = all.into();
+    }
+    if !opposite.is_empty() {
+        out["opposite"] = opposite.into();
+    }
+    out
 }
 
 #[allow(clippy::needless_range_loop)]
@@ -2616,6 +2681,8 @@ pub fn main() {
             ("track_title", mux, "with --mode mux"),
             ("engine", hears, "with --transcribe"),
             ("model", hears, "with --transcribe"),
+            ("spoken_only", nonempty("script").is_some(), "with --script"),
+            ("write_words", nonempty("script").is_some(), "with --script"),
             ("karaoke_style", karaoke, "with --karaoke"),
             ("karaoke_timing", karaoke, "with --karaoke"),
             ("highlight_color", karaoke, "with --karaoke"),
@@ -3098,6 +3165,7 @@ pub fn main() {
         .or_else(|| input.as_ref().map(|i| own_name(i)));
     let write_srt_flag = nonempty("write_srt");
     let write_ass_flag = nonempty("write_ass");
+    let write_words = nonempty("write_words");
     let mut up_front: Vec<(String, &str)> = vec![];
     if transcribe && input.is_none() {
         die("--transcribe needs the input video");
@@ -3144,6 +3212,9 @@ pub fn main() {
         }
         up_front.push((po, "video"));
     }
+    if let Some(all) = &write_words {
+        up_front.push((all.clone(), "JSON"));
+    }
     claims.claim(&up_front, &side_inputs(&text_arg, &ass_arg));
 
     let dry = st().dry_run;
@@ -3164,7 +3235,12 @@ pub fn main() {
         } else {
             let mut heard = heard::words(inp, &ask);
             if let Some(path) = &script {
-                script_facts = Some(as_written(path, &mut heard));
+                script_facts = Some(as_written(
+                    path,
+                    a.flag("spoken_only"),
+                    write_words.as_deref(),
+                    &mut heard,
+                ));
             }
             let widest = c.max_line_em().filter(|_| !mux).unwrap_or(26.0);
             let made = heard.cues(widest, c.max_lines as usize, width_em);

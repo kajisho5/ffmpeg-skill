@@ -143,6 +143,17 @@ impl Seen {
     }
 }
 
+/// A word on the captions: which of them it is on, whether a part that is kept in one line begins with it, and
+/// whether one did before those that are wider than a line came apart.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct On {
+    /// The page its first letters are on; another one where a word too wide for one goes over several.
+    pub first: usize,
+    pub page: usize,
+    pub begins: bool,
+    pub whole: bool,
+}
+
 pub struct Heard {
     pub words: Vec<Word>,
     pub speech: Vec<(f64, f64)>,
@@ -156,6 +167,8 @@ pub struct Heard {
     pub sentences: Vec<Sentence>,
     /// First word index of each imported cue for transcript display only.
     pub cue_starts: Vec<usize>,
+    /// How each word is on the captions, where that is settled already.
+    pub on: Vec<On>,
 }
 
 /// One that goes on for longer is divided, so there is something to choose from.
@@ -179,6 +192,7 @@ impl Heard {
             ums: vec![],
             sentences,
             cue_starts: vec![],
+            on: vec![],
         }
     }
 }

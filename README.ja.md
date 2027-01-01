@@ -128,7 +128,8 @@ ffmpeg-skill edit talk.mp4 -o out.mp4 --from 0:15 --to 0:25 \
 
 字幕の仕上げを別の編集ソフトでするときは `ffmpeg-skill caption talk.mp4 --srt talk.srt --captions-only`。字幕だけの動画を、
 背景なし（`.mov`、`.webm`）かグリーンバック（`--captions-only green`）で書き出します。読み上げた台本があれば
-`caption talk.mp4 --script talk.txt`。表記は台本どおり、タイミングは声に合わせた字幕になります。
+`caption talk.mp4 --script talk.txt`。表記は台本どおり、タイミングは声に合わせた字幕になります。「ない」が台本か声の
+片方にしかない所は、字幕を声に合わせ、場所を知らせます。`--spoken-only` を付けると、声に出していない言葉は1語でも字幕に出ません。`--write-words words.json` を付けると、聞こえた言葉・台本の言葉・字幕の言葉を1語ずつ残せます。
 
 公開する前に隠したいものがあるときは `ffmpeg-skill redact talk.mp4 --faces`。全員の顔を追いかけてモザイクをかけ、隠した所を
 並べた確認用の絵も書き出します。`--list-faces` で顔に番号が付き、`--except 2` でその人だけ残せます。`--words "山田, 090"` は
@@ -162,6 +163,15 @@ ffmpeg-skill review talk.mp4
 <p><img src="brand/review.jpg" alt="ブラウザの編集画面。左に話した言葉が並び、1つに取り消し線が引かれている。中央に字幕付きの縦長の映像、右に字幕、題、間、枠、音量の設定。下のタイムラインでは、残した部分が黄色い枠で囲まれている。"></p>
 
 ブラウザで開きます。言葉を消すと、そこで映像が切れます。題を打つ、枠を動かす、色を選ぶ。どれもその場で見えます。**書き出す** を押せば、エージェントもトークンも使わずにファイルができます。
+
+あとで1か所だけ直せるようにするには、`--record` を付けます。どこをなぜ切ったか、字幕、検査の結果を、動画の隣のファイルに残します。
+`ffmpeg-skill record talk_short.record.json` で、普通の言葉で読めます。
+
+```bash
+ffmpeg-skill make short talk.mp4 --from-record talk_short.record.json --fix "聞こえた言葉=正しい言葉" -o fixed.mp4
+```
+
+これで直るのはその言葉だけです。切る場所も、音も、ほかの字幕もそのままです。記録にフォルダーの場所は入りませんが、話した言葉と顔の位置は入ります。
 
 確認用の HTML を作るには `make short` に `--page --json` を付けます。共有前に `page_media.embedded` を確認してください。
 `true` の場合は、**カットで除いた部分を含む元動画全体**のプレビューが埋め込まれます。確認した人は変更内容を1行で返せます。

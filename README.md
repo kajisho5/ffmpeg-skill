@@ -140,7 +140,8 @@ which something changes. `look talk.mp4 --lines talk.srt` shows what is seen whi
 
 To finish the captions in another editor, `ffmpeg-skill caption talk.mp4 --srt talk.srt --captions-only` writes them alone, on
 nothing (`.mov`, `.webm`) or on a green screen (`--captions-only green`). If you have the script that was read out, `caption
-talk.mp4 --script talk.txt` spells them as it does and times them by the voice.
+talk.mp4 --script talk.txt` spells them as it does and times them by the voice. Where one of the two
+says "not" and the other does not, the captions follow the voice and the place is named. `--spoken-only` leaves out every word of the script that nobody said. `--write-words words.json` keeps the whole comparison, word by word.
 
 Before a video goes out, `ffmpeg-skill redact talk.mp4 --faces` covers every face and follows it, and writes a picture of what
 was hidden to look over. `--list-faces` shows them with numbers, `--except 2` leaves that one. `--words "Ann Example, 090"`
@@ -182,6 +183,16 @@ source**, including removed scenes. A reviewer can send back the edit as a line 
 For originals over 300 seconds or a failed preview, the page needs the original at
 `page_media.required_source`. Keep the same relative layout. An absolute file link works only where
 that path exists. The finished export always stays separate. [What the page can reveal](PRIVACY.md).
+
+To be able to change one thing later, add `--record`. It writes how the clip was made beside it: what was cut and why, the
+captions, every check. `ffmpeg-skill record talk_short.record.json` reads it in plain words, and
+
+```bash
+ffmpeg-skill make short talk.mp4 --from-record talk_short.record.json --fix "HEARD=RIGHT" -o fixed.mp4
+```
+
+corrects that word and leaves the cuts, the sound and every other caption as they were. The record has no folders in it, but it
+does have what is said and where faces are.
 
 Your agent can use the browser to ask you. When it cannot decide how the clip should begin, it puts two or three openings
 on one screen (`review --ask`). You play them, pick one, and it goes on from your answer. Nothing is rendered before that,

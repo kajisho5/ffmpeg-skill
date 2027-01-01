@@ -63,6 +63,13 @@ fn apart(a: &Face, b: &Face) -> Option<f32> {
     (far < 0.9 && (0.5..2.0).contains(&grown)).then_some(far)
 }
 
+/// Whether nothing was found elsewhere. Without the marks in the faces, which are not kept from one call to the next:
+/// the same file must give the same numbers each time.
+fn same_places(a: &[Face], b: &[Face]) -> bool {
+    let place = |f: &Face| [f.x, f.y, f.w, f.h, f.score];
+    a.iter().map(place).eq(b.iter().map(place))
+}
+
 /// The two stand so close that one may be taken for the other.
 fn touch(a: &Face, b: &Face) -> bool {
     (a.cx() - b.cx()).abs() < 0.6 * (a.w + b.w) / 2.0
@@ -142,7 +149,7 @@ pub fn people(looks: &[Look], cuts: &[f64], end: f64) -> Vec<Person> {
     let mut last: Option<&Look> = None; // the picture before this one, when it came
     for l in looks {
         // one that stays is the same picture again
-        let moved = last.is_none_or(|p| p.faces != l.faces);
+        let moved = last.is_none_or(|p| !same_places(&p.faces, &l.faces));
         let since = last.map_or(0.0, |p| l.t - p.t);
         let clear = CLEAR.max((QUICK * since) as f32);
         if moved {
@@ -528,6 +535,26 @@ mod tests {
                 assert!(p.seen.iter().all(same), "{every}: {p:?}");
             }
         }
+        // the same with what is left of a face when it was kept from the last call
+        let bare = |looks: &[Look]| -> Vec<Look> {
+            let mut looks = looks.to_vec();
+            for f in looks.iter_mut().flat_map(|l| &mut l.faces) {
+                f.marks = Default::default();
+            }
+            looks
+        };
+        let mut looks = vec![
+            look(0.0, &[(0.4, 0.3), (0.45, 0.3)]),
+            look(0.1, &[(0.4, 0.3), (0.45, 0.3)]),
+        ];
+        looks[1].faces[0].marks[0].0 += 0.01;
+        let numbers = |looks: &[Look]| {
+            people(looks, &[], 1.0)
+                .iter()
+                .map(|p| p.seen.len())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(numbers(&looks), numbers(&bare(&looks)));
         // two who sit cheek to cheek are not somebody else in every picture
         let looks: Vec<Look> = (0..50)
             .map(|i| {

@@ -50,6 +50,9 @@ pub struct Edit {
     pub full_transcript: bool,
     /// Automatic gaps to preserve, in source seconds. Manual exclusions still win.
     pub restore_pauses: Vec<(f64, f64)>,
+    /// All that stays, as it was settled before: nothing is found out anew, and only `cut` still takes away from it.
+    /// `restore_pauses` are then the rests in it that are meant.
+    pub exact: Vec<(f64, f64)>,
     pub pauses: bool,
     /// Leave every "um" in.
     pub ums: bool,
@@ -81,6 +84,7 @@ impl Default for Edit {
             fix: vec![],
             full_transcript: false,
             restore_pauses: vec![],
+            exact: vec![],
             pauses: false,
             ums: false,
             captions: true,
@@ -172,6 +176,7 @@ impl Edit {
             ("only", &self.only),
             ("cut", &self.cut),
             ("restore_pauses", &self.restore_pauses),
+            ("exact", &self.exact),
         ] {
             if let Some(r) = all.iter().find(|r| !(0.0 <= r.0 && r.0 < r.1)) {
                 return Err(format!(
@@ -179,6 +184,10 @@ impl Edit {
                     r.0, r.1
                 ));
             }
+        }
+        let chosen = self.keep.is_some() || !self.only.is_empty();
+        if !self.exact.is_empty() && chosen {
+            return Err("exact is all that stays: cut goes with it, keep and only do not".into());
         }
         for (what, v) in [
             ("captions_at", self.captions_at),
@@ -237,6 +246,7 @@ impl Edit {
             !self.restore_pauses.is_empty(),
             json!(self.restore_pauses),
         );
+        put("exact", !self.exact.is_empty(), json!(self.exact));
         put("pauses", self.pauses, json!(true));
         put("ums", self.ums, json!(true));
         put("captions", !self.captions, json!(false));
@@ -295,6 +305,7 @@ impl Edit {
                 }
                 "full_transcript" => e.full_transcript = yes()?,
                 "restore_pauses" => e.restore_pauses = stretches(v).ok_or_else(wrong)?,
+                "exact" => e.exact = stretches(v).ok_or_else(wrong)?,
                 "pauses" => e.pauses = yes()?,
                 "ums" => e.ums = yes()?,
                 "captions" => e.captions = yes()?,
@@ -324,7 +335,7 @@ impl Edit {
                 }
                 "lufs" => e.lufs = number()?,
                 _ => {
-                    const KNOWN: [&str; 21] = [
+                    const KNOWN: [&str; 22] = [
                         "for",
                         "frame",
                         "max_seconds",
@@ -334,6 +345,7 @@ impl Edit {
                         "fix",
                         "full_transcript",
                         "restore_pauses",
+                        "exact",
                         "pauses",
                         "ums",
                         "captions",

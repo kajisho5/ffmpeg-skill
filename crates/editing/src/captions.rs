@@ -2,7 +2,7 @@
 //! Whoever draws them, the program or the review page's browser, draws them from this.
 
 use crate::breaks;
-use crate::facts::Word;
+use crate::facts::{On, Word};
 use crate::pages::{self, Page, Shape};
 use crate::style::{Ink, Measure, Style};
 
@@ -80,15 +80,17 @@ pub fn size_for(frame: &Frame, unspaced: bool) -> f32 {
     frame.width.min(frame.height) as f32 * if unspaced { 0.068 } else { 0.072 }
 }
 
-/// The words as pages. `room`: the part of the frame's width the letters may take.
+/// The words as pages, and how each word is on them. `room`: the part of the frame's width the letters may take.
+/// `held`: how they are on them already, but for those that are `fresh`.
 pub fn pages(
     words: &[Word],
     language: &str,
     frame: &Frame,
     look: &Look,
     room: f64,
+    (held, fresh): (&[On], &[bool]),
     letters: &mut impl Measure,
-) -> Vec<Page> {
+) -> (Vec<Page>, Vec<On>) {
     let shape = Shape {
         // a line across a wide frame is read more slowly than a short one
         widest: (frame.width as f64 * room).min(frame.height as f64 * 0.9) as f32,
@@ -99,7 +101,7 @@ pub fn pages(
         marks: false,
     };
     let mut wide = spaced(letters, &look.style);
-    pages::pages(words, language, &shape, |t| wide(t))
+    pages::pages_held(words, language, &shape, held, fresh, |t| wide(t))
 }
 
 /// How wide a text is with the space it ends with, which whoever draws it may leave out.
