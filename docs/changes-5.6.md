@@ -5,6 +5,32 @@ handles a conversation across takes, and the main operations of 19 skills that t
 one by one, each in a repository of its own ([the list](legacy-commands.md)). They are built in: none of those
 repositories has to be installed.
 
+## The 19 skills
+
+Each is still there to read, and each was made by the author of ffmpeg-skill.
+
+| Repository | What it was for |
+|---|---|
+| [audio-production-skill](https://github.com/kajisho5/audio-production-skill) | mixing, music, ducking and loudness |
+| [color-grading-skill](https://github.com/kajisho5/color-grading-skill) | colour, looks and matching cameras |
+| [detection-skill](https://github.com/kajisho5/detection-skill) | faces, text and objects in the picture |
+| [diarization-skill](https://github.com/kajisho5/diarization-skill) | who speaks when |
+| [dubbing-skill](https://github.com/kajisho5/dubbing-skill) | narration and dubbing in time with the picture |
+| [hyperframes-skill](https://github.com/kajisho5/hyperframes-skill) | HTML scenes as video |
+| [ingest-skill](https://github.com/kajisho5/ingest-skill) | copies from camera cards, checked |
+| [media-analysis-skill](https://github.com/kajisho5/media-analysis-skill) | measuring picture and sound |
+| [motion-graphics-skill](https://github.com/kajisho5/motion-graphics-skill) | titles and moving graphics |
+| [nle-bridge-skill](https://github.com/kajisho5/nle-bridge-skill) | timelines for other editors (EDL, OTIO) |
+| [qc-skill](https://github.com/kajisho5/qc-skill) | checks before delivery |
+| [remotion-ffmpeg-skill](https://github.com/kajisho5/remotion-ffmpeg-skill) | Remotion graphics on footage |
+| [slide-sync-skill](https://github.com/kajisho5/slide-sync-skill) | slide changes in a talk |
+| [sound-design-skill](https://github.com/kajisho5/sound-design-skill) | sound effects and atmosphere |
+| [subtitle-skill](https://github.com/kajisho5/subtitle-skill) | subtitle files and their layout |
+| [thumbnail-skill](https://github.com/kajisho5/thumbnail-skill) | thumbnails |
+| [transcription-skill](https://github.com/kajisho5/transcription-skill) | speech to text |
+| [video-editing-skill](https://github.com/kajisho5/video-editing-skill) | cutting and joining |
+| [voice-enhance-skill](https://github.com/kajisho5/voice-enhance-skill) | clearer voices |
+
 ## Maintenance updates
 
 - 5.6.2 distinguishes missing measurements and dependencies from valid scores and bad requests.

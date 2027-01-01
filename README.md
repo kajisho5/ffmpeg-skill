@@ -70,7 +70,7 @@ time a title to a word and check every join in the finished video. The [local ta
 brings the editing steps of video-use into the Rust program.
 
 **My 19 separate skills are in this one now.** I used to publish subtitles, colour, sound, transcription, thumbnails, delivery checks
-and the rest as a repository each. [Their main operations are built in here](docs/changes-5.6.md), so there is one thing to
+and the rest as a repository each. [Their main operations are built in here](docs/changes-5.6.md#the-19-skills), so there is one thing to
 install: camera matching, audio reference matching, subtitle layout, OTIO exchange and more. [Which command became which](docs/legacy-commands.md).
 Run `ffmpeg-skill contract --json` to see what is available. External models and renderers are optional.
 
