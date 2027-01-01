@@ -478,33 +478,12 @@ pub fn write(w: Work) -> String {
         .collect();
     let text = format!("{{\n{}\n}}\n", lines.join(",\n"));
     let stem = ffskill::captions::splitext_root(w.output);
-    // the name is taken before it is written to: another run that ends now gets the next one
-    let free = |n: &String| {
-        let new = std::fs::File::options()
-            .write(true)
-            .create_new(true)
-            .open(n);
-        match new {
-            Ok(_) => true,
-            Err(x) if x.kind() == std::io::ErrorKind::AlreadyExists => false,
-            Err(x) => die(format!("could not write {n}: {x}")),
-        }
-    };
-    let name = (1..)
-        .map(|n| {
-            if n == 1 {
-                format!("{stem}.record.json")
-            } else {
-                format!("{stem}.record-{n}.json")
-            }
-        })
-        .find(free)
-        .unwrap_or_default();
-    if let Err(x) = ffskill::files::whole_bytes(&name, text.as_bytes()) {
-        let _ = std::fs::remove_file(&name);
-        die(format!("could not write {name}: {x}"));
-    }
-    name
+    let names = (1..).map(|n| match n {
+        1 => format!("{stem}.record.json"),
+        _ => format!("{stem}.record-{n}.json"),
+    });
+    ffskill::files::first_free(names, text.as_bytes())
+        .unwrap_or_else(|x| die(format!("could not write {stem}.record.json: {x}")))
 }
 
 const HELP: &str = "\

@@ -4496,6 +4496,12 @@ def one_word_is_corrected_and_the_rest_stays(run):
     sound = [subprocess.check_output(["ffmpeg", "-v", "error", "-i", n, "-map", "0:a", "-c", "copy", "-f", "md5", "-"], cwd=run.at)
              for n in ("plain.mp4", "wide.mp4")]
     assert sound[0] == sound[1]
+    # two at once each have a record
+    with ThreadPoolExecutor(4) as pool:
+        clips = list(pool.map(lambda n: run(f"make short a.mp4 --record -o c.{n}", env=env)["record"], ["mp4", "mov", "m4v", "mkv"]))
+    its = sorted(Path(c).name for c in clips)
+    assert its == ["c.record-2.json", "c.record-3.json", "c.record-4.json", "c.record.json"], clips
+    assert all(read(n)["kind"] == "ffmpeg-skill record" for n in its) and not [p for p in run.at.iterdir() if p.name.startswith(".c")]
     # a correction of a correction keeps the first; what is there is not written over
     run("make short a.mp4 --from-record wide.record.json --fix home=back --cut 0-0.5 -o wide.mp4 --overwrite", env=other)
     third = read("wide.record-2.json")

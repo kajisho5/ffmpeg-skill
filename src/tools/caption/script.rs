@@ -580,7 +580,7 @@ fn nots_and_others(words: &[&str], language: &str) -> (Places, Places) {
             ];
             return w == "안"
                 || verbs.iter().any(|x| w.starts_with(x))
-                || w.starts_with('못') && !NAILS.iter().any(|n| w == *n) && !w.starts_with("못질")
+                || w.starts_with('못') && !NAILS.contains(&w) && !w.starts_with("못질")
                 || w.contains('않')
                 || w.contains('없') && !sure
                 || w.contains("아니") && !w.contains("아니면");
@@ -902,7 +902,9 @@ fn in_both(
         its.dedup();
         let caption = join(its.iter().map(|n| words[*n].text.as_str()).collect());
         let sound = group.heard.map_or(0..0, |(a, b)| a..b + 1);
-        let sound: Vec<&Word> = sound.filter(|n| !free[*n]).map(|n| &heard[n]).collect();
+        let sound: Vec<usize> = sound.filter(|n| !free[*n]).collect();
+        let at = sound.first().copied().unwrap_or(at);
+        let sound: Vec<&Word> = sound.iter().map(|n| &heard[*n]).collect();
         let sound_text = join(sound.iter().map(|w| w.text.as_str()).collect());
         let before = rows.last().map(|r| r.end);
         let before = before.or(heard.get(at).map(|w| w.start)).unwrap_or(0.0);
@@ -929,6 +931,59 @@ fn in_both(
         });
     }
     rows
+}
+
+/// The rows of which the captions say "not" and the voice does not, or the other way round. One "not" can be over the
+/// border of two rows, or a word further on in one of them.
+fn denied_by_one(rows: &[Row], language: &str) -> Vec<usize> {
+    let own = |n: &usize| !["said_twice", "hesitation"].contains(&rows[*n].why);
+    let its: Vec<usize> = (0..rows.len()).filter(own).collect();
+    // signs on both sides of a full stop are no word; "No. 5" needs the number behind it
+    let ends = |n: &usize| {
+        let text = rows[*n].caption.trim_end();
+        breaks::unspaced(language) && text.ends_with(['。', '！', '？', '.', '!', '?', '…', '｡'])
+    };
+    let mut says = vec![[0, 0]; rows.len()];
+    for line in its.chunk_by(|x, _| !ends(x)) {
+        for side in [0, 1] {
+            let text = |n: &usize| match side {
+                0 => rows[*n].heard.as_str(),
+                _ => rows[*n].caption.as_str(),
+            };
+            let words: Vec<(usize, &str)> = line
+                .iter()
+                .flat_map(|n| text(n).split_whitespace().map(move |w| (*n, w)))
+                .collect();
+            let all: Vec<&str> = words.iter().map(|w| w.1).collect();
+            for (x, _) in nots(&all, language) {
+                says[words[x].0][side] = 1;
+            }
+        }
+    }
+    // the same word in signs and in the kana they are read as
+    let read = |r: &Row| {
+        let bare = |t: &str| letters(t).iter().collect::<String>();
+        let (x, y) = (bare(&r.heard), bare(&r.caption));
+        language.starts_with("ja") && (same_word(&x, &y) || same_word(&y, &x))
+    };
+    let mut open: Vec<usize> = vec![];
+    let mut before = 0;
+    for n in its {
+        let d = match says[n] {
+            [x, y] if x != y && !read(&rows[n]) => x - y,
+            _ => 0,
+        };
+        if d != 0 && before + d == 0 {
+            open.pop();
+            before = 0;
+            continue;
+        }
+        before = d;
+        if d != 0 {
+            open.push(n);
+        }
+    }
+    open
 }
 
 /// `script` at the times of `heard`. `spoken_only`: every word nobody said is left out, however few they are.
@@ -1100,7 +1155,19 @@ fn beside_each_other(heard: &[Word], script: &str, language: &str, spoken_only: 
             let to = to.unwrap_or(heard.len());
             (from.map_or(0, |x| x + 1)..to).any(|w| free[w] || here.contains(&w))
         };
-        if said(of) && words > 0 && (enough || spoken_only && !misheard()) {
+        // 不过来年 is "but next year": without its last word it would say "cannot come over"
+        let denies = || {
+            let stays = |m: &usize| pieces[*m].1 == of && !skipped[*m];
+            let text = |m: &usize| pieces[*m].0.as_str();
+            let whole: Vec<usize> = (0..pieces.len()).filter(stays).collect();
+            let its: Vec<&str> = whole.iter().map(text).collect();
+            let outside = |x: &(usize, usize)| whole[x.1] < n || whole[x.0] >= end;
+            let had = nots(&its, language).iter().filter(|x| outside(x)).count();
+            let left = whole.iter().filter(|m| !(n..end).contains(m));
+            let left: Vec<&str> = left.map(text).collect();
+            nots(&left, language).len() > had
+        };
+        if said(of) && words > 0 && (enough || spoken_only && !misheard()) && !denies() {
             skipped[n..end].fill(true);
             // what was said there instead is nobody's then
             let gone: Vec<usize> = (n..end)
@@ -1603,6 +1670,23 @@ fn beside_each_other(heard: &[Word], script: &str, language: &str, spoken_only: 
     let mut rows = in_both(heard, &free, (&words, &place), gap, groups);
     rows.extend(between);
     rows.sort_by_key(|r| r.at);
+    for r in denied_by_one(&rows, language) {
+        let r = &rows[r];
+        let its = |o: &&mut Opposite| o.start <= r.end && r.start <= o.end;
+        let named: Vec<&mut Opposite> = opposite.iter_mut().filter(its).collect();
+        let new = named.is_empty();
+        named.into_iter().for_each(|o| o.as_heard = false);
+        if new {
+            opposite.push(Opposite {
+                start: r.start,
+                end: r.end,
+                script: r.script.clone(),
+                heard: r.heard.clone(),
+                as_heard: false,
+            });
+        }
+    }
+    opposite.sort_by(|x, y| x.start.total_cmp(&y.start));
 
     // letters that met by chance in what was not said do not count
     let same = (0..count).filter(|p| said(*p)).map(|p| each[p].0);
@@ -2583,22 +2667,18 @@ mod tests {
                 .flat_map(|r| r.heard.split(' '))
                 .filter(|w| !w.is_empty())
                 .collect();
-            let says = |t: &str| !nots(&t.split(' ').collect::<Vec<_>>(), language).is_empty();
-            // one "not" can be over the border of two rows
-            let mut more = vec![];
-            for r in s
-                .rows
-                .iter()
-                .filter(|r| !["said_twice", "hesitation"].contains(&r.why))
-            {
-                let d = i32::from(says(&r.heard)) - i32::from(says(&r.caption));
-                match more.last() {
-                    Some(last) if last + d == 0 && d != 0 => *more.last_mut().unwrap() = 0,
-                    _ => more.push(d),
-                }
+            // whatever is left is named with its time
+            let more = denied_by_one(&s.rows, language);
+            let named = |r: &usize| {
+                let r = &s.rows[*r];
+                let here = |o: &&Opposite| o.start <= r.end && r.start <= o.end;
+                let mut its = s.opposite.iter().filter(here).peekable();
+                its.peek().is_some() && its.all(|o| !o.as_heard)
+            };
+            if !more.iter().all(named) {
+                odd.push("unnamed");
             }
-            let row = more.iter().any(|d| *d != 0);
-            if row
+            if !more.is_empty()
                 && once(&shown, language) != once(&meant, language)
                 // a "not" said twice can stand for the two the script has
                 && once(&shown, language) != once(&voice.split(' ').collect::<Vec<_>>(), language)
