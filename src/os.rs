@@ -241,7 +241,7 @@ pub fn kept_locked(path: &str) -> bool {
 }
 
 /// os.mkdir(path, 0o700)
-fn make_private_dir(path: &str) -> std::io::Result<()> {
+pub fn make_private_dir(path: &str) -> std::io::Result<()> {
     #[allow(unused_mut)]
     let mut b = std::fs::DirBuilder::new();
     #[cfg(unix)]

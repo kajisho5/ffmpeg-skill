@@ -3767,20 +3767,36 @@ def an_update_is_all_of_it_or_nothing(run):
     assert do("--rollback")["version"] == first and all_of_it() == was
     assert do("--rollback")["version"] == v10 == version_at(here)
     # the power went while the second agent had not got it yet: the program is the newest, the instructions are not
-    half = here.parent.parent / "update-4000000001"
-    (half / "old").mkdir(parents=True)
-    shutil.copy(run.program, half / "old" / here.name)
-    (half / "old/1-SKILL.md").write_text("mine")
-    (half / "old/PLACES.txt").write_text("1-SKILL.md: somewhere\n")
-    os.utime(half, (1, 1))
-    places[-1].write_bytes(b"---\nname: ffmpeg-skill\n---\nold")
-    assert do("--check")["updated"] is False and (half / "old/1-SKILL.md").is_file()
+    half, one, other = here.parent.parent / "update-4000000001", places[-1], places[-1].parent
+    mine, gone = b"---\nname: ffmpeg-skill\n---\nmine", run.at / "no agent any more/SKILL.md"
+
+    def stopped_half_way():
+        (half / "old").mkdir(parents=True)
+        shutil.copy(run.program, half / "old" / here.name)
+        (half / "old/1-SKILL.md").write_bytes(mine)
+        (half / "old/2-SKILL.md").write_bytes(b"x")
+        (half / "old/PLACES.txt").write_text(f"1-SKILL.md: {one}\n-: {other / 'LICENSE'}\n2-SKILL.md: {gone}\n")
+        os.utime(half, (1, 1))
+        # its setup had just taken that agent's file away
+        aside = other.parent / "ffmpeg-skill.tmp-4000000002/original"
+        aside.mkdir(parents=True)
+        (aside / "SKILL.md").write_bytes(mine)
+        one.unlink()
+
+    stopped_half_way()
+    doc = do("--check")
+    assert (doc["version"], doc["updated"], doc["stopped_half_way"]) == (v10, False, True) and (half / "old/1-SKILL.md").is_file(), doc
     doc = do()
-    kept, = map(Path, doc["kept"])
-    assert doc["updated"] is True and {f.read_bytes() for f in places} == {was[1]} and not half.exists(), doc
-    assert sorted(p.name for p in kept.iterdir()) == ["1-SKILL.md", "PLACES.txt"] and (kept / "1-SKILL.md").read_text() == "mine"
-    shutil.rmtree(kept)
-    assert do()["updated"] is False
+    assert (doc["version"], doc["updated"], len(doc["agents"])) == (v10, True, 5) and {f.read_bytes() for f in places} == {was[1]}, doc
+    assert not half.exists() and not gone.exists() and not [p for p in other.parent.iterdir() if ".tmp-" in p.name]
+    assert do()["updated"] is False and "stopped_half_way" not in do("--check")
+    # undone only: each file as it was, the one that was not there gone again
+    (other / "LICENSE").write_text("of the new one")
+    stopped_half_way()
+    doc = do("--rollback")
+    assert (doc["from"], doc["version"]) == (v10, first) and version_at(here) == first and one.read_bytes() == mine, doc
+    assert not (other / "LICENSE").exists() and not half.exists() and not [p for p in other.parent.iterdir() if ".tmp-" in p.name]
+    assert do()["version"] == v10 and {f.read_bytes() for f in places} == {was[1]}
     assert do("--rollback")["version"] == first and do("--rollback")["version"] == v10
     assert not [p.name for p in here.parent.parent.iterdir() if p.name.startswith("update-")]
     if os.name != "nt": # called by a link with a tool's name while it is replaced: still that tool
@@ -4243,8 +4259,9 @@ def what_another_run_wrote_is_not_taken_away(run):
     p = subprocess.run([run.program, "loudness", "a.mp4", "-o", "theirs.mp4", "--overwrite"], cwd=run.at, capture_output=True, text=True,
                        env=dict(os.environ, PATH=f"{run.at / 'path2'}{os.pathsep}{os.environ['PATH']}"))
     assert p.returncode == 128 + signal.SIGTERM, (p.returncode, p.stderr[-400:])
-    assert (run.at / "theirs.mp4").read_bytes() == b"theirs\n"
-    assert not [f.name for f in run.at.iterdir() if "ffskill" in f.name]
+    left, now = [f.name for f in run.at.iterdir() if "ffskill" in f.name], (run.at / "theirs.mp4").read_bytes()
+    size = {n: (run.at / n).stat().st_size for n in ("a.mp4", "b.mp4")}
+    assert now == b"theirs\n" and not left, (left, len(now), now[:40], size, count.read_text(), p.stderr[-800:])
 
 
 @case
