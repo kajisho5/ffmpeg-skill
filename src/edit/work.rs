@@ -691,8 +691,13 @@ pub fn plan(w: &Wish) -> Work {
                 && i.only.is_empty()
                 && let Some(f) = w.audio.as_ref().or(w.music.as_ref())
             {
-                // a sound in the place of the picture's own begins later or earlier when asked; music does not
-                let late = if w.audio.is_some() { w.delay } else { 0.0 };
+                // a sound in the place of the picture's own begins later when asked; music does not. Of one that
+                // begins earlier only as much is read as the picture is long, and then its first part left out
+                let late = if w.audio.is_some() {
+                    w.delay.max(0.0)
+                } else {
+                    0.0
+                };
                 let sound = Source::any(f).seconds + late;
                 let stands = long / w.speed;
                 if sound > stands + 0.5 {

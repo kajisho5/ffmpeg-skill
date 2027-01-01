@@ -5188,6 +5188,14 @@ def what_somebody_who_asked_for_the_wrong_thing_is_told(run):
     later = lambda more: " ".join(run(f'edit "my cover.jpg" --speed 2 --sound-delay 2 {more} -o cover.mp4 --overwrite', fails=None).get("notes") or [])
     assert "'my cover.jpg'@0-20" in later("--audio song.wav"), later("--audio song.wav")
     assert "'my cover.jpg'@0-16" in later("--music song.wav"), later("--music song.wav")
+    # one that begins earlier keeps its end: here two seconds of a higher tone
+    run.make("-f lavfi -i sine=300:duration=6 -f lavfi -i sine=3000:duration=2 -filter_complex concat=n=2:v=0:a=1", "ends high.wav")
+    said = " ".join(run('edit "my cover.jpg" --sound-delay -2 --audio "ends high.wav" -o cover.mp4 --overwrite')["notes"])
+    assert "'my cover.jpg'@0-8" in said, said
+    run('edit "my cover.jpg@0-8" --sound-delay -2 --audio "ends high.wav" -o cover.mp4 --overwrite')
+    high = subprocess.run(["ffmpeg", "-hide_banner", "-i", "cover.mp4", "-af", "atrim=4.2:5.8,highpass=f=1500,highpass=f=1500,volumedetect", "-vn", "-f", "null", "-"],
+                          cwd=run.at, capture_output=True, text=True).stderr
+    assert float(re.search(r"mean_volume: (\S+)", high)[1]) > -40, high
     said = " ".join(run('edit "my cover.jpg" --from 1 --audio song.wav -o cover.mp4 --overwrite')["notes"])
     assert "'my cover.jpg'@0-8 and leave out --from" in said and "--to" not in said, said
     # two sounds or a video with one: nothing of that kind is meant
