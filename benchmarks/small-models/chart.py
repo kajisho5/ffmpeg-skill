@@ -34,7 +34,7 @@ text{{font:14px system-ui,-apple-system,"Segoe UI",sans-serif;fill:#57606a}}
 @media (prefers-color-scheme:dark){{text{{fill:#9198a1}} .h,.t,.v{{fill:#f0f6fc}} .bg{{fill:#0d1117}} .was{{fill:#4b535d}} .now{{fill:#4493f8}}}}
 </style>
 <rect class="bg" width="{WIDE}" height="{high}" rx="8"/>
-<text x="24" y="34" class="h">Claude Haiku 4.5, effort medium: three requests, one run with each version</text>
+<text x="24" y="34" class="h">Claude Haiku 4.5, effort medium: the first three requests, one run with each version</text>
 {chr(10).join(out)}
 <text x="24" y="{high - 14}" class="m">One run each: small differences in time and cost can be chance.</text>
 </svg>

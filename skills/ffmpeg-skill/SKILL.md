@@ -81,7 +81,7 @@ person can change the clip and gets a line to paste back to you).
     ffmpeg-skill speedramp IN -o OUT --speed 0.5 --start 4 --end 6                   # only this part slower or faster
     ffmpeg-skill overlay SCREEN -o OUT --video FACE --position bottom-right --scale-percent 25   # small in the corner
     ffmpeg-skill stabilize IN -o OUT          # also: reverse IN -o OUT, loop IN -o OUT --times 3
-    ffmpeg-skill check IN --platform youtube  # is it ready for this place; --content: frozen or silent parts too
+    ffmpeg-skill check IN --platform youtube  # is it ready for this place (a YouTube Short: shorts); --content: frozen or silent parts too
     ffmpeg-skill grid A B C D -o OUT --cols 2 --rows 2   # side by side in one picture
     ffmpeg-skill cropdetect IN                # finds black bars and writes out the call that takes them off
 

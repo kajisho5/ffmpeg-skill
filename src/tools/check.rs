@@ -1033,6 +1033,14 @@ pub fn main() {
     if place.is_none() && !stated {
         notes.push("no place and no limit was named, so the file is only described; name a --platform, or what you ask of it: --max-duration, --aspect, --lufs, --tp, --max-mb".into());
     }
+    // YouTube makes a Short of what is upright or square and lasts three minutes at most
+    let (wide, high) = display_size(&meta["video"]);
+    let brief = meta["duration"]
+        .as_f64()
+        .is_some_and(|d| d > 0.0 && d <= 180.0);
+    if place == Some("youtube") && wide > 0 && high >= wide && brief {
+        notes.push("YouTube makes a Short of this one, which has rules of its own: ask with --platform shorts".into());
+    }
     if a.flag("content") {
         let length = meta["duration"].as_f64().unwrap_or(0.0);
         contentcheck::rows(&input, &meta, length, &mut r);

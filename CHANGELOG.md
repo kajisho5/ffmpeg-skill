@@ -15,6 +15,8 @@
   sound; `caption --script` now lays them side by side by their sound as well, also where English names stand between them.
 - `edit --text` without a place stands in the middle of the picture, however many lines it has.
 - `setup` and `update` wait for each other, and an update puts a program back that has gone missing.
+- A picture and a song given to `edit` are answered with the call that makes a video as long as the song, a picture that ends before its song says so, and `check --platform youtube` says
+  of an upright one of three minutes at most that it becomes a Short, with rules of its own (`--platform shorts`). These are where Claude Haiku 4.5 went wrong in [our test](benchmarks/small-models/README.md).
 
 ## 5.12.0
 

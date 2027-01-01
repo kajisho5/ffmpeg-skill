@@ -5145,6 +5145,32 @@ def lyrics_say_what_they_need(run):
     assert abs(long - 20) < 0.2, (line, long)
 
 
+@case
+def what_somebody_who_asked_for_the_wrong_thing_is_told(run):
+    # a picture and a song: the refusal has the call that makes a video as long as the song, and it can be run
+    run.make("-f lavfi -i color=navy:s=180x320 -frames:v 1", "my cover.jpg")
+    error = run('edit "my cover.jpg" one.wav -o clip.mp4', fails=1)["error"]
+    run(error["hint"].split("ffmpeg-skill ", 1)[1])
+    def long(name):
+        return float(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", name], cwd=run.at))
+    assert long("one.wav") <= long("clip.mp4") + .05 <= long("one.wav") + 1.1, error
+    # with the song under it a picture stands for 3 seconds all the same, and the whole length is said; not where there is nothing to say
+    for more in ("--audio song.wav", "--music song.wav"):
+        run.make("-f lavfi -i sine=300:duration=8", "song.wav")
+        said = " ".join(run(f'edit "my cover.jpg" {more} -o cover.mp4 --overwrite')["notes"])
+        assert "'my cover.jpg'@0-8" in said and abs(long("cover.mp4") - 3) < .1, said
+        again = run(f'edit "my cover.jpg@0-8" {more} -o cover.mp4 --overwrite')
+        assert abs(long("cover.mp4") - 8) < .1 and "stands for" not in " ".join(again.get("notes") or []), again
+    # two sounds or a video with one: nothing of that kind is meant
+    assert "under a video with --audio" in run("edit a.mp4 one.wav -o clip2.mp4", fails=1)["error"]["hint"]
+    # an upright video of three minutes at most becomes a Short on YouTube, which has other rules; a wide one does not
+    def notes(words):
+        return " ".join(run(words, fails=None).get("notes") or [])
+    assert "--platform shorts" in notes("check clip.mp4 --platform youtube")
+    assert "--platform shorts" not in " ".join(notes(f"check {x}") for x in
+                                               ("clip.mp4 --platform shorts", "clip.mp4", "clip.mp4 --platform tiktok", "a.mp4 --platform youtube"))
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--program", type=Path, required=True)
