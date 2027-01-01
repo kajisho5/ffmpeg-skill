@@ -5,7 +5,8 @@ name: tests
 # In a pull request a check that passed before is left out while nothing it depends on has changed: what that is, and
 # the commands themselves, are in .github/scripts/once.py. The weekly round and one started by hand leave nothing out.
 # GitHub shows a pull request what was remembered in itself and on main, and nothing from another pull request: so main
-# has a round of its own after each merge, which leaves out what passed there before.
+# has a round of its own after each merge, which leaves out what passed there before. A job looks for its own memory and
+# for no other job's: what it finds in the pull request hides what main has.
 on:
   push:
     branches: [main]
@@ -23,7 +24,83 @@ env:
   EVERYTHING: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
   COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
 jobs:
+  # the program, for the jobs that only run it: nothing else is done before they can begin
   linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # argparse words some refusals differently in other versions of Python
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: python .github/scripts/once.py check
+      - run: rustup target add wasm32-unknown-unknown # the review page's planner
+      - run: cargo fmt --check
+      - run: cargo build --release
+        env:
+          FFMPEG_SKILL_IN_PAGE: needed
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux
+          path: target/release/ffmpeg-skill
+          retention-days: 3
+      - name: what is written from something else is up to date
+        run: |
+          python npm/manifests.py --check
+          python npm/notices.py --check
+          python tests/readme.py --check --program target/release/ffmpeg-skill
+
+  # what compiles by itself does not wait for the program
+  rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # argparse words some refusals differently in other versions of Python
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      # the version that is out, which this one is compared with
+      - run: |
+          out=$(python .github/scripts/out.py name)
+          echo "REFERENCE=$out" >> "$GITHUB_ENV"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .passed
+          key: passed-linux-rust-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: passed-linux-rust-
+      - id: ask
+        run: python .github/scripts/once.py ask clippy test text >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/ffmpeg
+        if: ${{ steps.ask.outputs.todo == 'true' }}
+      - run: rustup target add wasm32-unknown-unknown
+        if: ${{ steps.ask.outputs.todo == 'true' }}
+      - run: cargo build --release
+        if: ${{ steps.ask.outputs.todo == 'true' }}
+        env:
+          FFMPEG_SKILL_IN_PAGE: needed
+      - run: python .github/scripts/once.py run clippy test text
+      # what passed is remembered, also when something else did not or a newer push ended the round
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ always() && hashFiles('.passed/*') != '' }}
+        with:
+          path: .passed
+          key: passed-linux-rust-${{ github.run_id }}-${{ github.run_attempt }}
+
+  checks:
+    needs: linux
+    permissions:
+      contents: read
+      actions: read # the program the job above built
+    strategy:
+      fail-fast: false
+      matrix:
+        part: # of about the same length each, when all of them have to run
+          - { name: changed, checks: changed mcp stale issues graders npm }
+          - { name: edit, checks: edit odd bounds }
+          - { name: words, checks: words chains prove }
+    name: checks (${{ matrix.part.name }})
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -34,54 +111,28 @@ jobs:
           python-version: "3.13"
       # the version that is out, which this one is compared with
       - run: |
-          out=$(python3 .github/scripts/out.py name)
+          out=$(python .github/scripts/out.py name)
           echo "REFERENCE=$out" >> "$GITHUB_ENV"
-      - run: python3 .github/scripts/once.py check
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .passed
-          key: passed-linux-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: passed-linux-
+          key: passed-linux-${{ matrix.part.name }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: passed-linux-${{ matrix.part.name }}-
       - id: ask
-        run: python3 .github/scripts/once.py ask clippy test changed edit chains mcp prove stale issues graders odd bounds npm text words >> "$GITHUB_OUTPUT"
+        run: python .github/scripts/once.py ask ${{ matrix.part.checks }} >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/ffmpeg
         if: ${{ steps.ask.outputs.todo == 'true' }}
-      - run: rustup target add wasm32-unknown-unknown # the review page's planner
-      - run: cargo fmt --check
-      - run: cargo build --release
+      - run: gh run download "$GITHUB_RUN_ID" --name linux --dir target/release && chmod +x target/release/ffmpeg-skill
+        if: ${{ steps.ask.outputs.todo == 'true' }}
         env:
-          FFMPEG_SKILL_IN_PAGE: needed
-      - name: what is written from something else is up to date
-        run: |
-          python3 npm/manifests.py --check
-          python3 npm/notices.py --check
-          python3 tests/readme.py --check --program target/release/ffmpeg-skill
-      - run: python3 .github/scripts/once.py run clippy
-      - run: python3 .github/scripts/once.py run test
-      - run: python3 .github/scripts/once.py run changed
-      - run: python3 .github/scripts/once.py run edit
-      - run: python3 .github/scripts/once.py run chains
-      - run: python3 .github/scripts/once.py run mcp
-      - run: python3 .github/scripts/once.py run prove
-      - run: python3 .github/scripts/once.py run stale
-      - run: python3 .github/scripts/once.py run issues
-      - run: python3 .github/scripts/once.py run graders
-      - run: python3 .github/scripts/once.py run odd
-      - run: python3 .github/scripts/once.py run bounds
-      - run: python3 .github/scripts/once.py run npm
-      - run: python3 .github/scripts/once.py run text
-      - run: python3 .github/scripts/once.py run words
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: linux
-          path: target/release/ffmpeg-skill
-          retention-days: 3
+          GH_TOKEN: ${{ github.token }}
+      - run: python .github/scripts/once.py run ${{ matrix.part.checks }}
       # what passed is remembered, also when something else did not or a newer push ended the round
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: ${{ always() && hashFiles('.passed/*') != '' }}
         with:
           path: .passed
-          key: passed-linux-${{ github.run_id }}-${{ github.run_attempt }}
+          key: passed-linux-${{ matrix.part.name }}-${{ github.run_id }}-${{ github.run_attempt }}
 
   compare:
     needs: linux
@@ -134,51 +185,43 @@ jobs:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'every system') && '["windows-latest"]' || '["windows-latest", "macos-latest"]') }}
+        part:
+          - { name: tests, checks: clippy-program test changed edit-sample mcp stale npm }
+          - { name: compare-1, checks: compare-sample, shard: 1 }
+          - { name: compare-2, checks: compare-sample, shard: 2 }
+    name: ${{ matrix.os }} (${{ matrix.part.name }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults:
       run:
         shell: bash
+    env:
+      SHARD: ${{ matrix.part.shard }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .passed
-          key: passed-${{ matrix.os }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: passed-${{ matrix.os }}-
       # the version that is out, which this one is compared with
       - run: |
           out=$(python .github/scripts/out.py name)
           echo "REFERENCE=$out" >> "$GITHUB_ENV"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .passed
+          key: passed-${{ matrix.os }}-${{ matrix.part.name }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: passed-${{ matrix.os }}-${{ matrix.part.name }}-
       - id: ask
-        run: python .github/scripts/once.py ask clippy-program test changed edit-sample mcp stale npm compare-sample >> "$GITHUB_OUTPUT"
+        run: python .github/scripts/once.py ask ${{ matrix.part.checks }} >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/ffmpeg
         if: ${{ steps.ask.outputs.todo == 'true' }}
       - run: cargo build --release
         if: ${{ steps.ask.outputs.todo == 'true' }}
       # each of these is run whatever the one before found: one round says all there is to say about a system
-      - run: python .github/scripts/once.py run clippy-program
-        if: ${{ !cancelled() }}
-      - run: python .github/scripts/once.py run test
-        if: ${{ !cancelled() }}
-      - run: python .github/scripts/once.py run changed
-        if: ${{ !cancelled() }}
-      - run: python .github/scripts/once.py run edit-sample
-        if: ${{ !cancelled() }}
-      - run: python .github/scripts/once.py run mcp
-        if: ${{ !cancelled() }}
-      - run: python .github/scripts/once.py run stale
-        if: ${{ !cancelled() }}
-      - run: python .github/scripts/once.py run npm
-        if: ${{ !cancelled() }}
-      - run: python .github/scripts/once.py run compare-sample
-        if: ${{ !cancelled() }}
+      - run: python .github/scripts/once.py run ${{ matrix.part.checks }}
       # what passed is remembered, also when something else did not or a newer push ended the round
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: ${{ always() && hashFiles('.passed/*') != '' }}
         with:
           path: .passed
-          key: passed-${{ matrix.os }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: passed-${{ matrix.os }}-${{ matrix.part.name }}-${{ github.run_id }}-${{ github.run_attempt }}
