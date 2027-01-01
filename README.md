@@ -45,7 +45,8 @@ To caption what is said, and to take the ums out, it needs something to listen w
 Everything else works without it.
 
 **A new version:** `ffmpeg-skill update`, or ask your agent to do it. The program and its instructions change together or not at
-all, `update --rollback` goes back, and `update --auto on` does it once a day without being asked. That is off until you turn it on.
+all, `update --rollback` goes back, and `update --auto on` lets it do so by itself, about once a day, when ffmpeg-skill is used. That is off until you turn
+it on, and it never happens in CI or where `FFMPEG_SKILL_ROOTS` limits the folders.
 
 <details>
 <summary>For an app without a shell: the same as an MCP server</summary>
@@ -72,9 +73,10 @@ Choose the opening from one take and the answer from another. Compare repeated l
 time a title to a word and check every join in the finished video. The [local takes workflow](docs/takes.md)
 brings the editing steps of video-use into the Rust program.
 
-[See the operations from 19 specialist skills](docs/changes-5.6.md), including camera matching, audio
-reference matching, subtitle layout, OTIO exchange and delivery checks. Run `ffmpeg-skill contract --json`
-to see what is available. External models and renderers are optional.
+**My 19 separate skills are in this one now.** I used to publish subtitles, colour, sound, transcription, thumbnails, delivery checks
+and the rest as a repository each. [Many of their operations are built in here](docs/changes-5.6.md#the-19-skills), so one installation covers
+camera matching, audio reference matching, subtitle layout, OTIO exchange and more. [Which command became which, and what still needs its own skill](docs/legacy-commands.md).
+Run `ffmpeg-skill contract --json` to see what is available. External models and renderers are optional.
 
 ## You say it, it is done
 
@@ -236,6 +238,10 @@ agent said about them was not read.
 length, format and streams, and in part by their content; since 5.6.12 the graders look at the picture and the sound
 of every one but the pauses, where they look at the sound and the length. These runs have not been repeated with them.
 [What was asked and how it is graded](benchmarks/three_ways.py) · [every run](benchmarks/results/2026-12-23.json)</sub>
+
+**With the smallest model too.** Claude Haiku 4.5, effort medium, with nothing but the installed skill: of 16 things asked for
+in three requests it made 13 with 5.8.0 and 15 with 5.11.0, in one run each.
+[The chart, every call and every answer](benchmarks/small-models/README.md)
 
 ### And how much quicker than 4.x is it?
 

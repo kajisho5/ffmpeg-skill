@@ -52,7 +52,7 @@ ffmpeg-skill make short talk.mp4 --title "무엇을 바꿀지 말하세요"
 
 나머지 기능은 이것 없이도 모두 쓸 수 있습니다.
 
-**새 버전으로:** `ffmpeg-skill update`. 에이전트에게 부탁해도 됩니다. 프로그램과 설명서가 함께 바뀌고, 도중에 실패하면 모두 그대로입니다. `update --rollback`으로 이전 버전으로 돌아갑니다. `update --auto on`을 하면 하루에 한 번 스스로 업데이트합니다. 직접 켜기 전에는 꺼져 있습니다.
+**새 버전으로:** `ffmpeg-skill update`. 에이전트에게 부탁해도 됩니다. 프로그램과 설명서가 함께 바뀌고, 도중에 실패하면 모두 그대로입니다. `update --rollback`으로 이전 버전으로 돌아갑니다. `update --auto on`을 하면 ffmpeg-skill을 사용할 때 하루에 한 번쯤 스스로 업데이트합니다. 직접 켜기 전에는 꺼져 있고, CI나 `FFMPEG_SKILL_ROOTS`로 폴더를 제한한 경우에도 동작하지 않습니다.
 
 ## 에이전트가 FFmpeg 명령을 직접 쓰게 하면 안 되나요?
 
