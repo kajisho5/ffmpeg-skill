@@ -144,7 +144,7 @@ fn sheet(path: &str, square: &str, tiles: &[Tile], size: (i64, i64), out: &str) 
             false => String::new(),
         };
         graph += &format!(
-            "[{i}:v:0]{square}{part}scale={}:{},setsar=1{text},trim=end_frame=1,setpts=0[t{i}];",
+            "[{i}:{PROBED_VIDEO}]{square}{part}scale={}:{},setsar=1{text},trim=end_frame=1,setpts=0[t{i}];",
             size.0, size.1
         );
         all += &format!("[t{i}]");
@@ -395,6 +395,7 @@ pub fn main(a: &Parsed, opts: &[Opt], crf: i64, preset: &str) {
     if speaks {
         let ask = Ask {
             stream,
+            may_be_silent: faces,
             otherwise: "cut the sound yourself: ffmpeg-skill audio",
             ..Default::default()
         };
@@ -482,7 +483,7 @@ pub fn main(a: &Parsed, opts: &[Opt], crf: i64, preset: &str) {
         let rate = (rate.clamp(10.0, 30.0) * 1000.0).round() / 1000.0;
         let small = cells(size.0, size.1);
         // where the rate changes a picture is moved by up to half of one
-        let given = fps.as_ref().map_or(rate, |f| f.value).clamp(0.5, rate);
+        let given = fps.as_ref().map_or(rate, |f| f.value).min(rate);
         let moved = 0.5 / given + 0.001;
         let folder = make_temp_dir("ffmpeg-skill-hidden-");
         let file = path_join(&folder, "mask.gray");

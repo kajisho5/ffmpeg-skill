@@ -9,7 +9,8 @@
   hidden is written beside the video.
 - **Words taken out of the sound.** `redact talk.mp4 --words "Ann Example, 090"` listens for when they are said and puts a beep
   or silence (`--over-words silence`) there; the picture is copied as it is. `--captions talk.srt` writes the subtitles again with
-  stars in their place. Words that were not heard are named, and the answer has all that was heard.
+  stars in their place, with or without the accents of a name. Words that were not heard are named, and the answer has all
+  that was heard.
 - With either of them the file's title, tags, chapters, place, cover picture and subtitle tracks do not go along: they may say
   what was hidden.
 - `redact --mode solid` fills a rectangle with black.

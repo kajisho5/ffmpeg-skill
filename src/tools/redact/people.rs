@@ -12,6 +12,9 @@ const BEFORE: f64 = 0.25;
 const AFTER: f64 = 0.5;
 /// Cells of the mask across the longer side of the picture.
 const CELLS: f64 = 96.0;
+/// Of two faces near each other each is the one it was where the other is farther from it by twice as much and
+/// so many of its own sizes.
+const CLEAR: f32 = 0.3;
 /// The least half of what is covered, in cells: less could fall between two of them.
 const LEAST: f64 = 1.3;
 
@@ -158,29 +161,37 @@ pub fn people(looks: &[Look], cuts: &[f64], end: f64) -> Vec<Person> {
             }
         }
         pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
-        // which face goes on with whom; one that could go on with two goes on with nobody
+        // which face goes on with whom, whether there is another it could be, and whether it may well be that one
         let mut with = vec![None; l.faces.len()];
         let mut taken = vec![false; open.len()];
-        for &(_, i, j) in &pairs {
-            let rivals = pairs.iter().filter(|p| p.2 == j || p.1 == i).count();
+        for &(d, i, j) in &pairs {
+            let mut rivals = pairs.iter().filter(|p| (p.2 == j) != (p.1 == i));
             if with[j].is_none() && !taken[i] {
-                with[j] = Some((i, rivals > 1));
+                let doubt = rivals.clone().any(|r| r.0 < 2.0 * d + CLEAR);
+                with[j] = Some((i, rivals.next().is_some(), doubt));
                 taken[i] = true;
             }
         }
         let mut new = vec![];
+        let mut over = vec![];
         for (j, f) in l.faces.iter().enumerate() {
             let near = crowd[j] || with[j].is_some_and(|w| w.1);
             match with[j] {
-                // in a crowd, or out of it again: whoever it is now has a number of their own
-                Some((i, _)) if open[i].near == near => open[i].seen.push((l.t, f.clone())),
-                _ => new.push(Open {
-                    seen: vec![(l.t, f.clone())],
-                    shot,
-                    near,
-                }),
+                // in a crowd, or out of it again, or not surely the same: whoever it is now has a number of their own
+                Some((i, _, false)) if open[i].near == near => open[i].seen.push((l.t, f.clone())),
+                other => {
+                    // it goes on under the new number, so nobody is compared with the old one again
+                    over.extend(other.map(|w| w.0));
+                    new.push(Open {
+                        seen: vec![(l.t, f.clone())],
+                        shot,
+                        near,
+                    });
+                }
             }
         }
+        let mut n = 0..;
+        done.extend(open.extract_if(.., |_| n.next().is_some_and(|i| over.contains(&i))));
         open.extend(new);
     }
     done.extend(open);
@@ -469,6 +480,36 @@ mod tests {
         // nobody is the same number before and after
         let through = |p: &&Person| p.from() < 0.8 && p.to() > 1.6;
         assert_eq!(all.iter().filter(through).count(), 0, "{all:?}");
+    }
+
+    #[test]
+    fn no_number_goes_from_one_to_another_who_is_near() {
+        // the height says who is who
+        for (apart, step) in [(0.002, 0.01), (0.01, 0.02), (0.02, 0.03), (0.03, 0.045)] {
+            for begin in 0..5 {
+                let looks: Vec<Look> = (0..40)
+                    .map(|i| {
+                        let x = step * i as f32;
+                        let b = 0.75 - 0.007 * begin as f32;
+                        look(i as f64 * 0.04, &[(0.1 + x, 0.3), (b - x, 0.3 + apart)])
+                    })
+                    .collect();
+                for p in people(&looks, &[], 2.0) {
+                    let same = |s: &(f64, Face)| s.1.y == p.seen[0].1.y;
+                    assert!(p.seen.iter().all(same), "{apart} {step} {begin}: {p:?}");
+                }
+            }
+        }
+        // two who sit cheek to cheek are not somebody else in every picture
+        let looks: Vec<Look> = (0..50)
+            .map(|i| {
+                look(
+                    i as f64 * 0.04,
+                    &[(0.4, 0.3), (0.4 + face(0., 0.).w * 0.7, 0.3)],
+                )
+            })
+            .collect();
+        assert_eq!(people(&looks, &[], 2.0).len(), 4);
     }
 
     #[test]

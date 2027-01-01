@@ -4158,12 +4158,22 @@ def faces_are_hidden_wherever_they_go(run):
     assert not json.loads(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "format_tags=title", "-of", "json",
                                                    "hidden.mp4"], cwd=run.at))["format"].get("tags", {}).get("title")
     size = probe_size(run, "crowd.mp4")
+
+    def over(was, now, x, y):
+        """How much of a face with its middle there is other than it was: 40 x 60 points of it."""
+        at = [j * size[0] + i for j in range(y - 30, y + 30) for i in range(x - 20, x + 20)]
+        return sum(abs(was[n] - now[n]) > 6 for n in at) / len(at)
     for at in (.1, 1.5, 2.8, 3.5):
         was, now, black = (picture(run, n, at, "gray") for n in ("crowd.mp4", "hidden.mp4", "one.mp4"))
         off_by = [abs(a - b) for a, b in zip(was, now)]
         if at > 3.1:
             assert sum(off_by) / len(off_by) < 2, (at, "what is no face stays")
             continue
+        # where the two are at 1.5 s, and the picture moves by 80 points a second
+        near, far = (round(x - 80 * (at - 1.5)) for x in (452, 903))
+        assert over(was, now, near, 250) > .6 and over(was, black, near, 250) < .05, (at, "the first one")
+        if at > 1:
+            assert over(was, now, far, 190) > .6 and over(was, black, far, 190) > .9, (at, "the second one")
         changed = sum(d > 12 for d in off_by) / len(off_by)
         assert .005 < changed < .12, (at, changed)
         dark = [i for i, (a, b) in enumerate(zip(was, black)) if b < 22 and a > 60]
@@ -4214,6 +4224,12 @@ def no_face_slips_through(run):
         was = picture(run, "slow-plain.mp4", at, "gray")
         if max(was) - min(was) > 60:
             assert bare("slow.mp4", "slow-plain.mp4", at) > .01, n
+    # one picture in five seconds, which is one with somebody in it
+    run.make(f"-loop 1 -framerate 25 -i two.jpg -vf {still},{grey.format(60, 65)} -t 10 {size}", "seldom.mp4")
+    run.make("-i seldom.mp4 -vf fps=0.2 -c:v libx264 -crf 10", "seldom-plain.mp4")
+    run("redact seldom.mp4 --faces --mode solid --fps 0.2 -o seldom-hidden.mp4", env=off)
+    was, now = (picture(run, n, 0, "gray") for n in ("seldom-plain.mp4", "seldom-hidden.mp4"))
+    assert max(was) - min(was) > 60 and sum(a > 60 and b < 22 for a, b in zip(was, now)) > len(was) / 100
     # odd sides, and a cover before the film
     run.make("-loop 1 -framerate 25 -i two.jpg -vf scale=1280:-2,crop=481:301:620:200,format=yuv444p -t 1 -c:v libx264 -crf 12", "odd.mp4")
     for mode in ("blur", "solid", "pixelate"):
@@ -4252,6 +4268,20 @@ def words_nobody_is_to_hear_are_gone(run):
     assert copied[0] == copied[1]
     run("redact quiet.mp4 --words Mona -o beep.mp4", env=env)
     assert loud("beep.mp4", 1.1, 1.3) > -25 and loud("beep.mp4", .2, .7) < -60
+    # names in a subtitle file, however they are written there
+    (run.at / "ways.vtt").write_text("WEBVTT\n\n00:00.200 --> 00:02.000\nJose\u0301&nbsp;Lee --> Mona\n\n00:03.000 --> 00:03.500\nJos&eacute; Lee\n", encoding="utf-8")
+    run('redact a.mp4 --words "Mona, Jos\u00e9 Lee" --captions ways.vtt -o ways-hidden.mp4', env=env)
+    hidden = (run.at / "ways-hidden.vtt").read_text(encoding="utf-8")
+    assert hidden == "WEBVTT\n\n00:00.200 --> 00:02.000\n*** --> ***\n\n00:03.000 --> 00:03.500\n***\n", hidden
+    # nobody says anything: the faces are hidden all the same
+    silent = listener(run, [])
+    shutil.copy(Path(__file__).parent.parent / "brand/example-1.jpg", run.at / "two.jpg")
+    run.make("-loop 1 -framerate 25 -i two.jpg -f lavfi -i sine=d=1 -t 1 -vf scale=1280:-2,crop=480:300:620:200 -c:v libx264 "
+             "-preset ultrafast -pix_fmt yuv420p -c:a aac", "nobody-speaks.mp4")
+    got = run("redact nobody-speaks.mp4 --faces --words Mona -o nobody-hidden.mp4", env=silent)
+    assert got["words"]["not_heard"] == ["Mona"] and got["faces"]["hidden"], got
+    assert run("redact nobody-speaks.mp4 --words Mona -o o.mp4", fails=None, env=silent)["error"]
+    env = listener(run, [("Mona", 1.0, 1.4)])
     for call, says in (("a.mp4 --words Bob", "none of them was heard"), ("mute.mp4 --words Mona", "no sound"),
                        ('a.mp4 --words ", ,"', "no word"), ("a.mp4 --words Mona --mode solid", "--faces"),
                        ("a.mp4 --words Mona --captions a.mp4", ".srt")):

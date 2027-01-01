@@ -3050,6 +3050,7 @@ pub fn main() {
     let mut srt_path = srt_first.clone();
     let (model, engine) = (nonempty("model"), nonempty("engine"));
     let ask = heard::Ask {
+        may_be_silent: false,
         stream: audio_stream,
         language: language.as_deref(),
         model: model.as_deref(),
