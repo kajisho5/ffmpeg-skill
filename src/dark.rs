@@ -14,12 +14,17 @@ const SMALL: &str = "scale=w='min(iw,480)':h=-2:flags=area:out_range=tv";
 pub fn all_black(path: &str, meta: &Value) -> bool {
     let v = &meta["video"];
     let long = v["duration"].as_f64().or(meta["duration"].as_f64());
-    black_in(path, meta, &[(0.0, long.unwrap_or(0.0))])
+    black(path, meta, &[(0.0, long.unwrap_or(0.0))], true)
 }
 
 /// Whether it is in these stretches. The first picture that shows something ends it, so a video with a picture costs
 /// one; of a black one every picture is looked at before it is called so.
 pub fn black_in(path: &str, meta: &Value, stretches: &[(f64, f64)]) -> bool {
+    black(path, meta, stretches, false)
+}
+
+/// `whole`: every picture there is, also of a file that does not say how long it is.
+fn black(path: &str, meta: &Value, stretches: &[(f64, f64)], whole: bool) -> bool {
     let v = &meta["video"];
     let all: f64 = stretches.iter().map(|s| s.1 - s.0).sum();
     if v.is_null() || stretches.is_empty() {
@@ -47,7 +52,7 @@ pub fn black_in(path: &str, meta: &Value, stretches: &[(f64, f64)]) -> bool {
             return false;
         }
     }
-    shows(path, None, see_through, Some(stretches)) == Some(false)
+    shows(path, None, see_through, (!whole).then_some(stretches)) == Some(false)
 }
 
 /// Whether the picture at `t`, or any of these stretches, is more than black; None where that cannot be said. Letters

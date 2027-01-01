@@ -4540,7 +4540,7 @@ def what_a_refusal_says_to_write_can_be_run(run):
     run.make("-stream_loop 1 -i a.mp4 -c copy", "in.mp4")
     put = {"IN": "in.mp4", "CLIP": "a.mp4", "MAIN": "a.mp4", "SMALL": "b.mp4", "OUT": "x.mp4", "OUT.mov": "x.mov",
            "WORDS.srt": "w.srt", "LOGO.png": "logo.png", "PHOTO_OR_VIDEO": "b.mp4", "A": "a.mp4", "B": "b.mp4", "C": "b.mp4",
-           "D": "a.mp4", "MUSIC.mp3": "one.wav"}
+           "D": "a.mp4", "MUSIC.mp3": "one.wav", "SPEED": "2"}
     wrong = ("edit a.mp4 -o x.mp4 --sample-rate 48000", "edit a.mp4 -o x.mp4 --pixelate 0,0,9,9", "edit a.mp4 -o x.mp4 --pip b.mp4",
              "edit a.mp4 -o x.mp4 --transparent", "edit a.mp4 -o x.mp4 --slowmo 0.5", "edit a.mp4 -o x.mp4 --repeat 3",
              "edit a.mp4 -o x.mp4 --backwards", "edit a.mp4 -o x.mp4 --split-screen b.mp4", "edit a.mp4 -o x.mp4 --info",
@@ -4646,6 +4646,15 @@ def a_black_picture_is_never_passed(run):
     run.make("-f lavfi -i color=black:s=320x180:r=10:d=90,drawbox=c=white:t=fill:enable='between(t\\,7\\,7.1)' -c:v libx264 -preset ultrafast", "once.mp4")
     for name in ("a.mp4", "dot.mp4", "blink.mp4", "night.mp4", "clear.mov", "once.mp4"):
         assert "picture" not in rows(run(f"check {name}", fails=None)), name
+    # recordings that do not say how long they are, as a browser makes them, and begin in the dark
+    for name, how in (("live.webm", "-c:v libvpx -f webm"), ("live.mkv", "-c:v libx264 -pix_fmt yuv420p -f matroska")):
+        with open(run.at / name, "wb") as out: # a pipe: nothing can be written at the beginning afterwards
+            out.write(subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=25:d=2,fade=in:st=0:d=1", *how.split(), "-"],
+                                     cwd=run.at, stdout=subprocess.PIPE, check=True).stdout)
+        assert "picture" not in rows(run(f"check {name} --platform youtube", fails=None)), name
+    with open(run.at / "live.webm", "wb") as out:
+        out.write(subprocess.run(shlex.split("ffmpeg -v error -f lavfi -i color=black:s=320x180:r=25:d=2 -c:v libvpx -f webm -"), stdout=subprocess.PIPE, check=True).stdout)
+    assert rows(run("check live.webm --platform youtube", fails=1))["picture"]["status"] == "FAIL"
     # sound that goes on after the picture, a GIF, and a black picture in a format that could be seen through
     run.make("-f lavfi -i color=black:s=320x180:r=25:d=2 -f lavfi -i sine=d=6 -c:v libx264 -pix_fmt yuv420p -c:a aac", "long.mkv")
     run.make("-f lavfi -i color=black:s=320x180:r=25:d=2,format=yuva444p10le -c:v prores_ks -profile:v 4", "solid.mov")

@@ -27,7 +27,7 @@ const SAID: &[(&str, &[&str], &str)] = &[
     ("caption", &["--auto"], "ffmpeg-skill caption IN --transcribe -o OUT"),
     ("check", &["--for", "--place", "--preset"], "ffmpeg-skill check IN --platform shorts"),
     ("make short", &["--music"], "ffmpeg-skill edit CLIP -o OUT --music MUSIC.mp3 (on the clip that is made)"),
-    ("make short", &["--speed"], "ffmpeg-skill edit CLIP -o OUT --speed 2 (on the clip that is made)"),
+    ("make short", &["--speed"], "ffmpeg-skill edit CLIP -o OUT --speed SPEED (on the clip that is made; 2 is twice as fast, 0.5 half as fast)"),
     ("make short", &["--text-vertical", "--text", "--logo"], "ffmpeg-skill edit CLIP -o OUT --text \"ANNA\" --text-vertical --logo LOGO.png (on the clip that is made)"),
 ];
 
