@@ -3996,9 +3996,9 @@ def what_is_finished_stays_when_a_later_file_is_stopped(run):
 
 
 def picture(run, name, at, pix="rgba", dec=""):
-    """The picture of `name` at `at` seconds, as bytes."""
+    """The picture of `name` at `at` seconds, as bytes. Read exactly: the quick way is off by one on a PC and by three on ARM."""
     return subprocess.run(["ffmpeg", "-v", "error", *dec.split(), "-ss", str(at), "-i", name, "-frames:v", "1", "-f", "rawvideo",
-                           "-pix_fmt", pix, "-"], cwd=run.at, capture_output=True, check=True).stdout
+                           "-sws_flags", "accurate_rnd+full_chroma_int+bicubic", "-pix_fmt", pix, "-"], cwd=run.at, capture_output=True, check=True).stdout
 
 
 @case
@@ -4021,7 +4021,7 @@ def the_captions_alone_lie_over_the_video_as_if_they_were_drawn_on_it(run):
                  " -map 0:a -c:v ffv1", "laid.mkv")
         laid, drawn = picture(run, "laid.mkv", 2.5, "rgb24"), picture(run, "drawn.mp4", 2.5, "rgb24")
         off = [abs(a - b) for a, b in zip(laid, drawn)]
-        assert sum(off) / len(off) < 1.5 and sum(d > 40 for d in off) < len(off) / 500, (out, sum(off) / len(off), max(off))
+        assert sum(off) / len(off) < .5 and sum(d > 40 for d in off) < len(off) / 500, (out, sum(off) / len(off), max(off))
     run("caption phone.mp4 --srt two.srt --captions-only green -o green.mp4")
     got = run("probe green.mp4")
     assert (got["video"]["width"], got["video"]["height"]) == (180, 320), got["video"]
