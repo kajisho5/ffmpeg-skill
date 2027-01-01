@@ -52,6 +52,8 @@ ffmpeg-skill make short talk.mp4 --title "무엇을 바꿀지 말하세요"
 
 나머지 기능은 이것 없이도 모두 쓸 수 있습니다.
 
+**노래 가사를 한 글자씩:** `ffmpeg-skill caption song.mp4 --lyrics words.txt --karaoke`를 실행하면 노래하는 목소리에 맞춰 가사가 한 글자씩 켜집니다. 처음 한 번만 `ffmpeg-skill setup lyrics`(445 MB)가 필요하고, 모두 내 컴퓨터에서 처리합니다. [설명(영어)](docs/lyrics.md)
+
 **새 버전으로:** `ffmpeg-skill update`. 에이전트에게 부탁해도 됩니다. 프로그램과 설명서가 함께 바뀌고, 도중에 실패하면 모두 그대로입니다. `update --rollback`으로 이전 버전으로 돌아갑니다. `update --auto on`을 하면 ffmpeg-skill을 사용할 때 하루에 한 번쯤 스스로 업데이트합니다. 직접 켜기 전에는 꺼져 있고, CI나 `FFMPEG_SKILL_ROOTS`로 폴더를 제한한 경우에도 동작하지 않습니다.
 
 ## 에이전트가 FFmpeg 명령을 직접 쓰게 하면 안 되나요?

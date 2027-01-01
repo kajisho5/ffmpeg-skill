@@ -1,4 +1,4 @@
-//! `setup speech` fetches a speech model once; `doctor` says in a few lines what works on this machine
+//! `setup speech` fetches a speech model once, `setup lyrics` what follows a song; `doctor` says in a few lines what works on this machine
 //! and what to run for what does not.
 
 // opens and names files with the system's own means: a lock, a log, the program itself put in place
@@ -47,6 +47,29 @@ const MODELS: &[Model] = &[
             ("vocab.json", 1036584, "50d6a919f0a0601d56a04eb583c780d18553aa388254ba3158eb6a00f13e2c1a"),
             ("onnx/encoder_model_quantized.onnx", 23159167, "2714484ebe1bae7c1646e8eadb768bb9d415cf11763466d21f23039a29c62e6f"),
             ("onnx/decoder_model_merged_quantized.onnx", 53712708, "cf9a8d5bcddc0917a0078135b484cedcaf44f28909cd91910abd29dced9171db"),
+        ],
+    },
+];
+
+/// What takes the voice out of a song, and what follows it letter by letter.
+#[rustfmt::skip]
+const LYRICS: &[Model] = &[
+    Model {
+        name: "spleeter 2stems",
+        megabytes: 79,
+        from: "https://huggingface.co/csukuangfj/sherpa-onnx-spleeter-2stems/resolve/7001ba316a615cacddb3f9ef3ec416661a277e26",
+        files: &[
+            ("vocals.onnx", 39318336, "bdc16ab6bf6117ddd4842c19e80e40e2be188fc555295064d424616b0224ac97"),
+            ("accompaniment.onnx", 39318343, "671ace17acd3720674a2bc14de32ac6292453dec20d9eb0ba4255d4ad8e3d8c0"),
+        ],
+    },
+    Model {
+        name: "omnilingual asr ctc 300m",
+        megabytes: 366,
+        from: "https://huggingface.co/csukuangfj/sherpa-onnx-omnilingual-asr-1600-languages-300M-ctc-int8-2025-11-12/resolve/6abf1ece20cd2308bdb7d13cd78ec1c44fa4c094",
+        files: &[
+            ("tokens.txt", 86423, "a7a044c52cb29cbe8b0dc1953e92cefd4ca16b0ed968177b6beab21f9a7d0b31"),
+            ("model.int8.onnx", 365352120, "e7c4e54ee4c4c47829cc6667d5d00ed8ea7bef1dcfeef0fce766f77752a2726c"),
         ],
     },
 ];
@@ -159,35 +182,55 @@ pub fn setup() {
     if a.input.is_empty() {
         return crate::install::run(&a);
     }
+    if a.input == "lyrics" {
+        if ffskill::args::given_flags().contains("--model") {
+            refused(
+                "--model chooses a speech model; setup lyrics fetches one set of models",
+                &["ffmpeg-skill setup lyrics".into()],
+                None,
+            );
+        }
+        let folder = ffskill::lyrics::folder();
+        return get(LYRICS, &folder, "what follows the words of a song");
+    }
     if a.input != "speech" {
         refused(
             &format!("setup does not know {:?}", a.input),
-            &["ffmpeg-skill setup sets everything up, ffmpeg-skill setup speech fetches the speech model".into()],
+            &["ffmpeg-skill setup sets everything up, ffmpeg-skill setup speech fetches the speech model, ffmpeg-skill setup lyrics what follows the words of a song".into()],
             None,
         );
     }
     let name = a.str("model").unwrap_or_default();
-    let Some(m) = MODELS.iter().find(|m| m.name == name) else {
+    let Some(m) = MODELS.iter().position(|m| m.name == name) else {
         die_hint(
             format!("there is no speech model {name:?} to fetch"),
             "--model small or --model base",
         );
     };
-    let folder = listen::models().join(format!("whisper-{}", m.name));
+    let folder = listen::models().join(format!("whisper-{name}"));
+    get(&MODELS[m..=m], &folder, &format!("whisper {name}"));
+}
+
+/// Fetch the files of `models` into `folder`, each once. `what`: the name they have together.
+fn get(models: &[Model], folder: &Path, what: &str) {
     let own = |f: &str| folder.join(f.rsplit('/').next().unwrap_or(f));
     let right = |p: &Path, size: u64, sum: &str| {
         std::fs::metadata(p).is_ok_and(|x| x.len() == size)
             && std::fs::read(p).is_ok_and(|b| sha256_hex(&b) == sum)
     };
     if st().dry_run {
-        println!("would fetch {} MB into {}", m.megabytes, folder.display());
+        let megabytes: u32 = models.iter().map(|m| m.megabytes).sum();
+        println!("would fetch {megabytes} MB into {}", folder.display());
         return;
     }
-    if let Err(e) = std::fs::create_dir_all(&folder) {
+    if let Err(e) = std::fs::create_dir_all(folder) {
         die(format!("{} cannot be made: {e}", folder.display()));
     }
     let mut fetched = 0;
-    for (file, size, sum) in m.files {
+    for (m, (file, size, sum)) in models
+        .iter()
+        .flat_map(|m| m.files.iter().map(move |f| (m, f)))
+    {
         let to = own(file);
         if right(&to, *size, sum) {
             continue;
@@ -218,12 +261,11 @@ pub fn setup() {
     if st().json {
         println!(
             "{}",
-            json!({"status": "completed", "model": format!("whisper {}", m.name), "folder": folder, "fetched_bytes": fetched})
+            json!({"status": "completed", "model": what, "folder": folder, "fetched_bytes": fetched})
         );
     } else {
         println!(
-            "whisper {} is ready{}",
-            m.name,
+            "{what} is ready{}",
             if fetched == 0 { ", as it was" } else { "" }
         );
     }
@@ -336,7 +378,7 @@ pub fn doctor() {
     if st().json {
         println!(
             "{}",
-            json!({"status": "completed", "ready": needed, "version": version, "skill": skilled, "skill_of_another_version": older, "ffmpeg": own, "ffmpeg_path": ffmpeg, "ffprobe": probe, "missing": missing, "speech": model, "no_font_for": without})
+            json!({"status": "completed", "ready": needed, "version": version, "skill": skilled, "skill_of_another_version": older, "ffmpeg": own, "ffmpeg_path": ffmpeg, "ffprobe": probe, "missing": missing, "speech": model, "lyrics": ffskill::lyrics::ready(), "no_font_for": without})
         );
     } else {
         println!(
@@ -364,6 +406,9 @@ pub fn doctor() {
             println!("it is {why}");
         }
         println!("{}", model.map_or("speech: no model yet, so no captions from what is said -> ffmpeg-skill setup speech".into(), |m| format!("speech: {m}")));
+        if ffskill::lyrics::ready() {
+            println!("lyrics: ready to follow a song");
+        }
         if !without.is_empty() {
             println!("letters: no font for {}", without.join(", "));
         }

@@ -186,7 +186,7 @@ pub fn help(tool: &str, option: &str) -> Option<&'static str> {
         ("caption", "--fit-size-scope") => "one fitted size for the whole file (default) or one per cue (a size that changes cue to cue reads as a mistake, so it is opt-in)",
         ("caption", "--min-duration") => "shortest time a cue stays on screen in seconds, never past the next cue or the end of the picture (default 1.0)",
         ("caption", "--wrap") => "line breaking for wide cues: phrase-aware (phrase, default) or width-only (measured). Both preserve text, timing and line count.",
-        ("caption", "--animate") => "per-cue entrance animation (default none, or brand caption.animate)",
+        ("caption", "--animate") => "per-cue entrance animation (default none, or brand caption.animate); beat: the letters swell with each beat of the music",
         ("caption", "--karaoke") => "word-by-word highlight (fills from --color to --highlight-color across each cue)",
         ("caption", "--karaoke-style") => "'sweep' (default): a \\kf colour fill, one Dialogue event per cue. 'word': one Dialogue event per word, the active word scaled by --karaoke-scale and emboldened, past words in --color, upcoming words in --upcoming-color -- \\k/\\kf can only interpolate colour, so this is the only way to also scale/embolden the active word",
         ("caption", "--highlight-color") => "colour of the word being said, a name or RRGGBB (default FFD200, or the brand's primary)",

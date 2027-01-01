@@ -8,9 +8,9 @@
 //! runs both on the same inputs.
 
 use crate::analysis::{
-    PROBED_VIDEO, Reader, decode_gray_frames, decode_whole, default_font_file, detect_scenes,
-    dry_run_input_pending, guard_sidecar, input_length, read_pcm_mono, rms, seek_args,
-    square_pixels, write_sidecar,
+    PROBED_AUDIO, PROBED_VIDEO, Reader, decode_gray_frames, decode_whole, default_font_file,
+    detect_scenes, dry_run_input_pending, guard_sidecar, input_length, read_pcm_mono, rms,
+    seek_args, square_pixels, write_sidecar,
 };
 use crate::args::{
     Opt, Parsed, Ty, Val, apply_common, choice, common_plain, opt, parse, refuse_unread,
@@ -614,7 +614,8 @@ pub fn main() {
     let peaks_db = a.flag("audio_peaks");
     let speech = a.flag("speech");
     // Only the beats look at the whole sound at once. Everything else is a number for each window of it.
-    let fine: Option<Vec<i16>> = (beats && has_audio).then(|| decode_whole(&input, BEAT_RATE));
+    let fine: Option<Vec<i16>> =
+        (beats && has_audio).then(|| decode_whole(&input, PROBED_AUDIO, BEAT_RATE));
     let (mut env, mut peak_env, mut zcrs) = (vec![], vec![], vec![]);
     if has_audio {
         let rate = if peaks_db || speech || beats {

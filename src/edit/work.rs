@@ -610,10 +610,18 @@ pub fn plan(w: &Wish) -> Work {
     let sources: Vec<Source> = w.inputs.iter().map(|i| Source::any(&i.path)).collect();
     let pictured = !matches!(kind, Kind::Sound | Kind::Words);
     if pictured && let Some(s) = sources.iter().find(|s| s.shown.0 == 0) {
-        die_hint(
-            format!("{} has no picture", s.path),
-            "a sound goes into .mp3, .m4a or .wav, or under a video with --audio",
-        );
+        let under = match &sources[..] {
+            // a picture and a song: what was meant is a picture as long as the song
+            [still, song] if still.still && song.shown.0 == 0 && song.seconds > 0.0 => format!(
+                "a picture that stands as long as the sound: ffmpeg-skill edit {}@0-{} --audio {} -o {}",
+                ffskill::py::shell_quote(&still.path),
+                ffskill::py::g(song.seconds.ceil()),
+                ffskill::py::shell_quote(&song.path),
+                ffskill::py::shell_quote(&output)
+            ),
+            _ => "a sound goes into .mp3, .m4a or .wav, or under a video with --audio".into(),
+        };
+        die_hint(format!("{} has no picture", s.path), under);
     }
     // the first input's frame and rate are the output's
     let lead = &sources[0];
@@ -678,6 +686,24 @@ pub fn plan(w: &Wish) -> Work {
                 .map(|o| o.1 - o.0)
                 .filter(|l| l.is_finite())
                 .unwrap_or(3.0);
+            // alone with a sound, as long as the sound is more likely what was meant
+            if count == 1
+                && i.only.is_empty()
+                && let Some(f) = w.audio.as_ref().or(w.music.as_ref())
+            {
+                let sound = Source::any(f).seconds;
+                let stands = long / w.speed;
+                if sound > stands + 0.5 {
+                    note(format!(
+                        "{} stands for {} s and the sound goes on to {}: for all of it write {}@0-{}",
+                        i.path,
+                        ffskill::py::g((stands * 10.0).round() / 10.0),
+                        clock(sound),
+                        ffskill::py::shell_quote(&i.path),
+                        ffskill::py::g((sound * w.speed).ceil())
+                    ));
+                }
+            }
             n = src.frame(long).max(1);
             pieces = vec![(0, n)];
         }

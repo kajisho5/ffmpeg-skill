@@ -6,7 +6,7 @@
 #![allow(clippy::disallowed_methods)]
 
 use crate::install::{
-    Was, agents_with_it, as_before, clear_stages, files_of, own_place, writes_outside,
+    Thing, Was, agents_with_it, as_before, clear_stages, files_of, own_place, writes_outside,
 };
 use crate::make::listen::own_folder;
 use crate::setup::fetch;
@@ -17,7 +17,7 @@ use ffskill::state::{die_hint, st};
 use miniz_oxide::inflate::decompress_to_vec_with_limit;
 use serde_json::{Value, json};
 use std::fs::{File, TryLockError};
-use std::io::ErrorKind;
+use std::io::{Error, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, PoisonError};
@@ -364,14 +364,7 @@ fn switch(new: &Path, work: &Path) -> Result<Vec<String>, Wrong> {
     let mut files = vec![];
     for f in folders.iter().flat_map(|d| files_of(d)) {
         let was =
-            std::fs::read(&f).and_then(|text| Ok((text, std::fs::metadata(&f)?.permissions())));
-        let was = match was {
-            Ok(was) => Some(was),
-            Err(e) if e.kind() == ErrorKind::NotFound => None,
-            Err(e) => {
-                return Err(unchanged(format!("{} cannot be read: {e}", f.display())));
-            }
-        };
+            Thing::at(&f).map_err(|e| unchanged(format!("{} cannot be read: {e}", f.display())))?;
         files.push((f, was));
     }
     let old = work.join("old");
@@ -408,46 +401,74 @@ fn switch(new: &Path, work: &Path) -> Result<Vec<String>, Wrong> {
 }
 
 /// The files as they are, in `folder`, each with a number, and where they were in PLACES.txt (`-` is one that was not
-/// there): an update that is stopped is undone from it, and should that fail, somebody can put them back.
+/// there; a name that is no plain line, or begins with a quotation mark, stands there as in JSON): an update that is stopped is undone from it, and
+/// should that fail, somebody can put them back.
 fn written_down(folder: &Path, files: &[Was]) -> std::io::Result<()> {
     let mut places = String::new();
     for (i, (at, was)) in files.iter().enumerate() {
         let mut name = "-".to_string();
-        if let Some((text, who)) = was {
+        if let Some(was) = was {
             let own = at.file_name().unwrap_or_default().to_string_lossy();
             name = format!("{}-{own}", i + 1);
-            std::fs::write(folder.join(&name), text)?;
-            std::fs::set_permissions(folder.join(&name), who.clone())?;
+            was.put(&folder.join(&name))?;
         }
-        places += &format!("{name}: {}\n", at.display());
+        let no_text = || Error::other(format!("{} is no text", at.display()));
+        let place = at.to_str().ok_or_else(no_text)?;
+        let place = match place.contains(char::is_control) || place.starts_with('"') {
+            true => json!(place).to_string(),
+            false => place.into(),
+        };
+        places += &format!("{name}: {place}\n");
     }
     std::fs::write(folder.join("PLACES.txt"), places)
+}
+
+/// What [`written_down`] wrote, without the agents that are gone since, and their folders with them.
+fn read_back(folder: &Path) -> std::io::Result<Vec<Was>> {
+    let mut files: Vec<Was> = vec![];
+    for line in std::fs::read_to_string(folder.join("PLACES.txt"))?.lines() {
+        let wrong = || Error::other(format!("PLACES.txt has a line that says nothing: {line}"));
+        let (name, at) = line.split_once(": ").ok_or_else(wrong)?;
+        let at: PathBuf = match at.starts_with('"') {
+            true => serde_json::from_str(at).map_err(|_| wrong())?,
+            false => at.into(),
+        };
+        // one that cannot be looked into now is not gone
+        match at.parent().ok_or_else(wrong)?.metadata() {
+            Ok(m) if m.is_dir() => {}
+            Err(e) if !matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+                return Err(e);
+            }
+            _ => continue,
+        }
+        let was = match name {
+            "-" => None,
+            _ => Some(Thing::at(&folder.join(name))?.ok_or_else(wrong)?),
+        };
+        files.push((at, was));
+    }
+    Ok(files)
+}
+
+/// Held by every `setup` for as long as it works; they do not wait for each other.
+pub fn sets_up() -> Option<File> {
+    let file = lock_file("setting-up")?;
+    file.lock_shared().ok().map(|()| file)
 }
 
 /// An update that was stopped while it put things in place: everything as it was before it began. Done in part, it
 /// is done again the next time.
 fn undone(work: &Path) -> Result<(), Wrong> {
     let old = work.join("old");
+    let alone = lock_file("setting-up");
+    if let Some(Err(TryLockError::WouldBlock)) = alone.as_ref().map(File::try_lock) {
+        return Err((
+            "the last update was stopped half way, and `ffmpeg-skill setup` is running".into(),
+            "run it again when that is finished".into(),
+        ));
+    }
     let undo = || -> std::io::Result<()> {
-        let mut files: Vec<Was> = vec![];
-        for line in std::fs::read_to_string(old.join("PLACES.txt"))?.lines() {
-            let Some((name, at)) = line.split_once(": ") else {
-                continue;
-            };
-            let at = PathBuf::from(at);
-            // the agent is gone since, and its folder with it
-            if !at.parent().is_some_and(Path::is_dir) {
-                continue;
-            }
-            let kept = old.join(name);
-            files.push(match name {
-                "-" => (at, None),
-                _ => {
-                    let who = std::fs::metadata(&kept)?.permissions();
-                    (at, Some((std::fs::read(&kept)?, who)))
-                }
-            });
-        }
+        let files = read_back(&old)?;
         as_before(&old.join(ffskill::os::program("ffmpeg-skill")), &files)?;
         clear_stages(&files);
         std::fs::remove_dir_all(work)
@@ -788,12 +809,6 @@ pub fn main() {
         writes_outside("update");
     }
     let program = own_place();
-    if !program.is_file() {
-        die_hint(
-            "setup has put no ffmpeg-skill here that could be updated",
-            "`npx -y ffmpeg-skill@latest setup` puts the newest here; installed with npm: `npm install -g ffmpeg-skill@latest`; a plugin is updated by the agent it belongs to",
-        );
-    }
     let only = lock_file("updating");
     let turn = only.as_ref().map(File::try_lock);
     let busy = matches!(turn, Some(Err(TryLockError::WouldBlock)));
@@ -802,6 +817,13 @@ pub fn main() {
         Some(Ok(())) => works().map(|e| e.path()).filter(|d| half_done(d)).collect(),
         _ => vec![],
     };
+    // the one that was stopped can have been just taking the program away
+    if !program.is_file() && half.is_empty() && !busy {
+        die_hint(
+            "setup has put no ffmpeg-skill here that could be updated",
+            "`npx -y ffmpeg-skill@latest setup` puts the newest here; installed with npm: `npm install -g ffmpeg-skill@latest`; a plugin is updated by the agent it belongs to",
+        );
+    }
     if only.is_some() && !busy {
         stopped().iter().for_each(|d| {
             let _ = std::fs::remove_dir_all(d);
@@ -880,6 +902,7 @@ pub fn leftovers() -> Vec<PathBuf> {
         notes(),
         bin.join("in-use"),
         bin.join("updating"),
+        bin.join("setting-up"),
         bin.join("notes"),
     ];
     all.extend(works().map(|e| e.path()));
@@ -889,6 +912,47 @@ pub fn leftovers() -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_was_written_down_is_read_back() {
+        let d = std::env::temp_dir().join(format!("ffskill-places-{}", std::process::id()));
+        let (old, here) = (d.join("old"), d.join("here"));
+        for f in [&old, &here] {
+            std::fs::create_dir_all(f).unwrap();
+        }
+        std::fs::write(here.join("of a file"), "").unwrap();
+        let who = std::fs::metadata(here.join("of a file"))
+            .unwrap()
+            .permissions();
+        let text = |t: &str| Some(Thing::File(t.into(), who.clone()));
+        let mut files = vec![
+            (here.join("SKILL.md"), text("mine")),
+            (here.join("LICENSE"), None),
+        ];
+        if cfg!(unix) {
+            let two = here.join("two\nlines");
+            std::fs::create_dir_all(&two).unwrap();
+            files.push((two.join("SKILL.md"), text("of two lines")));
+            files.push((
+                two.join("LICENSE"),
+                Some(Thing::Link("../not/there".into())),
+            ));
+        }
+        let mut all = files.clone();
+        all.push((d.join("gone/SKILL.md"), text("of nobody")));
+        written_down(&old, &all).unwrap();
+        assert_eq!(read_back(&old).unwrap(), files);
+        // from the folder somebody is in, and it begins with a quotation mark
+        written_down(&old, &[("\"SKILL.md".into(), None)]).unwrap();
+        let places = std::fs::read_to_string(old.join("PLACES.txt")).unwrap();
+        assert_eq!(places, "-: \"\\\"SKILL.md\"\n");
+        let lost = format!("9-SKILL.md: {}", here.join("SKILL.md").display());
+        for no in ["SKILL.md", &lost, "-: \"/tmp"] {
+            std::fs::write(old.join("PLACES.txt"), no).unwrap();
+            assert!(read_back(&old).is_err(), "{no}");
+        }
+        std::fs::remove_dir_all(&d).unwrap();
+    }
 
     #[test]
     fn only_a_finished_version_is_one() {

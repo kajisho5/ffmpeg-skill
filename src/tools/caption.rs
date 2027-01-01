@@ -48,9 +48,11 @@ use crate::text_tables::SHAPING_SCRIPTS;
 use serde_json::{Map, Value, json};
 use std::path::Path;
 
+mod beat;
 mod canvas;
 mod parts;
 mod script;
+mod sung;
 
 const TOOL: &str = "caption";
 const POSITIONS: [&str; 7] = [
@@ -360,7 +362,7 @@ pub fn options() -> Vec<Opt> {
         ),
         choice(&["--wrap"], "wrap", &["phrase", "measured"], "phrase"),
         Opt {
-            choices: Some(vec!["none", "fade", "pop", "slide"]),
+            choices: Some(vec!["none", "fade", "pop", "slide", "beat"]),
             ..opt(&["--animate"], "animate", Ty::Str, "", Val::None)
         },
         opt(&["--karaoke"], "karaoke", Ty::Flag, "", Val::Bool(false)),
@@ -406,10 +408,17 @@ pub fn options() -> Vec<Opt> {
             Val::None,
         ),
         opt(
+            &["--lyrics"],
+            "lyrics",
+            Ty::Str,
+            "the words of the song that is sung in the video, a plain text file with a line for each line: each is shown while it is sung, and with --karaoke it lights up letter by letter (English word by word). The voice is taken out of the music for it (`ffmpeg-skill setup lyrics` fetches the models once). [Chorus] and the like are left out; a reading can follow a word as 大丈夫《だいじょうぶ》",
+            Val::None,
+        ),
+        opt(
             &["--write-words"],
             "write_words",
             Ty::Str,
-            "with --script: also write every word of both to this .json file: when it was said, what was heard, what the script has, what the captions have and why",
+            "with --script: also write every word of both to this .json file: when it was said, what was heard, what the script has, what the captions have and why. With --lyrics: every letter and line with its time",
             Val::None,
         ),
         opt(
@@ -1489,6 +1498,8 @@ struct Caption {
     min_duration: f64,
     wrap: String,
     animate: String,
+    /// When the music beats, with --animate beat.
+    beats: Vec<f64>,
     karaoke: bool,
     karaoke_style: String,
     highlight_color: String,
@@ -1504,6 +1515,8 @@ struct Caption {
     fit_cue_size: Option<Vec<i64>>,
     fit_sizes_out: Option<Vec<Option<i64>>>,
     word_timings: Option<Vec<Cue>>,
+    /// What is sung in each cue, with --lyrics.
+    sung: Option<Vec<sung::Sung>>,
     play_w: i64,
     play_h: i64,
     planned_frame: bool,
@@ -1882,7 +1895,7 @@ impl Caption {
             "ScriptType: v4.00+".into(),
             format!("PlayResX: {play_w}"),
             format!("PlayResY: {play_h}"),
-            format!("WrapStyle: {}", if word_style { 2 } else { 0 }),
+            format!("WrapStyle: {}", if word_style || !self.beats.is_empty() { 2 } else { 0 }),
             "ScaledBorderAndShadow: yes".into(),
             "YCbCr Matrix: None".into(),
             String::new(),
@@ -1920,6 +1933,10 @@ impl Caption {
             let body = ass_escape_markup(text, !self.karaoke);
             let cue_ms = round_int((end - start) * 100.0).max(1) * 10;
             let mut fx = animate_fx(&self.animate, 0, cue_ms, cue_ms, anchor, rise);
+            // an emoji drawn as a picture stays where it is, and so do the words around it
+            if !text.contains(EMOJI_SENTINEL) {
+                fx += &beat::pulse(&self.beats, start, end);
+            }
             let mut size_fx = String::new();
             let own = self
                 .fit_sizes_out
@@ -1928,6 +1945,29 @@ impl Caption {
             if let Some(own) = own.filter(|o| *o != 0 && *o != self.size) {
                 size_fx = format!("{{\\fs{}}}", round_int(own as f64 * scale));
                 fx += &size_fx;
+            }
+            let sung = self.sung.as_ref().filter(|_| self.karaoke);
+            let sung = sung.and_then(|s| s.get(idx));
+            if let (Some(sung), true) = (sung, word_style) {
+                let look = |letter: &str, how: i8| match how {
+                    -1 => format!("{{\\c{word_past}}}{letter}"),
+                    0 => format!(
+                        "{{\\c{word_active}\\fscx{word_scale}\\fscy{word_scale}\\bord{word_bord}}}{letter}{{\\fscx100\\fscy100\\bord{style_bord}}}"
+                    ),
+                    _ => format!("{{\\c{word_upcoming}}}{letter}"),
+                };
+                let steps = sung::steps(&body, (start, end), sung, look);
+                set.push(format!("{size_fx}{}", steps.last().map_or(&body, |s| &s.2)));
+                for (from, to, text) in &steps {
+                    let fx = animate_fx(&self.animate, from * 10, to * 10, cue_ms, anchor, rise);
+                    lines.push(format!(
+                        "Dialogue: 0,{},{},Default,,0,0,0,,{fx}{size_fx}{}",
+                        ass_time(start + *from as f64 / 100.0),
+                        ass_time(start + *to as f64 / 100.0),
+                        with_gaps(text)
+                    ));
+                }
+                continue;
             }
             if word_style {
                 let line_words: Vec<Vec<&str>> = body
@@ -2013,7 +2053,9 @@ impl Caption {
                 continue;
             }
             let mut body = body;
-            if self.karaoke {
+            if let Some(sung) = sung {
+                body = sung::filling(&body, start, sung);
+            } else if self.karaoke {
                 let segments: Vec<&str> = body.split("\\N").collect();
                 let n_words = segments
                     .iter()
@@ -2393,18 +2435,28 @@ impl Row<'_> {
     }
 }
 
-/// The text of `--script`.
-fn read_script(path: &str) -> String {
-    let text = read_text_or_die(path, "--script");
+/// The text of `--script` or `--lyrics`.
+fn read_script(path: &str, option: &str) -> String {
+    let text = read_text_or_die(path, option);
     if !text.chars().any(char::is_alphanumeric) {
-        die(format!("--script: there is no text in {path}"));
+        die(format!("{option}: there is no text in {path}"));
     }
     text
 }
 
+/// The language that a text's script gives away.
+fn language_of(text: &str) -> Option<&'static str> {
+    let any = |r: std::ops::RangeInclusive<char>| text.chars().any(|c| r.contains(&c));
+    match () {
+        _ if any('\u{3041}'..='\u{30ff}') => Some("ja"),
+        _ if any('\u{ac00}'..='\u{d7a3}') => Some("ko"),
+        _ => None,
+    }
+}
+
 /// The words that were heard, as the script spells them, and what the result says about it.
 fn as_written(path: &str, spoken_only: bool, all: Option<&str>, heard: &mut heard::Heard) -> Value {
-    let text = read_script(path);
+    let text = read_script(path, "--script");
     let s = script::spelled(&heard.words, &text, &heard.language, spoken_only);
     let share = round_to(s.heard, 3);
     if s.heard.max(s.written) < 0.3 {
@@ -2682,7 +2734,11 @@ pub fn main() {
             ("engine", hears, "with --transcribe"),
             ("model", hears, "with --transcribe"),
             ("spoken_only", nonempty("script").is_some(), "with --script"),
-            ("write_words", nonempty("script").is_some(), "with --script"),
+            (
+                "write_words",
+                nonempty("script").or(nonempty("lyrics")).is_some(),
+                "with --script or --lyrics",
+            ),
             ("karaoke_style", karaoke, "with --karaoke"),
             ("karaoke_timing", karaoke, "with --karaoke"),
             ("highlight_color", karaoke, "with --karaoke"),
@@ -2735,7 +2791,33 @@ pub fn main() {
     let srt_list = a.list("srt");
     let text_arg = nonempty("text");
     let script = nonempty("script");
-    let transcribe = a.flag("transcribe") || script.is_some();
+    let lyrics = nonempty("lyrics");
+    if let Some(l) = &lyrics {
+        let other = [
+            ("--script", script.is_some()),
+            ("--transcribe", a.flag("transcribe")),
+            ("--srt", !srt_list.is_empty()),
+            ("--text", text_arg.is_some()),
+            ("--ass", ass_arg.is_some()),
+            ("--split, --part or --merge", parts.is_some()),
+        ];
+        if let Some((o, _)) = other.iter().find(|o| o.1) {
+            die_hint(
+                format!("--lyrics {l} is timed by what is sung; {o} brings captions of its own"),
+                "ffmpeg-skill caption VIDEO --lyrics FILE.txt --karaoke",
+            );
+        }
+        if let Some(e) = [".srt", ".vtt", ".ass", ".lrc"]
+            .iter()
+            .find(|e| l.to_lowercase().ends_with(**e))
+        {
+            die_hint(
+                format!("--lyrics {l}: a {e} file has its times already; lyrics are plain text"),
+                "give the words alone in a .txt file, a line for each line",
+            );
+        }
+    }
+    let transcribe = a.flag("transcribe") || script.is_some() || lyrics.is_some();
     if let Some(s) = &script {
         let other = [
             ("--srt", !srt_list.is_empty()),
@@ -2860,6 +2942,16 @@ pub fn main() {
     if let Some(inp) = &input {
         meta = probe(inp, Role::Input);
         if !truthy(&meta["video"]) {
+            if lyrics.is_some() {
+                die_hint(
+                    "input has no video stream",
+                    format!(
+                        "put a picture to the song first: ffmpeg-skill edit COVER.jpg@0-{} --audio {} -o song.mp4",
+                        meta["duration"].as_f64().unwrap_or(180.0).ceil(),
+                        crate::py::shell_quote(inp)
+                    ),
+                );
+            }
             die("input has no video stream");
         }
         let n_audio = meta["audio_streams"].as_array().map(Vec::len).unwrap_or(0) as i128;
@@ -2874,7 +2966,14 @@ pub fn main() {
         }
         if transcribe && n_audio == 0 {
             die_hint(
-                format!("--transcribe needs speech to transcribe, and {inp} has no audio stream"),
+                match &lyrics {
+                    Some(_) => {
+                        format!("--lyrics needs a song to follow, and {inp} has no audio stream")
+                    }
+                    None => format!(
+                        "--transcribe needs speech to transcribe, and {inp} has no audio stream"
+                    ),
+                },
                 "pick the file that carries the sound, or write the cues with --text",
             );
         }
@@ -2887,6 +2986,24 @@ pub fn main() {
                 },
                 "burning captions",
             );
+        }
+    }
+    let mut beats = vec![];
+    // only the captions this run draws itself move
+    if animate == "beat" && ass_arg.is_none() && !alone {
+        if word {
+            die_hint(
+                "--animate beat and --karaoke-style word both change the size of the letters",
+                "drop --karaoke-style word: the letters fill with colour and swell with the beat",
+            );
+        }
+        match input.as_deref().filter(|_| truthy(&meta["audio"])) {
+            Some(inp) if !st().dry_run => beats = beat::beats(inp, audio_stream),
+            Some(_) => {}
+            None => die_hint(
+                "--animate beat goes by the music, and there is no input with sound",
+                "--animate pop needs none",
+            ),
         }
     }
     let fps_flag = a.rate("fps").map(|r| r.value);
@@ -2985,6 +3102,7 @@ pub fn main() {
         min_duration,
         wrap: wrap.clone(),
         animate,
+        beats,
         karaoke,
         karaoke_style,
         highlight_color,
@@ -2999,6 +3117,7 @@ pub fn main() {
         fit_cue_size: None,
         fit_sizes_out: None,
         word_timings: None,
+        sung: None,
         play_w,
         play_h,
         planned_frame,
@@ -3153,6 +3272,7 @@ pub fn main() {
             brand_path.clone(),
             brand_font_file.clone(),
             script.clone(),
+            lyrics.clone(),
             brand["logo"].as_str().map(str::to_string),
         ];
         v.extend(srt_tracks.iter().map(|t| Some(t.0.clone())));
@@ -3229,12 +3349,60 @@ pub fn main() {
         let path = up_front[0].0.clone();
         if dry {
             if let Some(path) = &script {
-                read_script(path);
+                read_script(path, "--script");
             }
-            heard::listener(&ask);
+            match &lyrics {
+                Some(path) => {
+                    read_script(path, "--lyrics");
+                    crate::lyrics::needed();
+                }
+                None => drop(heard::listener(&ask)),
+            }
             info(&format!(
                 "[dry-run] would transcribe {inp} and write {path}"
             ));
+        } else if let Some(file) = &lyrics {
+            let text = read_script(file, "--lyrics");
+            let song = crate::lyrics::follow(inp, c.audio_stream, &text, file);
+            if let Some(l) = language_of(&text) {
+                c.language.get_or_insert(l.into());
+            }
+            let lines = sung::cues(&song);
+            cues = c.lay_out(&lines).0;
+            let room = sung::Room {
+                offset,
+                gone: sung::gone(&lines, offset),
+                least: min_duration,
+                until: c.picture_end.unwrap_or(f64::INFINITY),
+            };
+            c.sung = Some(sung::timed(&mut cues, &song, room));
+            if cues.is_empty() {
+                die_with(
+                    "input",
+                    format!(
+                        "--offset {} moves every line of {file} before 0: none would be left",
+                        plus_g(offset)
+                    ),
+                    DieOpts::default(),
+                );
+            }
+            write_srt(&cues, &path);
+            info(&format!("wrote {path} ({} cues)", cues.len()));
+            if let Some(all) = &write_words {
+                write_sidecar(all, &format!("{}\n", song.all()));
+            }
+            let facts = song.facts();
+            let doubtful = facts["doubtful"].as_array().map_or(0, Vec::len);
+            if doubtful > 0 {
+                note(format!(
+                    "{doubtful} of {} lines may be at a wrong time (lyrics.doubtful names them): look at these before you publish",
+                    song.lines.len()
+                ));
+            }
+            transcription = Some(
+                json!({"engine": "ffmpeg-skill", "model": crate::lyrics::MODEL,
+                "language": c.language, "lyrics": facts}),
+            );
         } else {
             let mut heard = heard::words(inp, &ask);
             if let Some(path) = &script {
@@ -3898,7 +4066,7 @@ pub fn main() {
         } else {
             parse_srt(srt_path.as_deref().unwrap_or(""))
         };
-        if c.karaoke && c.word_timings.as_ref().is_none_or(|w| w.is_empty()) {
+        if c.karaoke && c.sung.is_none() && c.word_timings.as_ref().is_none_or(|w| w.is_empty()) {
             let src = if srt_first.is_some() && !own_cues {
                 srt_first.clone()
             } else {
@@ -3926,6 +4094,7 @@ pub fn main() {
         }
         // a dry run lays no word out: with no word timings at all every cue will be an estimate
         let guessed = match c.estimated.get() {
+            _ if lyrics.is_some() => 0,
             0 if c.word_timings.as_ref().is_none_or(|w| w.is_empty()) => cues_for_ass.len(),
             n => n,
         };

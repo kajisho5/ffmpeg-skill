@@ -20,6 +20,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import traceback
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -3790,6 +3791,16 @@ def an_update_is_all_of_it_or_nothing(run):
     assert (doc["version"], doc["updated"], len(doc["agents"])) == (v10, True, 5) and {f.read_bytes() for f in places} == {was[1]}, doc
     assert not half.exists() and not gone.exists() and not [p for p in other.parent.iterdir() if ".tmp-" in p.name]
     assert do()["updated"] is False and "stopped_half_way" not in do("--check")
+    # the program had just been taken away as well, and a setup is at work: nothing is done until that one is over
+    stopped_half_way()
+    here.unlink()
+    if os.name != "nt":
+        import fcntl
+        with open(here.parent / "setting-up", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_SH)
+            error = do("--rollback", fails=1)["error"]
+            assert "setup` is running" in error["message"] and (half / "old/1-SKILL.md").is_file(), error
+    assert do()["version"] == v10 == version_at(here) and {f.read_bytes() for f in places} == {was[1]}
     # undone only: each file as it was, the one that was not there gone again
     (other / "LICENSE").write_text("of the new one")
     stopped_half_way()
@@ -3886,10 +3897,15 @@ def no_edit_is_changed_under_way_by_an_update(run):
     env, here, all_of_it, site = a_home_with_it(run, "under way")
     v10 = newer(here, 1)
     release(run, site, says_it_is(run, run.program, v10), v10)
-    with subprocess.Popen([here, "edit", "long.mp4", "-o", "slow.mp4", "--size", "3840x2160", "--overwrite"],
-                          cwd=run.at, env=dict(os.environ, **env), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as edit:
-        time.sleep(1)
-        assert edit.poll() is None, "the edit has ended too early to be of use"
+    # one that lasts for a minute, in a folder of its own: it is stopped below, and what it may leave is for no other case to find
+    at_work = run.at / "an edit at work"
+    at_work.mkdir()
+    with subprocess.Popen([here, "edit", run.at / "long.mp4", "-o", "slow.mp4", "--size", "7680x4320"],
+                          cwd=at_work, env=dict(os.environ, **env), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as edit:
+        end = time.time() + 60
+        while not any(p.name.startswith(".slow.ffskill-") for p in at_work.iterdir()) and edit.poll() is None and time.time() < end:
+            time.sleep(.05)
+        assert edit.poll() is None and time.time() < end, "the edit never began, or has ended too early to be of use"
         was = all_of_it()
         doc = run("update --no-overwrite", env=env, fails=1)
         assert "is working on something" in doc["error"]["message"] and all_of_it() == was, doc
@@ -3904,8 +3920,8 @@ def no_edit_is_changed_under_way_by_an_update(run):
         while time.time() < end and "another update" in run("update --no-overwrite", env=env, fails=1)["error"]["message"]:
             time.sleep(.2)
         assert time.time() < end and edit.poll() is None and all_of_it() == was
-        edit.kill()
-    for _ in range(50): # ffmpeg, which it had started, may hold on for a moment
+        edit.terminate()
+    for _ in range(50): # on Windows ffmpeg, which it had started, may hold on for a moment
         if run("update --no-overwrite", env=env, fails=None).get("updated"):
             break
     assert version_at(here) == v10
@@ -5037,6 +5053,129 @@ def make_short_takes_the_words_edit_has_for_what_it_does_by_itself(run):
     assert "opposite" in error["message"], error
 
 
+@case
+def letters_of_an_upright_video_stand_clear_of_an_apps_buttons(run):
+    run.make("-f lavfi -i color=0x204060:size=640x360:rate=10:duration=3 -pix_fmt yuv420p", "wide.mp4")
+    (run.at / "low.srt").write_text("1\n00:00:00,000 --> 00:00:03,000\nWords down here\n")
+
+    def under(more):
+        """How much of the height is free under the letters."""
+        run(f"edit wide.mp4 --captions low.srt {more} -o out.mp4")
+        size = subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries",
+                                        "stream=width,height", "-of", "csv=p=0", "out.mp4"], cwd=run.at, text=True)
+        wide, high = map(int, size.strip().split(","))
+        grey = subprocess.check_output(["ffmpeg", "-v", "error", "-ss", "1", "-i", "out.mp4", "-frames:v", "1",
+                                        "-f", "rawvideo", "-pix_fmt", "gray", "-"], cwd=run.at)
+        white = [y for y in range(high) if max(grey[y * wide:(y + 1) * wide]) > 220]
+        return 1 - (white[-1] + 1) / high
+
+    assert under("--frame 9:16") >= 0.22
+
+    def block(text):
+        """The first and the last row and column of white letters, as parts of an upright picture."""
+        run(["edit", "tall.mp4", "--text", text, "--text-size", "12%", "-o", "said.mp4", "--no-overwrite"])
+        grey = subprocess.check_output(["ffmpeg", "-v", "error", "-ss", "1", "-i", "said.mp4", "-frames:v", "1",
+                                        "-f", "rawvideo", "-pix_fmt", "gray", "-"], cwd=run.at)
+        (run.at / "said.mp4").unlink()
+        rows = [y for y in range(960) if max(grey[y * 540:(y + 1) * 540]) > 220]
+        columns = [x for x in range(540) if max(grey[x::540]) > 220]
+        return rows[0] / 960, (rows[-1] + 1) / 960, columns[0] / 540, (columns[-1] + 1) / 540
+
+    run.make("-f lavfi -i color=0x204060:size=540x960:rate=10:duration=3 -pix_fmt yuv420p", "tall.mp4")
+    high, low, left, right = block("one\\ntwo\\nthree\\nfour\\nfive\\nsix\\nseven\\neight")
+    assert high >= 0.15 and low <= 0.78 and abs(left + right - 1) < 0.03, (high, low, left, right)
+    assert under("--frame 9:16 --for tiktok") >= 0.22
+    # no app lays its buttons over these
+    for shape in ("4:5", "1:1", "16:9"):
+        assert 0.05 <= under(f"--frame {shape}") < 0.15, shape
+
+
+@case
+def letters_swell_with_the_beat_of_the_music(run):
+    # a click every half second from 0.25 s on
+    run.make("-f lavfi -i color=black:s=640x360:r=50:d=8 -f lavfi -i "
+             "aevalsrc='sin(2*PI*900*t)*exp(-40*mod(t+0.25\\,0.5))':d=8 -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac", "clicks.mp4")
+    (run.at / "line.srt").write_text("1\n00:00:01,000 --> 00:00:07,000\nSwell with me\n")
+
+    def wide(name, at):
+        """How many columns of the picture have something of the letters."""
+        grey = subprocess.check_output(["ffmpeg", "-v", "error", "-ss", str(at), "-i", name, "-frames:v", "1",
+                                        "-f", "rawvideo", "-pix_fmt", "gray", "-"], cwd=run.at)
+        on = [x for x in range(640) if max(grey[x::640]) > 100]
+        return on[-1] - on[0]
+
+    run("caption clicks.mp4 --srt line.srt --animate beat -o beat.mp4")
+    run("caption clicks.mp4 --srt line.srt -o plain.mp4")
+    still = wide("plain.mp4", 3)
+    for beat in (2.25, 3.75, 5.25):
+        assert wide("beat.mp4", beat + 0.06) > 1.04 * still, (beat, wide("beat.mp4", beat + 0.06), still)
+        assert abs(wide("beat.mp4", beat + 0.4) - still) <= 2, (beat, wide("beat.mp4", beat + 0.4), still)
+    for name, why in (("quiet.mp4", "no steady beat"), ("mute.mp4", "no input with sound")):
+        error = run(f"caption {name} --srt line.srt --animate beat -o x.mp4", fails=1)["error"]
+        assert why in error["message"] and "--animate pop" in error["hint"], error
+    error = run("caption clicks.mp4 --srt line.srt --animate beat --karaoke --karaoke-style word -o x.mp4", fails=1)["error"]
+    assert "drop --karaoke-style word" in error["hint"], error
+    # the beat of the track that was asked for
+    run.make("-i quiet.mp4 -i clicks.mp4 -map 1:v -map 0:a -map 1:a -c copy", "both.mkv")
+    assert "no steady beat" in run("caption both.mkv --srt line.srt --animate beat -o x.mp4", fails=1)["error"]["message"]
+    run("caption both.mkv --srt line.srt --animate beat --audio-stream 1 -o second.mp4")
+    assert wide("second.mp4", 3.81) > 1.04 * still, (wide("second.mp4", 3.81), still)
+    # a style that is set for all, where this run draws no letters that could move
+    (run.at / "brand.json").write_text(json.dumps({"caption": {"animate": "beat"}}))
+    run("caption clicks.mp4 --srt line.srt --write-ass own.ass --animate fade -o x.mp4")
+    run("caption quiet.mp4 --ass own.ass --brand brand.json -o ready.mp4")
+
+
+@case
+def lyrics_say_what_they_need(run):
+    (run.at / "words.txt").write_text("[Verse]\nA line that is sung\nand one more\n")
+    none = {"FFMPEG_SKILL_MODELS": str(run.at / "no models")}
+    for more in ("", "--dry-run"):
+        error = run(f"caption a.mp4 --lyrics words.txt --karaoke -o x.mp4 {more}", fails=None, env=none)["error"]
+        assert error["reason"] == "lyrics_model_missing" and "ffmpeg-skill setup lyrics" in error["hint"], error
+    error = run("caption a.mp4 --lyrics words.txt --write-words words.txt -o x.mp4", fails=None, env=none)["error"]
+    assert "words.txt" in error["message"] and "A line that is sung" in (run.at / "words.txt").read_text(), error
+    assert "no audio stream" in run("caption mute.mp4 --lyrics words.txt -o x.mp4", fails=1, env=none)["error"]["message"]
+    # a song alone: what it takes to have a picture of its length is said, and can be run
+    run.make("-f lavfi -i color=navy:s=320x180 -frames:v 1", "COVER.jpg")
+    error = run("caption one.wav --lyrics words.txt -o x.mp4", fails=1, env=none)["error"]
+    line = error["hint"].split("ffmpeg-skill ", 1)[1]
+    run(line)
+    long = float(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", "song.mp4"], cwd=run.at))
+    assert abs(long - 20) < 0.2, (line, long)
+
+
+@case
+def what_somebody_who_asked_for_the_wrong_thing_is_told(run):
+    # a picture and a song: the refusal has the call that makes a video as long as the song, and it can be run
+    run.make("-f lavfi -i color=navy:s=180x320 -frames:v 1", "my cover.jpg")
+    error = run('edit "my cover.jpg" one.wav -o clip.mp4', fails=1)["error"]
+    run(error["hint"].split("ffmpeg-skill ", 1)[1])
+    def long(name):
+        return float(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", name], cwd=run.at))
+    assert long("one.wav") <= long("clip.mp4") + .05 <= long("one.wav") + 1.1, error
+    # with the song under it a picture stands for 3 seconds all the same, and the whole length is said; not where there is nothing to say
+    for more in ("--audio song.wav", "--music song.wav"):
+        run.make("-f lavfi -i sine=300:duration=8", "song.wav")
+        said = " ".join(run(f'edit "my cover.jpg" {more} -o cover.mp4 --overwrite')["notes"])
+        assert "'my cover.jpg'@0-8" in said and abs(long("cover.mp4") - 3) < .1, said
+        again = run(f'edit "my cover.jpg@0-8" {more} -o cover.mp4 --overwrite')
+        assert abs(long("cover.mp4") - 8) < .1 and "stands for" not in " ".join(again.get("notes") or []), again
+    # twice as fast it takes twice the picture
+    said = " ".join(run('edit "my cover.jpg" --audio song.wav --speed 2 -o cover.mp4 --overwrite')["notes"])
+    assert "'my cover.jpg'@0-16" in said and "stands for 1.5 s" in said and abs(long("cover.mp4") - 1.5) < .1, said
+    run('edit "my cover.jpg@0-16" --audio song.wav --speed 2 -o cover.mp4 --overwrite')
+    assert abs(long("cover.mp4") - 8) < .1, long("cover.mp4")
+    # two sounds or a video with one: nothing of that kind is meant
+    assert "under a video with --audio" in run("edit a.mp4 one.wav -o clip2.mp4", fails=1)["error"]["hint"]
+    # an upright video of three minutes at most becomes a Short on YouTube, which has other rules; a wide one does not
+    def notes(words):
+        return " ".join(run(words, fails=None).get("notes") or [])
+    assert "--platform shorts" in notes("check clip.mp4 --platform youtube")
+    assert "--platform shorts" not in " ".join(notes(f"check {x}") for x in
+                                               ("clip.mp4 --platform shorts", "clip.mp4", "clip.mp4 --platform tiktok", "a.mp4 --platform youtube"))
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--program", type=Path, required=True)
@@ -5071,7 +5210,8 @@ def main() -> int:
                     print(f"ok    {name}", flush=True)
                 except Exception as e:
                     failed += 1
-                    said = str(e) if isinstance(e, AssertionError) else f"{type(e).__name__}: {e}"
+                    line = [t.lineno for t in traceback.extract_tb(e.__traceback__) if t.filename == __file__][-1]
+                    said = str(e) if isinstance(e, AssertionError) else f"line {line}: {type(e).__name__}: {e}"
                     print(f"FAIL  {name}\n      " + said[:1500].replace("\n", "\n      "), flush=True)
             return failed
         finally:

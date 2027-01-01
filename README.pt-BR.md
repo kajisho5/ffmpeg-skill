@@ -51,6 +51,8 @@ Para legendas a partir da fala, e para tirar os "ãh", escolha uma vez quem escu
 (`npx ffmpeg-skill setup speech`, 250 MB), ou **outro de sua preferência**, como whisper.cpp, faster-whisper ou Parakeet
 ([uma configuração](docs/listeners.md)). Todo o resto funciona sem isso.
 
+**Letra de música, letra por letra:** `ffmpeg-skill caption song.mp4 --lyrics words.txt --karaoke` acende a letra da música junto com a voz. Rode antes, uma vez, `ffmpeg-skill setup lyrics` (445 MB). Tudo acontece na sua máquina. [Como funciona, em inglês](docs/lyrics.md)
+
 **Nova versão:** `ffmpeg-skill update`, ou peça ao seu agente. O programa e as instruções mudam juntos ou nada muda, `update --rollback` volta à versão anterior e `update --auto on` atualiza sozinho, cerca de uma vez por dia, quando o ffmpeg-skill é usado. Fica desligado até você ligar e nunca acontece em CI nem onde `FFMPEG_SKILL_ROOTS` limita as pastas.
 
 ## Por que não deixar o agente escrever o FFmpeg?

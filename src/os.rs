@@ -261,6 +261,14 @@ pub fn write_private(path: &str, text: impl AsRef<[u8]>) -> std::io::Result<()> 
     f.write_all(text.as_ref())
 }
 
+/// A link at `at` that leads to the file `to`.
+pub fn link_to(to: &std::path::Path, at: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    return std::os::unix::fs::symlink(to, at);
+    #[cfg(windows)]
+    return std::os::windows::fs::symlink_file(to, at);
+}
+
 /// The folders to a path that are not there yet, for nobody else to look into.
 pub fn private_folders(path: &str) -> std::io::Result<()> {
     let mut b = std::fs::DirBuilder::new();
