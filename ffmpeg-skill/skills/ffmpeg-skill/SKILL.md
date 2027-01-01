@@ -25,7 +25,7 @@ of source material or when preview creation fails, playback requires the origina
 `page_media.required_source`. The HTML can still disclose paths and transcript text.
 The final export is separate. Share just the export for an approved cut.
 
-Run `ffmpeg-skill` (or `npx -y --prefer-offline ffmpeg-skill@5.11.0`). For a specified edit, put the changes in **one** call. The answer gives
+Run `ffmpeg-skill` (or `npx -y --prefer-offline ffmpeg-skill@5.12.0`). For a specified edit, put the changes in **one** call. The answer gives
 size, length and check results. Save extra calls for explicit verification or unresolved checks.
 Whatever needs what is **said** (`--captions auto`, `--no-ums`, `make short`, `redact --words`) needs the speech model:
 `ffmpeg-skill setup speech` once, before the first of them.
@@ -171,3 +171,6 @@ First line: the file. Then size, length, checks, what was done. A line with `!` 
 on. An existing file is replaced only with `--overwrite`. No speech model yet: `ffmpeg-skill setup speech` (once).
 
 `ffmpeg-skill edit --help` has every wish.
+
+Asked for a new version: `ffmpeg-skill update` (`--check` only looks, `--rollback` goes back). These instructions change with it, so
+go on in a new conversation. A plugin is updated by the agent it belongs to, not by this; where `setup --project` put them, run that again there, with the program that was updated (the answer says so when the name alone leads to another). `update --auto on` only when the person asks for updates by themselves.
