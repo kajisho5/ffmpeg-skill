@@ -362,7 +362,8 @@ pub fn mask(covers: &[Cover], (from, to): (f64, f64), (w, h): (usize, usize)) ->
     // a little to both sides: a picture's time is rounded
     let (from, to) = (from - 0.0005, to + 0.0005);
     for c in covers {
-        let inside = c.way.iter().map(|p| p.0).filter(|t| from < *t && *t < to);
+        let first = c.way.partition_point(|p| p.0 <= from);
+        let inside = c.way[first..].iter().map(|p| p.0).take_while(|t| *t < to);
         for t in [from, to].into_iter().chain(inside) {
             let Some(s) = c.at(t) else {
                 continue;

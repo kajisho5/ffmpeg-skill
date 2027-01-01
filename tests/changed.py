@@ -4268,6 +4268,11 @@ def words_nobody_is_to_hear_are_gone(run):
     assert copied[0] == copied[1]
     run("redact quiet.mp4 --words Mona -o beep.mp4", env=env)
     assert loud("beep.mp4", 1.1, 1.3) > -25 and loud("beep.mp4", .2, .7) < -60
+    # a word that lasts until after the next one, and a name in what the tracks say of themselves
+    run.make("-i quiet.mp4 -c copy -metadata:s:v title=Mona -metadata:s:a title=Mona", "titled.mkv")
+    assert b"Mona" in (run.at / "titled.mkv").read_bytes()
+    run('redact titled.mkv --words "Mona Lease" -o long.mkv', env=listener(run, [("Mona", .9, 1.8), ("Lease", 1.0, 1.2)]))
+    assert loud("long.mkv", 1.45, 1.75) > -25 and loud("long.mkv", .2, .7) < -60 and b"Mona" not in (run.at / "long.mkv").read_bytes()
     # names in a subtitle file, however they are written there
     (run.at / "ways.vtt").write_text("WEBVTT\n\n00:00.200 --> 00:02.000\nJose\u0301&nbsp;Lee --> Mona\n\n00:03.000 --> 00:03.500\nJos&eacute; Lee\n", encoding="utf-8")
     run('redact a.mp4 --words "Mona, Jos\u00e9 Lee" --captions ways.vtt -o ways-hidden.mp4', env=env)
