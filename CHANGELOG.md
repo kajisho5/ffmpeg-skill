@@ -3,6 +3,8 @@
 ## 5.13.1
 
 - `ffmpeg-skill edit` says so when a video made of one with an alpha channel has none.
+- Two containers that share a folder, or two threads of one run, could very rarely both write the same output at once: one that
+  only looked whether an output was being written could keep the other from marking it. It is marked before anybody can see it now.
 - A picture with a sound under it: the length to write for the whole sound is right with `--sound-delay` too, and `--from` and
   `--to`, which cannot stand beside it, are named as what to leave out.
 - Lyrics with `--offset` and `--fit-size-scope cue`: each line keeps the size that was found for it also where a line before it

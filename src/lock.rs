@@ -205,16 +205,11 @@ fn create(path: &str) -> io::Result<(File, SystemTime)> {
     new.write(true).create_new(true);
     let linked = new.open(&tmp).and_then(|mut f| {
         write(&mut f, until)?;
-        drop(f); // closed first: Windows links and removes only a closed file
-        std::fs::hard_link(&tmp, path)?;
-        os::held(OpenOptions::new().write(true)).open(path)
+        os::name_lock(f, &tmp, path)
     });
     let _ = remove_file(&tmp);
     match linked {
-        Ok(f) => {
-            os::keep_locked(&f);
-            Ok((f, until))
-        }
+        Ok(f) => Ok((f, until)),
         Err(e) if e.kind() == ErrorKind::AlreadyExists => Err(e),
         Err(_) => create_in_place(path, until).map(|f| (f, until)),
     }
@@ -222,8 +217,8 @@ fn create(path: &str) -> io::Result<(File, SystemTime)> {
 
 fn create_in_place(path: &str, until: SystemTime) -> io::Result<File> {
     let mut f = os::held(OpenOptions::new().write(true).create_new(true)).open(path)?;
+    os::keep_locked(&f); // before it has a number: without one it is not judged by who runs
     write(&mut f, until)?;
-    os::keep_locked(&f);
     Ok(f)
 }
 
@@ -552,6 +547,46 @@ mod tests {
             drop(got);
             std::fs::remove_file(&path).unwrap();
         }
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn who_looks_at_a_lock_never_takes_its_mark_away() {
+        let d = folder("looked-at");
+        let until = SystemTime::now() + HOUR;
+        let done = std::sync::atomic::AtomicBool::new(false);
+        let paths = [".f.mp4.ffskill-lock", ".g.mp4.ffskill-lock"].map(|n| format!("{d}/{n}"));
+        std::thread::scope(|s| {
+            for path in [&paths[0], &paths[0], &paths[1], &paths[1]] {
+                let done = &done;
+                s.spawn(move || {
+                    while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                        os::kept_locked(path);
+                    }
+                });
+            }
+            let made = std::panic::catch_unwind(|| {
+                for round in 0..300 {
+                    for (path, linked) in [(&paths[0], true), (&paths[1], false)] {
+                        let f = if linked {
+                            create(path).map(|(f, _)| f)
+                        } else {
+                            create_in_place(path, until)
+                        };
+                        let f = f.unwrap_or_else(|e| panic!("round {round}, linked {linked}: {e}"));
+                        assert!(os::kept_locked(path), "round {round}, linked {linked}");
+                        drop(f);
+                        while remove_file(path).is_err() {
+                            std::thread::yield_now(); // on Windows one that looks has it open
+                        }
+                    }
+                }
+            });
+            done.store(true, std::sync::atomic::Ordering::Relaxed);
+            if let Err(e) = made {
+                std::panic::resume_unwind(e);
+            }
+        });
         std::fs::remove_dir_all(d).unwrap();
     }
 
