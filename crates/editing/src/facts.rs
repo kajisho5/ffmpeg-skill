@@ -143,11 +143,15 @@ impl Seen {
     }
 }
 
-/// A word on the captions: which of them it is on, and whether a part that is kept in one line begins with it.
+/// A word on the captions: which of them it is on, whether a part that is kept in one line begins with it, and
+/// whether one did before those that are wider than a line came apart.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct On {
+    /// The page its first letters are on; another one where a word too wide for one goes over several.
+    pub first: usize,
     pub page: usize,
     pub begins: bool,
+    pub whole: bool,
 }
 
 pub struct Heard {

@@ -580,7 +580,7 @@ fn nots_and_others(words: &[&str], language: &str) -> (Places, Places) {
             ];
             return w == "안"
                 || verbs.iter().any(|x| w.starts_with(x))
-                || w.starts_with('못')
+                || w.starts_with('못') && !NAILS.iter().any(|n| w == *n) && !w.starts_with("못질")
                 || w.contains('않')
                 || w.contains('없') && !sure
                 || w.contains("아니") && !w.contains("아니면");
@@ -867,6 +867,18 @@ fn groups(pieces: Vec<Piece>) -> Vec<Group> {
     }
     groups
 }
+
+/// Nails, which are written as "cannot" is.
+const NAILS: [&str; 8] = [
+    "못을",
+    "못이",
+    "못은",
+    "못과",
+    "못으로",
+    "못에",
+    "못처럼",
+    "못도",
+];
 
 /// The words of the script beside what was heard of them. Word n of a piece is `words[place[n]]` of the captions;
 /// each group comes with the word that was heard it stands at.
@@ -1586,6 +1598,8 @@ fn beside_each_other(heard: &[Word], script: &str, language: &str, spoken_only: 
         w.end = w.end.max(w.start);
         words[i - 1].end = before.end.min(words[i].start);
     }
+    // an um has a line of its own
+    hesitating.iter().for_each(|n| free[*n] = true);
     let mut rows = in_both(heard, &free, (&words, &place), gap, groups);
     rows.extend(between);
     rows.sort_by_key(|r| r.at);
@@ -2479,7 +2493,11 @@ mod tests {
                         0 => denying[chance(denying.len())].to_string(),
                         _ => plain[chance(plain.len())].to_string(),
                     };
-                    let w = any(&mut chance);
+                    // somebody can write the um down as well
+                    let w = match chance(25) {
+                        0 => um.to_string(),
+                        _ => any(&mut chance),
+                    };
                     let end = if n + 1 < long {
                         ""
                     } else {

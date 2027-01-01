@@ -108,7 +108,9 @@ fn settled(h: &Heard, e: &Edit) -> Spans {
         .zip(&chosen)
         .filter_map(|(w, c)| c.then_some(w))
         .collect();
-    in_time(e.exact.clone(), &staying, e)
+    let mut exact = e.exact.clone();
+    exact.sort_by(|a, b| a.0.total_cmp(&b.0));
+    in_time(exact, &staying, e)
 }
 
 /// Share the exact millisecond endpoints used for the browser controls.

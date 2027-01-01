@@ -153,7 +153,7 @@ When the person has the script that was read out, `caption IN --script script.tx
 and timed by the voice; say what the result lists under `not_said` and `not_in_script`, and have each time under `opposite`
 listened to: there the script may say the opposite of the voice. `--spoken-only` leaves out single words nobody said, too.
 `--write-words words.json` keeps every word of both, and what the captions did with it.
-Use that file with `edit` or `make short`.
+Use the `.srt` with `edit` or `make short --captions talk.srt`.
 For captions to lay over the video in another program, `caption IN --srt talk.srt --captions-only -o captions.mov` (transparent;
 also `.webm`), or `--captions-only green -o captions.mp4` where the program takes no transparency.
 
