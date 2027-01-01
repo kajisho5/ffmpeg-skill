@@ -4980,6 +4980,30 @@ def make_short_takes_the_words_edit_has_for_what_it_does_by_itself(run):
     assert "opposite" in error["message"], error
 
 
+@case
+def letters_of_an_upright_video_stand_clear_of_an_apps_buttons(run):
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=0x204060:size=640x360:rate=10:duration=3",
+                    "-pix_fmt", "yuv420p", "wide.mp4"], cwd=run.at, check=True)
+    (run.at / "low.srt").write_text("1\n00:00:00,000 --> 00:00:03,000\nWords down here\n")
+
+    def under(more):
+        """How much of the height is free under the letters."""
+        run(f"edit wide.mp4 --captions low.srt {more} -o out.mp4")
+        size = subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries",
+                                        "stream=width,height", "-of", "csv=p=0", "out.mp4"], cwd=run.at, text=True)
+        wide, high = map(int, size.strip().split(","))
+        grey = subprocess.check_output(["ffmpeg", "-v", "error", "-ss", "1", "-i", "out.mp4", "-frames:v", "1",
+                                        "-f", "rawvideo", "-pix_fmt", "gray", "-"], cwd=run.at)
+        white = [y for y in range(high) if max(grey[y * wide:(y + 1) * wide]) > 220]
+        return 1 - (white[-1] + 1) / high
+
+    assert under("--frame 9:16") >= 0.22
+    assert under("--frame 9:16 --for tiktok") >= 0.22
+    # no app lays its buttons over these
+    for shape in ("4:5", "1:1", "16:9"):
+        assert 0.05 <= under(f"--frame {shape}") < 0.15, shape
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--program", type=Path, required=True)

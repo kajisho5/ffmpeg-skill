@@ -11,7 +11,7 @@ use crate::make::source::Source;
 use editing::captions::{self, Frame, Look, Title, band, top};
 use editing::pace;
 use editing::pages::{Page, Shape, Unit, pages, rows_by};
-use editing::places::Safe;
+use editing::places::{Safe, WIDEST};
 use editing::plan::free;
 use editing::style::{Ink, Measure, Style};
 use editing::{
@@ -45,10 +45,12 @@ pub struct Said {
     letters: Letters,
 }
 
-/// The frame's space for letters: what the app covers of an upright one, five parts in a hundred else.
+/// The frame's space for letters: what the app covers of an upright one, the most any of them does where none is
+/// named and it has a phone's shape, five parts in a hundred else.
 fn safe(w: &Wish, f: &Frame) -> Safe {
     match w.place {
         Some(p) if f.height > f.width => p.covers,
+        None if f.width * 16 <= f.height * 10 => WIDEST,
         _ => Safe::all(0.05),
     }
 }

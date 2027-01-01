@@ -230,8 +230,9 @@ impl Ear {
         Ok(out)
     }
 
-    /// Where each of `text`'s letters is sung: looked for in `voice`, which holds nothing but the voice, and once
-    /// more in the `whole` song ([`RATE`] samples a second). Where the two differ, neither can be believed.
+    /// Where each of `text`'s letters is sung. The model hears both the `voice` alone and the `whole` song
+    /// ([`RATE`] samples a second): the one has no band in it, the other nothing missing. Where the two do not
+    /// agree, neither can be believed.
     pub fn song(
         &self,
         whole: &[f32],
@@ -240,102 +241,131 @@ impl Ear {
         mut told: impl FnMut(f64),
         on: &RunOptions,
     ) -> Result<Song, String> {
-        let letters = self.follow(voice, voice, text, &mut told, on)?;
-        let other = self.follow(whole, voice, text, &mut told, on)?;
-        let lines = text.last().map_or(0, |l| l.line + 1);
-        let doubtful = (0..lines).map(|n| {
-            let both = letters.iter().zip(&other).filter(|b| b.0.letter.line == n);
-            let (mut all, mut off) = (0.0, 0.0);
-            for (a, b) in both {
-                all += 1.0;
-                off += f64::from((a.start - b.start).abs() > APART);
-            }
-            off > MANY * all
-        });
-        Ok(Song {
-            doubtful: doubtful.collect(),
-            letters,
-        })
+        let signs = self.signs(text);
+        if signs.signs.is_empty() {
+            return Err("none of its letters is known to the model".into());
+        }
+        let mut alone = self.chances(voice, &signs.wanted, &mut told, on)?;
+        let with_band = self.chances(whole, &signs.wanted, &mut told, on)?;
+        let steps = alone.len().min(with_band.len());
+        alone.truncate(steps);
+        if steps < 2 * signs.signs.len() {
+            return Err(format!(
+                "{} letters do not fit into {:.0} seconds",
+                signs.signs.len(),
+                voice.len() as f64 / RATE as f64
+            ));
+        }
+        Ok(together(&alone, &with_band, &signs, voice, text))
     }
 
-    /// Where each of `text`'s letters is in `heard_in`; `voice` says where somebody sings. `told`: the seconds
-    /// done.
-    pub fn follow(
-        &self,
-        heard_in: &[f32],
-        voice: &[f32],
-        text: &[Letter],
-        told: impl FnMut(f64),
-        on: &RunOptions,
-    ) -> Result<Vec<Sung>, String> {
-        // what the model knows of each letter; 0 is "no new letter"
-        let (mut wanted, mut signs, mut whose) = (vec![0usize], vec![], vec![]);
+    /// What the model knows of each letter.
+    fn signs(&self, text: &[Letter]) -> Signs {
+        let mut s = Signs {
+            wanted: vec![0],
+            signs: vec![],
+            whose: vec![],
+        };
         for (k, l) in text.iter().enumerate() {
             let sung = l.sung.as_ref().unwrap_or(&l.text);
             for c in sung.chars().flat_map(plain).flat_map(char::to_lowercase) {
                 if let Some(t) = self.tokens.get(c.encode_utf8(&mut [0; 4]) as &str) {
-                    let at = wanted.iter().position(|w| w == t);
-                    signs.push(at.unwrap_or_else(|| {
-                        wanted.push(*t);
-                        wanted.len() - 1
+                    let at = s.wanted.iter().position(|w| w == t);
+                    s.signs.push(at.unwrap_or_else(|| {
+                        s.wanted.push(*t);
+                        s.wanted.len() - 1
                     }));
-                    whose.push(k);
+                    s.whose.push(k);
                 }
             }
         }
-        if signs.is_empty() {
-            return Err("none of its letters is known to the model".into());
-        }
-        let chances = self.chances(heard_in, &wanted, told, on)?;
-        let steps = chances.len();
-        if steps < 2 * signs.len() {
-            return Err(format!(
-                "{} letters do not fit into {:.0} seconds",
-                signs.len(),
-                voice.len() as f64 / RATE as f64
-            ));
-        }
-        let loud = loudness(voice, steps);
-        let goes_on: Vec<bool> =
-            (whose.windows(2).map(|w| text[w[0]].line == text[w[1]].line)).collect();
-        let places = lay(&chances, &signs, &goes_on, &loud);
-        let (mut from, mut last) = (vec![None; text.len()], vec![0usize; text.len()]);
-        for ((a, b), k) in places.iter().zip(&whose) {
-            from[*k] = from[*k].or(Some(*a));
-            last[*k] = *b;
-        }
-        let second = |t: usize| t as f64 * STEP as f64 / RATE as f64;
-        let mut out: Vec<Sung> = vec![];
-        for (k, l) in text.iter().enumerate() {
-            let begins = |k: usize| from[k].map(|t| (second(t) - LATE).max(0.0));
-            let start = begins(k).unwrap_or_else(|| {
-                // not known to the model: between the ones that are
-                let before = (0..k).rev().find_map(|i| Some((i, begins(i)?)));
-                let after = (k + 1..text.len()).find_map(|i| Some((i, begins(i)?)));
-                match (before, after) {
-                    (Some((i, a)), Some((j, b))) => a + (b - a) * (k - i) as f64 / (j - i) as f64,
-                    (Some((i, a)), None) => a + 0.2 * (k - i) as f64,
-                    (None, Some((j, b))) => (b - 0.2 * (j - k) as f64).max(0.0),
-                    (None, None) => 0.0,
-                }
-            });
-            if let Some(b) = out.last_mut() {
-                b.end = b.end.min(start).max(b.start);
-            }
-            // held until the voice is gone; the next letter ends it before
-            let a = from[k].map_or((start / second(1)) as usize, |_| last[k] + 1);
-            let most = a + (HELD / second(1)) as usize;
-            let quiet =
-                |t: &usize| loud[*t] < SILENT && loud.get(t + 4).is_none_or(|l| *l < SILENT);
-            let end = (a..steps.min(most)).find(quiet).unwrap_or(steps.min(most));
-            out.push(Sung {
-                letter: l.clone(),
-                start,
-                end: second(end).max(start),
-            });
-        }
-        Ok(out)
+        s
     }
+}
+
+/// The letters of a text as the model knows them.
+struct Signs {
+    /// Its numbers for them, each once; 0 is "no new letter".
+    wanted: Vec<usize>,
+    /// Each sign of the text: which of `wanted`, and which letter it belongs to.
+    signs: Vec<usize>,
+    whose: Vec<usize>,
+}
+
+fn together(
+    alone: &[Vec<f32>],
+    with_band: &[Vec<f32>],
+    signs: &Signs,
+    voice: &[f32],
+    text: &[Letter],
+) -> Song {
+    let loud = loudness(voice, alone.len());
+    let a = timed(alone, signs, &loud, text);
+    let b = timed(with_band, signs, &loud, text);
+    // for each letter at each moment the hearing that is surer of it: a voice that was taken for the band is still in
+    // the whole song, and one under a loud band is clear alone
+    let both: Vec<Vec<f32>> = (alone.iter().zip(with_band))
+        .map(|(x, y)| x.iter().zip(y).map(|(x, y)| x.max(*y)).collect())
+        .collect();
+    let lines = text.last().map_or(0, |l| l.line + 1);
+    let doubtful = (0..lines).map(|n| {
+        let same = a.iter().zip(&b).filter(|s| s.0.letter.line == n);
+        let (mut all, mut off) = (0.0, 0.0);
+        for (a, b) in same {
+            all += 1.0;
+            off += f64::from((a.start - b.start).abs() > APART);
+        }
+        off > MANY * all
+    });
+    Song {
+        doubtful: doubtful.collect(),
+        letters: timed(&both, signs, &loud, text),
+    }
+}
+
+/// The likeliest time of each letter, and how long it is held.
+fn timed(chances: &[Vec<f32>], signs: &Signs, loud: &[f32], text: &[Letter]) -> Vec<Sung> {
+    let steps = chances.len();
+    let line = |k: usize| text[signs.whose[k]].line;
+    let goes_on: Vec<bool> = (1..signs.whose.len())
+        .map(|k| line(k - 1) == line(k))
+        .collect();
+    let places = lay(chances, &signs.signs, &goes_on, loud);
+    let (mut from, mut last) = (vec![None; text.len()], vec![0usize; text.len()]);
+    for ((a, b), k) in places.iter().zip(&signs.whose) {
+        from[*k] = from[*k].or(Some(*a));
+        last[*k] = *b;
+    }
+    let second = |t: usize| t as f64 * STEP as f64 / RATE as f64;
+    let mut out: Vec<Sung> = vec![];
+    for (k, l) in text.iter().enumerate() {
+        let begins = |k: usize| from[k].map(|t| (second(t) - LATE).max(0.0));
+        let start = begins(k).unwrap_or_else(|| {
+            // not known to the model: between the ones that are
+            let before = (0..k).rev().find_map(|i| Some((i, begins(i)?)));
+            let after = (k + 1..text.len()).find_map(|i| Some((i, begins(i)?)));
+            match (before, after) {
+                (Some((i, a)), Some((j, b))) => a + (b - a) * (k - i) as f64 / (j - i) as f64,
+                (Some((i, a)), None) => a + 0.2 * (k - i) as f64,
+                (None, Some((j, b))) => (b - 0.2 * (j - k) as f64).max(0.0),
+                (None, None) => 0.0,
+            }
+        });
+        if let Some(b) = out.last_mut() {
+            b.end = b.end.min(start).max(b.start);
+        }
+        // held until the voice is gone; the next letter ends it before
+        let a = from[k].map_or((start / second(1)) as usize, |_| last[k] + 1);
+        let most = a + (HELD / second(1)) as usize;
+        let quiet = |t: &usize| loud[*t] < SILENT && loud.get(t + 4).is_none_or(|l| *l < SILENT);
+        let end = (a..steps.min(most)).find(quiet).unwrap_or(steps.min(most));
+        out.push(Sung {
+            letter: l.clone(),
+            start,
+            end: second(end).max(start),
+        });
+    }
+    out
 }
 
 /// Wide Latin letters and digits as the usual ones.
