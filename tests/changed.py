@@ -4540,12 +4540,13 @@ def what_a_refusal_says_to_write_can_be_run(run):
     run.make("-stream_loop 1 -i a.mp4 -c copy", "in.mp4")
     put = {"IN": "in.mp4", "CLIP": "a.mp4", "MAIN": "a.mp4", "SMALL": "b.mp4", "OUT": "x.mp4", "OUT.mov": "x.mov",
            "WORDS.srt": "w.srt", "LOGO.png": "logo.png", "PHOTO_OR_VIDEO": "b.mp4", "A": "a.mp4", "B": "b.mp4", "C": "b.mp4",
-           "D": "a.mp4"}
+           "D": "a.mp4", "MUSIC.mp3": "one.wav"}
     wrong = ("edit a.mp4 -o x.mp4 --sample-rate 48000", "edit a.mp4 -o x.mp4 --pixelate 0,0,9,9", "edit a.mp4 -o x.mp4 --pip b.mp4",
              "edit a.mp4 -o x.mp4 --transparent", "edit a.mp4 -o x.mp4 --slowmo 0.5", "edit a.mp4 -o x.mp4 --repeat 3",
              "edit a.mp4 -o x.mp4 --backwards", "edit a.mp4 -o x.mp4 --split-screen b.mp4", "edit a.mp4 -o x.mp4 --info",
              "redact a.mp4 -o x.mp4 --region 0,0,300,80", "redact a.mp4 -o x.mp4 --x 0 --y 0 --width 30 --height 30 --mute",
              "caption a.mp4 -o x.mp4 --srt w.srt --burn", "check a.mp4 --for shorts", "make short a.mp4 --text-vertical",
+             "make short a.mp4 --music one.wav", "make short a.mp4 --speed 2",
              "mosaic a.mp4", "slideshow a.mp4")
     for call in wrong:
         hint = run(call, fails=2)["error"]["hint"]
@@ -4562,6 +4563,9 @@ def what_a_refusal_says_to_write_can_be_run(run):
     # what was to be hidden is, also where no sound is wanted
     hint = run("redact a.mp4 -o x.mp4 --x 0 --y 0 --width 30 --height 30 --mute", fails=2)["error"]["hint"]
     assert "redact IN -o HIDDEN.mp4" in hint and "audio HIDDEN.mp4 -o OUT --mute" in hint, hint
+    for option, other in (("--music", "--speed"), ("--speed", "--music")):
+        hint = run(f"make short a.mp4 {option} 2", fails=2)["error"]["hint"]
+        assert option in hint and other not in hint and "LOGO" not in hint, hint
     assert "audio IN -o OUT --sample-rate" in run("edit a.mp4 -o x.mp4 --sample-rate 48000", fails=2)["error"]["hint"]
     for call in ("export a.mp4 -o x.mp4 --preset divx", "overlay a.mp4 -o x.mp4 --text hi --platform divx"):
         assert "--max-mb" not in json.dumps(run(call, fails=2)), call
@@ -4653,6 +4657,10 @@ def a_black_picture_is_never_passed(run):
     env = listener(run, [("Say", .2, .5), ("nice", .5, .8), ("things.", .8, 1.2), ("Then", 2.9, 3.1), ("go.", 3.1, 3.3)])
     doc = run("make short dark.mp4 -o words.mp4", fails=None, env=env)
     assert doc["passed"] is False and [c["name"] for c in doc["not_passed"]] == ["picture"], doc
+    # what was left out of it is not in the clip, however bright
+    run.make("-i dark.mp4 -i a.mp4 -filter_complex [0:v][0:a][1:v][1:a]concat=n=2:v=1:a=1 -c:v libx264 -pix_fmt yuv420p -c:a aac", "later.mp4")
+    doc = run("make short later.mp4 -o words.mp4 --keep 1", fails=None, env=env)
+    assert doc["passed"] is False and [c["name"] for c in doc["not_passed"]] == ["picture"], doc
     doc = run("edit dark.mp4 -o title.mp4 --title Hello")
     assert doc["passed"] is True and any("black all the way" in n for n in doc["notes"]), doc
 
@@ -4682,6 +4690,10 @@ def the_result_has_the_call_that_puts_a_word_right(run):
         assert said == "Say kind things about Mona" and now["output"] == name[:-4] + "-fixed.mp4", (said, now["output"])
         assert abs(now["probe"]["duration"] - got["seconds"]) < .1 and now["edit"]["title"] == "On air", now["edit"]
     assert "to_fix_a_word" not in run("make short a.mp4 --captions off -o none.mp4", env=env)
+    # an output written onto its option is left out as well
+    for given in ("-oword.mp4", "--output=word.mp4", "--output word.mp4"):
+        call = run(f"make short a.mp4 {given}", env=env)["to_fix_a_word"]
+        assert call.count("word") == 1 and "word-fixed.mp4" in call, call
 
 
 @case

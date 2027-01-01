@@ -26,7 +26,9 @@ const SAID: &[(&str, &[&str], &str)] = &[
     ("caption", &["--burn", "--burn-in", "--hard"], "ffmpeg-skill caption IN --srt WORDS.srt -o OUT"),
     ("caption", &["--auto"], "ffmpeg-skill caption IN --transcribe -o OUT"),
     ("check", &["--for", "--place", "--preset"], "ffmpeg-skill check IN --platform shorts"),
-    ("make short", &["--text-vertical", "--text", "--logo", "--music", "--speed"], "ffmpeg-skill edit CLIP -o OUT --text \"ANNA\" --text-vertical --logo LOGO.png (on the clip that is made)"),
+    ("make short", &["--music"], "ffmpeg-skill edit CLIP -o OUT --music MUSIC.mp3 (on the clip that is made)"),
+    ("make short", &["--speed"], "ffmpeg-skill edit CLIP -o OUT --speed 2 (on the clip that is made)"),
+    ("make short", &["--text-vertical", "--text", "--logo"], "ffmpeg-skill edit CLIP -o OUT --text \"ANNA\" --text-vertical --logo LOGO.png (on the clip that is made)"),
 ];
 
 /// Words a caller uses for one of a choice's levels.

@@ -65,7 +65,7 @@ fn shows(
     }
     cmd.extend(["-i", path, "-map", "0:V:0"].map(String::from));
     let mut chain = vec![];
-    if let Some(s) = stretches.filter(|s| s.len() > 1 || s[0].0 > 0.0) {
+    if let Some(s) = stretches {
         let between = |s: &(f64, f64)| format!("between(t,{:.3},{:.3})", s.0, s.1);
         let all: Vec<String> = s.iter().map(between).collect();
         chain.push(format!("select='{}'", all.join("+")));
