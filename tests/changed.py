@@ -4213,16 +4213,25 @@ def what_is_finished_stays_when_a_later_file_is_stopped(run):
     if os.name == "nt":
         return
     names = [run.at / f"long_loudnorm_{t}.mp4" for t in ("streaming", "ebu-r128", "broadcast-jp")]
-    for n in names:
-        n.write_bytes(b"old")
-    p = subprocess.Popen([str(run.program), "loudness", "long.mp4", "--versions", "streaming,ebu-r128,broadcast-jp", "--overwrite"],
-                         cwd=run.at, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    # the second one stands under its name: the first is finished, and this one is still being measured
-    until = time.time() + 60
-    while names[1].read_bytes()[:3] == b"old" and p.poll() is None and time.time() < until:
-        time.sleep(0.005)
-    p.send_signal(signal.SIGINT)
-    assert p.wait(30) == 130, p.returncode
+    # the second one stands under its name and is still being measured: a busy machine can look too late, and then it is done again
+    for _ in range(20):
+        for n in names:
+            n.write_bytes(b"old")
+        p = subprocess.Popen([str(run.program), "loudness", "long.mp4", "--versions", "streaming,ebu-r128,broadcast-jp", "--overwrite"],
+                             cwd=run.at, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        until = time.time() + 300
+        while names[1].read_bytes()[:3] == b"old" and p.poll() is None and time.time() < until:
+            time.sleep(0.005)
+        assert p.poll() is None and time.time() < until, "it ended, or never came to the second one"
+        p.send_signal(signal.SIGSTOP)
+        at_work = subprocess.run(["ps", "-A", "-o", "ppid=,args="], capture_output=True, text=True, check=True).stdout.splitlines()
+        p.send_signal(signal.SIGINT)
+        p.send_signal(signal.SIGCONT)
+        assert p.wait(60) == 130, p.returncode
+        if any(x.split()[0] == str(p.pid) and names[1].name in x for x in at_work):
+            break
+    else:
+        raise AssertionError("never seen while the second one was being measured")
     assert names[0].stat().st_size > 1000, "the finished one was thrown away"
     assert names[1].read_bytes() == b"old" and names[2].read_bytes() == b"old"
     assert not [f.name for f in run.at.iterdir() if "ffskill" in f.name]
