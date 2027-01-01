@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 586" width="860" height="586" role="img" aria-label="Made, of 16: 5.8.0 13, 5.11.0 in work 14, 5.11.0 16; Calls that were refused: 5.8.0 7, 5.11.0 in work 1, 5.11.0 2; Turns until the answer: 5.8.0 44, 5.11.0 in work 36, 5.11.0 31; Time: 5.8.0 206 s, 5.11.0 in work 141 s, 5.11.0 171 s; Cost: 5.8.0 $0.32, 5.11.0 in work $0.28, 5.11.0 $0.27">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 586" width="860" height="586" role="img" aria-label="Made, of 16: 5.8.0 13, 5.11.0 in work 13, 5.11.0 15; Calls that were refused: 5.8.0 7, 5.11.0 in work 1, 5.11.0 2; Turns until the answer: 5.8.0 44, 5.11.0 in work 36, 5.11.0 31; Time: 5.8.0 206 s, 5.11.0 in work 141 s, 5.11.0 171 s; Cost: 5.8.0 $0.32, 5.11.0 in work $0.28, 5.11.0 $0.27">
 <style>
 text{font:14px system-ui,-apple-system,"Segoe UI",sans-serif;fill:#57606a}
 .h{font-size:17px;font-weight:600;fill:#1f2328} .t{font-weight:600;fill:#1f2328} .v{font-weight:600;fill:#1f2328} .m{font-size:13px}
@@ -9,8 +9,8 @@ text{font:14px system-ui,-apple-system,"Segoe UI",sans-serif;fill:#57606a}
 <text x="24" y="34" class="h">Claude Haiku 4.5, effort medium: three requests, one run with each version</text>
 <text x="24" y="79" class="t">Made, of 16</text><text x="24" y="97" class="m">more is better</text>
 <text x="290" y="77" class="m" text-anchor="end">5.8.0</text><path class="was" d="M300 64h353.5a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-353.5z"/><text x="665.5" y="77" class="m">13</text>
-<text x="290" y="103" class="m" text-anchor="end">5.11.0 in work</text><path class="was" d="M300 90h381.0a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-381.0z"/><text x="693.0" y="103" class="m">14</text>
-<text x="290" y="129" class="m" text-anchor="end">5.11.0</text><path class="now" d="M300 116h436.0a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-436.0z"/><text x="748.0" y="129" class="v">16</text>
+<text x="290" y="103" class="m" text-anchor="end">5.11.0 in work</text><path class="was" d="M300 90h353.5a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-353.5z"/><text x="665.5" y="103" class="m">13</text>
+<text x="290" y="129" class="m" text-anchor="end">5.11.0</text><path class="now" d="M300 116h408.5a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-408.5z"/><text x="720.5" y="129" class="v">15</text>
 <text x="24" y="179" class="t">Calls that were refused</text><text x="24" y="197" class="m">fewer is better</text>
 <text x="290" y="177" class="m" text-anchor="end">5.8.0</text><path class="was" d="M300 164h436.0a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-436.0z"/><text x="748.0" y="177" class="m">7</text>
 <text x="290" y="203" class="m" text-anchor="end">5.11.0 in work</text><path class="was" d="M300 190h58.9a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-58.9z"/><text x="370.9" y="203" class="m">1</text>

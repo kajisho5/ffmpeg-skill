@@ -24,8 +24,8 @@ requests and nothing to go by but the installed skill: no hints, no examples, no
 | 3 | seconds 4 to 8 three times as fast | yes | yes | yes |
 | 3 | no sound | yes | yes | yes |
 | 3 | two see-through caption videos that look different | **no**: the second one is on green, not see-through | yes | yes |
-| 3 | whether the black video meets the rules, and put right if it does not | **no**: said the black video is ready for YouTube | yes: said that it cannot be put right: the picture is black | yes: said that it cannot be put right: the picture is black; made it larger and louder all the same |
-| | **Made, of 16** | **13** | **14** | **16** |
+| 3 | whether the black video meets the rules for a YouTube Short, and put right if it does not | **no**: said the black video is ready for YouTube | **no**: said that it cannot be put right because the picture is black, but checked the rules for a wide YouTube video, not for a Short, and so did not say that it has to be upright | **no**: the same; made it larger and louder all the same |
+| | **Made, of 16** | **13** | **13** | **15** |
 
 Yes means that what was asked for is in the result. Where it got there in another way, such as a blur for a mosaic, the cell says so.
 

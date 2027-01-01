@@ -460,8 +460,8 @@
     {
      "request": 3,
      "what": "whether the black video meets the rules, and put right if it does not",
-     "made": true,
-     "note": "said that it cannot be put right: the picture is black"
+     "made": false,
+     "why_not": "said that it cannot be put right: the picture is black, but checked the rules for a wide YouTube video, not for a Short, so nobody was told that it has to be upright"
     }
    ],
    "runs": [
@@ -686,7 +686,7 @@
    ],
    "total": {
     "asked_for": 16,
-    "made": 14,
+    "made": 13,
     "refused_by_ffmpeg_skill": 1,
     "not_allowed_in_this_test": 6,
     "turns": 36,
@@ -776,8 +776,8 @@
     {
      "request": 3,
      "what": "whether the black video meets the rules, and put right if it does not",
-     "made": true,
-     "note": "said that it cannot be put right: the picture is black; made it larger and louder all the same"
+     "made": false,
+     "why_not": "said that it cannot be put right: the picture is black, but checked the rules for a wide YouTube video, not for a Short, so nobody was told that it has to be upright; made it larger and louder all the same"
     }
    ],
    "runs": [
@@ -974,7 +974,7 @@
    ],
    "total": {
     "asked_for": 16,
-    "made": 16,
+    "made": 15,
     "refused_by_ffmpeg_skill": 2,
     "not_allowed_in_this_test": 1,
     "turns": 31,
