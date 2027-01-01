@@ -105,6 +105,34 @@ pub fn renew(from: &str, to: &str) -> io::Result<()> {
     put(from, &to)
 }
 
+/// These bytes under the first of `names` nobody has, also when another run is looking for one: that name.
+pub fn first_free(names: impl Iterator<Item = String>, bytes: &[u8]) -> io::Result<String> {
+    let mut names = names.peekable();
+    let about = names.peek().cloned().unwrap_or_default();
+    let hidden = reserve(&about, None).map_err(|e| e.1)?;
+    let taken = |x: &io::Error| x.kind() == io::ErrorKind::AlreadyExists;
+    let place = |name: &str| match put_new(&hidden, name) {
+        Err(x) if !taken(&x) => {
+            // no hard links here: the name is taken empty, and the file put over it
+            File::options().write(true).create_new(true).open(name)?;
+            put(&hidden, name)
+        }
+        done => done,
+    };
+    let mut done = std::fs::write(&hidden, bytes).map(|()| about);
+    if done.is_ok() {
+        done = Err(io::Error::from(io::ErrorKind::AlreadyExists));
+        for name in names {
+            done = place(&name).map(|()| name);
+            if !done.as_ref().is_err_and(taken) {
+                break;
+            }
+        }
+    }
+    let _ = std::fs::remove_file(&hidden);
+    done
+}
+
 /// `from` as `to`, unless something came to be there.
 pub fn put_new(from: &str, to: &str) -> io::Result<()> {
     std::fs::hard_link(from, to)

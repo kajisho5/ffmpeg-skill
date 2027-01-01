@@ -13,7 +13,6 @@ use ffskill::args::{Parsed, argv, refused};
 use ffskill::runner::{basename, ffmpeg_version};
 use ffskill::state::{die, die_hint, note};
 use serde_json::{Map, Value, json};
-use std::path::Path;
 
 /// What the file calls itself, so that no other JSON is taken for one.
 const KIND: &str = "ffmpeg-skill record";
@@ -113,10 +112,15 @@ impl Former {
         let kept = pairs(&v["kept"]).filter(|k| !k.is_empty())?;
         let again = &v["again"];
         let word = |w: &Value| {
-            let on = w[4].as_u64().zip(w[5].as_bool()).map(|(page, begins)| On {
-                page: page as usize,
-                begins,
-            });
+            let on = || {
+                Some(On {
+                    page: w[4].as_u64()? as usize,
+                    begins: w[5].as_bool()?,
+                    first: w[6].as_u64()? as usize,
+                    whole: w[7].as_bool()?,
+                })
+            };
+            let on = on();
             let word = Word {
                 text: w[0].as_str()?.into(),
                 start: w[1].as_f64()?,
@@ -335,23 +339,24 @@ fn words(h: &Heard, e: &Edit, p: &Plan) -> Vec<Value> {
     // one that was corrected away goes with the word before it
     let mut next = p.on.iter();
     let mut on = p.on.first();
-    plan::written(h, e, &p.kept, &p.pause_gaps)
-        .into_iter()
-        .map(|(_, mut w)| {
+    let all = plan::written(h, e, &p.kept, &p.pause_gaps);
+    // in a pause that went: it is written where the next stretch begins, and nobody says it there
+    let moved = |w: &Word| {
+        let next = p.kept.iter().map(|k| k.0).filter(|k| *k >= w.start);
+        let end = p.kept.iter().map(|k| k.1).fold(0.0, f64::max) - 0.001;
+        (!inside(w)).then(|| next.min_by(f64::total_cmp).unwrap_or(end))
+    };
+    let moved: Vec<Option<f64>> = all.iter().map(|x| moved(&x.1)).collect();
+    all.into_iter()
+        .enumerate()
+        .map(|(n, (_, mut w))| {
             if !w.text.trim().is_empty() {
                 on = next.next();
             }
-            if !inside(&w) {
-                // in a pause that went: it is written where the next stretch begins, and nobody says it there
-                let next = p
-                    .kept
-                    .iter()
-                    .map(|k| k.0)
-                    .filter(|k| *k >= w.start)
-                    .min_by(f64::total_cmp);
-                let at =
-                    next.unwrap_or_else(|| p.kept.iter().map(|k| k.1).fold(0.0, f64::max) - 0.001);
-                (w.start, w.end) = (at - 0.01, at + 0.001);
+            if let Some(at) = moved[n] {
+                // each at a time of its own, or a correction of one would go to another
+                let behind = moved[n + 1..].iter().filter(|m| **m == Some(at)).count();
+                (w.start, w.end) = (at - 0.01 - 0.004 * behind as f64, at + 0.001);
             }
             json!([
                 w.text,
@@ -359,7 +364,9 @@ fn words(h: &Heard, e: &Edit, p: &Plan) -> Vec<Value> {
                 w.end,
                 few(w.sure as f64),
                 on.map(|o| o.page),
-                on.map(|o| o.begins)
+                on.map(|o| o.begins),
+                on.map(|o| o.first),
+                on.map(|o| o.whole)
             ])
         })
         .collect()
@@ -471,20 +478,12 @@ pub fn write(w: Work) -> String {
         .collect();
     let text = format!("{{\n{}\n}}\n", lines.join(",\n"));
     let stem = ffskill::captions::splitext_root(w.output);
-    let name = (1..)
-        .map(|n| {
-            if n == 1 {
-                format!("{stem}.record.json")
-            } else {
-                format!("{stem}.record-{n}.json")
-            }
-        })
-        .find(|n| std::fs::symlink_metadata(Path::new(n)).is_err())
-        .unwrap_or_default();
-    if let Err(x) = ffskill::files::whole_bytes(&name, text.as_bytes()) {
-        die(format!("could not write {name}: {x}"));
-    }
-    name
+    let names = (1..).map(|n| match n {
+        1 => format!("{stem}.record.json"),
+        _ => format!("{stem}.record-{n}.json"),
+    });
+    ffskill::files::first_free(names, text.as_bytes())
+        .unwrap_or_else(|x| die(format!("could not write {stem}.record.json: {x}")))
 }
 
 const HELP: &str = "\

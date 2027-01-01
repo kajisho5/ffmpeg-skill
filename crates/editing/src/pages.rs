@@ -129,7 +129,13 @@ fn parted(words: &[Word], language: &str, held: &[On], fresh: &[bool]) -> Vec<(U
         return out;
     }
     let new = held.iter().zip(fresh).filter(|x| *x.1);
-    let changed: Vec<usize> = new.map(|x| x.0.page).collect();
+    let new: Vec<usize> = new.flat_map(|x| [x.0.first, x.0.page]).collect();
+    let changed = |h: &On| new.contains(&h.page) || new.contains(&h.first);
+    // the words of a unit none of which is on a page that changes
+    let mut settled = vec![];
+    for unit in held.chunk_by(|_, next| !next.whole) {
+        settled.extend(vec![!unit.iter().any(changed); unit.len()]);
+    }
     let text: String = words.iter().map(|w| w.text.as_str()).collect();
     let mut starts = vec![];
     let mut at = 0;
@@ -140,12 +146,14 @@ fn parted(words: &[Word], language: &str, held: &[On], fresh: &[bool]) -> Vec<(U
     let mut at = 0;
     for (i, w) in words.iter().enumerate() {
         // a word model and a phrase model can disagree: a unit begins only where both cut
-        let page = |i: usize| held.get(i).map(|h| h.page);
+        let turns = |i: usize| held.get(i).map(|h| h.first) != held.get(i - 1).map(|h| h.page);
         let cut = match held.get(i) {
-            Some(h) if !changed.contains(&h.page) => h.begins,
-            _ => starts.binary_search(&at).is_ok(),
+            // what was too wide for a line came apart, and does so again at the same places
+            Some(h) if settled[i] => h.whole,
+            Some(h) if !changed(h) => h.begins || turns(i),
+            _ => starts.binary_search(&at).is_ok() || turns(i),
         };
-        let begins = cut || out.is_empty() || page(i) != page(i - 1);
+        let begins = cut || out.is_empty();
         at += w.text.chars().count();
         match out.last_mut() {
             Some((u, _)) if !begins => {
@@ -318,11 +326,14 @@ pub fn pages_held(
 ) -> (Vec<Page>, Vec<On>) {
     let (mut units, mut first): (Vec<Unit>, Vec<usize>) =
         parted(words, language, held, fresh).into_iter().unzip();
+    let whole = first.clone();
+    // the units that go on with a word the one before them began
+    let mut within = vec![false; units.len()];
     if units
         .iter()
         .any(|u| breaks::has_to_break(&u.text, width(&u.text), shape.widest))
     {
-        (units, first) = units
+        let all: Vec<(Unit, usize, bool)> = units
             .into_iter()
             .zip(first)
             .flat_map(|(u, i)| {
@@ -332,25 +343,39 @@ pub fn pages_held(
                 let parts = apart(u, shape.widest, &mut width).into_iter();
                 let parts = parts.map(|u| {
                     let (begins, mut n) = (word, signs(&u.text));
+                    let within = left < signs(&words[word].text);
                     while n >= left && word + 1 < words.len() {
                         n -= left;
                         word += 1;
                         left = signs(&words[word].text);
                     }
                     left -= n.min(left);
-                    (u, begins)
+                    (u, begins, within)
                 });
                 parts.collect::<Vec<_>>()
             })
-            .unzip();
+            .collect();
+        (units, first, within) = (vec![], vec![], vec![]);
+        for (u, i, w) in all {
+            units.push(u);
+            first.push(i);
+            within.push(w);
+        }
     }
     let n = units.len();
     if n == 0 {
         return (vec![], vec![]);
     }
     let starts = first.clone();
-    let page = |k: usize| held.get(first[k]).map(|h| h.page);
-    let turns = |k: usize| page(k) != page(k - 1);
+    let on = |w: usize| held.get(w);
+    // another page began there; within a word it is not known where, only that one did
+    let turns = |k: usize| {
+        !within[k]
+            && first[k] > 0
+            && on(first[k]).map(|h| h.first) != on(first[k] - 1).map(|h| h.page)
+    };
+    let may_turn =
+        |k: usize| turns(k) || within[k] && on(first[k]).is_some_and(|h| h.first != h.page);
     let wide: Vec<f32> = units.iter().map(|u| width(&u.text)).collect();
     let space = width("a b") - width("ab");
     // the best line break of units[a..b], as the index the second line starts at, and what it costs
@@ -421,7 +446,7 @@ pub fn pages_held(
             } else {
                 0.6
             };
-            if !held.is_empty() && b < n && !turns(b) {
+            if !held.is_empty() && b < n && !may_turn(b) {
                 // only where it does not fit
                 cost += 100.0;
             }
@@ -448,15 +473,19 @@ pub fn pages_held(
             end: units[b - 1].end,
             lines,
         });
-        begins.push(first[a]);
+        begins.push((first[a], within[a]));
         b = a;
     }
     out.reverse();
     begins.reverse();
     let on = (0..words.len())
         .map(|w| On {
-            page: begins.partition_point(|b| *b <= w).saturating_sub(1),
+            first: begins
+                .partition_point(|b| *b <= (w, false))
+                .saturating_sub(1),
+            page: begins.partition_point(|b| b.0 <= w).saturating_sub(1),
             begins: starts.binary_search(&w).is_ok(),
+            whole: whole.binary_search(&w).is_ok(),
         })
         .collect();
     // two who speak at the same time are read together, one above the other
@@ -628,6 +657,45 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_word_over_several_pages_is_on_the_same_ones_again() {
+        let mut seed = 5u64;
+        let mut chance = |n: usize| {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 33) as usize % n
+        };
+        let shape = Shape {
+            widest: 8.0,
+            lines: 2,
+            ..REEL
+        };
+        let mut split = 0;
+        for round in 0..3000 {
+            let japanese = round % 2 == 1;
+            let words: Vec<Word> = (0..3 + chance(8))
+                .map(|i| {
+                    let long = [1, 2, 4, 7, 9, 20, 34, 50][chance(8)];
+                    let sign = if japanese { "あ" } else { "a" };
+                    Word {
+                        text: sign.repeat(long),
+                        start: i as f64 * 0.5,
+                        end: i as f64 * 0.5 + 0.45,
+                        sure: 1.0,
+                    }
+                })
+                .collect();
+            let language = if japanese { "ja" } else { "en" };
+            let (first, on) = pages_held(&words, language, &shape, &[], &[], letters);
+            split += on.iter().filter(|o| o.first != o.page).count();
+            let none = vec![false; words.len()];
+            let again = pages_held(&words, language, &shape, &on, &none, letters);
+            assert_eq!(again, (first, on), "{words:?}");
+        }
+        assert!(split > 1000, "{split}");
     }
 
     fn words(text: &str, each: f64) -> Vec<Word> {
