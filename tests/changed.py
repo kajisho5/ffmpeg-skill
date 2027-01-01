@@ -3726,6 +3726,7 @@ def an_update_is_all_of_it_or_nothing(run):
     with open(Path(env["HOME"]) / "skills/ffmpeg-skill/SKILL.md", "ab") as f:
         f.write(b"\nAnd always in blue.\n")
     plain, was = was, all_of_it()
+    (Path(env["HOME"]) / "skills/ffmpeg-skill/SKILL.md").chmod(0o600)
     other = Path(env["HOME"]) / ".cursor/skills/ffmpeg-skill"
     (other / "LICENSE").unlink()
     (other / "LICENSE").mkdir()
@@ -3740,6 +3741,8 @@ def an_update_is_all_of_it_or_nothing(run):
     error = do(fails=1)["error"]
     assert "put in place" in error["message"] and "as it was before" in error["hint"], error
     assert all_of_it() == was and version_at(here) == first
+    if os.name != "nt":
+        assert (Path(env["HOME"]) / "skills/ffmpeg-skill/SKILL.md").stat().st_mode & 0o777 == 0o600
     shutil.rmtree(half)
     was = plain
     # a folder that was given by hand is known too, and so is ~/.claude where CLAUDE_CONFIG_DIR leads elsewhere
@@ -3763,6 +3766,22 @@ def an_update_is_all_of_it_or_nothing(run):
     # back, and forth again
     assert do("--rollback")["version"] == first and all_of_it() == was
     assert do("--rollback")["version"] == v10 == version_at(here)
+    # the power went while the second agent had not got it yet: the program is the newest, the instructions are not
+    half = here.parent.parent / "update-4000000001"
+    (half / "old").mkdir(parents=True)
+    shutil.copy(run.program, half / "old" / here.name)
+    (half / "old/1-SKILL.md").write_text("mine")
+    (half / "old/PLACES.txt").write_text("1-SKILL.md: somewhere\n")
+    os.utime(half, (1, 1))
+    places[-1].write_bytes(b"---\nname: ffmpeg-skill\n---\nold")
+    assert do("--check")["updated"] is False and (half / "old/1-SKILL.md").is_file()
+    doc = do()
+    kept, = map(Path, doc["kept"])
+    assert doc["updated"] is True and {f.read_bytes() for f in places} == {was[1]} and not half.exists(), doc
+    assert sorted(p.name for p in kept.iterdir()) == ["1-SKILL.md", "PLACES.txt"] and (kept / "1-SKILL.md").read_text() == "mine"
+    shutil.rmtree(kept)
+    assert do()["updated"] is False
+    assert do("--rollback")["version"] == first and do("--rollback")["version"] == v10
     assert not [p.name for p in here.parent.parent.iterdir() if p.name.startswith("update-")]
     if os.name != "nt": # called by a link with a tool's name while it is replaced: still that tool
         import fcntl

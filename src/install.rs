@@ -631,8 +631,11 @@ pub fn files_of(folder: &Path) -> [PathBuf; 2] {
     MANAGED.map(|n| folder.join(n))
 }
 
-/// The program and the files as they were: `kept` is a copy of the one, and the others are (where, what was there).
-pub fn as_before(kept: &Path, files: &[(PathBuf, Option<Vec<u8>>)]) -> io::Result<()> {
+/// A file: where it is, what is in it and who may read it, or that there is none.
+pub type Was = (PathBuf, Option<(Vec<u8>, std::fs::Permissions)>);
+
+/// The program and the files as they were: `kept` is a copy of the one.
+pub fn as_before(kept: &Path, files: &[Was]) -> io::Result<()> {
     let same = std::fs::read(own_place()).ok() == std::fs::read(kept).ok();
     let mut all = if same {
         Ok(())
@@ -640,18 +643,15 @@ pub fn as_before(kept: &Path, files: &[(PathBuf, Option<Vec<u8>>)]) -> io::Resul
         put_program(kept, &own_place())
     };
     for (at, was) in files {
-        if std::fs::read(at).ok() == *was {
+        if std::fs::read(at).ok().as_deref() == was.as_ref().map(|w| &w.0[..]) {
             continue;
         }
         let put = match was {
             None => std::fs::remove_file(at),
-            Some(text) => {
+            Some((text, who)) => {
                 let new = at.with_extension(format!("new-{}", std::process::id()));
                 let put = ffskill::os::write_private(&new.to_string_lossy(), text)
-                    .and_then(|()| match std::fs::metadata(at) {
-                        Ok(m) => std::fs::set_permissions(&new, m.permissions()),
-                        Err(_) => Ok(()),
-                    })
+                    .and_then(|()| std::fs::set_permissions(&new, who.clone()))
                     .and_then(|()| std::fs::rename(&new, at));
                 put.inspect_err(|_| {
                     let _ = std::fs::remove_file(&new);

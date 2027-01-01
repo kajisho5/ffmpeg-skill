@@ -5,7 +5,7 @@
 // opens and names files with the system's own means: a lock, a log, the program itself put in place
 #![allow(clippy::disallowed_methods)]
 
-use crate::install::{agents_with_it, as_before, files_of, own_place, writes_outside};
+use crate::install::{Was, agents_with_it, as_before, files_of, own_place, writes_outside};
 use crate::make::listen::own_folder;
 use crate::setup::fetch;
 use ffskill::args::{Ty, Val, apply_common, common_of, opt, parse_opts, refused};
@@ -211,7 +211,10 @@ struct Work(PathBuf);
 
 impl Work {
     fn new() -> Result<Work, Wrong> {
-        let d = own_folder().join(format!("update-{}", std::process::id()));
+        // the number of a process comes back: what a stopped update had kept stays
+        let named = |id: u32| own_folder().join(format!("update-{id}"));
+        let mut all = (std::process::id()..).map(named);
+        let d = all.find(|d| !half_done(d)).unwrap_or_default();
         let _ = std::fs::remove_dir_all(&d);
         // what somebody wrote into their instructions is for nobody else to read
         private_folders(&d.to_string_lossy()).map_err(|e| {
@@ -351,8 +354,10 @@ fn switch(new: &Path, work: &Path) -> Result<Vec<String>, Wrong> {
     let unchanged = |what: String| (what, "nothing was changed".to_string());
     let mut files = vec![];
     for f in folders.iter().flat_map(|d| files_of(d)) {
-        let was = match std::fs::read(&f) {
-            Ok(text) => Some(text),
+        let was =
+            std::fs::read(&f).and_then(|text| Ok((text, std::fs::metadata(&f)?.permissions())));
+        let was = match was {
+            Ok(was) => Some(was),
             Err(e) if e.kind() == ErrorKind::NotFound => None,
             Err(e) => {
                 return Err(unchanged(format!("{} cannot be read: {e}", f.display())));
@@ -395,10 +400,10 @@ fn switch(new: &Path, work: &Path) -> Result<Vec<String>, Wrong> {
 
 /// The files as they are, in `folder`, each with a number, and where they were in PLACES.txt: should they not come
 /// back by themselves, somebody can put them back.
-fn written_down(folder: &Path, files: &[(PathBuf, Option<Vec<u8>>)]) -> std::io::Result<()> {
+fn written_down(folder: &Path, files: &[Was]) -> std::io::Result<()> {
     let mut places = String::new();
     for (i, (at, was)) in files.iter().enumerate() {
-        if let Some(text) = was {
+        if let Some((text, _)) = was {
             let name = at.file_name().unwrap_or_default().to_string_lossy();
             let name = format!("{}-{name}", i + 1);
             std::fs::write(folder.join(&name), text)?;
@@ -490,9 +495,13 @@ fn now() -> u64 {
 /// work and never in its way; and what the last one did is said once.
 pub fn by_itself(speaks: bool) {
     let all = known();
-    if speaks && let Some(what) = all["tell"].as_str() {
-        eprintln!("note: {what}");
-        let _ = note(&[("tell", Value::Null)]);
+    if speaks && all["tell"].is_string() {
+        // taken out in one go: of several runs that begin together, one says it
+        let mut what = Value::Null;
+        let _ = change(|all| what = all["tell"].take());
+        if let Some(what) = what.as_str() {
+            eprintln!("note: {what}");
+        }
     }
     let limited = var(ffskill::bounds::ROOTS_ENV).is_some() || var("CI").is_some();
     if all["auto"] != true || limited || all["next"].as_u64().is_some_and(|t| now() < t) {
@@ -571,13 +580,27 @@ fn told(agents: &[String]) -> Option<String> {
     })
 }
 
-fn take(here: Option<Version>, look_only: bool, alone: bool) -> Result<Answer, Wrong> {
+/// `half`: what an update left that was stopped while it put things in place. The program can be the newest then and
+/// the instructions of an agent not: it is done again, all of it.
+fn take(
+    here: Option<Version>,
+    half: &[PathBuf],
+    look_only: bool,
+    alone: bool,
+) -> Result<Answer, Wrong> {
     let work = Work::new()?;
     let (v, archive, sum) = newest(&work.0)?;
     let doc = |updated: bool| json!({"from": here.map(said), "version": here.map(said), "newest": said(v), "updated": updated});
     let old = here.map_or("a version that does not run".into(), said);
-    if here.is_some_and(|h| h >= v) {
+    let again = !half.is_empty() && here == Some(v);
+    if here.is_some_and(|h| h >= v) && !again {
         let line = format!("ffmpeg-skill {old} is the newest");
+        return Ok((vec![line], doc(false)));
+    }
+    if look_only && again {
+        let line = format!(
+            "ffmpeg-skill {old} is the newest, but the update to it was stopped half way; `ffmpeg-skill update` finishes it"
+        );
         return Ok((vec![line], doc(false)));
     }
     if look_only {
@@ -613,7 +636,11 @@ fn take(here: Option<Version>, look_only: bool, alone: bool) -> Result<Answer, W
     })?;
     let agents = switch(&new, &work.0).inspect_err(tell)?;
     let _ = note(&[("skip", Value::Null)]);
+    let kept: Vec<PathBuf> = half.iter().map(|d| set_aside(d, again)).collect();
     let mut lines = vec![format!("ffmpeg-skill {old} -> {}", said(v))];
+    lines.extend(kept.iter().map(|d| {
+        format!("the last update was stopped half way; the instructions as they were before it are in {}", d.display())
+    }));
     lines.extend(told(&agents));
     let other = another(v);
     lines.extend(other.clone());
@@ -622,10 +649,34 @@ fn take(here: Option<Version>, look_only: bool, alone: bool) -> Result<Answer, W
     let mut doc = doc(true);
     doc["version"] = json!(said(v));
     doc["agents"] = json!(agents);
+    if !kept.is_empty() {
+        doc["kept"] = json!(kept);
+    }
     if let Some(w) = other {
         doc["warnings"] = json!([w]);
     }
     Ok((lines, doc))
+}
+
+/// What a stopped update had kept: the instructions stay where somebody finds them. With `goes_back` its program is
+/// the one `--rollback` goes to, for the one that was replaced just now is the same as the new one.
+fn set_aside(half: &Path, goes_back: bool) -> PathBuf {
+    let old = half.join("old");
+    let program = old.join(ffskill::os::program("ffmpeg-skill"));
+    if goes_back {
+        let _ = std::fs::rename(&program, before());
+    } else {
+        let _ = std::fs::remove_file(&program);
+    }
+    let id = half.file_name().unwrap_or_default().to_string_lossy();
+    let safe = own_folder().join(format!("before-{id}-{}", now()));
+    match std::fs::rename(&old, &safe) {
+        Ok(()) => {
+            let _ = std::fs::remove_dir_all(half);
+            safe
+        }
+        Err(_) => old,
+    }
 }
 
 fn auto(on: bool, here: Option<Version>) -> Result<Answer, Wrong> {
@@ -704,9 +755,13 @@ pub fn main() {
         );
     }
     let only = lock_file("updating");
-    let busy = only
-        .as_ref()
-        .is_some_and(|f| matches!(f.try_lock(), Err(TryLockError::WouldBlock)));
+    let turn = only.as_ref().map(File::try_lock);
+    let busy = matches!(turn, Some(Err(TryLockError::WouldBlock)));
+    // only who has the lock knows that no other update is at work on them
+    let half: Vec<PathBuf> = match turn {
+        Some(Ok(())) => works().map(|e| e.path()).filter(|d| half_done(d)).collect(),
+        _ => vec![],
+    };
     if only.is_some() && !busy {
         stopped().iter().for_each(|d| {
             let _ = std::fs::remove_dir_all(d);
@@ -724,7 +779,7 @@ pub fn main() {
     } else if a.flag("rollback") {
         rollback(here)
     } else {
-        take(here, a.flag("check"), alone)
+        take(here, &half, a.flag("check"), alone)
     };
     match did {
         Err((why, hint)) => die_hint(why, hint),
@@ -750,14 +805,21 @@ pub fn main() {
     }
 }
 
-/// Folders of updates that were stopped half way; one that somebody looks into now is younger.
+/// Whether an update was stopped between keeping what is here and being done: both are gone from a finished one.
+fn half_done(work: &Path) -> bool {
+    let old = work.join("old");
+    old.join("PLACES.txt").is_file() && old.join(ffskill::os::program("ffmpeg-skill")).is_file()
+}
+
+/// Folders of updates that were stopped before they changed anything; one that somebody looks into now is younger.
 fn stopped() -> Vec<PathBuf> {
     let old = |e: &std::fs::DirEntry| {
         let at = e.metadata().and_then(|m| m.modified()).ok();
         let age = at.and_then(|t| t.elapsed().ok());
         age.is_some_and(|a| a > Duration::from_secs(3600))
     };
-    works().filter(old).map(|e| e.path()).collect()
+    let all = works().filter(old).map(|e| e.path());
+    all.filter(|d| !half_done(d)).collect()
 }
 
 fn works() -> impl Iterator<Item = std::fs::DirEntry> {
