@@ -5,7 +5,8 @@ name: tests
 # In a pull request a check that passed before is left out while nothing it depends on has changed: what that is, and
 # the commands themselves, are in .github/scripts/once.py. The weekly round and one started by hand leave nothing out.
 # GitHub shows a pull request what was remembered in itself and on main, and nothing from another pull request: so main
-# has a round of its own after each merge, which leaves out what passed there before.
+# has a round of its own after each merge, which leaves out what passed there before. A job looks for its own memory and
+# for no other job's: what it finds in the pull request hides what main has.
 on:
   push:
     branches: [main]
@@ -68,9 +69,7 @@ jobs:
         with:
           path: .passed
           key: passed-linux-rust-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            passed-linux-rust-
-            passed-linux-
+          restore-keys: passed-linux-rust-
       - id: ask
         run: python .github/scripts/once.py ask clippy test text >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/ffmpeg
@@ -118,9 +117,7 @@ jobs:
         with:
           path: .passed
           key: passed-linux-${{ matrix.part.name }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            passed-linux-${{ matrix.part.name }}-
-            passed-linux-
+          restore-keys: passed-linux-${{ matrix.part.name }}-
       - id: ask
         run: python .github/scripts/once.py ask ${{ matrix.part.checks }} >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/ffmpeg
@@ -213,9 +210,7 @@ jobs:
         with:
           path: .passed
           key: passed-${{ matrix.os }}-${{ matrix.part.name }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            passed-${{ matrix.os }}-${{ matrix.part.name }}-
-            passed-${{ matrix.os }}-
+          restore-keys: passed-${{ matrix.os }}-${{ matrix.part.name }}-
       - id: ask
         run: python .github/scripts/once.py ask ${{ matrix.part.checks }} >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/ffmpeg
