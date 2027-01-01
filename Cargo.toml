@@ -21,7 +21,7 @@ miniz_oxide = "0.9"
 tiny-skia = "0.12"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
-sha2 = "0.10.9"
+sha2 = "0.11.3"
 unicode-normalization = "0.1"
 unicode-segmentation = "1.14"
 caseless = "0.2.2"
@@ -30,7 +30,7 @@ pinyin = { version = "0.11.0", default-features = false, features = ["plain"] }
 
 # musl's own memory asks the system for every large block anew, a fifth of the time listening takes
 [target.'cfg(target_env = "musl")'.dependencies]
-mimalloc = { version = "0.1.52", default-features = false }
+mimalloc = { version = "3.7.3", default-features = false }
 
 [workspace]
 members = ["crates/editing", "crates/in-page", "crates/senses"]
