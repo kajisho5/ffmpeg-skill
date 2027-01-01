@@ -244,7 +244,7 @@ fn beside(
 }
 
 /// The script's words, and which piece of it each belongs to: a sentence, a line, what stands in brackets.
-fn pieces(script: &str, language: &str) -> Vec<(String, usize)> {
+fn pieces(script: &str, language: &str, numbers: bool) -> Vec<(String, usize)> {
     let mut out: Vec<(String, usize)> = vec![];
     let mut piece = 0;
     for line in script.lines() {
@@ -263,10 +263,16 @@ fn pieces(script: &str, language: &str) -> Vec<(String, usize)> {
                 open = true;
                 piece += 1;
             }
-            if let Some(last) = out[begin..].last().filter(|l| numbered(&l.0, w)) {
-                piece = last.1;
+            let here = &out[begin..];
+            let inside = here.len() > 1 && here[here.len() - 2].1 == here[here.len() - 1].1;
+            match here.last() {
+                Some(last) if numbered(&last.0, w) && (inside || numbers) => {
+                    piece = last.1;
+                    let last = out.len() - 1;
+                    out[last].0 = format!("{} {w}", out[last].0);
+                }
+                _ => out.push((w.to_string(), piece)),
             }
-            out.push((w.to_string(), piece));
             let bare = w
                 .trim_end()
                 .trim_end_matches(['"', '\'', '”', '’', '」', '』']);
@@ -299,7 +305,14 @@ fn pieces(script: &str, language: &str) -> Vec<(String, usize)> {
     joined
 }
 
-/// "No. 5": the first is neither a "no" nor the end of a sentence.
+/// Whether "No." is read aloud somewhere, so that one at the beginning of a sentence is no answer either.
+fn numbers(heard: &[Word]) -> bool {
+    let is =
+        |w: &Word| ["number", "numbers"].contains(&&*letters(&w.text).iter().collect::<String>());
+    heard.iter().any(is)
+}
+
+/// "No. 5" in the middle of a sentence: the first is neither a "no" nor the end of one. "No. 20 years later" is.
 fn numbered(word: &str, next: &str) -> bool {
     let next = next.trim_start_matches(|c: char| !c.is_alphanumeric());
     let word = word
@@ -382,6 +395,7 @@ fn nots_and_others(words: &[&str], language: &str) -> (Places, Places) {
             "別墅",
             "不过",
             "不過",
+            "不管",
             "不仅",
             "不僅",
             "不但",
@@ -430,7 +444,7 @@ fn nots_and_others(words: &[&str], language: &str) -> (Places, Places) {
             .iter()
             .enumerate()
             .flat_map(|(n, w)| w.chars().map(move |c| (c, n)))
-            .filter(|c| !c.0.is_whitespace())
+            .filter(|c| c.0.is_alphanumeric())
             .collect();
         let long = |i: usize, of: &[&str]| {
             let is = |w: &&&str| {
@@ -440,13 +454,20 @@ fn nots_and_others(words: &[&str], language: &str) -> (Places, Places) {
             of.iter().filter(is).map(|w| w.chars().count()).max()
         };
         let (mut out, mut none, mut i) = (vec![], vec![], 0);
-        // 不过 is "but" and 不过去 "not go over"
+        // 不过 is "but" and 不过去 "not go over", but 不过去年 "but last year"; 非常 is "very" and 非常规 "unusual"
         let verb = |i: usize, n: usize| {
             let its: String = all[i..i + n].iter().map(|c| c.0).collect();
-            let next = all.get(i + n).map_or(' ', |c| c.0);
+            let next = |n: usize| all.get(i + n).map_or(' ', |c| c.0);
             match its.as_str() {
-                "不过" | "不過" => "去来來关關".contains(next),
-                "非常" => "规規务務任".contains(next),
+                "不过" | "不過" => {
+                    "去来來关關".contains(next(n)) && " 了的吧啊呢吗嗎".contains(next(n + 1))
+                }
+                "非常" => match next(n) {
+                    '规' | '規' => !"范範".contains(next(n + 1)),
+                    '务' | '務' => !"实實".contains(next(n + 1)),
+                    '任' => next(n + 1) != '性',
+                    _ => false,
+                },
                 _ => false,
             }
         };
@@ -472,56 +493,93 @@ fn nots_and_others(words: &[&str], language: &str) -> (Places, Places) {
         let w = w.trim_matches(|c: char| !c.is_alphanumeric());
         if korean {
             let sure = ["틀림없", "끊임없", "어김없"].iter().any(|x| w.contains(x));
-            // 안 is written with the verb behind it as often as not
-            let other = [
-                "안녕",
-                "안내",
-                "안전",
-                "안경",
-                "안에",
-                "안쪽",
-                "안과",
-                "안개",
-                "안심",
-                "안정",
-                "안방",
-                "안부",
-                "안팎",
-                "안주",
-                "안타",
-                "안색",
-                "안무",
-                "안목",
-                "안건",
-                "안보",
-                "안이",
-                "안으로",
-                "안의",
-                "안은",
-                "안을",
-                "안도",
-                "안마",
-                "안테나",
-                "안드로",
-                "안고",
-                "안아",
-                "안았",
-                "안겨",
-                "안겼",
-                "안긴",
-                "안착",
-                "안치",
-                "안락",
-                "안식",
-                "안약",
-                "안구",
-                "안면",
-                "안산",
-                "안양",
-                "안동",
-                "안성",
+            // 안 is written with the verb behind it as often as not, and begins names and other words: 안나, 안내
+            let verbs = [
+                "안가",
+                "안갔",
+                "안갈",
+                "안갑",
+                "안간다",
+                "안해",
+                "안했",
+                "안할",
+                "안합",
+                "안한",
+                "안하",
+                "안돼",
+                "안되",
+                "안된",
+                "안됐",
+                "안됩",
+                "안될",
+                "안먹",
+                "안와",
+                "안왔",
+                "안올",
+                "안옵",
+                "안온",
+                "안좋",
+                "안보여",
+                "안보이",
+                "안봐",
+                "안봤",
+                "안볼",
+                "안봅",
+                "안나와",
+                "안나왔",
+                "안나오",
+                "안나가",
+                "안나갔",
+                "안써",
+                "안썼",
+                "안쓴",
+                "안쓸",
+                "안샀",
+                "안사요",
+                "안자요",
+                "안잤",
+                "안맞",
+                "안믿",
+                "안춥",
+                "안덥",
+                "안아파",
+                "안아프",
+                "안어려",
+                "안힘들",
+                "안비싸",
+                "안비쌌",
+                "안중요",
+                "안괜찮",
+                "안그래",
+                "안그랬",
+                "안들려",
+                "안들리",
+                "안들었",
+                "안걸려",
+                "안걸렸",
+                "안울",
+                "안열",
+                "안닫",
+                "안팔",
+                "안멀",
+                "안늦",
+                "안끝",
+                "안떠",
+                "안싫",
+                "안바빠",
+                "안읽",
+                "안만나",
+                "안만났",
+                "안만들",
+                "안마셔",
+                "안마셨",
+                "안됀",
+                "안줘",
+                "안줬",
+                "안줄",
             ];
-            return w.starts_with('안') && !other.iter().any(|x| w.starts_with(x))
+            return w == "안"
+                || verbs.iter().any(|x| w.starts_with(x))
                 || w.starts_with('못')
                 || w.contains('않')
                 || w.contains('없') && !sure
@@ -529,7 +587,11 @@ fn nots_and_others(words: &[&str], language: &str) -> (Places, Places) {
         }
         list.contains(&w) || w.ends_with("n't")
     };
-    let number = |n: usize| words.get(n + 1).is_some_and(|w| numbered(words[n], w));
+    let number = |n: usize| {
+        let before = n.checked_sub(1).map(|n| words[n].trim_end());
+        before.is_some_and(|w| !w.ends_with(['.', '!', '?', '…']))
+            && words.get(n + 1).is_some_and(|w| numbered(words[n], w))
+    };
     let its = words
         .iter()
         .enumerate()
@@ -830,7 +892,8 @@ fn in_both(
         let sound = group.heard.map_or(0..0, |(a, b)| a..b + 1);
         let sound: Vec<&Word> = sound.filter(|n| !free[*n]).map(|n| &heard[n]).collect();
         let sound_text = join(sound.iter().map(|w| w.text.as_str()).collect());
-        let before = rows.last().map_or(0.0, |r| r.end);
+        let before = rows.last().map(|r| r.end);
+        let before = before.or(heard.get(at).map(|w| w.start)).unwrap_or(0.0);
         let (start, end) = match (&sound[..], &its[..]) {
             ([a, ..], _) => (a.start, sound.iter().map(|w| w.end).fold(a.end, f64::max)),
             (_, [a, ..]) => (words[*a].start, words[its[its.len() - 1]].end),
@@ -861,7 +924,7 @@ pub fn spelled(heard: &[Word], script: &str, language: &str, spoken_only: bool) 
     // an um is no word of the script, wrongly heard, unless the script has it
     let ums = crate::heard::ums(language);
     let whole = |t: &str| letters(t).iter().collect::<String>();
-    let its: Vec<String> = pieces(script, language)
+    let its: Vec<String> = pieces(script, language, numbers(heard))
         .iter()
         .map(|p| whole(&p.0))
         .collect();
@@ -880,6 +943,21 @@ pub fn spelled(heard: &[Word], script: &str, language: &str, spoken_only: bool) 
             .map(|w| only_heard(w.0, w.1, false, "hesitation")),
     );
     all.rows.sort_by_key(|r| r.at);
+    // what nobody said has no time of its own: it stands between its neighbours
+    for i in (1..all.rows.len()).rev() {
+        let behind = all.rows[i].start;
+        let row = &mut all.rows[i - 1];
+        if row.heard.is_empty() && row.start > behind {
+            (row.start, row.end) = (behind, behind);
+        }
+    }
+    for i in 1..all.rows.len() {
+        let before = all.rows[i - 1].start;
+        let row = &mut all.rows[i];
+        if row.heard.is_empty() && row.start < before {
+            (row.start, row.end) = (before, row.end.max(before));
+        }
+    }
     all
 }
 
@@ -898,7 +976,7 @@ fn beside_each_other(heard: &[Word], script: &str, language: &str, spoken_only: 
             ));
         }
     }
-    let pieces = pieces(script, language);
+    let pieces = pieces(script, language, numbers(heard));
     let (mut b, mut spans) = (vec![], vec![]);
     for (w, _) in &pieces {
         let from = b.len();
@@ -1204,7 +1282,16 @@ fn beside_each_other(heard: &[Word], script: &str, language: &str, spoken_only: 
             let run: Vec<usize> = (v.0..=v.1)
                 .filter(|n| order.binary_search(n).is_ok())
                 .collect();
-            if run.iter().all(|n| free[*n]) && twice(&run, &order) {
+            // said twice: one of them is enough to name it
+            let at = order.partition_point(|n| *n < run[0]);
+            let same = |from: usize| {
+                let its = order.get(from..from + run.len())?;
+                let equal = its.iter().zip(&run).all(|(x, y)| sounds[*x] == sounds[*y]);
+                equal.then(|| !free[its[0]])
+            };
+            let before = at.checked_sub(run.len()).and_then(same).is_some();
+            let behind = same(at + run.len()) == Some(true);
+            if run.iter().all(|n| free[*n]) && (before || behind) {
                 continue;
             }
             let has = |n: &usize| own(its[*n], &read).iter().any(|w| (v.0..=v.1).contains(w));
@@ -1330,8 +1417,10 @@ fn beside_each_other(heard: &[Word], script: &str, language: &str, spoken_only: 
                         w.text = closed(&w.text, marks(&script));
                     }
                     if *n == x {
-                        let bare = script.trim_start_matches(|c: char| !c.is_alphanumeric());
-                        w.text.insert_str(0, &script[..script.len() - bare.len()]);
+                        let opens = |c: char| "¿¡\"'“‘„«「『（([【".contains(c);
+                        let bare = script.trim_start_matches(opens);
+                        let its = &script[..script.len() - bare.len()];
+                        w.text = format!("{its}{}", w.text.trim_start().trim_start_matches(opens));
                     }
                     words.push((w, sounds[*n].len(), true));
                 }
@@ -1405,7 +1494,8 @@ fn beside_each_other(heard: &[Word], script: &str, language: &str, spoken_only: 
         (0..pieces.len())
             .map(|n| {
                 let p = pieces[n].1;
-                let its = own(n, &read);
+                let mut its = own(n, &read);
+                its.retain(|w| !free[*w]);
                 let met = its.iter().min().copied().zip(its.iter().max().copied());
                 let gone = skipped[n] || gone.contains(&p) && instead[p].is_none();
                 let turned = turned
@@ -2135,6 +2225,62 @@ mod tests {
                 false,
                 "Bus No. 5 leaves now.",
             ),
+            (
+                "안젤라 씨가 왔어요",
+                "안젤라 씨가 왔어요.",
+                "ko",
+                false,
+                "안젤라 씨가 왔어요.",
+            ),
+            (
+                "앤젤라 씨가 왔어요",
+                "안젤라 씨가 왔어요.",
+                "ko",
+                false,
+                "안젤라 씨가 왔어요.",
+            ),
+            (
+                "但 关于 价格 我们 下次 再说",
+                "不过关于价格，我们下次再说。",
+                "zh",
+                false,
+                "不过关于价格，我们下次再说。",
+            ),
+            (
+                "他 的 操作 很 规范",
+                "他的操作非常规范。",
+                "zh",
+                false,
+                "他的操作非常规范。",
+            ),
+            (
+                "无论 天气 怎么样 我们 都 出发",
+                "不管天气怎么样，我们都出发。",
+                "zh",
+                false,
+                "不管天气怎么样，我们都出发。",
+            ),
+            (
+                "¿Siempre vienes?",
+                "¿Nunca vienes?",
+                "es",
+                false,
+                "¿Siempre vienes?",
+            ),
+            (
+                "number five leaves now",
+                "No. 5 leaves now.",
+                "en",
+                false,
+                "No. 5 leaves now.",
+            ),
+            (
+                "is it over? No, 20 years later it still stands",
+                "Is it over? No. 20 years later it still stands.",
+                "en",
+                false,
+                "Is it over? No. 20 years later it still stands.",
+            ),
             ("저는 안가요", "저는 가요.", "ko", false, "저는 안가요."),
             ("안내 말씀", "안내 말씀.", "ko", false, "안내 말씀."),
             (
@@ -2174,6 +2320,23 @@ mod tests {
             ("bus number five leaves now", "Bus No. 5 leaves now.", "en"),
             ("人 が すくない です", "人が少ないです。", "ja"),
             ("てんない は 広い です", "店内は広いです。", "ja"),
+            ("앤젤라 씨가 왔어요", "안젤라 씨가 왔어요.", "ko"),
+            (
+                "但 关于 价格 我们 下次 再说",
+                "不过关于价格，我们下次再说。",
+                "zh",
+            ),
+            ("他 的 操作 很 规范", "他的操作非常规范。", "zh"),
+            (
+                "无论 天气 怎么样 我们 都 出发",
+                "不管天气怎么样，我们都出发。",
+                "zh",
+            ),
+            (
+                "is it over? No, 20 years later it still stands",
+                "Is it over? No. 20 years later it still stands.",
+                "en",
+            ),
         ] {
             assert!(
                 spelled(&said(heard), script, language, false)
@@ -2182,6 +2345,27 @@ mod tests {
                 "{script}"
             );
         }
+        let s = spelled(
+            &said("we will not not ship on friday"),
+            "We will ship on Friday.",
+            "en",
+            false,
+        );
+        assert_eq!(s.opposite.len(), 1, "{}", text(&s));
+        let s = spelled(
+            &said("um welcome back everyone"),
+            "# Episode 4\nWelcome back, everyone.",
+            "en",
+            false,
+        );
+        assert!(
+            s.rows.windows(2).all(|r| r[0].start <= r[1].start),
+            "{:?}",
+            s.rows
+                .iter()
+                .map(|r| (r.start, &r.script))
+                .collect::<Vec<_>>()
+        );
         let heard = said("thank you welcome back we won't ship on friday");
         let s = spelled(&heard, "Welcome back. We will ship on Friday.", "en", false);
         assert_eq!(
@@ -2363,6 +2547,7 @@ mod tests {
                         .map(|r| r.at)
                         .collect();
                     its.windows(2).any(|w| w[0] > w[1])
+                        || s.rows.windows(2).any(|r| r[0].start > r[1].start + 1e-9)
                 }),
                 (
                     "time",
