@@ -24,7 +24,7 @@ over every sleeping street
 ```
 
 - A line in square brackets is a heading. It is not shown.
-- A word that is sung in another way than it is usually read can have its reading after it, in 《 》. The reading is not shown.
+- A word in kanji that is sung in another way than it is usually read can have its reading after it, in 《 》. The reading is not shown.
 
 Each line comes half a second before it is sung, where there is room.
 

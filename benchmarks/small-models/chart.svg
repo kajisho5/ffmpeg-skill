@@ -17,7 +17,7 @@ text{font:14px system-ui,-apple-system,"Segoe UI",sans-serif;fill:#57606a}
 <text x="290" y="229" class="m" text-anchor="end">5.8.0</text><path class="was" d="M300 216h436.0a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-436.0z"/><text x="748.0" y="229" class="m">7</text>
 <text x="290" y="255" class="m" text-anchor="end">5.11.0 in work</text><path class="was" d="M300 242h58.9a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-58.9z"/><text x="370.9" y="255" class="m">1</text>
 <text x="290" y="281" class="m" text-anchor="end">5.11.0</text><path class="was" d="M300 268h121.7a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-121.7z"/><text x="433.7" y="281" class="m">2</text>
-<text x="290" y="307" class="m" text-anchor="end">5.13.0 in work</text><path class="was" d="M300 294h-1.0a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h--1.0z"/><text x="311.0" y="307" class="m">0</text>
+<text x="290" y="307" class="m" text-anchor="end">5.13.0 in work</text><text x="311.0" y="307" class="m">0</text>
 <text x="290" y="333" class="m" text-anchor="end">5.13.0</text><path class="now" d="M300 320h184.6a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-184.6z"/><text x="496.6" y="333" class="v">3</text>
 <text x="24" y="383" class="t">Turns until the answer</text><text x="24" y="401" class="m">fewer is better</text>
 <text x="290" y="381" class="m" text-anchor="end">5.8.0</text><path class="was" d="M300 368h436.0a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-436.0z"/><text x="748.0" y="381" class="m">44</text>

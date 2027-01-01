@@ -5161,6 +5161,11 @@ def what_somebody_who_asked_for_the_wrong_thing_is_told(run):
         assert "'my cover.jpg'@0-8" in said and abs(long("cover.mp4") - 3) < .1, said
         again = run(f'edit "my cover.jpg@0-8" {more} -o cover.mp4 --overwrite')
         assert abs(long("cover.mp4") - 8) < .1 and "stands for" not in " ".join(again.get("notes") or []), again
+    # twice as fast it takes twice the picture
+    said = " ".join(run('edit "my cover.jpg" --audio song.wav --speed 2 -o cover.mp4 --overwrite')["notes"])
+    assert "'my cover.jpg'@0-16" in said and "stands for 1.5 s" in said and abs(long("cover.mp4") - 1.5) < .1, said
+    run('edit "my cover.jpg@0-16" --audio song.wav --speed 2 -o cover.mp4 --overwrite')
+    assert abs(long("cover.mp4") - 8) < .1, long("cover.mp4")
     # two sounds or a video with one: nothing of that kind is meant
     assert "under a video with --audio" in run("edit a.mp4 one.wav -o clip2.mp4", fails=1)["error"]["hint"]
     # an upright video of three minutes at most becomes a Short on YouTube, which has other rules; a wide one does not

@@ -11,9 +11,7 @@ const AFTER: f64 = 0.4;
 /// What is sung in one cue.
 #[derive(Default)]
 pub struct Sung {
-    /// So many letters that count belong to a word that began in the cue before.
-    skip: usize,
-    /// How many letters that count each has, and when it is sung.
+    /// How many letters that count each has here, and when it is sung.
     letters: Vec<(usize, f64, f64)>,
 }
 
@@ -66,20 +64,21 @@ fn roomy(cues: &mut [Cue]) {
 }
 
 /// The times of the laid out cues from the letters they hold: a long line can have become two. What is sung
-/// in each comes back.
-pub fn timed(cues: &mut [Cue], song: &Song, room: Room) -> Vec<Sung> {
+/// in each comes back. What is over before the picture begins is taken out.
+pub fn timed(cues: &mut Vec<Cue>, song: &Song, room: Room) -> Vec<Sung> {
     let offset = room.offset;
     let many = |l: &Letter| l.text.chars().filter(|c| counts(*c)).count();
-    let flat: Vec<(char, usize, bool)> = (song.letters.iter().enumerate())
+    // each with its letter or word, and where in that it stands
+    let flat: Vec<(char, usize, usize)> = (song.letters.iter().enumerate())
         .flat_map(|(k, l)| {
             let all = l.text.chars().filter(|c| counts(*c)).enumerate();
-            all.map(move |(i, c)| (c, k, i == 0))
+            all.map(move |(i, c)| (c, k, i))
         })
         .collect();
-    let shown = |f: &(char, usize, bool)| song.letters[f.1].line >= room.gone;
+    let shown = |f: &(char, usize, usize)| song.letters[f.1].line >= room.gone;
     let mut at = flat.iter().position(shown).unwrap_or(flat.len());
     let mut out = vec![];
-    let (mut spans, mut which) = (vec![], vec![]);
+    let (mut spans, mut which, mut over) = (vec![], vec![], vec![]);
     for (n, cue) in cues.iter().enumerate() {
         let here: Vec<char> = strip_markup(&cue.2)
             .chars()
@@ -98,17 +97,23 @@ pub fn timed(cues: &mut [Cue], song: &Song, room: Room) -> Vec<Sung> {
             continue;
         };
         at = from + here.len();
-        let of = &flat[from..at];
-        let begins = of.iter().filter(|f| f.2).map(|f| &song.letters[f.1]);
-        out.push(Sung {
-            skip: of.iter().take_while(|f| !f.2).count(),
-            letters: begins
-                .map(|l| (many(l), l.start + offset, l.end + offset))
-                .collect(),
+        // a word that did not fit into a line goes on in the next cue, each with its part of the time
+        let parts = flat[from..at].chunk_by(|a, b| a.1 == b.1).map(|part| {
+            let l = &song.letters[part[0].1];
+            let of = |n: usize| {
+                let done = n as f64 / many(l) as f64;
+                l.start + (l.end - l.start) * done + offset
+            };
+            (part.len(), of(part[0].2), of(part[0].2 + part.len()))
         });
-        let (a, b) = (&song.letters[of[0].1], &song.letters[of[of.len() - 1].1]);
-        let start = if of[0].2 { a.start } else { a.end };
-        spans.push((start + offset, b.end.max(start) + offset, String::new()));
+        let letters: Vec<_> = parts.collect();
+        let (start, end) = (letters[0].1, letters[letters.len() - 1].2);
+        out.push(Sung { letters });
+        if end <= 0.0 {
+            over.push(n);
+            continue;
+        }
+        spans.push((start, end, String::new()));
         which.push(n);
     }
     roomy(&mut spans);
@@ -120,13 +125,17 @@ pub fn timed(cues: &mut [Cue], song: &Song, room: Room) -> Vec<Sung> {
         let until = if start < room.until { room.until } else { end };
         (cues[n].0, cues[n].1) = (start, end.min(until));
     }
+    for n in over.into_iter().rev() {
+        cues.remove(n);
+        out.remove(n);
+    }
     out
 }
 
 /// The text of a cue in an ASS file, taken apart into its letters: each with the marks and spaces after it.
 fn apart(body: &str, sung: &Sung) -> (String, Vec<String>) {
     let (mut head, mut each): (String, Vec<String>) = (String::new(), vec![]);
-    let (mut left, mut begun) = (sung.skip, sung.skip > 0);
+    let (mut left, mut begun) = (0, false);
     // what stands before a letter and belongs to it
     let (mut hold, mut waits) = (String::new(), true);
     let mut rest = body;
@@ -325,5 +334,32 @@ mod tests {
         let all = steps(&c[1].2, (c[1].0, c[1].1), &sung[1], look);
         assert_eq!(all[0], (0, 25, "<1three> <1four>".into()));
         assert_eq!(all[2].2, "<-1three> <0four>");
+    }
+
+    #[test]
+    fn a_word_that_became_two_is_sung_through_both() {
+        let mut s = song(&["abcd"]);
+        (s.letters[0].start, s.letters[0].end) = (1.0, 3.0);
+        let mut c = vec![(0.0, 9.0, "ab".into()), (0.0, 9.0, "cd".into())];
+        let sung = timed(&mut c, &s, ALL);
+        assert_eq!((c[0].0, c[0].1, c[1].0, c[1].1), (0.5, 2.0, 2.0, 3.4));
+        assert_eq!(filling("ab", c[0].0, &sung[0]), "{\\k50}{\\kf100}ab");
+        assert_eq!(filling("cd", c[1].0, &sung[1]), "{\\kf100}cd");
+    }
+
+    #[test]
+    fn a_part_that_is_over_before_the_picture_is_not_shown() {
+        let s = song(&["one two three four"]);
+        let part = |t: &str| (0.0, 9.0, t.to_string());
+        let cut = |offset: f64| {
+            let mut c = vec![part("one two"), part("three four")];
+            let room = Room { offset, ..ALL };
+            let sung = timed(&mut c, &s, room);
+            assert_eq!(c.len(), sung.len());
+            c.into_iter().map(|c| c.2).collect::<Vec<_>>()
+        };
+        assert_eq!(cut(-2.0), ["one two", "three four"]);
+        assert_eq!(cut(-2.5), ["three four"]);
+        assert!(cut(-60.0).is_empty());
     }
 }

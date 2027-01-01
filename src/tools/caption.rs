@@ -3376,6 +3376,16 @@ pub fn main() {
                 until: c.picture_end.unwrap_or(f64::INFINITY),
             };
             c.sung = Some(sung::timed(&mut cues, &song, room));
+            if cues.is_empty() {
+                die_with(
+                    "input",
+                    format!(
+                        "--offset {} moves every line of {file} before 0: none would be left",
+                        plus_g(offset)
+                    ),
+                    DieOpts::default(),
+                );
+            }
             write_srt(&cues, &path);
             info(&format!("wrote {path} ({} cues)", cues.len()));
             if let Some(all) = &write_words {

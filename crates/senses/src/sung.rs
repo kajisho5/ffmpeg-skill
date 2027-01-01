@@ -21,6 +21,8 @@ const SHARED: usize = 100;
 const LATE: f64 = 0.03;
 /// Nobody sings where the voice is this far below its loud parts, in dB; a letter there costs [`UNSUNG`].
 const SILENT: f32 = -32.0;
+/// A track that never gets louder than this, 60 dB below full, has no song in it.
+const NOTHING: f32 = 0.001;
 const UNSUNG: f32 = 3.0;
 /// The least a letter's chance counts, as a logarithm.
 const FLOOR: f32 = -12.0;
@@ -184,6 +186,10 @@ pub fn sung(
     text: &[Letter],
     mut told: impl FnMut(&str),
 ) -> Result<Song, String> {
+    // laid over nothing, both ways of hearing would agree on anything
+    if left.iter().chain(right).all(|x| x.abs() < NOTHING) {
+        return Err("nothing can be heard in this sound track".into());
+    }
     let on = RunOptions::default();
     told("taking the voice out of the song");
     let voice = crate::apart::Apart::open(folder)?.voice(left, right, |_| {}, &on)?;
@@ -337,20 +343,23 @@ fn together(
     let both: Vec<Vec<f32>> = (alone.iter().zip(with_band))
         .map(|(x, y)| x.iter().zip(y).map(|(x, y)| x.max(*y)).collect())
         .collect();
+    let letters = timed(&both, signs, &loud, text);
     let lines = text.last().map_or(0, |l| l.line + 1);
     let doubtful = (0..lines).map(|n| {
-        let same = a.iter().zip(&b).filter(|s| s.0.letter.line == n);
+        let same = a.iter().zip(&b).zip(&letters);
         let (mut all, mut off) = (0.0, 0.0);
-        for (a, b) in same {
+        for ((a, b), c) in same.filter(|s| s.1.letter.line == n) {
+            let apart = |x: &Sung, y: &Sung| (x.start - y.start).abs() > APART;
             all += 1.0;
-            off += f64::from((a.start - b.start).abs() > APART);
+            // what the two make together can also be where neither of them heard it
+            off += f64::from(apart(a, b) || (apart(a, c) && apart(b, c)));
         }
         let known = signs.whose.iter().any(|k| text[*k].line == n);
         off > MANY * all || !known
     });
     Song {
         doubtful: doubtful.collect(),
-        letters: timed(&both, signs, &loud, text),
+        letters,
     }
 }
 
@@ -534,6 +543,46 @@ mod tests {
             shown("「大丈夫《だいじょうぶ》」"),
             ["「大=だい", "丈=じょ", "夫」=うぶ"]
         );
+    }
+
+    #[test]
+    fn nobody_sings_in_silence() {
+        let still = vec![0.0005; 20 * crate::apart::RATE];
+        let found = sung(
+            Path::new("no folder"),
+            (&still, &still),
+            &letters("la la"),
+            |_| {},
+        );
+        assert!(found.is_err_and(|e| e.contains("nothing can be heard")));
+    }
+
+    #[test]
+    fn a_place_that_neither_heard_alone_is_doubtful() {
+        let text = letters("あい");
+        let signs = Signs {
+            wanted: vec![0, 1, 2],
+            signs: vec![1, 2],
+            whose: vec![0, 1],
+        };
+        // both hear it at 20 and 40; late in it the one hears only the first letter, the other only the second
+        let heard = |late: (usize, usize)| {
+            let mut c = vec![vec![-0.1, -9.0, -9.0]; 400];
+            for (t, s, p) in [(20, 1, -4.0), (40, 2, -4.0), (late.0, late.1, -0.1)] {
+                c[t] = vec![-2.5, -9.0, -9.0];
+                c[t][s] = p;
+            }
+            c
+        };
+        let voice = vec![0.5; 400 * STEP];
+        let (a, b) = (heard((300, 1)), heard((320, 2)));
+        let same = together(&a, &a, &signs, &voice, &text);
+        let other = together(&b, &b, &signs, &voice, &text);
+        for one in [&same, &other] {
+            assert!(one.letters[1].start < 1.0 && !one.doubtful[0]);
+        }
+        let both = together(&a, &b, &signs, &voice, &text);
+        assert!(both.letters[0].start > 5.0 && both.doubtful[0]);
     }
 
     #[test]

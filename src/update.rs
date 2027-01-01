@@ -401,7 +401,7 @@ fn switch(new: &Path, work: &Path) -> Result<Vec<String>, Wrong> {
 }
 
 /// The files as they are, in `folder`, each with a number, and where they were in PLACES.txt (`-` is one that was not
-/// there; a name that is no plain line stands there as in JSON): an update that is stopped is undone from it, and
+/// there; a name that is no plain line, or begins with a quotation mark, stands there as in JSON): an update that is stopped is undone from it, and
 /// should that fail, somebody can put them back.
 fn written_down(folder: &Path, files: &[Was]) -> std::io::Result<()> {
     let mut places = String::new();
@@ -414,7 +414,7 @@ fn written_down(folder: &Path, files: &[Was]) -> std::io::Result<()> {
         }
         let no_text = || Error::other(format!("{} is no text", at.display()));
         let place = at.to_str().ok_or_else(no_text)?;
-        let place = match place.contains(char::is_control) {
+        let place = match place.contains(char::is_control) || place.starts_with('"') {
             true => json!(place).to_string(),
             false => place.into(),
         };
@@ -942,7 +942,12 @@ mod tests {
         all.push((d.join("gone/SKILL.md"), text("of nobody")));
         written_down(&old, &all).unwrap();
         assert_eq!(read_back(&old).unwrap(), files);
-        for no in ["SKILL.md", "9-SKILL.md: /tmp/SKILL.md", "-: \"/tmp"] {
+        // from the folder somebody is in, and it begins with a quotation mark
+        written_down(&old, &[("\"SKILL.md".into(), None)]).unwrap();
+        let places = std::fs::read_to_string(old.join("PLACES.txt")).unwrap();
+        assert_eq!(places, "-: \"\\\"SKILL.md\"\n");
+        let lost = format!("9-SKILL.md: {}", here.join("SKILL.md").display());
+        for no in ["SKILL.md", &lost, "-: \"/tmp"] {
             std::fs::write(old.join("PLACES.txt"), no).unwrap();
             assert!(read_back(&old).is_err(), "{no}");
         }

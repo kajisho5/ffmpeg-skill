@@ -20,8 +20,9 @@ for key, title, which, form in PANELS:
     for i, (r, v) in enumerate(zip(ROUNDS, values)):
         at, long = y + i * ROW, max(LONG * v / top, 3)
         last = i == len(ROUNDS) - 1
+        bar = f'<path class="{"now" if last else "was"}" d="M{LEFT} {at}h{long - 4:.1f}a4 4 0 0 1 4 4v{BAR - 8}a4 4 0 0 1 -4 4h-{long - 4:.1f}z"/>'
         out.append(f'<text x="{LEFT - 10}" y="{at + 13}" class="m" text-anchor="end">{r["ffmpeg_skill"]}</text>'
-                   f'<path class="{"now" if last else "was"}" d="M{LEFT} {at}h{long - 4:.1f}a4 4 0 0 1 4 4v{BAR - 8}a4 4 0 0 1 -4 4h-{long - 4:.1f}z"/>'
+                   f'{bar if long > 4 else ""}'
                    f'<text x="{LEFT + long + 8:.1f}" y="{at + 13}" class="{"v" if last else "m"}">{form.format(v)}</text>')
     y += len(ROUNDS) * ROW + 22
 high = y + 22

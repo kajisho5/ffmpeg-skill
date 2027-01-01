@@ -692,13 +692,15 @@ pub fn plan(w: &Wish) -> Work {
                 && let Some(f) = w.audio.as_ref().or(w.music.as_ref())
             {
                 let sound = Source::any(f).seconds;
-                if sound > long + 0.5 {
+                let stands = long / w.speed;
+                if sound > stands + 0.5 {
                     note(format!(
-                        "{} stands for {long:.0} s and the sound goes on to {}: for all of it write {}@0-{}",
+                        "{} stands for {} s and the sound goes on to {}: for all of it write {}@0-{}",
                         i.path,
+                        ffskill::py::g((stands * 10.0).round() / 10.0),
                         clock(sound),
                         ffskill::py::shell_quote(&i.path),
-                        ffskill::py::g(sound.ceil())
+                        ffskill::py::g((sound * w.speed).ceil())
                     ));
                 }
             }
