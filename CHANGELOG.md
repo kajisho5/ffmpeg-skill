@@ -11,6 +11,13 @@
   looks go with it too. It stops when the video is not the one the record is about, and the new clip has a record that names
   the one it corrects. A record that is there already is never written over.
 - A record has names of files and no folders. It does have what is said in the clip and where faces are.
+- **A "not" the script does not have is never lost.** `caption --script` left a short word out without a word about it when the
+  script does not have it, a "not" of under half a second too. A negation now stays in the captions however short it is, and
+  one that only the script has is left out of them: they say what was said. Every other word that is left out is named with
+  its time (`not_in_script`, `shown`), and each sentence where the script and the voice may say the opposite ("will" and
+  "won't" too) is listed under `opposite`, to be listened to. Found and measured by Jace Li.
+- `caption --script FILE --spoken-only` leaves out every word of the script that nobody said, a single one in the middle of
+  a sentence too.
 
 ## 5.9.0
 

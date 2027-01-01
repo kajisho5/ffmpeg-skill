@@ -150,7 +150,9 @@ Add `--mode mux` for a switchable track. When asked to verify it, check language
 For burned text, check a frame inside a cue and one in the gap. A successful encode alone cannot confirm glyphs.
 
 When the person has the script that was read out, `caption IN --script script.txt -o talk.srt` gives captions spelled as it is
-and timed by the voice; say what the result lists under `not_said` and `not_in_script`. Use that file with `edit` or `make short`.
+and timed by the voice; say what the result lists under `not_said` and `not_in_script`, and have each time under `opposite`
+listened to: there the script may say the opposite of the voice. `--spoken-only` leaves out single words nobody said, too.
+Use that file with `edit` or `make short`.
 For captions to lay over the video in another program, `caption IN --srt talk.srt --captions-only -o captions.mov` (transparent;
 also `.webm`), or `--captions-only green -o captions.mp4` where the program takes no transparency.
 

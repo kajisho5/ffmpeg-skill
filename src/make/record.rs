@@ -7,7 +7,7 @@ use super::checks::Condition;
 use super::facts::{seen_from_json, seen_to_json};
 use super::source::Source;
 use editing::edit::Edit;
-use editing::facts::{Heard, Seen, Word};
+use editing::facts::{Heard, Look, On, Seen, Word};
 use editing::plan::{self, Plan};
 use ffskill::args::{Parsed, argv, refused};
 use ffskill::runner::{basename, ffmpeg_version};
@@ -56,9 +56,14 @@ pub struct Former {
 
 fn read(file: &str) -> Value {
     ffskill::bounds::refuse_input_outside(file);
-    let text = std::fs::read_to_string(file)
-        .unwrap_or_else(|e| die(format!("could not read {file}: {e}")));
-    let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+    // a video given by mistake is not read to its end
+    const MOST: u64 = 256 << 20;
+    let bytes = match std::fs::metadata(file) {
+        Ok(m) if m.len() > MOST => Ok(vec![]),
+        _ => std::fs::read(file),
+    };
+    let bytes = bytes.unwrap_or_else(|e| die(format!("could not read {file}: {e}")));
+    let v: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
     if v["kind"] != KIND {
         die_hint(
             format!("{file} is not a record of a clip"),
@@ -108,7 +113,10 @@ impl Former {
         let kept = pairs(&v["kept"]).filter(|k| !k.is_empty())?;
         let again = &v["again"];
         let word = |w: &Value| {
-            let on = w[4].as_u64().map(|n| n as usize);
+            let on = w[4].as_u64().zip(w[5].as_bool()).map(|(page, begins)| On {
+                page: page as usize,
+                begins,
+            });
             let word = Word {
                 text: w[0].as_str()?.into(),
                 start: w[1].as_f64()?,
@@ -124,7 +132,7 @@ impl Former {
             .collect::<Option<Vec<_>>>()?;
         let voice = again["voice"].as_bool()?;
         // without captions no word was on one
-        let (words, on): (Vec<Word>, Vec<Option<usize>>) = words.into_iter().unzip();
+        let (words, on): (Vec<Word>, Vec<Option<On>>) = words.into_iter().unzip();
         let mut heard = Heard::new(
             words,
             if voice { kept.clone() } else { vec![] },
@@ -151,7 +159,6 @@ impl Former {
             only: vec![],
             cut: vec![],
             fix: vec![],
-            restore_pauses: vec![],
             full_transcript: false,
             ..Edit::from_json(&v["asked"]).ok()?
         };
@@ -325,10 +332,15 @@ fn words(h: &Heard, e: &Edit, p: &Plan) -> Vec<Value> {
             .iter()
             .any(|k| w.start < k.1 && k.0 < w.end.max(w.start + 0.01))
     };
+    // one that was corrected away goes with the word before it
+    let mut next = p.on.iter();
+    let mut on = p.on.first();
     plan::written(h, e, &p.kept, &p.pause_gaps)
         .into_iter()
-        .enumerate()
-        .map(|(n, (_, mut w))| {
+        .map(|(_, mut w)| {
+            if !w.text.trim().is_empty() {
+                on = next.next();
+            }
             if !inside(&w) {
                 // in a pause that went: it is written where the next stretch begins, and nobody says it there
                 let next = p
@@ -341,7 +353,14 @@ fn words(h: &Heard, e: &Edit, p: &Plan) -> Vec<Value> {
                     next.unwrap_or_else(|| p.kept.iter().map(|k| k.1).fold(0.0, f64::max) - 0.001);
                 (w.start, w.end) = (at - 0.01, at + 0.001);
             }
-            json!([w.text, w.start, w.end, few(w.sure as f64), p.on.get(n)])
+            json!([
+                w.text,
+                w.start,
+                w.end,
+                few(w.sure as f64),
+                on.map(|o| o.page),
+                on.map(|o| o.begins)
+            ])
         })
         .collect()
 }
@@ -379,10 +398,19 @@ pub fn write(w: Work) -> String {
     if let Some(m) = asked.as_object_mut() {
         m.remove("exact");
     }
-    // a stretch without a face is not looked at again either
+    // faces that are not in the clip do not go along
     let near = |t: f64| p.kept.iter().any(|k| k.0 - 1.0 <= t && t <= k.1 + 1.0);
     let seen = Seen {
-        looks: w.seen.looks.iter().filter(|l| near(l.t)).cloned().collect(),
+        // how many there were says whether a text in the picture is a subtitle
+        looks: w
+            .seen
+            .looks
+            .iter()
+            .map(|l| Look {
+                t: l.t,
+                faces: if near(l.t) { l.faces.clone() } else { vec![] },
+            })
+            .collect(),
         cuts: w.seen.cuts.clone(),
         written: w.seen.written.clone(),
     };

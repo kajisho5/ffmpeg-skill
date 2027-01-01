@@ -589,6 +589,15 @@ pub fn main() {
         );
     }
     let long: f64 = kept.iter().map(|k| k.1 - k.0).sum();
+    if long > e.most() + 0.05 && former.is_some() {
+        die_hint(
+            format!(
+                "the clip of this record is {long:.1} s and may be {} s",
+                few(e.most())
+            ),
+            "take something out with --cut FROM-TO (seconds of the source), or allow more with --max-seconds",
+        );
+    }
     if long > e.most() + 0.05 {
         if h.sentences.len() > 1 {
             ask(

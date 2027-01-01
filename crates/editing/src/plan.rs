@@ -5,7 +5,7 @@ use crate::breaks;
 use crate::camera::{self, Path, Shot};
 use crate::captions::{self, Frame};
 use crate::edit::{Edit, Old};
-use crate::facts::{Clip, Face, Heard, Look, Seen, Word};
+use crate::facts::{Clip, Face, Heard, Look, On, Seen, Word};
 use crate::pace::{self, Pace, Part};
 use crate::pages::Page;
 use crate::places::Safe;
@@ -25,8 +25,8 @@ pub struct Plan {
     /// The faces as they stand in the finished frame, by its frame number.
     pub faces: Vec<(u64, Face)>,
     pub pages: Vec<Page>,
-    /// The caption each written word is on, before those that are up together were put together.
-    pub on: Vec<usize>,
+    /// How each written word is on them, before those that are up together were put together.
+    pub on: Vec<On>,
     pub look: captions::Look,
     /// Heights of the captions' and the title's middle, in parts of the frame.
     pub captions_at: f64,
@@ -128,7 +128,7 @@ fn restored(e: &Edit, (a, b): (f64, f64)) -> bool {
 /// shortening disabled. This excludes manual cuts, fillers and unselected speech.
 fn with_pauses(src: &Clip, h: &Heard, e: &Edit) -> (Spans, Spans) {
     if !e.exact.is_empty() {
-        return (settled(h, e), vec![]);
+        return (settled(h, e), e.restore_pauses.clone());
     }
     let mut kept = timed(src, h, e, e.pauses);
     if e.pauses || h.speech.is_empty() {
@@ -572,7 +572,7 @@ pub fn framed(
 }
 
 /// The words the captions are made of, as they should be written, at their times in the source.
-/// With the place of each among all words.
+/// With the place of each among all words. One that was corrected away is among them, without a text.
 pub fn written(
     h: &Heard,
     e: &Edit,
@@ -596,10 +596,10 @@ pub fn written(
             // a cue has one time for all of its words: one that is guessed to lie in a pause is said beside it
             stays[*i] && (in_one(kept, x) || !h.cue_starts.is_empty() && in_one(pause_gaps, x))
         })
-        .filter_map(|(i, x)| {
+        .map(|(i, x)| {
             let fixed = right.iter().rfind(|f| f.0 == i).map(|f| f.1.clone());
             let text = fixed.unwrap_or_else(|| x.text.clone());
-            (!text.trim().is_empty()).then(|| (i, Word { text, ..x.clone() }))
+            (i, Word { text, ..x.clone() })
         })
         .collect()
 }
@@ -636,6 +636,7 @@ pub fn plan(
     // the words on the finished clip's clock, as they should be written
     let (places, words): (Vec<usize>, Vec<Word>) = written(h, e, &kept, &pause_gaps)
         .into_iter()
+        .filter(|(_, w)| !w.text.trim().is_empty())
         .map(|(i, w)| {
             let word = Word {
                 start: pace::moved_near(w.start, &kept),
@@ -659,13 +660,26 @@ pub fn plan(
         (Some(_), _) if e.captions => OldText::Instead,
         _ => OldText::Stays,
     };
-    let held: Vec<usize> = places
+    let held: Vec<On> = places
         .iter()
         .filter_map(|i| h.on.get(*i).copied())
         .collect();
+    let fresh: Vec<bool> = places
+        .iter()
+        .zip(&words)
+        .map(|(i, w)| h.words[*i].text != w.text)
+        .collect();
     let (mut pages, on) = if e.captions && !words.is_empty() && old != OldText::Instead {
         let room = room(&safe);
-        captions::pages(&words, &h.language, &frame, &look, room, &held, letters)
+        captions::pages(
+            &words,
+            &h.language,
+            &frame,
+            &look,
+            room,
+            (&held, &fresh),
+            letters,
+        )
     } else {
         (vec![], vec![])
     };

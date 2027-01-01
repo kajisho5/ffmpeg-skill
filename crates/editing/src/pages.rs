@@ -3,7 +3,7 @@
 //! belongs to the next one, and its two lines are about as long as each other.
 
 use crate::breaks;
-use crate::facts::Word;
+use crate::facts::{On, Word};
 use crate::pace::ends_sentence;
 
 /// What is lit up together: a word, or in a language without spaces a phrase.
@@ -106,14 +106,15 @@ impl Shape {
 /// The words of `words` as units. In a language without spaces they are put together to the
 /// phrases a line may break between.
 pub fn units(words: &[Word], language: &str) -> Vec<Unit> {
-    parted(words, language, &[])
+    parted(words, language, &[], &[])
         .into_iter()
         .map(|u| u.0)
         .collect()
 }
 
-/// The same with the first word of each unit. `held`: the page each word is on; no unit reaches over two.
-fn parted(words: &[Word], language: &str, held: &[usize]) -> Vec<(Unit, usize)> {
+/// The same with the first word of each unit. `held`: how each word was on the captions. No unit reaches over two
+/// of them, and one in which no word is `fresh` keeps its units: what is written beside it has no say in them.
+fn parted(words: &[Word], language: &str, held: &[On], fresh: &[bool]) -> Vec<(Unit, usize)> {
     let unspaced = breaks::unspaced(language);
     let mut out: Vec<(Unit, usize)> = vec![];
     if !unspaced {
@@ -127,6 +128,8 @@ fn parted(words: &[Word], language: &str, held: &[usize]) -> Vec<(Unit, usize)> 
         }
         return out;
     }
+    let new = held.iter().zip(fresh).filter(|x| *x.1);
+    let changed: Vec<usize> = new.map(|x| x.0.page).collect();
     let text: String = words.iter().map(|w| w.text.as_str()).collect();
     let mut starts = vec![];
     let mut at = 0;
@@ -137,8 +140,12 @@ fn parted(words: &[Word], language: &str, held: &[usize]) -> Vec<(Unit, usize)> 
     let mut at = 0;
     for (i, w) in words.iter().enumerate() {
         // a word model and a phrase model can disagree: a unit begins only where both cut
-        let turns = i > 0 && held.get(i) != held.get(i - 1);
-        let begins = starts.binary_search(&at).is_ok() || out.is_empty() || turns;
+        let page = |i: usize| held.get(i).map(|h| h.page);
+        let cut = match held.get(i) {
+            Some(h) if !changed.contains(&h.page) => h.begins,
+            _ => starts.binary_search(&at).is_ok(),
+        };
+        let begins = cut || out.is_empty() || page(i) != page(i - 1);
         at += w.text.chars().count();
         match out.last_mut() {
             Some((u, _)) if !begins => {
@@ -295,20 +302,22 @@ pub fn pages(
     shape: &Shape,
     width: impl FnMut(&str) -> f32,
 ) -> Vec<Page> {
-    pages_held(words, language, shape, &[], width).0
+    pages_held(words, language, shape, &[], &[], width).0
 }
 
-/// The same where the page of each word is settled already, and which page each word is on now. One that no
-/// longer fits comes apart; the others stay as they are. Of two that are up at once, each counts as its own.
+/// The same where the captions are settled already, but for the words that are `fresh`, and how each word is on them
+/// now. One that no longer fits comes apart; the others stay as they are. Of two that are up at once, each counts
+/// as its own.
 pub fn pages_held(
     words: &[Word],
     language: &str,
     shape: &Shape,
-    held: &[usize],
+    held: &[On],
+    fresh: &[bool],
     mut width: impl FnMut(&str) -> f32,
-) -> (Vec<Page>, Vec<usize>) {
+) -> (Vec<Page>, Vec<On>) {
     let (mut units, mut first): (Vec<Unit>, Vec<usize>) =
-        parted(words, language, held).into_iter().unzip();
+        parted(words, language, held, fresh).into_iter().unzip();
     if units
         .iter()
         .any(|u| breaks::has_to_break(&u.text, width(&u.text), shape.widest))
@@ -317,9 +326,21 @@ pub fn pages_held(
             .into_iter()
             .zip(first)
             .flat_map(|(u, i)| {
-                apart(u, shape.widest, &mut width)
-                    .into_iter()
-                    .map(move |u| (u, i))
+                // each part with the word it begins with
+                let signs = |t: &str| t.chars().filter(|c| !c.is_whitespace()).count();
+                let (mut word, mut left) = (i, signs(&words[i].text));
+                let parts = apart(u, shape.widest, &mut width).into_iter();
+                let parts = parts.map(|u| {
+                    let (begins, mut n) = (word, signs(&u.text));
+                    while n >= left && word + 1 < words.len() {
+                        n -= left;
+                        word += 1;
+                        left = signs(&words[word].text);
+                    }
+                    left -= n.min(left);
+                    (u, begins)
+                });
+                parts.collect::<Vec<_>>()
             })
             .unzip();
     }
@@ -327,7 +348,9 @@ pub fn pages_held(
     if n == 0 {
         return (vec![], vec![]);
     }
-    let turns = |k: usize| held.get(first[k]) != held.get(first[k - 1]);
+    let starts = first.clone();
+    let page = |k: usize| held.get(first[k]).map(|h| h.page);
+    let turns = |k: usize| page(k) != page(k - 1);
     let wide: Vec<f32> = units.iter().map(|u| width(&u.text)).collect();
     let space = width("a b") - width("ab");
     // the best line break of units[a..b], as the index the second line starts at, and what it costs
@@ -431,7 +454,10 @@ pub fn pages_held(
     out.reverse();
     begins.reverse();
     let on = (0..words.len())
-        .map(|w| begins.partition_point(|b| *b <= w).saturating_sub(1))
+        .map(|w| On {
+            page: begins.partition_point(|b| *b <= w).saturating_sub(1),
+            begins: starts.binary_search(&w).is_ok(),
+        })
         .collect();
     // two who speak at the same time are read together, one above the other
     let mut i = 1;
@@ -512,6 +538,56 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_settled_caption_breaks_where_it_did_whatever_is_beside_it() {
+        // signs one by one, as a speech model hears them
+        let say = |text: &str| -> Vec<Word> {
+            let one = |(i, t): (usize, char)| Word {
+                text: t.into(),
+                start: i as f64 * 0.15,
+                end: i as f64 * 0.15 + 0.14,
+                sure: 1.0,
+            };
+            text.chars().enumerate().map(one).collect()
+        };
+        let shape = Shape {
+            widest: 8.0,
+            lines: 2,
+            liked: 1.5,
+            longest: 3.2,
+            rest: 0.6,
+            marks: false,
+        };
+        let wide = |t: &str| t.chars().count() as f32;
+        let was = say(
+            "今日は新しいカメラの話をします大事な所だけを直せるようになりましたほかの字幕はそのまま残ります",
+        );
+        let (first, on) = pages_held(&was, "ja", &shape, &[], &[], wide);
+        assert!(first.len() > 3);
+        for changed in 0..was.len() {
+            for text in ["の", "東京都", "ん", "x"] {
+                let mut now = was.clone();
+                now[changed].text = text.into();
+                let fresh: Vec<bool> = (0..was.len()).map(|i| i == changed).collect();
+                let (after, _) = pages_held(&now, "ja", &shape, &on, &fresh, wide);
+                let drawn = |p: &Page| -> Vec<Vec<String>> {
+                    let line = |l: &Vec<Unit>| l.iter().map(|u| u.text.clone()).collect();
+                    p.lines.iter().map(line).collect()
+                };
+                // of a part longer than a line, a word ends when it was heard to, and no longer at its share
+                let near = |a: f64, b: f64| (a - b).abs() < 0.05;
+                for (i, page) in first.iter().enumerate() {
+                    let same = |p: &Page| {
+                        drawn(p) == drawn(page)
+                            && near(p.start, page.start)
+                            && near(p.end, page.end)
+                    };
+                    assert!(i == on[changed].page || after.iter().any(same));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_settled_caption_stays_when_another_one_changes() {
         let say = |text: &str| -> Vec<Word> {
             let one = |(i, t): (usize, &str)| Word {
@@ -533,20 +609,21 @@ mod tests {
         let wide = |t: &str| t.chars().count() as f32;
         let texts = |p: &[Page]| p.iter().map(Page::text).collect::<Vec<_>>();
         let was = say("one two three four five six seven eight nine ten eleven twelve");
-        let (first, on) = pages_held(&was, "en", &shape, &[], wide);
+        let (first, on) = pages_held(&was, "en", &shape, &[], &[], wide);
         assert_eq!(first, pages(&was, "en", &shape, wide));
         // the same again, whatever it would have chosen
         assert_eq!(
-            pages_held(&was, "en", &shape, &on, wide),
+            pages_held(&was, "en", &shape, &on, &[false; 12], wide),
             (first.clone(), on.clone())
         );
         for changed in 0..was.len() {
             let mut now = was.clone();
             now[changed].text = "incomprehensible".into();
-            let (after, _) = pages_held(&now, "en", &shape, &on, wide);
+            let fresh: Vec<bool> = (0..was.len()).map(|i| i == changed).collect();
+            let (after, _) = pages_held(&now, "en", &shape, &on, &fresh, wide);
             for (i, text) in texts(&first).into_iter().enumerate() {
                 assert!(
-                    i == on[changed] || texts(&after).contains(&text),
+                    i == on[changed].page || texts(&after).contains(&text),
                     "{text:?} {after:?}"
                 );
             }

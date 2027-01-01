@@ -128,7 +128,8 @@ ffmpeg-skill edit talk.mp4 -o out.mp4 --from 0:15 --to 0:25 \
 
 字幕の仕上げを別の編集ソフトでするときは `ffmpeg-skill caption talk.mp4 --srt talk.srt --captions-only`。字幕だけの動画を、
 背景なし（`.mov`、`.webm`）かグリーンバック（`--captions-only green`）で書き出します。読み上げた台本があれば
-`caption talk.mp4 --script talk.txt`。表記は台本どおり、タイミングは声に合わせた字幕になります。
+`caption talk.mp4 --script talk.txt`。表記は台本どおり、タイミングは声に合わせた字幕になります。「ない」が台本か声の
+片方にしかない所は、字幕を声に合わせ、場所を知らせます。`--spoken-only` を付けると、声に出していない言葉は1語でも字幕に出ません。
 
 公開する前に隠したいものがあるときは `ffmpeg-skill redact talk.mp4 --faces`。全員の顔を追いかけてモザイクをかけ、隠した所を
 並べた確認用の絵も書き出します。`--list-faces` で顔に番号が付き、`--except 2` でその人だけ残せます。`--words "山田, 090"` は

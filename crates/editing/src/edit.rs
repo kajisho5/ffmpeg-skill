@@ -51,6 +51,7 @@ pub struct Edit {
     /// Automatic gaps to preserve, in source seconds. Manual exclusions still win.
     pub restore_pauses: Vec<(f64, f64)>,
     /// All that stays, as it was settled before: nothing is found out anew, and only `cut` still takes away from it.
+    /// `restore_pauses` are then the rests in it that are meant.
     pub exact: Vec<(f64, f64)>,
     pub pauses: bool,
     /// Leave every "um" in.
@@ -184,10 +185,9 @@ impl Edit {
                 ));
             }
         }
-        let chosen =
-            self.keep.is_some() || !self.only.is_empty() || !self.restore_pauses.is_empty();
+        let chosen = self.keep.is_some() || !self.only.is_empty();
         if !self.exact.is_empty() && chosen {
-            return Err("exact is all that stays: only cut goes with it, and not keep, only or restore_pauses".into());
+            return Err("exact is all that stays: cut goes with it, keep and only do not".into());
         }
         for (what, v) in [
             ("captions_at", self.captions_at),

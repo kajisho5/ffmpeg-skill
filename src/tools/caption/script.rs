@@ -16,12 +16,31 @@ const ADDED: (f64, usize) = (0.5, 2);
 /// have no space between them.
 const SKIPPED: (usize, usize) = (3, 6);
 
+/// Said and not in the script, as it was heard; `shown`: it has a place in the captions.
+pub struct Added {
+    pub start: f64,
+    pub end: f64,
+    pub text: String,
+    pub shown: bool,
+}
+
+pub struct Opposite {
+    pub start: f64,
+    pub end: f64,
+    pub script: String,
+    pub heard: String,
+    /// The captions say what was heard; false: one word stands for another, and the script's is in them.
+    pub as_heard: bool,
+}
+
 pub struct Spelled {
     pub words: Vec<Word>,
     /// What the script has and nobody said.
     pub unsaid: Vec<String>,
-    /// What was said and the script does not have: from, to, as it was heard.
-    pub added: Vec<(f64, f64, String)>,
+    /// What was said and the script does not have.
+    pub added: Vec<Added>,
+    /// Sentences of which the script says the opposite of what was heard.
+    pub opposite: Vec<Opposite>,
     /// How much of the script was heard, letter for letter, 0 to 1.
     pub heard: f64,
     /// How much of what was heard the script has, 0 to 1.
@@ -243,6 +262,53 @@ fn pieces(script: &str, language: &str) -> Vec<(String, usize)> {
     out
 }
 
+/// How often these words say "not": a caption without it says the opposite. What is not in the table is named
+/// with the other words that were left out, only not as what it is.
+fn negations(words: &[&str], language: &str) -> usize {
+    let list: &[&str] = match language.split(['-', '_']).next().unwrap_or("") {
+        "en" => &[
+            "not", "no", "never", "none", "nobody", "nothing", "neither", "nor", "without",
+            "cannot",
+        ],
+        "es" => &[
+            "no", "nunca", "jamás", "nada", "nadie", "sin", "ni", "tampoco",
+        ],
+        "pt" => &["não", "nunca", "nada", "ninguém", "sem", "nem"],
+        "fr" => &["pas", "jamais", "rien", "sans", "aucun", "aucune"],
+        "de" => &[
+            "nicht", "kein", "keine", "keinen", "keiner", "keinem", "nie", "niemals", "ohne",
+        ],
+        "it" => &["non", "mai", "senza", "nessuno", "niente"],
+        "nl" => &["niet", "geen", "nooit", "zonder"],
+        "ru" => &["не", "нет", "никогда", "без"],
+        "ko" => &["안", "못", "않", "없", "아니"],
+        "zh" | "yue" => &[
+            "不", "没", "沒", "未", "别", "別", "无", "無", "非", "勿", "莫",
+        ],
+        "ja" => &[
+            "ない",
+            "無い",
+            "なかった",
+            "なく",
+            "無く",
+            "なけれ",
+            "ません",
+            "ずに",
+        ],
+        _ => &[],
+    };
+    if breaks::unspaced(language) || language.starts_with("ko") {
+        let all: String = words.concat();
+        return list.iter().map(|n| all.matches(n).count()).sum();
+    }
+    let not = |w: &&&str| {
+        let w = w.to_lowercase().replace('’', "'");
+        let w = w.trim_matches(|c: char| !c.is_alphanumeric());
+        list.contains(&w) || w.ends_with("n't")
+    };
+    words.iter().filter(not).count()
+}
+
 /// Whether the two can be the same said aloud though they share no letter: a number and its words, signs and
 /// the kana they are read as. A heading or something in brackets is not read aloud.
 fn read_as(written: &str, heard: &str) -> bool {
@@ -331,8 +397,14 @@ fn filled(mut words: Vec<(Word, usize, bool)>) -> Vec<Word> {
     words.into_iter().map(|w| w.0).collect()
 }
 
-/// `script` at the times of `heard`.
-pub fn spelled(heard: &[Word], script: &str, language: &str) -> Spelled {
+/// The marks a word ends with.
+fn marks(text: &str) -> &str {
+    let bare = text.trim_end_matches(|c: char| !c.is_alphanumeric());
+    &text[bare.len()..]
+}
+
+/// `script` at the times of `heard`. `spoken_only`: every word nobody said is left out, however few they are.
+pub fn spelled(heard: &[Word], script: &str, language: &str, spoken_only: bool) -> Spelled {
     // every letter that was heard: whose it is, and its share of that word's time
     let (mut a, mut of_a) = (vec![], vec![]);
     for (n, w) in heard.iter().enumerate() {
@@ -347,7 +419,7 @@ pub fn spelled(heard: &[Word], script: &str, language: &str) -> Spelled {
             ));
         }
     }
-    let pieces = pieces(script, language);
+    let mut pieces = pieces(script, language);
     let (mut b, mut spans) = (vec![], vec![]);
     for (w, _) in &pieces {
         let from = b.len();
@@ -421,6 +493,7 @@ pub fn spelled(heard: &[Word], script: &str, language: &str) -> Spelled {
     // nor was a part of a sentence of which nothing was heard, the rest of it or not
     let met_by = |n: usize| met[spans[n].clone()].iter().flatten().count();
     let mut skipped = vec![false; pieces.len()];
+    let mut denied = vec![false; pieces.len()]; // a "not" that is only in the script
     let mut n = 0;
     while n < pieces.len() {
         let of = pieces[n].1;
@@ -436,24 +509,108 @@ pub fn spelled(heard: &[Word], script: &str, language: &str) -> Spelled {
             true => letters >= SKIPPED.1,
             false => words >= SKIPPED.0,
         };
+        // A word that was heard between the neighbours and is in nobody's place is this one, heard wrongly.
+        let misheard = || {
+            let whose = |m: usize| met[spans[m].clone()].iter().flatten().map(|x| of_a[x.0].0);
+            let from = (0..n).filter(|m| said(pieces[*m].1)).flat_map(whose).max();
+            let to = (end..pieces.len())
+                .filter(|m| said(pieces[*m].1))
+                .flat_map(whose)
+                .min();
+            let to = to.unwrap_or(heard.len());
+            (from.map_or(0, |x| x + 1)..to).any(|w| free[w])
+        };
         if said(of) && enough {
             skipped[n..end].fill(true);
+        } else if said(of) && words > 0 && !misheard() {
+            skipped[n..end].fill(spoken_only);
+            // a caption with a "not" nobody said tells whoever reads it the opposite
+            for m in (n..end).filter(|m| negations(&[pieces[*m].0.as_str()], language) > 0) {
+                (skipped[m], denied[m]) = (true, true);
+            }
         }
         n = end.max(n + 1);
+    }
+
+    // a number read out in the middle of a sentence, which shares no letter with what was heard of it
+    let mut read: Vec<Option<(usize, usize)>> = vec![None; pieces.len()];
+    for n in 0..pieces.len() {
+        let whose = |m: usize| {
+            let same = met[spans[m].clone()].iter().flatten().filter(|x| x.1);
+            same.map(|x| of_a[x.0].0)
+        };
+        if !said(pieces[n].1) || skipped[n] || whose(n).next().is_some() {
+            continue;
+        }
+        let from = (0..n).rev().find(|m| !spans[*m].is_empty());
+        let to = (n + 1..pieces.len()).find(|m| !spans[*m].is_empty());
+        let (from, to) = (from.map(|m| whose(m).max()), to.map(|m| whose(m).min()));
+        let (Some(from), Some(to)) = (
+            from.map_or(Some(0), |x| x.map(|x| x + 1)),
+            to.unwrap_or(Some(heard.len())),
+        ) else {
+            continue;
+        };
+        if from < to {
+            let sound: String = heard[from..to].iter().map(|w| w.text.as_str()).collect();
+            if read_as(&pieces[n].0, &sound) {
+                read[n] = Some((from, to - 1));
+                free[from..to].fill(false);
+            }
+        }
+    }
+
+    // in Chinese it is one sign of a word, and the rest of the word was said
+    let written: Vec<String> = pieces.iter().map(|w| w.0.clone()).collect();
+    let mut lost: Vec<String> = vec![String::new(); pieces.len()];
+    if matches!(language.split(['-', '_']).next(), Some("zh" | "yue")) {
+        for n in 0..pieces.len() {
+            if !said(pieces[n].1) || skipped[n] || read[n].is_some() {
+                continue;
+            }
+            let (mut at, mut kept) = (spans[n].start, String::new());
+            for c in written[n].chars() {
+                let its = letters(&c.to_string()).len();
+                let heard = met[at..at + its].iter().any(|m| m.is_some());
+                at += its;
+                match its == 1 && !heard && negations(&[&c.to_string()], language) > 0 {
+                    true => lost[n].push(c),
+                    false => kept.push(c),
+                }
+            }
+            // none of the word was heard: another one may stand in its place
+            if letters(&kept).is_empty() || met_by(n) == 0 {
+                lost[n].clear();
+            } else {
+                pieces[n].0 = kept;
+            }
+        }
     }
 
     let mut unsaid: Vec<String> = vec![];
     let mut last = None;
     let mut words: Vec<(Word, usize, bool)> = vec![];
     let gap = if breaks::unspaced(language) { "" } else { " " };
+    let mut unbroken = false; // the word before this one was not said either
     let mut behind = 0; // letters of a piece that came before, for one that has its time as a whole
-    for (((text, p), span), skipped) in pieces.iter().zip(&spans).zip(&skipped) {
-        if *skipped || gone.contains(p) && instead[*p].is_none() {
-            match unsaid.last_mut().filter(|_| last == Some(*p)) {
+    for (n, (((text, p), span), read)) in pieces.iter().zip(&spans).zip(&read).enumerate() {
+        if skipped[n] || gone.contains(p) && instead[*p].is_none() {
+            match unsaid.last_mut().filter(|_| unbroken && last == Some(*p)) {
                 Some(u) => *u = format!("{u}{gap}{text}"),
                 None => unsaid.push(text.clone()),
             }
-            last = Some(*p);
+            // the sentence ends with the word before it then
+            if let Some((w, ..)) = words
+                .last_mut()
+                .filter(|_| (spoken_only || denied[n]) && last == Some(*p))
+            {
+                let (here, there) = (marks(text.trim_end()), marks(w.text.trim_end()));
+                if here.contains(['.', '!', '?', '…', '。', '！', '？', '｡']) {
+                    let bare = w.text.trim_end().len() - there.len();
+                    w.text = format!("{}{here}", &w.text[..bare]);
+                }
+            }
+            (last, unbroken) = (Some(*p), true);
             continue;
         }
         if span.is_empty() {
@@ -463,6 +620,10 @@ pub fn spelled(heard: &[Word], script: &str, language: &str) -> Spelled {
             }
             continue;
         }
+        unbroken = false;
+        if !lost[n].is_empty() {
+            unsaid.push(lost[n].clone());
+        }
         let time = match instead[*p] {
             Some((x, y)) => {
                 behind = if last == Some(*p) { behind } else { 0 };
@@ -471,6 +632,7 @@ pub fn spelled(heard: &[Word], script: &str, language: &str) -> Spelled {
                 behind += span.len();
                 Some((at, at + span.len() as f64 * each))
             }
+            None if read.is_some() => read.map(|(x, y)| (heard[x].start, heard[y].end)),
             None => {
                 let mut its = met[span.clone()].iter().flatten().map(|m| m.0);
                 let first = its.next();
@@ -496,12 +658,15 @@ pub fn spelled(heard: &[Word], script: &str, language: &str) -> Spelled {
     let ums = crate::heard::ums(language);
     let is_um = |w: &Word| ums.contains(&letters(&w.text).iter().collect::<String>().as_str());
     let mut added = vec![];
+    let mut besides = vec![false; heard.len()]; // in none of the script's words, and news
     let mut i = 0;
     while i < heard.len() {
         let to = (i..heard.len()).find(|n| !free[*n]).unwrap_or(heard.len());
         if to > i {
-            let run = &heard[i..to];
-            let (from, end) = (run[0].start, run[run.len() - 1].end);
+            // an um in it is no word of it
+            let run: Vec<&Word> = heard[i..to].iter().filter(|w| !is_um(w)).collect();
+            let from = run.first().map_or(0.0, |w| w.start);
+            let end = run.last().map_or(0.0, |w| w.end);
             let bare = |w: &Word| letters(&w.text);
             // said twice, as one does who starts again
             let again = heard.len() >= to + run.len()
@@ -509,11 +674,20 @@ pub fn spelled(heard: &[Word], script: &str, language: &str) -> Spelled {
                     .iter()
                     .zip(&heard[to..])
                     .all(|(x, y)| bare(x) == bare(y));
-            let enough = end - from >= ADDED.0 || run.len() >= ADDED.1;
-            if enough && !again && !run.iter().all(is_um) {
+            if !again && !run.is_empty() {
                 let text: Vec<&str> = run.iter().map(|w| w.text.trim()).collect();
-                added.push((from, end, text.join(gap)));
-                words.extend(run.iter().cloned());
+                let not = negations(&text, language) > 0;
+                let shown = end - from >= ADDED.0 || run.len() >= ADDED.1 || not;
+                besides[i..to].fill(true);
+                added.push(Added {
+                    start: from,
+                    end,
+                    text: text.join(gap),
+                    shown,
+                });
+                if shown {
+                    words.extend(run.into_iter().cloned());
+                }
             }
         }
         i = to + 1;
@@ -528,10 +702,54 @@ pub fn spelled(heard: &[Word], script: &str, language: &str) -> Spelled {
     // letters that met by chance in what was not said do not count
     let same = (0..count).filter(|p| said(*p)).map(|p| each[p].0);
     let same = same.sum::<usize>() as f64;
+    // one side says "not" and the other does not
+    let mut opposite = vec![];
+    for p in (0..count).filter(|p| said(*p)) {
+        let Some((from, to)) = place[p] else { continue };
+        let heard: Vec<(&Word, bool)> = (from..=to)
+            .filter(|n| !free[*n] || besides[*n])
+            .map(|n| (&heard[n], besides[n]))
+            .collect();
+        let its = |with: &dyn Fn(usize) -> bool| -> Vec<usize> {
+            let its = (0..pieces.len()).filter(|n| pieces[*n].1 == p && with(*n));
+            its.collect()
+        };
+        let shown: Vec<&str> = its(&|n| !skipped[n])
+            .into_iter()
+            .map(|n| pieces[n].0.as_str())
+            .collect();
+        let its: Vec<&str> = its(&|n| !skipped[n] || denied[n])
+            .into_iter()
+            .map(|n| written[n].as_str())
+            .collect();
+        let sound: Vec<&str> = heard.iter().map(|w| w.0.text.as_str()).collect();
+        let nots = negations(&sound, language);
+        if negations(&its, language) != nots {
+            let more: Vec<&str> = heard
+                .iter()
+                .filter(|w| w.1)
+                .map(|w| w.0.text.as_str())
+                .collect();
+            let shown = negations(&shown, language) + negations(&more, language);
+            let line = |words: &[&str]| {
+                let words: Vec<&str> = words.iter().map(|w| w.trim()).collect();
+                words.join(gap)
+            };
+            opposite.push(Opposite {
+                start: heard[0].0.start,
+                end: heard[heard.len() - 1].0.end,
+                script: line(&its),
+                heard: line(&sound),
+                as_heard: shown == nots,
+            });
+        }
+    }
+
     Spelled {
         words,
         unsaid,
         added,
+        opposite,
         heard: same / b.len().max(1) as f64,
         written: same / a.len().max(1) as f64,
     }
@@ -552,6 +770,45 @@ mod tests {
         text.split(' ').enumerate().map(word).collect()
     }
 
+    #[test]
+    fn a_single_word_nobody_said_goes_when_asked() {
+        let text = |s: &Spelled| {
+            let all: Vec<&str> = s.words.iter().map(|w| w.text.as_str()).collect();
+            all.join(" ")
+        };
+        let heard = said("my fellow Americans ask not what you can do");
+        let script = "My dear fellow Americans, ask not really what you can actually do today!";
+        let s = spelled(&heard, script, "en", true);
+        assert_eq!(text(&s), "My fellow Americans, ask not what you can do!");
+        assert_eq!(s.unsaid, ["dear", "really", "actually", "today!"]);
+        let times = |s: &Spelled| s.words.iter().map(|w| w.start).collect::<Vec<_>>();
+        assert_eq!(times(&s), heard.iter().map(|w| w.start).collect::<Vec<_>>());
+        // the script decides otherwise
+        let s = spelled(&heard, script, "en", false);
+        assert_eq!(text(&s), script);
+        // heard wrongly is not unsaid: another word stands in its place, or a number in words
+        for (heard, script) in [
+            ("we met bob yesterday", "We met Xiu yesterday."),
+            ("it is ninety nine dollars today", "It is $99 today."),
+            ("they where going home", "They were going home."),
+        ] {
+            let s = spelled(&said(heard), script, "en", true);
+            assert!(
+                s.unsaid.is_empty() && text(&s).contains(script),
+                "{:?} {}",
+                s.unsaid,
+                text(&s)
+            );
+        }
+        let heard = said("今日 は カメラ を 試し ます");
+        let s = spelled(&heard, "今日は新しいカメラを試します。", "ja", true);
+        assert_eq!(
+            s.words.iter().map(|w| w.text.as_str()).collect::<String>(),
+            "今日はカメラを試します。"
+        );
+        assert_eq!(s.unsaid.concat(), "新しい");
+    }
+
     fn text(s: &Spelled) -> String {
         let all: Vec<&str> = s.words.iter().map(|w| w.text.as_str()).collect();
         all.join(" ")
@@ -560,7 +817,12 @@ mod tests {
     #[test]
     fn the_script_spells_and_the_sound_times() {
         let heard = said("we met Mona lease a in Parris yesterday");
-        let s = spelled(&heard, "We met Mona Lisa, in Paris -- yesterday!", "en");
+        let s = spelled(
+            &heard,
+            "We met Mona Lisa, in Paris -- yesterday!",
+            "en",
+            false,
+        );
         assert_eq!(text(&s), "We met Mona Lisa, in Paris -- yesterday!");
         let at = |t: &str| {
             s.words
@@ -578,7 +840,7 @@ mod tests {
     fn what_nobody_said_is_left_out_and_named() {
         let heard = said("welcome back everyone today we bake bread");
         let script = "# Episode 4\n(waves at the camera)\nWelcome back, everyone.\nBuy our new knife set.\nToday we bake bread.";
-        let s = spelled(&heard, script, "en");
+        let s = spelled(&heard, script, "en", false);
         assert_eq!(text(&s), "Welcome back, everyone. Today we bake bread.");
         assert_eq!(
             s.unsaid,
@@ -593,14 +855,16 @@ mod tests {
     #[test]
     fn what_was_said_besides_keeps_its_caption() {
         let heard = said("um welcome back oh look the cat jumped up today we bake");
-        let s = spelled(&heard, "Welcome back. Today we bake.", "en");
+        let s = spelled(&heard, "Welcome back. Today we bake.", "en", false);
         assert_eq!(
             text(&s),
             "Welcome back. oh look the cat jumped up Today we bake."
         );
+        let more = &s.added[0];
+        assert_eq!((more.start, more.end, more.shown), (1.5, 4.4, true));
         assert_eq!(
-            s.added,
-            [(1.5, 4.4, "oh look the cat jumped up".to_string())]
+            (s.added.len(), more.text.as_str()),
+            (1, "oh look the cat jumped up")
         );
     }
 
@@ -608,7 +872,7 @@ mod tests {
     fn the_rest_of_a_sentence_that_nobody_said_is_left_out_too() {
         let heard = said("welcome back everyone today we bake bread");
         let script = "Welcome back everyone today we bake bread and buy a knife.";
-        let s = spelled(&heard, script, "en");
+        let s = spelled(&heard, script, "en", false);
         assert_eq!(text(&s), "Welcome back everyone today we bake bread");
         assert_eq!(s.unsaid, ["and buy a knife."]);
         assert_eq!(s.words[6].end, heard[6].end);
@@ -616,6 +880,7 @@ mod tests {
             &said("今日は パンを 焼きます"),
             "今日は新しい道具を買ってパンを焼きます。",
             "ja",
+            false,
         );
         let all: String = s.words.iter().map(|w| w.text.as_str()).collect();
         assert_eq!(
@@ -627,12 +892,22 @@ mod tests {
     #[test]
     fn two_words_the_script_does_not_have_are_kept() {
         let heard = said("welcome back everyone thank you today we we bake um bread");
-        let s = spelled(&heard, "Welcome back everyone. Today we bake bread.", "en");
+        let s = spelled(
+            &heard,
+            "Welcome back everyone. Today we bake bread.",
+            "en",
+            false,
+        );
         assert_eq!(
             text(&s),
             "Welcome back everyone. thank you Today we bake bread."
         );
-        assert_eq!(s.added, [(1.5, 2.4, "thank you".to_string())]);
+        assert_eq!(s.added.len(), 1);
+        let more = &s.added[0];
+        assert_eq!(
+            (more.start, more.end, more.text.as_str(), more.shown),
+            (1.5, 2.4, "thank you", true)
+        );
     }
 
     #[test]
@@ -640,7 +915,7 @@ mod tests {
         let script = "red blue green yellow.\n".repeat(1000);
         let mut heard = said("red blue green yellow ".repeat(1000).trim_end());
         heard.remove(400);
-        let s = spelled(&heard, &script, "en");
+        let s = spelled(&heard, &script, "en", false);
         assert!(
             s.heard > 0.99 && s.written > 0.99,
             "{} {}",
@@ -651,7 +926,7 @@ mod tests {
 
     #[test]
     fn words_that_were_swallowed_still_have_room() {
-        let s = spelled(&said("I go home"), "I am going to go home", "en");
+        let s = spelled(&said("I go home"), "I am going to go home", "en", false);
         assert!(s.words.iter().all(|w| w.end > w.start), "{:?}", s.words);
         assert!(s.words.windows(2).all(|w| w[0].end <= w[1].start + 1e-9));
     }
@@ -660,7 +935,7 @@ mod tests {
     fn japanese_with_other_signs_for_the_same_sound() {
         let mut heard = said("きょうは 新しい カメラ お ためし ます");
         heard[3].text = "を".into();
-        let s = spelled(&heard, "今日は、新しいカメラを試します。", "ja");
+        let s = spelled(&heard, "今日は、新しいカメラを試します。", "ja", false);
         let all: String = s.words.iter().map(|w| w.text.as_str()).collect();
         assert_eq!(all, "今日は、新しいカメラを試します。");
         let at = s
@@ -679,6 +954,7 @@ mod tests {
             &heard,
             "# How to bake bread\nHow to bake bread at home.",
             "en",
+            false,
         );
         assert_eq!(text(&s), "How to bake bread at home.");
         assert_eq!((s.words[0].start, s.unsaid.len()), (0.0, 1));
@@ -687,13 +963,14 @@ mod tests {
     #[test]
     fn a_number_and_what_it_is_read_as() {
         let heard = said("how much is it ninety-nine dollars order today");
-        let s = spelled(&heard, "How much is it?\n$99.\nOrder today.", "en");
+        let s = spelled(&heard, "How much is it?\n$99.\nOrder today.", "en", false);
         assert_eq!(text(&s), "How much is it? $99. Order today.");
         assert_eq!((s.words[4].start, s.words[4].end), (2.0, 2.9));
         let s = spelled(
             &said("みなさん かんぱい ありがとう"),
             "みなさん。\n乾杯！\nありがとう。",
             "ja",
+            false,
         );
         assert!(s.unsaid.is_empty(), "{:?}", s.unsaid);
         let at: Vec<_> = s
@@ -709,7 +986,12 @@ mod tests {
         );
         // something else in that place is heard, and the script's line is not
         let heard = said("how much is it nobody knows order today");
-        let s = spelled(&heard, "How much is it?\nBuy a knife.\nOrder today.", "en");
+        let s = spelled(
+            &heard,
+            "How much is it?\nBuy a knife.\nOrder today.",
+            "en",
+            false,
+        );
         assert_eq!(text(&s), "How much is it? nobody knows Order today.");
         assert_eq!((s.unsaid.len(), s.added.len()), (1, 1));
     }
@@ -717,7 +999,12 @@ mod tests {
     #[test]
     fn a_space_the_writer_left_stays() {
         let line = "新しい iPhone を買った。Hello, world";
-        let s = spelled(&said("新しい iphone を 買った hello world"), line, "ja");
+        let s = spelled(
+            &said("新しい iphone を 買った hello world"),
+            line,
+            "ja",
+            false,
+        );
         let all: String = s.words.iter().map(|w| w.text.as_str()).collect();
         assert_eq!(all, line);
         let w = Word {
@@ -738,13 +1025,14 @@ mod tests {
         let heard = said("ask not what your country can do for you ask what you can do for it");
         let other =
             "The recipe needs two eggs and a cup of flour. Mix it well and bake for an hour.";
-        let s = spelled(&heard, other, "en");
+        let s = spelled(&heard, other, "en", false);
         assert_eq!((s.heard, s.written), (0.0, 0.0));
         // a clip of a long speech: little of the script, all of what was heard
         let s = spelled(
             &heard[..9],
             &format!("{other} Ask not what your country can do for you."),
             "en",
+            false,
         );
         assert!(s.heard < 0.5 && s.written > 0.99);
     }
@@ -765,7 +1053,7 @@ mod tests {
         let script = all.join(" ");
         let mut heard = said(&script);
         heard.remove(4000);
-        let s = spelled(&heard, &script, "en");
+        let s = spelled(&heard, &script, "en", false);
         assert_eq!(s.words.len(), 9000);
         assert_eq!(s.words[8999].start, 4499.5);
         assert!(s.heard > 0.99);
