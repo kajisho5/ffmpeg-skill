@@ -1187,8 +1187,9 @@ fn decode_step(path: &str, meta: &Value, kinds: &[&str]) -> Value {
             .unwrap_or(origin);
         let head_from = (start - origin).max(0.0);
         let mut cmd = base.clone();
-        // a seek to the very start of a file whose picture comes late gives nothing before that picture
-        if head_from > 0.0 || crate::decision::late_picture(meta) == 0.0 {
+        // a seek to the very start of a file whose picture comes late gives nothing before that picture: where that
+        // is a good part of what is read here, the file is read from its first byte
+        if head_from > 0.0 || crate::decision::late_picture(meta) < 0.1 {
             cmd.extend(["-ss".into(), format!("{head_from:.3}")]);
         }
         cmd.extend(["-i".into(), path.into(), "-t".into(), crate::py::g(window)]);
