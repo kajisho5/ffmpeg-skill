@@ -1,6 +1,7 @@
 # Find a command from an earlier skill
 
-This lookup covers 195 declarations from 19 pinned contracts. A matching name alone
+ffmpeg-skill 5.6 brought together 19 skills its author had published in repositories of their own.
+This lookup covers 195 declarations from their 19 pinned contracts. A matching name alone
 does not establish equivalent options, timing or output. Read the operation help
 before translating requests. Retain the original inputs until verification passes.
 

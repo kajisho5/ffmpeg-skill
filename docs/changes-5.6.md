@@ -1,8 +1,9 @@
 # What came into ffmpeg-skill 5.6
 
 Keep using `edit` for an ordinary edit and `render` for a render project. The same executable now also
-handles a conversation across takes and selected operations from 19 specialist skills. You can use the
-built-in operations without checking out those repositories.
+handles a conversation across takes, and the main operations of 19 skills that the author of ffmpeg-skill had published
+one by one, each in a repository of its own ([the list](legacy-commands.md)). They are built in: none of those
+repositories has to be installed.
 
 ## Maintenance updates
 
