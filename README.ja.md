@@ -124,6 +124,11 @@ ffmpeg-skill edit talk.mp4 -o out.mp4 --from 0:15 --to 0:25 \
 全部の一覧は `ffmpeg-skill edit --help` にあります。
 
 長い動画の中を探すときは `ffmpeg-skill look talk.mp4 --strip`。全体が1枚の絵になり、場面が変わる時刻も返ります。
+`look talk.mp4 --lines talk.srt` なら、せりふ1つにつき1コマを、文字と並べて1枚にします。
+
+字幕の仕上げを別の編集ソフトでするときは `ffmpeg-skill caption talk.mp4 --srt talk.srt --captions-only`。字幕だけの動画を、
+背景なし（`.mov`、`.webm`）かグリーンバック（`--captions-only green`）で書き出します。読み上げた台本があれば
+`caption talk.mp4 --script talk.txt`。表記は台本どおり、タイミングは声に合わせた字幕になります。
 
 ### `make short`: 話している動画を、見てもらえる1本に
 

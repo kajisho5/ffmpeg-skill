@@ -22,8 +22,8 @@ use crate::cuetimes::{
     CueTimeErr, cue_time, cue_times_match, digit, drop_frame_clock_at, skip_ws, ws,
 };
 use crate::decision::{
-    X264_PRESETS, cfr_args, cfr_at_input, default_output, escape_filter_path, file_origin,
-    fmt_secs, overlay_format, truthy, video_args, with_cfr,
+    X264_PRESETS, cfr_args, cfr_at_input, default_output, default_output_ext, escape_filter_path,
+    file_origin, fmt_secs, overlay_format, truthy, video_args, with_cfr,
 };
 use crate::emit::emit;
 use crate::emoji::{self, Held, Onto, Pictures, Script};
@@ -48,7 +48,9 @@ use crate::text_tables::SHAPING_SCRIPTS;
 use serde_json::{Map, Value, json};
 use std::path::Path;
 
+mod canvas;
 mod parts;
+mod script;
 
 const TOOL: &str = "caption";
 const POSITIONS: [&str; 7] = [
@@ -396,6 +398,20 @@ pub fn options() -> Vec<Opt> {
             "energy",
         ),
         opt(&["--write-ass"], "write_ass", Ty::Str, "", Val::None),
+        opt(
+            &["--script"],
+            "script",
+            Ty::Str,
+            "the text that is read out in the video, a plain text file: the captions are spelled as it is and timed by what is heard (as --transcribe, which it includes). What was not said is left out and named",
+            Val::None,
+        ),
+        opt(
+            &["--captions-only"],
+            "captions_only",
+            Ty::Optional("transparent"),
+            "a clip of the captions alone, as large, as quick and as long as the video, without its sound, to lay over it in another program: transparent (default; .mov is ProRes 4444, .webm is VP9), green for a green screen, or any other colour",
+            Val::None,
+        ),
         choice(&["--preset"], "preset", &X264_PRESETS, "medium"),
     ];
     o.extend(parts::options());
@@ -2363,6 +2379,64 @@ impl Row<'_> {
     }
 }
 
+/// The text of `--script`.
+fn read_script(path: &str) -> String {
+    let text = read_text_or_die(path, "--script");
+    if !text.chars().any(char::is_alphanumeric) {
+        die(format!("--script: there is no text in {path}"));
+    }
+    text
+}
+
+/// The words that were heard, as the script spells them, and what the result says about it.
+fn as_written(path: &str, heard: &mut heard::Heard) -> Value {
+    let text = read_script(path);
+    let s = script::spelled(&heard.words, &text, &heard.language);
+    let share = round_to(s.heard, 3);
+    if s.heard.max(s.written) < 0.3 {
+        die_with(
+            "input",
+            format!("--script: what is said in the video is not what {path} says"),
+            DieOpts {
+                hint: Some("give the text that is read out in this video, or drop --script to caption what is heard".into()),
+                reason: Some("script_not_said".into()),
+                details: Some(json!({"heard": share, "written": round_to(s.written, 3)})),
+                ..Default::default()
+            },
+        );
+    }
+    let few = |all: Vec<String>| {
+        let more = if all.len() > 3 { ", ..." } else { "" };
+        format!("{}{more}", all[..all.len().min(3)].join(", "))
+    };
+    let short = |t: &str| -> String {
+        let cut: String = t.chars().take(60).collect();
+        format!("\"{cut}{}\"", if cut.len() < t.len() { "..." } else { "" })
+    };
+    if !s.unsaid.is_empty() {
+        note(format!(
+            "in the script and not said, so left out: {}",
+            few(s.unsaid.iter().map(|t| short(t)).collect())
+        ));
+    }
+    if !s.added.is_empty() {
+        note(format!(
+            "said and not in the script, so spelled as it was heard: {}",
+            few(s
+                .added
+                .iter()
+                .map(|(a, _, t)| format!("{} at {a:.1} s", short(t)))
+                .collect())
+        ));
+    }
+    let added = s.added.iter();
+    let added: Vec<Value> = added
+        .map(|(a, b, t)| json!({"start": round_to(*a, 3), "end": round_to(*b, 3), "text": t}))
+        .collect();
+    heard.words = s.words;
+    json!({"file": path, "heard": share, "not_said": s.unsaid, "not_in_script": added})
+}
+
 #[allow(clippy::needless_range_loop)]
 pub fn main() {
     glue_negative_offset();
@@ -2533,14 +2607,15 @@ pub fn main() {
     let karaoke_style = a.str("karaoke_style").unwrap();
     let mux = mode == "mux";
     let word = karaoke && karaoke_style == "word";
+    let hears = a.flag("transcribe") || nonempty("script").is_some();
     refuse_unread(
         &a,
         &opts,
         &[
             ("default_track", mux, "with --mode mux"),
             ("track_title", mux, "with --mode mux"),
-            ("engine", a.flag("transcribe"), "with --transcribe"),
-            ("model", a.flag("transcribe"), "with --transcribe"),
+            ("engine", hears, "with --transcribe"),
+            ("model", hears, "with --transcribe"),
             ("karaoke_style", karaoke, "with --karaoke"),
             ("karaoke_timing", karaoke, "with --karaoke"),
             ("highlight_color", karaoke, "with --karaoke"),
@@ -2592,7 +2667,33 @@ pub fn main() {
     }
     let srt_list = a.list("srt");
     let text_arg = nonempty("text");
-    let transcribe = a.flag("transcribe");
+    let script = nonempty("script");
+    let transcribe = a.flag("transcribe") || script.is_some();
+    if let Some(s) = &script {
+        let other = [
+            ("--srt", !srt_list.is_empty()),
+            ("--text", text_arg.is_some()),
+            ("--ass", ass_arg.is_some()),
+            ("--split, --part or --merge", parts.is_some()),
+        ];
+        if let Some((o, _)) = other.iter().find(|o| o.1) {
+            die_hint(
+                format!("--script {s} is timed by what is heard; {o} brings captions of its own"),
+                "ffmpeg-skill caption VIDEO --script FILE.txt",
+            );
+        }
+        if [".srt", ".vtt", ".ass"]
+            .iter()
+            .any(|e| s.to_lowercase().ends_with(e))
+        {
+            die_hint(
+                format!(
+                    "--script {s}: a subtitle file has its times already; a script is plain text"
+                ),
+                "give it as --srt or --ass",
+            );
+        }
+    }
     let merging = parts.as_ref().is_some_and(|p| p.merge);
     // the cues this run makes itself, from a text or from what is said, or puts together
     let own_cues = transcribe || text_arg.is_some() || merging;
@@ -2600,6 +2701,28 @@ pub fn main() {
     let alone = own_cues && nonempty("output").is_some_and(|o| o.to_lowercase().ends_with(".srt"));
     if srt_list.is_empty() && ass_arg.is_none() && !own_cues && parts.is_none() {
         die("give one of --srt, --ass, --text or --transcribe");
+    }
+    let behind = match alone {
+        true if a.str("captions_only").is_some() => die_hint(
+            "--captions-only makes a video, and the output is a subtitle file",
+            "drop --captions-only, or name a .mov, .webm or .mp4",
+        ),
+        true => None,
+        false => canvas::asked(&a, mux, nonempty("output").as_deref()),
+    };
+    if behind.is_some() {
+        if input.is_none() {
+            die_hint(
+                "--captions-only takes the size and the length of its clip from a video, and none is given",
+                "ffmpeg-skill caption VIDEO --srt FILE --captions-only transparent",
+            );
+        }
+        if parts.as_ref().is_some_and(|p| !p.merge) {
+            die_hint(
+                "--split and --part write a part of the work down and draw nothing",
+                "drop --captions-only here, and give it with --merge",
+            );
+        }
     }
     let max_lines = a.int("max_lines").unwrap_or(2) as i64;
     let wrap = a.str("wrap").unwrap();
@@ -2958,15 +3081,20 @@ pub fn main() {
             ass.clone(),
             brand_path.clone(),
             brand_font_file.clone(),
+            script.clone(),
             brand["logo"].as_str().map(str::to_string),
         ];
         v.extend(srt_tracks.iter().map(|t| Some(t.0.clone())));
         v.into_iter().flatten().filter(|q| !q.is_empty()).collect()
     };
     let output_flag = nonempty("output");
+    let own_name = |i: &str| match &behind {
+        Some(b) => default_output_ext(i, "captions", b.ext()),
+        None => default_output(i, "captioned"),
+    };
     let planned_out = output_flag
         .clone()
-        .or_else(|| input.as_ref().map(|i| default_output(i, "captioned")));
+        .or_else(|| input.as_ref().map(|i| own_name(i)));
     let write_srt_flag = nonempty("write_srt");
     let write_ass_flag = nonempty("write_ass");
     let mut up_front: Vec<(String, &str)> = vec![];
@@ -3020,26 +3148,35 @@ pub fn main() {
     let dry = st().dry_run;
     let mut cues: Vec<Cue> = vec![];
     let mut transcription = None;
+    let mut script_facts = None;
     if transcribe {
         let inp = input.as_deref().unwrap();
         let path = up_front[0].0.clone();
         if dry {
+            if let Some(path) = &script {
+                read_script(path);
+            }
             heard::listener(&ask);
             info(&format!(
                 "[dry-run] would transcribe {inp} and write {path}"
             ));
         } else {
-            let heard = heard::words(inp, &ask);
+            let mut heard = heard::words(inp, &ask);
+            if let Some(path) = &script {
+                script_facts = Some(as_written(path, &mut heard));
+            }
             let widest = c.max_line_em().filter(|_| !mux).unwrap_or(26.0);
             let made = heard.cues(widest, c.max_lines as usize, width_em);
             c.language.get_or_insert(heard.language.clone());
-            let timed = heard.words.iter();
-            let timed = timed.map(|w| (w.start, w.end, w.text.trim().to_string()));
-            c.word_timings = Some(shift_words(timed.collect(), offset));
+            let timed = heard.words.iter().flat_map(script::apart).collect();
+            c.word_timings = Some(shift_words(timed, offset));
             cues = c.lay_out(&made).0;
             write_srt(&cues, &path);
             info(&format!("wrote {path} ({} cues)", cues.len()));
             transcription = Some(heard.facts());
+            if let (Some(t), Some(f)) = (&mut transcription, script_facts.take()) {
+                t["script"] = f;
+            }
         }
         srt_path = Some(path);
     } else if let Some(m) = &merged {
@@ -3105,9 +3242,7 @@ pub fn main() {
     let Some(inp) = input.clone() else {
         die("input video is required unless you only use --text/--write-srt");
     };
-    let output = output_flag
-        .clone()
-        .unwrap_or_else(|| default_output(&inp, "captioned"));
+    let output = output_flag.clone().unwrap_or_else(|| own_name(&inp));
 
     let mut planned_cues: Option<Vec<Cue>> = None;
     let mut side_notes: Vec<String> = vec![];
@@ -3885,12 +4020,25 @@ pub fn main() {
         }
         v
     };
-    if generated_ass || c.ass.is_none() {
+    let film = meta;
+    let canvas = behind.map(|b| {
+        let end = c.picture_end.filter(|e| e.is_finite() && *e > 0.0);
+        let long = end.unwrap_or_else(|| {
+            crate::analysis::input_length(&film, input.as_deref().unwrap_or_default())
+        });
+        canvas::Canvas::new(b, &film, long)
+    });
+    let meta = canvas.as_ref().map_or(&film, |k| &k.meta);
+    let clear = canvas.as_ref().and_then(|k| k.behind.line());
+    if clear.is_some() {
+        vf += ":alpha=1";
+        vf += canvas.as_ref().map_or("", |k| k.straight());
+    } else if generated_ass || c.ass.is_none() {
         let mut colours = vec![c.color.as_str(), c.outline_color.as_str()];
         if c.karaoke {
             colours.extend([c.highlight_color.as_str(), c.upcoming_color.as_str()]);
         }
-        vf = drawn_chain(&vf, &meta, &colours, "null");
+        vf = drawn_chain(&vf, meta, &colours, "null");
     }
     let sq = square_pixels(&meta["video"]);
     if !sq.is_empty() {
@@ -3900,7 +4048,10 @@ pub fn main() {
         }
     }
     let mut cmd = ffmpeg_base();
-    cmd.extend(["-i".into(), inp.clone()]);
+    match &canvas {
+        Some(k) => cmd.extend(k.input()),
+        None => cmd.extend(["-i".into(), inp.clone()]),
+    }
     let mut held: Vec<Held> = vec![];
     if let Some(p) = &mut emoji_plan {
         for (at, mut h) in p.held.drain(..) {
@@ -3923,36 +4074,60 @@ pub fn main() {
             base: "vsub",
             out: "vout",
             first_input: 1,
-            to_yuv: &rgb_chain_to_bt709(&meta, "yuva420p"),
-            base_chain: &layer_base_chain(&meta),
-            overlay_opts: &overlay_format(&meta),
+            to_yuv: &clear.map_or_else(|| rgb_chain_to_bt709(meta, "yuva420p"), |_| String::new()),
+            base_chain: &clear.map_or_else(|| layer_base_chain(meta), |_| String::new()),
+            overlay_opts: &clear.map_or_else(|| overlay_format(meta), |_| ":format=gbrp".into()),
         },
     );
+    let finish = canvas
+        .as_ref()
+        .map(|k| k.finish())
+        .filter(|f| !f.is_empty());
     if laid.is_empty() {
+        if let Some(f) = &finish {
+            vf += &format!(",{f}");
+        }
         cmd.extend([
             "-map".into(),
             "0:v:0".into(),
             "-vf".into(),
-            with_cfr(&vf, &meta, None),
+            with_cfr(&vf, meta, None),
         ]);
     } else {
         cmd.extend(pictures.into_iter().flatten());
-        let graph = format!("[0:v]{vf}[vsub];{}", laid.join(";"));
+        let mut graph = format!("[0:v]{vf}[vsub];{}", laid.join(";"));
+        let out = match &finish {
+            Some(f) => {
+                graph += &format!(";[vout]{f}[vclear]");
+                "[vclear]"
+            }
+            None => "[vout]",
+        };
         cmd.extend([
             "-filter_complex".into(),
-            cfr_at_input(&graph, &meta, None, "[0:v]", None),
+            cfr_at_input(&graph, meta, None, "[0:v]", None),
             "-map".into(),
-            "[vout]".into(),
+            out.into(),
         ]);
     }
     let has_audio = truthy(&meta["audio"]);
     if has_audio {
         cmd.extend(["-map".into(), format!("0:a:{audio_stream}")]);
     }
-    cmd.extend(video_args(&meta, crf, &preset));
-    cmd.extend(cfr_args(&meta, None));
+    match clear {
+        Some(l) => {
+            crate::gpu::note_alpha(l.name);
+            cmd.extend(l.video_args());
+            cmd.extend(crate::alpha::tag_args(meta));
+        }
+        None => cmd.extend(video_args(meta, crf, &preset)),
+    }
+    if let Some(k) = &canvas {
+        cmd.extend(["-frames:v".into(), k.frames.to_string()]);
+    }
+    cmd.extend(cfr_args(meta, None));
     if has_audio {
-        cmd.extend(kept_audio_args(&meta, &output, audio_stream));
+        cmd.extend(kept_audio_args(meta, &output, audio_stream));
     } else {
         cmd.push("-an".into());
     }
@@ -3993,8 +4168,12 @@ pub fn main() {
         let times = sample_cues(burn_cues.as_deref().unwrap_or(&[]), duration);
         extra.push((
             "placement".into(),
-            measure_placement(&cmd, &meta, &result["video"], &times),
+            measure_placement(&cmd, meta, &result["video"], &times),
         ));
+    }
+    if let Some(k) = &canvas {
+        extra.push(("captions_only".into(), k.facts()));
+        k.check(&output, &mut extra);
     }
     if let Some(facts) = transcription {
         extra.push(("transcription".into(), facts));

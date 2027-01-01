@@ -1,5 +1,22 @@
 # Changelog
 
+## 5.8.0
+
+- **Captions as a clip of their own.** `caption talk.mp4 --srt talk.srt --captions-only` writes the captions and nothing
+  behind them, as large, as quick and as long as the video, to lay over it in another editor:
+  `-o NAME.mov` is ProRes 4444, `-o NAME.webm` VP9. `--captions-only green`, or any other colour, makes a screen to key
+  out, in any kind of file. Karaoke, animations and emoji go with it.
+- **Captions spelled as the script is.** `caption talk.mp4 --script talk.txt` listens for when each word is said and takes
+  the spelling from the text: names, numbers and products come out right. What the script has and nobody said is left out,
+  a remark that is not in it keeps its caption, and both are named. A script of something else is
+  refused. `-o talk.srt` writes the file for `edit` and `make short`.
+- **A picture for every spoken line.** `look talk.mp4 --lines talk.srt` makes one sheet with what is seen while each line is
+  said, and the words under it. Without a file it listens by itself.
+- `check --expect-changed` takes a picture that begins late for changed as a whole when all of the picture was declared,
+  and not only when the time before it was declared too.
+- The next call `make short --sentences` offers leaves out an option that was written short (`--senten`), as it does the
+  whole one.
+
 ## 5.7.1
 
 A check of the whole program, area by area. What it found and what is put right:

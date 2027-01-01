@@ -54,7 +54,7 @@ class Box:
         more = (["--json"] if json_ else []) + ([] if "--no-overwrite" in argv else ["--overwrite"])
         p = subprocess.run([str(self.program), *[a for a in argv if a != "--no-overwrite"], *more], cwd=self.at,
                            capture_output=True, text=True, encoding="utf-8", env=dict(os.environ, **(env or {})), input=stdin)
-        assert p.returncode == fails, f"{shlex.join(argv)}: exit {p.returncode}, not {fails}\n{p.stdout[-600:]}\n{p.stderr[-600:]}"
+        assert fails is None or p.returncode == fails, f"{shlex.join(argv)}: exit {p.returncode}, not {fails}\n{p.stdout[-600:]}\n{p.stderr[-600:]}"
         self.said = p.stderr
         return json.loads(p.stdout) if json_ else p.stdout
 
@@ -3527,6 +3527,17 @@ def a_track_out_of_step_is_no_unchanged_one(run):
         got = rows(run("check moved.mov --compare ref.mov --expect-changed none --expect-audio-changed " + said))
         assert "into this file" not in str(got["audio_change_scope"]), got["audio_change_scope"]
     run("check ref.mov --compare ref.mov --expect-changed none --expect-audio-changed none")
+    # a picture that begins late in both files is over before the files' length has passed once more
+    run.make("-itsoffset 1 -i ref.mov -i ref.mov -map 0:v -map 1:a -t 4 -c copy", "from1.mov")
+    run.make("-itsoffset 1.48 -i ref.mov -i ref.mov -map 0:v -map 1:a -t 4 -c copy", "from1h.mov")
+    for said, all_of_it in (("1-4", True), ("1-2.5", False)):
+        got = rows(run(f"check from1h.mov --compare from1.mov --expect-changed {said} --expect-audio-changed none", fails=None))
+        assert ("into this file" not in str(got["change_scope"])) == all_of_it, (said, got["change_scope"])
+    # what was removed before the pictures begin brings them forward, and it is from there that they are counted
+    run.make("-itsoffset 2 -i ref.mov -i ref.mov -map 0:v -map 1:a -t 5 -c copy", "from2.mov")
+    for said, all_of_it in (("0.5-4", True), ("0.5-3.5", False)):
+        got = rows(run(f"check from1.mov --compare from2.mov --expect-removed 0-1.5 --expect-changed {said}", fails=None))
+        assert ("into this file" not in str(got["change_scope"])) == all_of_it, (said, got["change_scope"])
     # nor is a sound that is over in two tenths of a second
     run.make("-i a.mp4 -t 0.2 -map 0:v -map 0:a -c:v libx264 -preset ultrafast -c:a pcm_s16le", "blip.mov")
     run.make("-i a.mp4 -itsoffset 1 -i blip.mov -map 0:v -map 1:a -c:v libx264 -preset ultrafast -c:a copy", "blip-late.mov")
@@ -3940,6 +3951,9 @@ def the_next_call_has_its_options_before_the_files(run):
     (run.at / "many.srt").write_text("".join(f"{i+1}\n00:00:{i//10:02},{i%10}00 --> 00:00:{i//10:02},{i%10}90\nLine {i+1}.\n\n" for i in range(210)))
     run("make short --no-overwrite --sentences --captions many.srt -- long.mp4", json_=False)
     assert "--captions many.srt long.mp4 --sentences --part 1/4" in run.said, run.said[-600:]
+    # an option that was cut short is left out of it as the whole one is
+    run("make short --no-overwrite --dry-run --senten --captions many.srt long.mp4", json_=False)
+    assert "make short --captions many.srt long.mp4 --sentences --part 1/4" in run.said, run.said[-600:]
 
 
 @case
@@ -3979,6 +3993,143 @@ def what_is_finished_stays_when_a_later_file_is_stopped(run):
     assert names[0].stat().st_size > 1000, "the finished one was thrown away"
     assert names[1].read_bytes() == b"old" and names[2].read_bytes() == b"old"
     assert not [f.name for f in run.at.iterdir() if "ffskill" in f.name]
+
+
+def picture(run, name, at, pix="rgba", dec=""):
+    """The picture of `name` at `at` seconds, as bytes."""
+    return subprocess.run(["ffmpeg", "-v", "error", *dec.split(), "-ss", str(at), "-i", name, "-frames:v", "1", "-f", "rawvideo",
+                           "-pix_fmt", pix, "-"], cwd=run.at, capture_output=True, check=True).stdout
+
+
+@case
+def the_captions_alone_lie_over_the_video_as_if_they_were_drawn_on_it(run):
+    (run.at / "two.srt").write_text("1\n00:00:00,500 --> 00:00:01,500\nHello there\n\n"
+                                    '2\n00:00:02,000 --> 00:00:03,500\n<font color="#ff3030">Red</font> and white\n')
+    run.make("-f lavfi -i color=0x305070:s=320x180:r=30000/1001:d=4 -f lavfi -i sine=d=4 -c:v libx264 -preset ultrafast "
+             "-pix_fmt yuv420p -colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv -c:a aac", "plain.mp4")
+    run("caption plain.mp4 --srt two.srt -o drawn.mp4")
+    for out, dec in (("alone.mov", ""), ("alone.webm", "-c:v libvpx-vp9")):
+        got = run(f"caption plain.mp4 --srt two.srt --captions-only -o {out}")
+        assert got["captions_only"]["behind"] == "transparent" and got["captions_only"]["frames"] == 120, got
+        got = run(f"probe {out}")
+        assert (got["video"]["width"], got["video"]["height"]) == (320, 180) and not got["audio"], got
+        assert abs(got["duration"] - 120 * 1001 / 30000) < .01, got["duration"]
+        # nothing between the captions, and laid over the video they are what caption draws on it
+        assert not any(picture(run, out, 1.7, dec=dec)[3::4]), out
+        assert any(picture(run, out, 2.5, dec=dec)[3::4]), out
+        run.make(f"-i plain.mp4 {dec} -i {out} -filter_complex [0:v]format=gbrp[v];[1:v]format=gbrap[c];[v][c]overlay=format=gbrp"
+                 " -map 0:a -c:v ffv1", "laid.mkv")
+        laid, drawn = picture(run, "laid.mkv", 2.5, "rgb24"), picture(run, "drawn.mp4", 2.5, "rgb24")
+        off = [abs(a - b) for a, b in zip(laid, drawn)]
+        assert sum(off) / len(off) < 1.5 and sum(d > 40 for d in off) < len(off) / 500, (out, sum(off) / len(off), max(off))
+    run("caption phone.mp4 --srt two.srt --captions-only green -o green.mp4")
+    got = run("probe green.mp4")
+    assert (got["video"]["width"], got["video"]["height"]) == (180, 320), got["video"]
+    r, g, b = picture(run, "green.mp4", 1.7, "rgb24")[:3]
+    assert g > 245 and r < 12 and b < 12, (r, g, b)
+    assert "captions.mov" in run("caption plain.mp4 --srt two.srt --captions-only --dry-run")["output"]
+    # a stream that does not say how long it is makes no clip of one frame
+    run.make("-i plain.mp4 -an -c copy", "bare.h264")
+    said = run("caption bare.h264 --srt two.srt --captions-only -o bare.mov", fails=None)
+    assert said.get("error") or said["captions_only"]["frames"] >= 100, said
+    (run.at / "cues.txt").write_text("0-1 Hello\n")
+    for call, says in (("--text cues.txt --captions-only green -o x.mp4", "none is given"),
+                       ("plain.mp4 --srt two.srt --split 2 --captions-only green", "draw nothing")):
+        said = run(f"caption {call}", fails=None)
+        assert said["error"] and says in said["error"]["message"], (call, said)
+    for call, says in (("--captions-only -o x.mp4", "holds no transparency"), ("--captions-only two.srt", "is a file"),
+                       ("--captions-only --codec hevc -o x.mov", "alpha channel"), ("--captions-only --mux", "draws nothing"),
+                       ("--captions-only -o x.srt", "holds no transparency")):
+        said = run(f"caption plain.mp4 --srt two.srt {call}", fails=None)
+        assert said["error"] and says in said["error"]["message"], (call, said)
+
+
+def listener(run, said):
+    """What a speech program of one's own says: (word, start, end), ..."""
+    words = [{"word": w, "start": a, "end": b} for w, a, b in said]
+    (run.at / "reads.py").write_text("import json\nprint(json.dumps(%a))\n" % {"language": "en", "words": words})
+    return {"FFMPEG_SKILL_LISTENER": f"'{sys.executable}' '{run.at / 'reads.py'}' {{wav}}", "FFMPEG_SKILL_CACHE": "off"}
+
+
+@case
+def a_script_spells_what_the_sound_times(run):
+    env = listener(run, [("We", .2, .4), ("met", .4, .6), ("Mona", .7, 1.0), ("lease", 1.0, 1.2), ("a", 1.2, 1.3), ("in", 1.4, 1.5),
+                         ("Parris.", 1.5, 2.0), ("It", 2.5, 2.7), ("rained.", 2.7, 3.2)])
+    (run.at / "script.txt").write_text("# Scene 1\nWe met Mona Lisa in Paris!\nBuy our new knife set.\nIt rained.\n")
+    got = run("caption a.mp4 --script script.txt -o spelled.srt", env=env)
+    lines = (run.at / "spelled.srt").read_text()
+    assert "We met Mona Lisa in Paris!" in " ".join(lines.split()) and "It rained." in lines, lines
+    run("caption a.mp4 --transcribe -o heard.srt", env=env)
+    times = [[l.split(" -->")[0] for l in t.splitlines() if "-->" in l] for t in (lines, (run.at / "heard.srt").read_text())]
+    assert times[0] == times[1] and len(times[0]) == 2 and "knife" not in lines, times
+    script = got["transcription"]["script"]
+    assert script["not_said"] == ["# Scene 1", "Buy our new knife set."] and not script["not_in_script"], script
+    (run.at / "dash.txt").write_text("We met Mona Lisa -- in Paris! It rained.")
+    got = run("caption a.mp4 --script dash.txt --karaoke -o sung.mp4", env=env)
+    assert "estimate" not in json.dumps(got), got  # the dash took no word's time away
+    said = run("caption a.mp4 --script script.txt --write-srt script.txt -o o.mp4", fails=None, env=env)["error"]
+    assert said and (run.at / "script.txt").read_text().startswith("# Scene 1"), said
+    # a space the writer left stays one between words that have none
+    ja = listener(run, [("新しい", .2, .6), ("iphone", .6, 1.0), ("を", 1.0, 1.1), ("買った", 1.1, 1.6)])
+    (run.at / "reads.py").write_text((run.at / "reads.py").read_text().replace("'en'", "'ja'"))
+    (run.at / "ja.txt").write_text("新しい iPhone を買った。", encoding="utf-8")
+    run("caption a.mp4 --script ja.txt -o ja.srt", env=ja)
+    assert "新しい iPhone を買った" in (run.at / "ja.srt").read_text(encoding="utf-8"), (run.at / "ja.srt").read_text(encoding="utf-8")
+    env = listener(run, [("We", .2, .4), ("met", .4, .6), ("Mona", .7, 1.0)])
+    (run.at / "other.txt").write_text("The recipe needs two eggs and a cup of flour. Mix well and bake for an hour.")
+    error = run("caption a.mp4 --script other.txt -o o.srt", fails=1, env=env)["error"]
+    assert error["reason"] == "script_not_said", error
+    for call in ("--script script.txt --srt s.srt", "--script s.srt", "--script nowhere.txt"):
+        assert run(f"caption a.mp4 {call} -o o.mp4", fails=None, env=env)["error"], call
+
+
+@case
+def every_spoken_line_has_its_picture(run):
+    (run.at / "three.srt").write_text("".join(f"{i}\n00:00:0{i - 1},100 --> 00:00:0{i - 1},900\nLine {i} {{x}} <b>bold</b>\n\n" for i in (1, 2, 3)))
+    got = run("look a.mp4 --lines three.srt -o lines.png")
+    assert [(l["line"], l["at"], l["text"]) for l in got["lines"]] == [(i, i - .5, f"Line {i} {{x}} bold") for i in (1, 2, 3)], got["lines"]
+    tall = picture(run, "lines.png", 0, "gray")
+    size = subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "stream=width,height", "-of", "csv=p=0", "lines.png"],
+                                   cwd=run.at, text=True).strip().split(",")
+    wide, high = int(size[0]), int(size[1])
+    # the words stand under their pictures, on a dark ground
+    under = [tall[y * wide:(y + 1) * wide] for y in range(high - 104, high - 4)]
+    for third in range(3):
+        part = [max(line[third * wide // 3 + 8:(third + 1) * wide // 3 - 8]) for line in under]
+        assert max(part) > 150, (third, max(part))
+    got = run("look a.mp4 --lines three.srt --tiles 2x1 -o lines.png")
+    assert len(got["lines"]) == 2 and got["lines_left"] == {"count": 1, "from": 2.1}, got
+    got = run("look a.mp4 --lines three.srt --from 2.1 -o lines.png")
+    assert [l["line"] for l in got["lines"]] == [3], got["lines"]
+    got = run("look a.mp4 --lines three.srt --tiles 4x3 --dry-run")
+    assert got["commands"][0].count("tile=3x1") == 1, got["commands"]
+    # every part has a file of its own
+    names = [run(f"look a.mp4 --lines three.srt --dry-run {part}")["output"] for part in ("", "--part 1/2", "--part 2/2", "--from 1 --to 3")]
+    assert len(set(names)) == 4 and names[0].endswith("a_lines.png"), names
+    # the next sheet goes on where this one ended, though a line is still being said there
+    (run.at / "over.srt").write_text("1\n00:00:00,000 --> 00:00:03,000\nLong\n\n2\n00:00:02,000 --> 00:00:03,500\nOther\n\n")
+    after = run("look a.mp4 --lines over.srt --tiles 1x1 -o lines.png")["lines_left"]["from"]
+    assert [l["line"] for l in run(f"look a.mp4 --lines over.srt --tiles 1x1 --from {after} -o lines.png")["lines"]] == [2]
+    assert [l["line"] for l in run("look a.mp4 --lines over.srt --from 2.5 -o lines.png")["lines"]] == [1, 2]
+    # what is said when the picture is over is shown by the last one there was
+    run.make("-f lavfi -i testsrc2=s=320x180:r=25:d=1 -f lavfi -i sine=d=3 -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac", "short-picture.mp4")
+    (run.at / "late.srt").write_text("1\n00:00:00,200 --> 00:00:00,800\nOne\n\n2\n00:00:01,500 --> 00:00:02,500\nTwo\n\n")
+    got = run("look short-picture.mp4 --lines late.srt -o late.png")
+    assert [l["at"] for l in got["lines"]] == [.5, .96], got["lines"]
+    (run.at / "many.srt").write_text("".join(f"{i+1}\n00:00:0{i//5},{i%5*2}00 --> 00:00:0{i//5},{i%5*2+1}90\nLine {i+1}\n\n" for i in range(18)))
+    got = run("look a.mp4 --lines many.srt --tiles 4x3 -o lines.png")
+    assert (len(got["lines"]), got["lines_left"]["count"]) == (12, 6), got
+    # a plan of it can be carried out
+    run("look a.mp4 --lines three.srt -o planned.png --plan p.json")
+    run("render p.json")
+    assert (run.at / "planned.png").is_file()
+    env = listener(run, [("Hello", .5, .9), ("there.", 1.0, 1.5)])
+    got = run("look a.mp4 --lines -o lines.png", env=env)
+    assert [l["text"] for l in got["lines"]] == ["Hello there."], got["lines"]
+    for call, says in (("mute.mp4 --lines", "no sound"), ("a.mp4 --lines gone.srt", "gone.srt does not exist"),
+                       ("a.mp4 --lines three.srt --at 1", "drop --at"), ("a.mp4 --lines three.srt --from 3.5", "no line of")):
+        said = run(f"look {call} -o o.png", fails=None, env=env)
+        assert said["error"] and says in said["error"]["message"], (call, said)
 
 
 def main() -> int:

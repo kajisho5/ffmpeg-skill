@@ -83,10 +83,11 @@ fn tools() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "input": {"type":"string"}, "at":text("One time: 4.5 or 1:20"),
-                    "from":text("Start time"), "to":text("End time"),
-                    "part":text("Slice i/n, e.g. 2/4, instead of from/to"),
-                    "strip":{"type":"boolean","description":"Strip with change times"}
+                    "input": {"type":"string"}, "at":text("Time: 4.5 or 1:20"),
+                    "from":text("Start"), "to":text("End"),
+                    "part":text("Or a slice: 2/4"),
+                    "strip":{"type":"boolean","description":"With change times"},
+                    "lines":text("Picture per spoken line: .srt or auto")
                 },
                 "required": ["input"]
             }
@@ -225,7 +226,7 @@ fn command(name: &str, a: &Value) -> Result<Vec<String>, String> {
     let known: &[&str] = match name {
         "edit" => &["inputs", "output", "wishes"],
         "make_short" => &["input", "output", "for", "title", "keep", "more"],
-        "look" => &["input", "at", "from", "to", "part", "strip"],
+        "look" => &["input", "at", "from", "to", "part", "strip", "lines"],
         "tool" => &["name", "args"],
         _ => &[],
     };
@@ -288,7 +289,7 @@ fn command(name: &str, a: &Value) -> Result<Vec<String>, String> {
         }
         "look" => {
             let mut c = vec!["look".into(), need("input")?];
-            let more = json!({"at": a["at"], "from": a["from"], "to": a["to"], "part": a["part"], "strip": a["strip"]});
+            let more = json!({"at": a["at"], "from": a["from"], "to": a["to"], "part": a["part"], "strip": a["strip"], "lines": a["lines"]});
             c.extend(options(&more, &["--at"])?);
             c
         }
@@ -475,6 +476,8 @@ impl Server {
                                     | "ink"
                                     | "guides"
                                     | "comparisons"
+                                    | "lines"
+                                    | "lines_left"
                             )
                         });
                     }
