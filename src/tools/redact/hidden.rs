@@ -191,19 +191,7 @@ fn everyone(
     let count = |seen: &Seen| people(&lasting(&seen.looks, long), &shots(seen), long);
     let mut all = count(&seen);
     let lost = hide(&all.iter().collect::<Vec<_>>(), long).unsure;
-    let mut closer: Vec<(Vec<(f64, f64)>, Vec<Look>)> = vec![];
-    if thorough {
-        let looks = look(path, shown, (0.0, long + 1.0), true)?.looks;
-        closer.push((lost, looks.clone()));
-        closer.push((vec![(0.0, f64::INFINITY)], looks));
-    } else if !lost.is_empty() {
-        let mut looks = vec![];
-        for at in &lost {
-            looks.extend(look(path, shown, *at, true)?.looks);
-        }
-        closer.push((lost, looks));
-    }
-    for (when, looks) in closer {
+    let mut add = |all: Vec<Person>, when: &[(f64, f64)], looks: &[Look]| {
         let inside = |l: &&Look| when.iter().any(|w| l.t >= w.0 - 1e-3 && l.t <= w.1 + 1e-3);
         for l in looks.iter().filter(inside) {
             let n = seen.looks.partition_point(|o| o.t < l.t - 1e-3);
@@ -216,7 +204,15 @@ fn everyone(
                 }
             }
         }
-        all = renumbered(&all, count(&seen));
+        renumbered(&all, count(&seen))
+    };
+    if thorough {
+        let looks = look(path, shown, (0.0, long + 1.0), true)?.looks;
+        all = add(all, &lost, &looks);
+        return Ok(add(all, &[(0.0, f64::INFINITY)], &looks));
+    }
+    for at in lost {
+        all = add(all, &[at], &look(path, shown, at, true)?.looks);
     }
     Ok(all)
 }

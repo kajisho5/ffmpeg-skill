@@ -69,7 +69,7 @@ pub fn options() -> Vec<Opt> {
             &["--except"],
             "except",
             Ty::Str,
-            "with --faces: the faces that stay, by their number in --list-faces: 2 or 1,4-6",
+            "with --faces: the faces that stay, by their number in --list-faces: 2 or 1,4-6 (with --thorough here, list them with --thorough too)",
             Val::None,
         ),
         opt(
