@@ -58,6 +58,40 @@ impl Turn {
     }
 }
 
+/// From [`RATE`] samples a second to the 16000 that [`crate::sung`] hears.
+pub fn slower(x: &[f32]) -> Vec<f32> {
+    // 160 samples come out for 441 that go in, so a sample lies at one of 160 places between two
+    const OUT: usize = 160;
+    const IN: usize = 441;
+    const BESIDE: isize = 48;
+    let weights: Vec<Vec<f32>> = (0..OUT)
+        .map(|p| {
+            let part = (p * IN % OUT) as f64 / OUT as f64;
+            let at = |k: isize| {
+                let d = k as f64 - part;
+                // everything below 7.3 kHz, and nothing above 8
+                let t = 2.0 * 7650.0 / RATE as f64;
+                let wave = if d == 0.0 {
+                    t
+                } else {
+                    (PI * t * d).sin() / (PI * d)
+                };
+                let fade = 0.5 + 0.5 * (PI * d / (BESIDE + 1) as f64).cos();
+                (wave * fade) as f32
+            };
+            (-BESIDE..=BESIDE).map(at).collect()
+        })
+        .collect();
+    (0..x.len() * OUT / IN)
+        .map(|i| {
+            let middle = (i * IN / OUT) as isize;
+            let near = (middle - BESIDE..=middle + BESIDE).zip(&weights[i % OUT]);
+            near.filter_map(|(k, w)| Some(x.get(usize::try_from(k).ok()?)? * w))
+                .sum()
+        })
+        .collect()
+}
+
 pub struct Apart {
     models: [Model; 2],
     turn: Turn,

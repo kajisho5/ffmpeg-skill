@@ -25,8 +25,10 @@ const UNSUNG: f32 = 3.0;
 const FLOOR: f32 = -12.0;
 /// What each step between two letters of one line costs: a line is sung in one go, and waits are between lines.
 const WAITING: f32 = 0.02;
-/// A line whose letters were heard worse than this may be in a wrong place.
-const DOUBT: f32 = -3.5;
+/// A letter found this far apart in the voice alone and in the whole song, in seconds, is not found; a line with
+/// more than [`MANY`] of them may be in a wrong place.
+const APART: f64 = 0.2;
+const MANY: f64 = 0.34;
 /// The longest a last letter is held, in seconds.
 const HELD: f64 = 4.0;
 
@@ -61,7 +63,7 @@ fn alone(c: char) -> bool {
 
 /// Sung together with the letter before it: きゃ is one sound.
 fn with_the_one_before(c: char) -> bool {
-    "ぁぃぅぇぉゃゅょゎァィゥェォャュョヮ".contains(c)
+    "ぁぃぅぇぉゃゅょゎァィゥェォャュョヮ\u{3099}\u{309a}".contains(c)
 }
 
 /// "[Verse 1]" says what comes, and nobody sings it.
@@ -144,6 +146,24 @@ fn is_sign(c: char) -> bool {
     matches!(c as u32, 0x3005..=0x3007 | 0x3400..=0x9fff | 0xf900..=0xfaff | 0x20000..=0x3ffff)
 }
 
+/// Where the words of a song are sung, from both sides of it ([`crate::apart::RATE`] samples a second).
+/// `folder` holds the files of this module and of [`crate::apart`]. `told`: what is being done now.
+pub fn sung(
+    folder: &Path,
+    (left, right): (&[f32], &[f32]),
+    text: &[Letter],
+    mut told: impl FnMut(&str),
+) -> Result<Song, String> {
+    let on = RunOptions::default();
+    told("taking the voice out of the song");
+    let voice = crate::apart::Apart::open(folder)?.voice(left, right, |_| {}, &on)?;
+    let voice = crate::apart::slower(&voice);
+    told("following it letter by letter");
+    let whole: Vec<f32> = left.iter().zip(right).map(|(l, r)| (l + r) / 2.0).collect();
+    let whole = crate::apart::slower(&whole);
+    Ear::open(folder)?.song(&whole, &voice, text, |_| {}, &on)
+}
+
 pub struct Ear {
     model: Model,
     tokens: HashMap<String, usize>,
@@ -210,8 +230,36 @@ impl Ear {
         Ok(out)
     }
 
-    /// Where each of `text`'s letters is sung in `voice`, which holds nothing but the voice ([`RATE`] samples a
-    /// second). `told`: the seconds done.
+    /// Where each of `text`'s letters is sung: looked for in `voice`, which holds nothing but the voice, and once
+    /// more in the `whole` song ([`RATE`] samples a second). Where the two differ, neither can be believed.
+    pub fn song(
+        &self,
+        whole: &[f32],
+        voice: &[f32],
+        text: &[Letter],
+        mut told: impl FnMut(f64),
+        on: &RunOptions,
+    ) -> Result<Song, String> {
+        let letters = self.follow(voice, voice, text, &mut told, on)?;
+        let other = self.follow(whole, voice, text, &mut told, on)?;
+        let lines = text.last().map_or(0, |l| l.line + 1);
+        let doubtful = (0..lines).map(|n| {
+            let both = letters.iter().zip(&other).filter(|b| b.0.letter.line == n);
+            let (mut all, mut off) = (0.0, 0.0);
+            for (a, b) in both {
+                all += 1.0;
+                off += f64::from((a.start - b.start).abs() > APART);
+            }
+            off > MANY * all
+        });
+        Ok(Song {
+            doubtful: doubtful.collect(),
+            letters,
+        })
+    }
+
+    /// Where each of `text`'s letters is in `heard_in`; `voice` says where somebody sings. `told`: the seconds
+    /// done.
     pub fn follow(
         &self,
         heard_in: &[f32],
@@ -219,8 +267,7 @@ impl Ear {
         text: &[Letter],
         told: impl FnMut(f64),
         on: &RunOptions,
-    ) -> Result<Song, String> {
-        let lines = text.last().map_or(0, |l| l.line + 1);
+    ) -> Result<Vec<Sung>, String> {
         // what the model knows of each letter; 0 is "no new letter"
         let (mut wanted, mut signs, mut whose) = (vec![0usize], vec![], vec![]);
         for (k, l) in text.iter().enumerate() {
@@ -253,13 +300,9 @@ impl Ear {
             (whose.windows(2).map(|w| text[w[0]].line == text[w[1]].line)).collect();
         let places = lay(&chances, &signs, &goes_on, &loud);
         let (mut from, mut last) = (vec![None; text.len()], vec![0usize; text.len()]);
-        let mut heard = vec![(0f32, 0f32); lines];
-        for ((a, b), (k, s)) in places.iter().zip(whose.iter().zip(&signs)) {
+        for ((a, b), k) in places.iter().zip(&whose) {
             from[*k] = from[*k].or(Some(*a));
             last[*k] = *b;
-            let best = (*a..=*b).map(|t| chances[t][*s]).fold(FLOOR, f32::max);
-            let h = &mut heard[text[*k].line];
-            *h = (h.0 + best, h.1 + 1.0);
         }
         let second = |t: usize| t as f64 * STEP as f64 / RATE as f64;
         let mut out: Vec<Sung> = vec![];
@@ -291,11 +334,7 @@ impl Ear {
                 end: second(end).max(start),
             });
         }
-        let doubtful = heard.iter().map(|(sum, n)| *n == 0.0 || sum / n < DOUBT);
-        Ok(Song {
-            letters: out,
-            doubtful: doubtful.collect(),
-        })
+        Ok(out)
     }
 }
 

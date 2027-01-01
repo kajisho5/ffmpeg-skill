@@ -46,6 +46,7 @@ pub mod listen;
 pub mod listener;
 pub mod lock;
 pub mod longfilter;
+pub mod lyrics;
 pub mod mixing;
 pub mod moving;
 pub mod names;

@@ -1,49 +1,28 @@
-//! sung FOLDER VOICE.f32 LYRICS.txt: where each letter of a song's text is sung, as JSON (to measure it).
-use senses::sung::{Ear, letters};
+//! sung FOLDER SONG.f32 LYRICS.txt: where each letter of a song's words is sung, as JSON (to measure it).
+//! SONG.f32: 44.1 kHz stereo; FOLDER: what `setup lyrics` fetches.
+use senses::sung;
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     let t = std::time::Instant::now();
-    let ear = Ear::open(std::path::Path::new(&a[1])).unwrap();
     let raw = std::fs::read(&a[2]).unwrap();
-    let mix: Option<Vec<f32>> = a.get(4).map(|m| {
-        std::fs::read(m)
-            .unwrap()
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|b| f32::from_le_bytes(*b))
-            .collect()
-    });
-    let pcm: Vec<f32> = raw
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|b| f32::from_le_bytes(*b))
-        .collect();
-    let text = letters(&std::fs::read_to_string(&a[3]).unwrap());
-    let song = ear
-        .follow(
-            mix.as_deref().unwrap_or(&pcm),
-            &pcm,
-            &text,
-            |_| {},
-            &rten::RunOptions::default(),
-        )
-        .unwrap();
+    let of = |b: &[u8]| f32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+    let both = raw.as_chunks::<8>().0.iter();
+    let (l, r): (Vec<f32>, Vec<f32>) = both.map(|b| (of(&b[..4]), of(&b[4..]))).unzip();
+    let text = sung::letters(&std::fs::read_to_string(&a[3]).unwrap());
+    let song = sung::sung(std::path::Path::new(&a[1]), (&l, &r), &text, |_| {}).unwrap();
     eprintln!(
         "{:.1} s of song in {:.1} s, {} of {} lines doubtful",
-        pcm.len() as f64 / 16000.0,
+        l.len() as f64 / 44100.0,
         t.elapsed().as_secs_f64(),
         song.doubtful.iter().filter(|d| **d).count(),
         song.doubtful.len()
     );
-    let words: Vec<_> = song
-        .letters
-        .iter()
-        .map(|l| {
-            serde_json::json!({"caption": l.letter.text, "start": l.start, "end": l.end,
-        "line": l.letter.line, "doubt": song.doubtful[l.letter.line]})
-        })
-        .collect();
-    println!("{}", serde_json::json!({"words": words}));
+    let words = song.letters.iter().map(|l| {
+        serde_json::json!({"caption": l.letter.text, "start": l.start, "end": l.end,
+            "line": l.letter.line, "doubt": song.doubtful[l.letter.line]})
+    });
+    println!(
+        "{}",
+        serde_json::json!({"words": words.collect::<Vec<_>>()})
+    );
 }
