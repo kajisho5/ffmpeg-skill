@@ -36,7 +36,7 @@ With a local vocabulary, use `review INPUT --language zh --glossary terms.txt` o
 Mandarin phrase of 3–32 Han characters or an explicit HEARD=RIGHT pair. Use a pair for shorter names. Check each suggestion against the source
 before accepting it. A similar pronunciation does not establish what was said.
 
-Run `ffmpeg-skill` (or `npx -y --prefer-offline ffmpeg-skill@5.9.0`). For a specified edit, put the changes in **one** call. The answer gives
+Run `ffmpeg-skill` (or `npx -y --prefer-offline ffmpeg-skill@5.10.0`). For a specified edit, put the changes in **one** call. The answer gives
 size, length and check results. Save extra calls for explicit verification or unresolved checks.
 
 ## Change a video or a sound
@@ -150,9 +150,19 @@ Add `--mode mux` for a switchable track. When asked to verify it, check language
 For burned text, check a frame inside a cue and one in the gap. A successful encode alone cannot confirm glyphs.
 
 When the person has the script that was read out, `caption IN --script script.txt -o talk.srt` gives captions spelled as it is
-and timed by the voice; say what the result lists under `not_said` and `not_in_script`. Use that file with `edit` or `make short`.
+and timed by the voice; say what the result lists under `not_said` and `not_in_script`, and have each time under `opposite`
+listened to: there the script may say the opposite of the voice. `--spoken-only` leaves out single words nobody said, too.
+`--write-words words.json` keeps every word of both, and what the captions did with it.
+Use the `.srt` with `edit` or `make short --captions talk.srt`.
 For captions to lay over the video in another program, `caption IN --srt talk.srt --captions-only -o captions.mov` (transparent;
 also `.webm`), or `--captions-only green -o captions.mp4` where the program takes no transparency.
+
+## Change one thing later
+
+With `--record`, `make short` writes `NAME.record.json` beside the clip. To correct that clip, do not make it anew:
+`make short TALK --from-record NAME.record.json --fix "HEARD=RIGHT" -o fixed.mp4` (also `--cut`, `--title`, `--style`) leaves the
+cuts, the sound and the other captions as they were. `ffmpeg-skill record FILE` says what was cut, why, and what failed.
+The record holds what is said and where faces are: say so before it is shared.
 
 ## Before it goes out
 
