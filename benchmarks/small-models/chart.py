@@ -5,7 +5,7 @@ from pathlib import Path
 
 HERE = Path(__file__).parent
 ROUNDS = json.loads((HERE / "runs.json").read_text(encoding="utf-8"))["rounds"]
-PANELS = (("made", "Made as asked, of 16", "more is better", "{}"),
+PANELS = (("made", "Made, of 16", "more is better", "{}"),
           ("refused_by_ffmpeg_skill", "Calls that were refused", "fewer is better", "{}"),
           ("turns", "Turns until the answer", "fewer is better", "{}"),
           ("seconds", "Time", "less is better", "{} s"),

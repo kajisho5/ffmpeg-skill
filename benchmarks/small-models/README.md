@@ -5,7 +5,7 @@
 A skill is only as good as what the smallest model does with it. So Claude Haiku 4.5, at effort medium, got three ordinary
 requests and nothing to go by but the installed skill: no hints, no examples, no second try. What went wrong became 5.11.0.
 
-![Made as asked, refused calls, turns, time and cost with each version](chart.svg)
+![Made, refused calls, turns, time and cost with each version](chart.svg)
 
 | Request | What was asked for | 5.8.0 | 5.11.0 in work | 5.11.0 |
 |---|---|---|---|---|
@@ -26,6 +26,8 @@ requests and nothing to go by but the installed skill: no hints, no examples, no
 | 3 | two see-through caption videos that look different | **no**: the second one is on green, not see-through | yes | yes |
 | 3 | whether the black video meets the rules, and put right if it does not | **no**: said the black video is ready for YouTube | yes: said that it cannot be put right: the picture is black | yes: said that it cannot be put right: the picture is black; made it larger and louder all the same |
 | | **Made, of 16** | **13** | **14** | **16** |
+
+Yes means that what was asked for is in the result. Where it got there in another way, such as a blur for a mosaic, the cell says so.
 
 ![What each version made: the logo, the hidden corner, both caption videos, the changed word](made.jpg)
 
@@ -75,7 +77,8 @@ The three requests, word for word:
 ```
 
 The videos: somebody talking for 11 seconds (640x360), 8 seconds of test pattern as the opening, a tone as music, an orange rectangle as
-the logo, 12 seconds of test pattern as the screen recording, and 11 seconds of black with a voice. Allowed were `ffmpeg-skill`, `ls` and reading files:
+the logo, 12 seconds of test pattern as the screen recording, and 11 seconds of black with a voice. Allowed were `ffmpeg-skill`, `ls` and reading files,
+and what Claude Code lets through by itself because it only reads, such as `| grep`:
 
 ```bash
 claude -p "REQUEST" --model MODEL --effort medium --setting-sources "" --allowedTools "Bash(ffmpeg-skill:*)" "Bash(ls:*)" Read --output-format stream-json --verbose

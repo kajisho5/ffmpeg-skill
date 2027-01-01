@@ -398,7 +398,7 @@ into the Rust program (#980, #981, #982).
 ### My 19 separate skills in one
 
 Until now each had a repository of its own: subtitles, colour, sound, transcription, thumbnails, delivery checks and the rest.
-Their main operations are built in here.
+Many of their operations are built in here; `docs/legacy-commands.md` says which still need the skill they came from.
 
 - `edit` remains the usual way to cut. `cut --cut-params` accepts ordered frame cuts. `cut --ripple` maps words
   and SRT or WebVTT cues onto the shortened video. Multi-source projects can use a shot more than once (#979).
