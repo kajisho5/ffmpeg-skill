@@ -395,7 +395,10 @@ into the Rust program (#980, #981, #982).
 - Check the actual render at cuts and overlays. Each revision keeps its own edit decisions, notes and measurements.
   [Walk through an edit](https://github.com/kajisho5/ffmpeg-skill/blob/v5.6.0/docs/takes.md).
 
-### Production work from 19 specialist skills
+### My 19 separate skills in one
+
+Until now each had a repository of its own: subtitles, colour, sound, transcription, thumbnails, delivery checks and the rest.
+Many of their operations are built in here; `docs/legacy-commands.md` says which still need the skill they came from.
 
 - `edit` remains the usual way to cut. `cut --cut-params` accepts ordered frame cuts. `cut --ripple` maps words
   and SRT or WebVTT cues onto the shortened video. Multi-source projects can use a shot more than once (#979).
