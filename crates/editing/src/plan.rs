@@ -690,7 +690,8 @@ pub fn plan(
     let duration = frame.seconds(frame.frames);
     pages.retain_mut(|page| {
         page.end = page.end.min(duration);
-        page.start < page.end
+        // what was said behind the end comes to stand on it, give or take a rounding
+        page.end - page.start >= 0.001
     });
     let upright = hh > w;
     let tall = 2.6 * size as f64 / hh as f64;

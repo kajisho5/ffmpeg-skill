@@ -46,3 +46,7 @@
 5.7.1 | cut | --smart of a transport stream | The first piece begins where it was asked for, not a picture later.
 5.9.0 | redact | =no rectangle ; --x only | The refusal names --faces and --words too.
 5.9.0 | redact | --mode bogus | --mode solid is new.
+5.11.0 | check | --platform bogus | The hint says how to ask for the rules of a place that has none here.
+5.11.0 | caption | no subtitle source | The hint says what each of the four does.
+5.11.0 | render | a check of no known platform | The hint says how to ask for the rules of a place that has none here.
+5.11.0 | render | a pack as text | The clip of that case is black, and a black picture is one more thing that is not passed.

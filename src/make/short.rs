@@ -110,6 +110,16 @@ fn options() -> Vec<Opt> {
         },
         flag("--keep-pauses", "keep_pauses", "leave the pauses in"),
         flag(
+            "--no-pauses",
+            "no_pauses",
+            "take the pauses out, as it does by itself",
+        ),
+        flag(
+            "--no-ums",
+            "no_ums",
+            "take every um and uh out, as it does by itself",
+        ),
+        flag(
             "--keep-ums",
             "keep_ums",
             "leave every um and uh in; they are taken out where a speech model listens",
@@ -122,7 +132,7 @@ fn options() -> Vec<Opt> {
         text(
             "--captions",
             "captions",
-            "a cue file (.srt, .vtt) to use instead of listening, or off",
+            "a cue file (.srt, .vtt) to use instead of listening, auto to listen, as it does by itself, or off",
         ),
         Opt {
             choices: Some(edit::Old::NAMES.to_vec()),
@@ -250,6 +260,16 @@ fn wanted(a: &Parsed, former: Option<Edit>) -> Edit {
     }
     if a.flag("keep_pauses") {
         e.pauses = true;
+    }
+    // what it does by itself, also where a file says otherwise
+    if a.flag("no_ums") {
+        e.ums = false;
+    }
+    if a.flag("no_pauses") {
+        e.pauses = false;
+    }
+    if given("captions_auto") {
+        e.captions = true;
     }
     if given("style")
         && let Some(v) = text("style")
@@ -397,7 +417,7 @@ fn ask(
     let long: f64 = kept.iter().map(|k| k.1 - k.0).sum();
     let own =
         |s: &sentences::Sentence| pace::moved_near(s.end, kept) - pace::moved_near(s.start, kept);
-    let next = format!("{} --keep NUMBERS", same_call());
+    let next = format!("{} --keep NUMBERS", same_call(&["--keep", "--part"]));
     let why = format!(
         "without its pauses this is {long:.1} s and may be {most:.0} s: name the sentences to keep"
     );
@@ -465,13 +485,13 @@ fn ask(
 fn shared() -> String {
     format!(
         "four agents can read a quarter each: {} --sentences --part 1/4 (to 4/4); the numbers are the same",
-        same_call()
+        same_call(&["--keep", "--part"])
     )
 }
 
-/// This call again, without what the next one says anew: the sentences are counted in what these captions and
+/// This call again, without what the next one says `anew`: the sentences are counted in what these captions and
 /// stretches leave, and the clip is made as it was asked for.
-fn same_call() -> String {
+fn same_call(anew: &[&str]) -> String {
     let mut out = String::from("ffmpeg-skill make short");
     let mut words = ffskill::args::argv().into_iter();
     let known = options();
@@ -490,11 +510,15 @@ fn same_call() -> String {
                     out.push_str(&format!(" {}", ffskill::py::shell_quote(&named)));
                 }
             }
-            "--keep" | "--part" => {
+            name if anew.contains(&name) => {
                 if !w.contains('=') {
                     words.next();
                 }
             }
+            // -oCLIP.mp4
+            _ if anew
+                .iter()
+                .any(|n| n.len() == 2 && !w.starts_with("--") && w.starts_with(n)) => {}
             _ => out.push_str(&format!(" {}", ffskill::py::shell_quote(&w))),
         }
     }
@@ -530,6 +554,23 @@ pub fn main() {
     }
     a.vals.insert("crf", Val::Int(18));
     apply_common(TOOL, &opts, &mut a);
+    for (no, keep, named) in [
+        ("no_pauses", "keep_pauses", "--no-pauses and --keep-pauses"),
+        ("no_ums", "keep_ums", "--no-ums and --keep-ums"),
+    ] {
+        if a.flag(no) && a.flag(keep) {
+            die_hint(
+                format!("{named} ask for opposite things"),
+                "say one of them",
+            );
+        }
+    }
+    // auto is what it does by itself, as in edit
+    if a.str("captions").as_deref() == Some("auto") && !std::path::Path::new("auto").exists() {
+        a.vals.remove("captions");
+        a.given.retain(|k| *k != "captions");
+        a.given.push("captions_auto");
+    }
     let text = |k: &str| a.str(k).filter(|v| !v.is_empty());
     let mut clock = Clock::start();
     let former = record::Former::open(&a);
@@ -689,7 +730,23 @@ pub fn main() {
     let conditions = if st().dry_run {
         vec![]
     } else {
-        checks::conditions(&probe(&output, Role::Output), &plan, &made, &e, src.sound)
+        let got = probe(&output, Role::Output);
+        let mut all = checks::conditions(&got, &plan, &made, &e, src.sound);
+        let under = || ffskill::dark::black_in(&src.path, &src.meta, &plan.kept);
+        let nothing = ffskill::dark::all_black(&output, &got);
+        if nothing || under() {
+            all.push(checks::Condition {
+                name: "picture",
+                want: json!("something to see"),
+                got: json!(if nothing {
+                    "black all the way"
+                } else {
+                    "black all the way under the words"
+                }),
+                ok: false,
+            });
+        }
+        all
     };
     let did = did(&src, &h, &e, &plan, &made);
     let not_done = not_done(&src, &h, &e, &plan, &made);
@@ -787,6 +844,7 @@ pub fn main() {
     });
     clock.lap("check and picture");
     let told = Told {
+        input: &a.input,
         record,
         output: &output,
         plan: &plan,
@@ -931,6 +989,7 @@ fn not_done(
 
 /// What the caller is told.
 struct Told<'a> {
+    input: &'a str,
     output: &'a str,
     plan: &'a plan::Plan,
     did: Vec<String>,
@@ -1006,6 +1065,9 @@ impl Told<'_> {
                     doc.insert(k.into(), json!(v));
                 }
             }
+            if let Some(call) = self.another_word() {
+                doc.insert("to_fix_a_word".into(), json!(call));
+            }
             return crate::again::told(&Value::Object(doc).to_string(), "", &self.files());
         }
         let checks = match (dry, odd.len()) {
@@ -1032,6 +1094,9 @@ impl Told<'_> {
         if let Some(p) = &self.record {
             said.push(format!("how it was made: {p}"));
         }
+        if let Some(call) = self.another_word() {
+            said.push(format!("a word of the captions is wrong: {call}"));
+        }
         if let Some(p) = &self.page {
             let how = if self
                 .page_media
@@ -1045,6 +1110,24 @@ impl Told<'_> {
             said.push(format!("review page: {p} ({how}, finished clip separate)"));
         }
         crate::again::told(self.output, &said.join("\n"), &self.files());
+    }
+
+    /// The call that writes one word of the captions differently and leaves the rest: nobody has to look for it.
+    fn another_word(&self) -> Option<String> {
+        if st().dry_run || self.plan.pages.is_empty() {
+            return None;
+        }
+        let call = match &self.record {
+            Some(r) => format!(
+                "ffmpeg-skill make short {} --from-record {}",
+                ffskill::py::shell_quote(self.input),
+                ffskill::py::shell_quote(r)
+            ),
+            None => same_call(&["-o", "--output"]),
+        };
+        let (stem, ext) = self.output.rsplit_once('.')?;
+        let to = ffskill::py::shell_quote(&format!("{stem}-fixed.{ext}"));
+        Some(format!("{call} --fix \"HEARD=RIGHT\" -o {to}"))
     }
 
     /// The files the call writes.

@@ -43,7 +43,7 @@ def main(app):
         raise SystemExit("Peak RSS is measured in KiB on Linux. Run this test there.")
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
-        subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","color=s=160x90:r=2:d=3600",
+        subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","color=gray:s=160x90:r=2:d=3600",
             "-f","lavfi","-i","sine=f=440:r=16000:d=3600",
             "-af","asetnsamples=n=160,volume=eval=frame:volume='lt(mod(t,2),1)'",
             "-c:a","alac","-c:v","libx264","-preset","ultrafast","hour.mp4"],cwd=folder,check=True)

@@ -1019,6 +1019,16 @@ pub fn main() {
     track_rows(&mut r, place, &meta);
     sound_rows(&mut r, &spec, place, &input, &meta, !a.flag("no_loudness"));
 
+    if !dry_run_input_pending(&input) && crate::dark::all_black(&input, &meta) {
+        r.add(
+            "picture",
+            if place.is_some() { "FAIL" } else { "WARN" },
+            json!("black all the way"),
+            "something to see",
+            "look at the file this was made from: ffmpeg-skill look FILE. Nothing that changes the sound, the size or the loudness gives it a picture",
+            "whoever opens it sees a black picture",
+        );
+    }
     let mut notes: Vec<String> = vec![];
     if place.is_none() && !stated {
         notes.push("no place and no limit was named, so the file is only described; name a --platform, or what you ask of it: --max-duration, --aspect, --lufs, --tp, --max-mb".into());

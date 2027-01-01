@@ -943,6 +943,12 @@ fn denied_by_one(rows: &[Row], language: &str) -> Vec<usize> {
         let text = rows[*n].caption.trim_end();
         breaks::unspaced(language) && text.ends_with(['。', '！', '？', '.', '!', '?', '…', '｡'])
     };
+    // where "number" was said, "No. 5" is how it is written, as the pieces of the script have it
+    let counted = |n: &usize| {
+        let mut words = rows[*n].heard.split_whitespace();
+        words.any(|w| ["number", "numbers"].contains(&w.to_lowercase().as_str()))
+    };
+    let counted = its.iter().any(counted);
     let mut says = vec![[0, 0]; rows.len()];
     for line in its.chunk_by(|x, _| !ends(x)) {
         for side in [0, 1] {
@@ -956,7 +962,9 @@ fn denied_by_one(rows: &[Row], language: &str) -> Vec<usize> {
                 .collect();
             let all: Vec<&str> = words.iter().map(|w| w.1).collect();
             for (x, _) in nots(&all, language) {
-                says[words[x].0][side] = 1;
+                if !(counted && all.get(x + 1).is_some_and(|w| numbered(all[x], w))) {
+                    says[words[x].0][side] = 1;
+                }
             }
         }
     }
@@ -1715,6 +1723,27 @@ mod tests {
             sure: 1.0,
         };
         text.split(' ').enumerate().map(word).collect()
+    }
+
+    #[test]
+    fn a_number_at_the_beginning_denies_nothing() {
+        for only in [false, true] {
+            for (heard, script, named) in [
+                ("number five leaves now", "No. 5 leaves now.", 0),
+                (
+                    "it is here number five leaves now",
+                    "It is here. No. 5 leaves now.",
+                    0,
+                ),
+                ("bob met nobody five came", "Bob met nobody. 5 came.", 0),
+                ("number five somebody came", "Number 5 nobody came.", 1),
+            ] {
+                let s = spelled(&said(heard), script, "en", only);
+                let all: Vec<&str> = s.words.iter().map(|w| w.text.as_str()).collect();
+                let all = all.join(" ");
+                assert_eq!(s.opposite.len(), named, "{script} {only} {all}");
+            }
+        }
     }
 
     #[test]

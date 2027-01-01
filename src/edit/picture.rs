@@ -234,12 +234,30 @@ fn joined(work: &Work, g: &mut Graph) -> String {
 pub(super) fn logo_box(w: &Wish, work: &Work) -> (f64, f64, f64) {
     let f = &work.frame;
     let least = f.width.min(f.height) as f64;
+    let edge = (least * 0.03).round();
+    if let Some(part) = w.logo_size {
+        // in a corner it stands off both sides
+        let off = if w.logo_at == "center" {
+            0.0
+        } else {
+            2.0 * edge
+        };
+        let wide = (f.width as f64 * part).min(f.width as f64 - off);
+        let most = f.height as f64 - 2.0 * edge;
+        // its own height, so that what stands beside it knows how much room is taken
+        let its = w
+            .logo
+            .as_deref()
+            .map(|p| ffskill::probe::probe(p, ffskill::probe::Role::Input));
+        let side = |k: &str| its.as_ref().and_then(|v| v["video"][k].as_f64());
+        let tall = match side("width").zip(side("height")) {
+            Some((x, y)) if x > 0.0 => (wide * y / x).min(most).max(2.0),
+            _ => most,
+        };
+        return (even(wide), (tall / 2.0).ceil() * 2.0, edge);
+    }
     let short = least * if w.logo_at == "center" { 2.8 } else { 1.0 };
-    (
-        even(short * 0.26),
-        even(short * 0.12),
-        (least * 0.03).round(),
-    )
+    (even(short * 0.26), even(short * 0.12), edge)
 }
 
 fn logo(w: &Wish, work: &Work, path: &str, g: &mut Graph) -> Over {

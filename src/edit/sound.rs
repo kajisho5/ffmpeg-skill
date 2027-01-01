@@ -713,6 +713,7 @@ mod tests {
             logo: None,
             behind: None,
             logo_at: "top-right".into(),
+            logo_size: None,
             fade: (0.2, 0.2),
             mute: false,
             gain: 3.0,

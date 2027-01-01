@@ -1,5 +1,28 @@
 # Changelog
 
+## 5.11.0
+
+- **A black video is never passed.** `check --platform`, `edit` and `make short` look at the picture itself: where nothing of it
+  can be seen, they say so and do not pass it; `make short` also where only its own captions stand on black. Every picture is looked at before
+  a video is called black. A plain `check` warns, and `edit` says it where words on black may be what is wanted.
+- **What a refusal says to write can be run.** A wrong option is answered with the whole call that does it, and each of those
+  calls is run in the tests. Mistakes that were seen: `redact --region`, `caption --burn`, `check --for`, `make short --text`,
+  `grid` with too few inputs.
+- **The result has the next call.** `make short` ends with the call that puts one word of the captions right and leaves the
+  rest as it is (`to_fix_a_word`).
+- **Parts without knowing the length.** `edit a.mp4@3- b.mp4` is a clip without its first 3 seconds, `a.mp4@-3` only those.
+  The result says what was taken of each clip and what was left out.
+- **The logo has a size of its own.** `edit --logo logo.png --logo-size 10%` (of the width of the picture); `--size 50%` with a
+  logo says that it makes the whole picture smaller.
+- `make short` takes the words `edit` has for what it does by itself (`--no-pauses`, `--no-ums`, `--captions auto`).
+- **`redact --faces --except` in a video with few pictures a second.** Where two people changed places in a gap of 0.2 seconds or
+  more and stood about a face or more apart, the number of the one who stays visible could go to the other (5.9.0 and 5.10.0).
+  Both get new numbers now and are hidden. Whoever used `--except` on such a video should make it again.
+- A clip made again from its record shows no caption of a pause that was cut off at its end, and "No. 5" where "number five" was
+  said is not reported as a "no".
+- `ffmpeg-skill guide takes` and `ffmpeg-skill guide agents`: two longer pages that came out of `SKILL.md`, which is a fifth
+  shorter for it and says first what setup the speech model needs.
+
 ## 5.10.0
 
 - **How a clip was made, in a file beside it.** `make short talk.mp4 --record` also writes `talk_short.record.json`: what was
