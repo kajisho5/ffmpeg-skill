@@ -234,6 +234,10 @@ length, format and streams, and in part by their content; since 5.6.12 the grade
 of every one but the pauses, where they look at the sound and the length. These runs have not been repeated with them.
 [What was asked and how it is graded](benchmarks/three_ways.py) · [every run](benchmarks/results/2026-12-23.json)</sub>
 
+**With the smallest model too.** Claude Haiku 4.5, effort medium, with nothing but the installed skill: of 16 things asked for
+in three requests it made 13 with 5.8.0 and all 16 with 5.11.0, in one run each.
+[The chart, every call and every answer](benchmarks/small-models/README.md)
+
 ### And how much quicker than 4.x is it?
 
 The same jobs on the same files with all three versions, four processor cores, the middle of three rounds: 65 seconds of talk
