@@ -131,7 +131,7 @@ fn provider() {
     let operation = args::tool();
     let name = operation.strip_prefix("provider/").unwrap();
     let (runtime, entry) = resolve(name).unwrap_or_else(|e| failure("dependency", e));
-    let me = env::current_exe().unwrap_or_else(|e| failure("dependency", e));
+    let me = ffskill::os::own_program();
     let mut child = Command::new(runtime);
     if name == "hyperframes" {
         child.arg(entry);

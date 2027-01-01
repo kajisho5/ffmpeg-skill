@@ -44,6 +44,10 @@ To caption what is said, and to take the ums out, it needs something to listen w
 
 Everything else works without it.
 
+**A new version:** `ffmpeg-skill update`, or ask your agent to do it. The program and its instructions change together or not at
+all, `update --rollback` goes back, and `update --auto on` lets it do so by itself, about once a day, when ffmpeg-skill is used. That is off until you turn
+it on, and it never happens in CI or where `FFMPEG_SKILL_ROOTS` limits the folders.
+
 <details>
 <summary>For an app without a shell: the same as an MCP server</summary>
 
@@ -351,6 +355,7 @@ Environment variables. None has to be set.
 | `FFMPEG_SKILL_HYPERFRAMES_CLI` | Absolute path to a trusted hyperframes.mjs entry point for rendering |
 | `FFMPEG_SKILL_MODELS` | Where the speech models lie |
 | `FFMPEG_SKILL_LISTENER` | Another program that listens in place of the model ffmpeg-skill brings, as its command line: `whisper-cli -m small.bin -ojf -of {out} -l {language:auto} -f {wav}` ([more](docs/listeners.md)) |
+| `FFMPEG_SKILL_RELEASES` | Where `update` gets a new version from, in place of GitHub: an `https://` or `file://` address of a copy laid out the same way |
 | `FFMPEG_SKILL_USAGE_LOG` | `1`, or a file of your own: a line for each run, which `doctor --usage` counts. Nothing is recorded unless it is set |
 
 <!-- /settings -->

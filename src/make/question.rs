@@ -659,6 +659,7 @@ fn hold(film: Film, kept: Kept, port: u16) -> ! {
         ffskill::state::remove_temp_dirs();
         std::process::exit(0);
     });
+    crate::update::rests(); // it may wait for days; what it starts says for itself that it works
     server.run(move |asked| screen.answer(asked));
     std::process::exit(0);
 }
@@ -908,7 +909,7 @@ fn picture(film: &Film, plans: &[(Edit, Plan)], path: &str) -> Option<String> {
 
 /// Start the program that holds the page; it goes on when this one has returned.
 fn start(a: &Parsed, whole: &Value) -> Result<String, String> {
-    let me = std::env::current_exe().map_err(|e| e.to_string())?;
+    let me = ffskill::os::own_program();
     let mut c = Command::new(me);
     c.args(["review", &a.input, "--ask", &whole["ask"].to_string()]);
     c.args(["--edit", &whole["edit"].to_string()]);

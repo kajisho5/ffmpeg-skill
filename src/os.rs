@@ -241,7 +241,7 @@ pub fn kept_locked(path: &str) -> bool {
 }
 
 /// os.mkdir(path, 0o700)
-fn make_private_dir(path: &str) -> std::io::Result<()> {
+pub fn make_private_dir(path: &str) -> std::io::Result<()> {
     #[allow(unused_mut)]
     let mut b = std::fs::DirBuilder::new();
     #[cfg(unix)]
@@ -253,12 +253,12 @@ fn make_private_dir(path: &str) -> std::io::Result<()> {
 }
 
 /// A side file in the run's private directory, 0600, its line ends as they are.
-pub fn write_private(path: &str, text: &str) -> std::io::Result<()> {
+pub fn write_private(path: &str, text: impl AsRef<[u8]>) -> std::io::Result<()> {
     use std::io::Write;
     let mut o = OpenOptions::new();
     o.write(true).create(true).truncate(true);
     let mut f = new_file(&mut o, 0o600, false).open(path)?;
-    f.write_all(text.as_bytes())
+    f.write_all(text.as_ref())
 }
 
 /// The folders to a path that are not there yet, for nobody else to look into.
@@ -487,6 +487,18 @@ pub fn apple_silicon() -> bool {
 /// The file name of one of this package's own programs.
 pub fn program(name: &str) -> String {
     format!("{name}{}", std::env::consts::EXE_SUFFIX)
+}
+
+/// This program's own file, to start it again. Where another version was put in its place meanwhile, Linux says
+/// "(deleted)" behind the name; the one that is there now is the one to start.
+pub fn own_program() -> std::path::PathBuf {
+    let me = std::env::current_exe()
+        .unwrap_or_else(|_| std::env::args_os().next().unwrap_or_default().into());
+    let name = me.to_string_lossy();
+    match name.strip_suffix(" (deleted)") {
+        Some(now) if !me.exists() => now.into(),
+        _ => me,
+    }
 }
 
 /// How a child ended, as subprocess's returncode: minus the signal that ended it, and on Windows

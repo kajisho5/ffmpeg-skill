@@ -171,3 +171,6 @@ First line: the file. Then size, length, checks, what was done. A line with `!` 
 on. An existing file is replaced only with `--overwrite`. No speech model yet: `ffmpeg-skill setup speech` (once).
 
 `ffmpeg-skill edit --help` has every wish.
+
+Asked for a new version: `ffmpeg-skill update` (`--check` only looks, `--rollback` goes back). These instructions change with it, so
+go on in a new conversation. A plugin is updated by the agent it belongs to, not by this; where `setup --project` put them, run that again there, with the program that was updated (the answer says so when the name alone leads to another). `update --auto on` only when the person asks for updates by themselves.

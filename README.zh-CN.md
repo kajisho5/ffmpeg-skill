@@ -57,6 +57,8 @@ ffmpeg-skill make short talk.mp4 --title "说出要改什么"
 
 其他功能不需要它也能使用。
 
+**更新到新版本：** `ffmpeg-skill update`，也可以让助手来做。程序和说明会一起更新，中途失败则全部保持原样。`update --rollback` 可回到之前的版本。`update --auto on` 会在使用 ffmpeg-skill 时大约每天自动更新一次。在你打开之前一直是关闭的；在 CI 中，或用 `FFMPEG_SKILL_ROOTS` 限制了文件夹时也不会更新。
+
 ## 为什么不让智能体自己写 FFmpeg 命令？
 
 同样的 24 个日常请求，每种方式各做三遍，结果以实际测量生成的文件为准：

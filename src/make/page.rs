@@ -565,7 +565,7 @@ impl Session {
         let start = || -> Result<std::process::Child, String> {
             let file = format!("{}/edit.json", self.work);
             ffskill::files::own(&file, e.to_json().to_string()).map_err(|e| e.to_string())?;
-            let me = std::env::current_exe().map_err(|e| e.to_string())?;
+            let me = ffskill::os::own_program();
             let mut c = Command::new(me);
             c.args([
                 "make",
@@ -1014,7 +1014,10 @@ pub fn main() {
         );
     }
     let me = Arc::clone(&session);
-    std::thread::spawn(move || me.find_out());
+    std::thread::spawn(move || {
+        me.find_out();
+        crate::update::rests(); // from here on it waits for somebody, and what it starts holds on for itself
+    });
     // Ctrl-C is how somebody who looks at the terminal ends it
     signals::install();
     let me = Arc::clone(&session);

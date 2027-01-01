@@ -11,6 +11,7 @@ mod make;
 mod mcp;
 mod prove;
 mod setup;
+mod update;
 
 use ffskill::tools::{BY_NAME, TOOLS, find};
 use std::process::{Command, exit};
@@ -57,13 +58,8 @@ fn tools() {
     ffskill::args::only("tools", &["--json"]);
     if !asked.is_empty() {
         let call = |tool: &str| {
-            let me = std::env::current_exe().ok();
-            let help = me.and_then(|me| {
-                Command::new(me)
-                    .args([BY_NAME, tool, "--help"])
-                    .output()
-                    .ok()
-            });
+            let mut me = Command::new(ffskill::os::own_program());
+            let help = me.args([BY_NAME, tool, "--help"]).output();
             let text = help.map_or(String::new(), |h| {
                 String::from_utf8_lossy(&h.stdout).into_owned()
             });
@@ -110,6 +106,7 @@ const MEANT: &[(&[&str], &str)] = &[
     (&["steady", "stabilise", "deshake", "stabilization"], "stabilize IN -o OUT"),
     (&["transcribe", "transcript"], "edit IN -o OUT.txt"),
     (&["info", "inspect"], "check IN"),
+    (&["upgrade", "self-update", "selfupdate"], "update"),
     (&["split-screen", "side-by-side", "collage", "stack", "hstack", "xstack"], "grid A B C D -o OUT --cols 2 --rows 2"),
     (&["split", "segment", "segments", "chunks", "every"], "edit IN -o part1.mp4 --from 0:00 --to 1:00 (one call for each part)"),
     (&["slideshow", "photos"], "edit a.jpg@0-3 b.jpg@0-3 -o OUT.mp4 --crossfade 0.5"),
@@ -160,13 +157,14 @@ fn main() {
         words.remove(0)
     };
     // the program under a tool's own name: a link, or a copy
-    let own = ffskill::os::path_stem(&program);
-    let name = if words.first().is_some_and(|w| w == BY_NAME) {
+    let linked = ffskill::os::path_stem(&program);
+    let step = words.first().is_some_and(|w| w == BY_NAME); // of a run that is there already
+    let name = if step {
         words.remove(0);
         ffskill::runner::take_over();
         (!words.is_empty()).then(|| words.remove(0))
-    } else if find(&own).is_some() {
-        Some(own)
+    } else if find(&linked).is_some() {
+        Some(linked.clone())
     } else {
         (!words.is_empty()).then(|| words.remove(0))
     };
@@ -190,6 +188,7 @@ fn main() {
         "record" => Some(make::record::main as fn()),
         "setup" => Some(setup::setup as fn()),
         "doctor" => Some(setup::doctor as fn()),
+        "update" => Some(update::main as fn()),
         "tools" => Some(tools as fn()),
         "mcp" => Some(mcp::main as fn()),
         "guide" => Some(guide as fn()),
@@ -213,8 +212,8 @@ fn main() {
                 .iter()
                 .map(|(n, _)| *n)
                 .chain([
-                    "edit", "make", "review", "record", "prove", "setup", "doctor", "tools", "mcp",
-                    "guide",
+                    "edit", "make", "review", "record", "prove", "setup", "update", "doctor",
+                    "tools", "mcp", "guide",
                 ])
                 .collect::<Vec<_>>(),
         );
@@ -234,6 +233,14 @@ fn main() {
         );
     };
     ffskill::args::set_call(&name, words);
+    // what works with files does not see the program change under it; a server that stays open starts one that does
+    let works = !["setup", "update", "doctor", "tools", "guide", "mcp"].contains(&name.as_str());
+    if works {
+        update::in_use((!step && find(&linked).is_some()).then_some(linked.as_str()));
+    }
+    if !step && (works || name == "mcp") {
+        update::by_itself(works);
+    }
     let run = || {
         if matches!(name.as_str(), "edit" | "make") {
             again::begin(&name, &ffskill::args::argv());

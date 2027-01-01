@@ -43,11 +43,11 @@ fn around(name: &str) -> Value {
         .collect();
     set.sort();
     let ffmpeg = ffskill::runner::require_tool("ffmpeg");
-    let me = std::env::current_exe().ok();
+    let me = ffskill::os::own_program();
     json!([
         name,
         env!("CARGO_PKG_VERSION"),
-        me.and_then(|p| cache::identity(&p.to_string_lossy())),
+        cache::identity(&me.to_string_lossy()),
         cache::identity(&ffmpeg),
         ffskill::listen::model(None).map(|m| ffskill::listener::known(&m.1)),
         set,

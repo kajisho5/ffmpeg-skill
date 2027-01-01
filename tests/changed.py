@@ -9,6 +9,7 @@ import hashlib
 import itertools
 import json
 import os
+import platform
 import queue
 import re
 import shlex
@@ -16,8 +17,10 @@ import shutil
 import signal
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -3626,6 +3629,288 @@ def uninstall_takes_what_setup_wrote(run):
     assert not folder.exists()
 
 
+def chip_of(program):
+    """What the program was built for, out of its own head: on a Mac with an Apple chip the one for Intel runs too."""
+    head = program.read_bytes()[:20]
+    if head[:4] == b"\xcf\xfa\xed\xfe":
+        return {0x01000007: "x64", 0x0100000c: "arm64"}[int.from_bytes(head[4:8], "little")]
+    if head[:4] == b"\x7fELF":
+        return {62: "x64", 183: "arm64"}[int.from_bytes(head[18:20], "little")]
+    return "x64" # Windows has one
+
+
+def release(run, folder, program, version, wrong=False):
+    """A release as npm/release.py makes one, for this system alone, in a folder that stands for the website."""
+    system = {"Linux": "linux", "Darwin": "darwin", "Windows": "win32"}[platform.system()]
+    chip = chip_of(run.program)
+    name = "ffmpeg-skill.exe" if os.name == "nt" else "ffmpeg-skill"
+    at, last = folder / "download" / f"v{version}", folder / "latest/download"
+    for d in (at, last):
+        d.mkdir(parents=True, exist_ok=True)
+    archive = at / f"ffmpeg-skill-{version}-{system}-{chip}{'.zip' if os.name == 'nt' else '.tar.gz'}"
+    if os.name == "nt":
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("README.md", "read me")
+            z.write(program, name)
+    else:
+        with tarfile.open(archive, "w:gz") as t:
+            t.add(Path(__file__), "README.md")
+            t.add(program, name)
+    sum_ = hashlib.sha256(archive.read_bytes()).hexdigest()
+    (last / "SHA256SUMS").write_text(f"{'0' * 64 if wrong else sum_}  {archive.name}\n")
+
+
+def newer(program, n):
+    """A version after this one that is written with as many letters."""
+    return f"9.{n}.0" if len(version_at(program)) == 5 else f"9.1{n}.0"
+
+
+def says_it_is(run, program, version):
+    """The program under test, saying it is another version: the same number of letters in its place."""
+    now = version_at(program)
+    assert len(now) == len(version)
+    other = run.at / f"v{version}" / program.name
+    other.parent.mkdir(exist_ok=True)
+    other.write_bytes(program.read_bytes().replace(now.encode(), version.encode()))
+    other.chmod(0o755)
+    if sys.platform == "darwin":
+        subprocess.run(["codesign", "--force", "--sign", "-", other], check=True, capture_output=True)
+    return other
+
+
+def a_home_with_it(run, name):
+    """(its variables, what it has of the skill): `setup` has run for two agents there."""
+    home = run.at / name
+    (home / "skills").mkdir(parents=True)
+    env = {n: str(home) for n in ("USERPROFILE", "HOME", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "CLAUDE_CONFIG_DIR")}
+    env |= {"CI": "", "FFMPEG_SKILL_ROOTS": "", "FFMPEG_SKILL_RELEASES": (run.at / (name + " site")).as_uri()}
+    assert run("setup --claude --cursor --no-ffmpeg --no-overwrite", env=env, fails=None)["status"] == "completed"
+    own = next(p for p in (home / "ffmpeg-skill", home / "Library/Application Support/ffmpeg-skill") if p.is_dir())
+    here = next(p for p in (own / "bin").iterdir() if p.name.startswith("ffmpeg-skill"))
+
+    def all_of_it():
+        files = [here, *(d / "skills/ffmpeg-skill/SKILL.md" for d in (home, home / ".cursor"))]
+        return [f.read_bytes() for f in files]
+    return env, here, all_of_it, run.at / (name + " site")
+
+
+def version_at(program):
+    return subprocess.run([program, "--version"], capture_output=True, text=True).stdout.split()[-1]
+
+
+@case
+def an_update_is_all_of_it_or_nothing(run):
+    env, here, all_of_it, site = a_home_with_it(run, "up dated")
+    do = lambda words="", **k: run(f"update {words} --no-overwrite", env=env, **k)
+    first, was, v10, v11 = version_at(here), all_of_it(), newer(here, 1), newer(here, 2)
+    # no website, the same version, and an older one
+    assert "nothing was changed" in do(fails=1)["error"]["hint"]
+    for v in (first, "1.0.0"):
+        release(run, site, here, v)
+        doc = do()
+        assert doc["updated"] is False and all_of_it() == was, doc
+    later, last = says_it_is(run, run.program, v10), says_it_is(run, run.program, v11)
+    # what is not as it was published, what does not run, and what is another version than it is called
+    release(run, site, later, v10, wrong=True)
+    assert "did not arrive" in do(fails=1)["error"]["message"] and all_of_it() == was
+    broken = run.at / "broken"
+    broken.write_bytes(b"no program")
+    broken.chmod(0o755)
+    for program in (broken, last):
+        release(run, site, program, v10)
+        assert "does not run here" in do(fails=1)["error"]["message"] and all_of_it() == was
+    release(run, site, later, v10)
+    doc = do("--check")
+    assert (doc["newest"], doc["version"], doc["updated"]) == (v10, first, False) and all_of_it() == was, doc
+    # a place for the instructions that cannot be written: everything stays, and so does what somebody added to them
+    with open(Path(env["HOME"]) / "skills/ffmpeg-skill/SKILL.md", "ab") as f:
+        f.write(b"\nAnd always in blue.\n")
+    plain, was = was, all_of_it()
+    (Path(env["HOME"]) / "skills/ffmpeg-skill/SKILL.md").chmod(0o600)
+    other = Path(env["HOME"]) / ".cursor/skills/ffmpeg-skill"
+    (other / "LICENSE").unlink()
+    (other / "LICENSE").mkdir()
+    (other / "LICENSE/mine").write_text("keep")
+    assert "cannot be read" in do(fails=1)["error"]["message"] and all_of_it() == was
+    assert (other / "LICENSE/mine").read_text() == "keep" and version_at(here) == first
+    shutil.rmtree(other / "LICENSE")
+    # the second agent fails after the first one has it: an earlier setup was stopped there
+    half = other.parent / "ffmpeg-skill.tmp-1"
+    (half / "original").mkdir(parents=True)
+    (half / "original/SKILL.md").write_text("mine")
+    error = do(fails=1)["error"]
+    assert "put in place" in error["message"] and "as it was before" in error["hint"], error
+    assert all_of_it() == was and version_at(here) == first
+    if os.name != "nt":
+        assert (Path(env["HOME"]) / "skills/ffmpeg-skill/SKILL.md").stat().st_mode & 0o777 == 0o600
+    shutil.rmtree(half)
+    was = plain
+    # a folder that was given by hand is known too, and so is ~/.claude where CLAUDE_CONFIG_DIR leads elsewhere
+    run(["setup", "--dir", "team skills", "--claude", "--no-ffmpeg", "--no-overwrite"], env=env)
+    run(["setup", "--dir", str(here.parent.parent / "own"), "--no-ffmpeg", "--no-overwrite"], env=env)
+    run(["setup", "--claude", "--no-ffmpeg", "--no-overwrite"], env=dict(env, CLAUDE_CONFIG_DIR=str(Path(env["HOME"]) / ".claude")))
+    places = [run.at / "team skills/ffmpeg-skill/SKILL.md", here.parent.parent / "own/ffmpeg-skill/SKILL.md", *(Path(env["HOME"]) / d / "skills/ffmpeg-skill/SKILL.md" for d in ("", ".claude", ".cursor"))]
+    for f in places:
+        f.write_bytes(b"---\nname: ffmpeg-skill\n---\nold")
+    # one that was stopped half way leaves a folder, and another program of the name can be the first on PATH
+    stopped = here.parent.parent / "update-4000000000"
+    (stopped / "new").mkdir(parents=True)
+    os.utime(stopped, (1, 1))
+    first_on_path = run.at / "another place"
+    first_on_path.mkdir()
+    shutil.copy(run.program, first_on_path)
+    doc = run("update --no-overwrite", env=dict(env, PATH=f"{first_on_path}{os.pathsep}{os.environ['PATH']}"))
+    assert (doc["from"], doc["version"], doc["updated"]) == (first, v10, True) and len(doc["agents"]) == 5, doc
+    assert "another place" in doc["warnings"][0], doc
+    assert version_at(here) == v10 and {f.read_bytes() for f in places} == {was[1]} == {was[2]}
+    # back, and forth again
+    assert do("--rollback")["version"] == first and all_of_it() == was
+    assert do("--rollback")["version"] == v10 == version_at(here)
+    # the power went while the second agent had not got it yet: the program is the newest, the instructions are not
+    half, one, other = here.parent.parent / "update-4000000001", places[-1], places[-1].parent
+    mine, gone = b"---\nname: ffmpeg-skill\n---\nmine", run.at / "no agent any more/SKILL.md"
+
+    def stopped_half_way():
+        (half / "old").mkdir(parents=True)
+        shutil.copy(run.program, half / "old" / here.name)
+        (half / "old/1-SKILL.md").write_bytes(mine)
+        (half / "old/2-SKILL.md").write_bytes(b"x")
+        (half / "old/PLACES.txt").write_text(f"1-SKILL.md: {one}\n-: {other / 'LICENSE'}\n2-SKILL.md: {gone}\n")
+        os.utime(half, (1, 1))
+        # its setup had just taken that agent's file away
+        aside = other.parent / "ffmpeg-skill.tmp-4000000002/original"
+        aside.mkdir(parents=True)
+        (aside / "SKILL.md").write_bytes(mine)
+        one.unlink()
+
+    stopped_half_way()
+    doc = do("--check")
+    assert (doc["version"], doc["updated"], doc["stopped_half_way"]) == (v10, False, True) and (half / "old/1-SKILL.md").is_file(), doc
+    doc = do()
+    assert (doc["version"], doc["updated"], len(doc["agents"])) == (v10, True, 5) and {f.read_bytes() for f in places} == {was[1]}, doc
+    assert not half.exists() and not gone.exists() and not [p for p in other.parent.iterdir() if ".tmp-" in p.name]
+    assert do()["updated"] is False and "stopped_half_way" not in do("--check")
+    # undone only: each file as it was, the one that was not there gone again
+    (other / "LICENSE").write_text("of the new one")
+    stopped_half_way()
+    doc = do("--rollback")
+    assert (doc["from"], doc["version"]) == (v10, first) and version_at(here) == first and one.read_bytes() == mine, doc
+    assert not (other / "LICENSE").exists() and not half.exists() and not [p for p in other.parent.iterdir() if ".tmp-" in p.name]
+    assert do()["version"] == v10 and {f.read_bytes() for f in places} == {was[1]}
+    assert do("--rollback")["version"] == first and do("--rollback")["version"] == v10
+    assert not [p.name for p in here.parent.parent.iterdir() if p.name.startswith("update-")]
+    if os.name != "nt": # called by a link with a tool's name while it is replaced: still that tool
+        import fcntl
+        (run.at / "probe").symlink_to(here)
+        with open(here.parent / "in-use", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            with subprocess.Popen([run.at / "probe", "a.mp4", "--json"], cwd=run.at, env=dict(os.environ, **env), stdout=subprocess.PIPE) as p:
+                time.sleep(.5)
+                assert p.poll() is None
+                fcntl.flock(lock, fcntl.LOCK_UN)
+                assert "duration" in p.stdout.read().decode()
+    # nothing of it stays behind
+    shutil.rmtree(here.parent.parent / "own")
+    (here.parent / "ffmpeg-skill.old-1.exe").write_bytes(b"")
+    run("setup --claude --uninstall --no-overwrite", env=dict(env, CLAUDE_CONFIG_DIR=str(Path(env["HOME"]) / ".claude")))
+    run("setup --uninstall --no-overwrite", env=env)
+    assert not here.parent.parent.exists() or not list(here.parent.parent.rglob("*")), list(here.parent.parent.rglob("*"))
+    assert "setup has put no" in do(fails=1)["error"]["message"]
+
+
+@case
+def an_update_by_itself_is_for_those_who_asked(run):
+    env, here, all_of_it, site = a_home_with_it(run, "by itself")
+    first, v10, v11 = version_at(here), newer(here, 1), newer(here, 2)
+    later = says_it_is(run, run.program, v10)
+    release(run, site, later, v10)
+    notes = here.parent.parent / "update.json"
+
+    def use(**more):
+        run("check a.mp4", env=dict(env, **more))
+        return run.said
+
+    def becomes(version):
+        end = time.time() + 30
+        while time.time() < end and f"-> {version} " not in notes.read_text():
+            time.sleep(.2)
+        assert version_at(here) == version
+    use()
+    assert not notes.exists() and version_at(here) == first
+    assert run("update --auto maybe --no-overwrite", env=env, fails=2)["error"]
+    assert run("update --auto on --no-overwrite", env=env)["auto"] is True
+    # not in a run of tests, and not where only some folders may be touched
+    use(CI="true")
+    use(FFMPEG_SKILL_ROOTS=str(run.at))
+    assert json.loads(notes.read_text()).get("next") is None
+    use()
+    becomes(v10)
+    # said once, and not looked for again the same day
+    said = use()
+    assert "updated itself" in said and "--rollback" in said, said
+    assert "updated itself" not in use()
+    release(run, site, says_it_is(run, run.program, v11), v11)
+    use()
+    time.sleep(1)
+    assert version_at(here) == v10
+    # what was rolled back does not come again by itself; the one after it does
+    release(run, site, later, v10)
+    run("update --rollback --no-overwrite", env=env)
+    tomorrow = lambda: notes.write_text(json.dumps(dict(json.loads(notes.read_text()), next=0)))
+    tomorrow()
+    use()
+    end = time.time() + 20
+    while time.time() < end and json.loads(notes.read_text())["next"] < time.time() + 5000:
+        time.sleep(.2)
+    assert version_at(here) == first and json.loads(notes.read_text())["next"] > time.time() + 5000
+    release(run, site, run.at / f"v{v11}" / run.program.name, v11)
+    tomorrow()
+    use()
+    becomes(v11)
+    # what went wrong by itself is said, once
+    v12 = newer(here, 3)
+    release(run, site, later, v12, wrong=True)
+    tomorrow()
+    use()
+    end = time.time() + 20
+    while time.time() < end and v12 not in notes.read_text():
+        time.sleep(.2)
+    said = use()
+    assert "could not be put in place by itself" in said and "did not arrive" in said, said
+    assert "by itself" not in use() and version_at(here) == v11 and json.loads(notes.read_text())["next"] > time.time() + 5000
+    assert run("update --auto off --no-overwrite", env=env)["auto"] is False
+
+
+@case
+def no_edit_is_changed_under_way_by_an_update(run):
+    env, here, all_of_it, site = a_home_with_it(run, "under way")
+    v10 = newer(here, 1)
+    release(run, site, says_it_is(run, run.program, v10), v10)
+    with subprocess.Popen([here, "edit", "long.mp4", "-o", "slow.mp4", "--size", "3840x2160", "--overwrite"],
+                          cwd=run.at, env=dict(os.environ, **env), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as edit:
+        time.sleep(1)
+        assert edit.poll() is None, "the edit has ended too early to be of use"
+        was = all_of_it()
+        doc = run("update --no-overwrite", env=env, fails=1)
+        assert "is working on something" in doc["error"]["message"] and all_of_it() == was, doc
+        # one that came by itself waits for the edit, and no longer than it is wanted
+        run("update --auto on --no-overwrite", env=env)
+        run("check a.mp4", env=env)
+        end = time.time() + 20
+        while time.time() < end and "another update" not in run("update --no-overwrite", env=env, fails=1)["error"]["message"]:
+            time.sleep(.2)
+        assert time.time() < end and all_of_it() == was
+        run("update --auto off --no-overwrite", env=env)
+        while time.time() < end and "another update" in run("update --no-overwrite", env=env, fails=1)["error"]["message"]:
+            time.sleep(.2)
+        assert time.time() < end and edit.poll() is None and all_of_it() == was
+        edit.kill()
+    for _ in range(50): # ffmpeg, which it had started, may hold on for a moment
+        if run("update --no-overwrite", env=env, fails=None).get("updated"):
+            break
+    assert version_at(here) == v10
+
+
 @case
 def titles_and_captions_keep_every_sign(run):
     (run.at / "list.txt").write_text("0:00 C:\\\n0:02 B\n")
@@ -3974,8 +4259,9 @@ def what_another_run_wrote_is_not_taken_away(run):
     p = subprocess.run([run.program, "loudness", "a.mp4", "-o", "theirs.mp4", "--overwrite"], cwd=run.at, capture_output=True, text=True,
                        env=dict(os.environ, PATH=f"{run.at / 'path2'}{os.pathsep}{os.environ['PATH']}"))
     assert p.returncode == 128 + signal.SIGTERM, (p.returncode, p.stderr[-400:])
-    assert (run.at / "theirs.mp4").read_bytes() == b"theirs\n"
-    assert not [f.name for f in run.at.iterdir() if "ffskill" in f.name]
+    left, now = [f.name for f in run.at.iterdir() if "ffskill" in f.name], (run.at / "theirs.mp4").read_bytes()
+    size = {n: (run.at / n).stat().st_size for n in ("a.mp4", "b.mp4")}
+    assert now == b"theirs\n" and not left, (left, len(now), now[:40], size, count.read_text(), p.stderr[-800:])
 
 
 @case
@@ -3983,19 +4269,49 @@ def what_is_finished_stays_when_a_later_file_is_stopped(run):
     if os.name == "nt":
         return
     names = [run.at / f"long_loudnorm_{t}.mp4" for t in ("streaming", "ebu-r128", "broadcast-jp")]
-    for n in names:
-        n.write_bytes(b"old")
-    p = subprocess.Popen([str(run.program), "loudness", "long.mp4", "--versions", "streaming,ebu-r128,broadcast-jp", "--overwrite"],
-                         cwd=run.at, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    # the second one stands under its name: the first is finished, and this one is still being measured
-    until = time.time() + 60
-    while names[1].read_bytes()[:3] == b"old" and p.poll() is None and time.time() < until:
-        time.sleep(0.005)
-    p.send_signal(signal.SIGINT)
-    assert p.wait(30) == 130, p.returncode
+    # the second one stands under its name and is still being measured: a busy machine can look too late, and then it is done again
+    for _ in range(20):
+        for n in names:
+            n.write_bytes(b"old")
+        p = subprocess.Popen([str(run.program), "loudness", "long.mp4", "--versions", "streaming,ebu-r128,broadcast-jp", "--overwrite"],
+                             cwd=run.at, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        until = time.time() + 300
+        while names[1].read_bytes()[:3] == b"old" and p.poll() is None and time.time() < until:
+            time.sleep(0.005)
+        assert p.poll() is None and time.time() < until, "it ended, or never came to the second one"
+        meter = None
+        p.send_signal(signal.SIGSTOP)
+        try:
+            at_work = subprocess.run(["ps", "-A", "-o", "ppid=,pid=,args="], capture_output=True, text=True, check=True).stdout.splitlines()
+            meter = next((int(x.split()[1]) for x in at_work if x.split()[0] == str(p.pid) and names[1].name in x), None)
+            if meter:
+                # it waits too: done in the meantime, the second one would be a finished one
+                os.kill(meter, signal.SIGSTOP)
+                state = subprocess.run(["ps", "-o", "stat=", "-p", str(meter)], capture_output=True, text=True).stdout.strip()
+                meter = meter if state.startswith("T") else None
+            p.send_signal(signal.SIGINT)
+        finally:
+            p.send_signal(signal.SIGCONT)
+            time.sleep(0.3)
+            if meter:
+                try:
+                    os.kill(meter, signal.SIGCONT)
+                except ProcessLookupError:
+                    pass
+            try:
+                p.wait(60)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.wait()
+        assert p.returncode == 130, p.returncode
+        if meter:
+            break
+    else:
+        raise AssertionError("never seen while the second one was being measured")
     assert names[0].stat().st_size > 1000, "the finished one was thrown away"
-    assert names[1].read_bytes() == b"old" and names[2].read_bytes() == b"old"
-    assert not [f.name for f in run.at.iterdir() if "ffskill" in f.name]
+    assert [n.stat().st_size for n in names[1:]] == [3, 3], "one that was not finished stands in the place of what was there"
+    left = [f.name for f in run.at.iterdir() if "ffskill" in f.name]
+    assert not left, left
 
 
 # turning video into RGB the quick way is off by up to two on a PC and by three on ARM, and how far changes with FFmpeg
@@ -4727,6 +5043,9 @@ def main() -> int:
     ap.add_argument("--only", default="")
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 1, help="cases at the same time (default: one for each processor)")
     args = ap.parse_args()
+    program = args.program.resolve()
+    if os.name == "nt" and not program.suffix:
+        program = program.with_suffix(".exe")
     cases = queue.SimpleQueue()
     stopped = []
     checked = 0
@@ -4740,7 +5059,7 @@ def main() -> int:
         at = Path(tempfile.mkdtemp(prefix="ffskill-changed-"))
         failed = 0
         try:
-            run = Box(args.program.resolve(), at.resolve())
+            run = Box(program, at.resolve())
             while not stopped:
                 try:
                     f = cases.get_nowait()

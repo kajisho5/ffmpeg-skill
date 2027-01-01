@@ -10,6 +10,10 @@ requested the work can receive those results and may send them to its own servic
 - npm and plugin installation contact their respective hosts. `setup` can call the system
   package manager to install FFmpeg. Use `--no-ffmpeg` to skip that step. `setup speech`
   downloads the selected speech model from Hugging Face.
+- `update` asks GitHub for the newest release and downloads it. It does so only when you run it, or about once a day after
+  `update --auto on`. Nothing about you, your machine or your files is sent, beyond what any download shows a server. The
+  archive must have the checksum that was published with it. Both come from the same release over HTTPS: this finds a damaged
+  download, and is no signature.
 - Optional listeners, workers, compatibility providers and renderer projects run separate
   code with their own data policies. Review them before use. For confidential jobs, use
   trusted local tools, preinstall assets and enforce network isolation outside the program.

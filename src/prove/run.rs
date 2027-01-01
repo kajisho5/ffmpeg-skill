@@ -219,7 +219,7 @@ pub fn ours(c: &Command, stands: &Stands, dir: &str, nth: usize) -> Result<Built
     let mut value = false;
     let to = format!("{dir}/out{nth}");
     std::fs::create_dir_all(&to).map_err(|e| format!("{to}: {e}"))?;
-    let me = std::env::current_exe().map_err(|e| e.to_string())?;
+    let me = ffskill::os::own_program();
     let mut words = vec![me.to_string_lossy().into_owned()];
     let mut files = vec![];
     for (i, w) in c.own.iter().enumerate() {
