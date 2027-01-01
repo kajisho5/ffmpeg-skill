@@ -4214,7 +4214,7 @@ def every_word_of_the_voice_and_the_script_is_kept(run):
     said = run("caption a.mp4 --script said.txt --write-words said.txt -o o.srt", fails=None)["error"]
     assert said and (run.at / "said.txt").read_text(encoding="utf-8").startswith("The door"), said
     (run.at / "kept.json").unlink()
-    run("caption a.mp4 --script said.txt --write-words kept.json -o o.srt --dry-run")
+    run("caption a.mp4 --script said.txt --write-words kept.json -o o.srt --dry-run", env=listener(run, [("The", .2, .4), ("door", .5, .9)]))
     assert not (run.at / "kept.json").exists()
 
 
