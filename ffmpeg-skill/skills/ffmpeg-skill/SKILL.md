@@ -25,7 +25,7 @@ of source material or when preview creation fails, playback requires the origina
 `page_media.required_source`. The HTML can still disclose paths and transcript text.
 The final export is separate. Share just the export for an approved cut.
 
-Run `ffmpeg-skill` (or `npx -y --prefer-offline ffmpeg-skill@5.12.0`). For a specified edit, put the changes in **one** call. The answer gives
+Run `ffmpeg-skill` (or `npx -y --prefer-offline ffmpeg-skill@5.13.0`). For a specified edit, put the changes in **one** call. The answer gives
 size, length and check results. Save extra calls for explicit verification or unresolved checks.
 Whatever needs what is **said** (`--captions auto`, `--no-ums`, `make short`, `redact --words`) needs the speech model:
 `ffmpeg-skill setup speech` once, before the first of them.
@@ -56,6 +56,7 @@ video (another container, tags) keeps them all.
 - green screen: `--behind beach.jpg` (or a video)
 - fades: `--fade 1` at both ends, `--fade-in 1`, `--fade-out 1`
 - captions: `--captions subs.srt`, or `--captions auto` to write what is said; `--captions-to out.srt` (or `track`) puts them there instead of on the picture; two languages to choose from: `--captions en.srt --captions ja.srt --captions-to track`. A single input uses source time. With several inputs, captions default to output time. Use `--caption-clock source` for a file timed to the full inputs joined in order, before cuts and speed changes. Check `caption_reports` in `--json` for dropped or shortened cues. Subtitles the picture already has are left out of a cropped frame (`--old-captions keep` leaves them)
+- the words of a **song**, lit up letter by letter (English: word by word) as they are sung: `ffmpeg-skill caption song.mp4 --lyrics words.txt --karaoke -o out.mp4` (needs `ffmpeg-skill setup lyrics` once, 445 MB; add `--animate beat` to let them swell with the music). Ask for the words, never invent them; name the lines the result calls doubtful
 - time: `--speed 2`, `--no-pauses` (on a screen recording with `--keep-moving`: pauses in which the screen changes stay), `--no-ums` (every um and uh out; needs `ffmpeg-skill setup speech`), `--trim` (only the silence at both ends)
 - sound: `--mute`, `--lufs -14`, `--clean` (hum and noise out), `--gain 6` (dB; only for a while: `--gain -6@0:30-0:40`), `--sound-delay -0.2` (earlier; 0.2 is later), `--audio new.wav` (instead), `--music song.mp3` (under it, quieter while somebody speaks)
 - `--rotate 90` turns clockwise: a picture that fell over to the right needs `--rotate 270`
@@ -80,7 +81,7 @@ person can change the clip and gets a line to paste back to you).
     ffmpeg-skill speedramp IN -o OUT --speed 0.5 --start 4 --end 6                   # only this part slower or faster
     ffmpeg-skill overlay SCREEN -o OUT --video FACE --position bottom-right --scale-percent 25   # small in the corner
     ffmpeg-skill stabilize IN -o OUT          # also: reverse IN -o OUT, loop IN -o OUT --times 3
-    ffmpeg-skill check IN --platform youtube  # is it ready for this place; --content: frozen or silent parts too
+    ffmpeg-skill check IN --platform youtube  # is it ready for this place (a YouTube Short: shorts); --content: frozen or silent parts too
     ffmpeg-skill grid A B C D -o OUT --cols 2 --rows 2   # side by side in one picture
     ffmpeg-skill cropdetect IN                # finds black bars and writes out the call that takes them off
 
