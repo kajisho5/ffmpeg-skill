@@ -515,6 +515,10 @@ fn same_call(anew: &[&str]) -> String {
                     words.next();
                 }
             }
+            // -oCLIP.mp4
+            _ if anew
+                .iter()
+                .any(|n| n.len() == 2 && !w.starts_with("--") && w.starts_with(n)) => {}
             _ => out.push_str(&format!(" {}", ffskill::py::shell_quote(&w))),
         }
     }
