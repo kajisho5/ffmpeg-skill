@@ -42,7 +42,7 @@ pub const ABOUT: &[(&str, &str)] = &[
     ("pad", "Black and silence before or after a clip"),
     ("probe", "What a file is: length, size, rate, codecs, colour, keyframes"),
     ("proxy", "A small copy to work with"),
-    ("redact", "Blur, pixelate or fill in a rectangle"),
+    ("redact", "Hide faces, words or a rectangle"),
     ("render", "A whole edit, written down in one project file"),
     ("report", "A page about a delivery: before and after, loudness, checks, commands"),
     ("reverse", "Play backwards, the sound too"),

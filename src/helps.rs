@@ -840,7 +840,7 @@ pub fn help(tool: &str, option: &str) -> Option<&'static str> {
         ("redact", "--y") => "top edge of the rectangle, in source pixels",
         ("redact", "--width") => "rectangle width in px (must be even)",
         ("redact", "--height") => "rectangle height in px (must be even)",
-        ("redact", "--mode") => "blur (default), pixelate, or delogo (interpolate a fixed rectangle away; not inpainting, and not a moving region)",
+        ("redact", "--mode") => "blur (default; with --faces pixelate), pixelate, solid (black), or delogo (interpolate a fixed rectangle away; not inpainting, and not a moving region)",
         ("redact", "--blur-strength") => "box-blur radius in px, --mode blur only (default 20)",
         ("redact", "--block-size") => "mosaic block size in px, --mode pixelate only (default 12)",
         ("redact", "--audio-stream") => "which audio stream of the input to keep, 0-based in file order (default 0)",

@@ -4078,9 +4078,11 @@ def a_script_spells_what_the_sound_times(run):
     # a space the writer left stays one between words that have none
     ja = listener(run, [("新しい", .2, .6), ("iphone", .6, 1.0), ("を", 1.0, 1.1), ("買った", 1.1, 1.6)])
     (run.at / "reads.py").write_text((run.at / "reads.py").read_text().replace("'en'", "'ja'"))
-    (run.at / "ja.txt").write_text("新しい iPhone を買った。", encoding="utf-8")
-    run("caption a.mp4 --script ja.txt -o ja.srt", env=ja)
-    assert "新しい iPhone を買った" in (run.at / "ja.srt").read_text(encoding="utf-8"), (run.at / "ja.srt").read_text(encoding="utf-8")
+    for space in " \u3000":
+        (run.at / "ja.txt").write_text(f"新しい{space}iPhone を買った。", encoding="utf-8")
+        run("caption a.mp4 --script ja.txt -o ja.srt", env=ja)
+        srt = (run.at / "ja.srt").read_text(encoding="utf-8")
+        assert f"新しい{space}iPhone を買った" in srt, srt
     env = listener(run, [("We", .2, .4), ("met", .4, .6), ("Mona", .7, 1.0)])
     (run.at / "other.txt").write_text("The recipe needs two eggs and a cup of flour. Mix well and bake for an hour.")
     error = run("caption a.mp4 --script other.txt -o o.srt", fails=1, env=env)["error"]
@@ -4136,6 +4138,83 @@ def every_spoken_line_has_its_picture(run):
                        ("a.mp4 --lines three.srt --at 1", "drop --at"), ("a.mp4 --lines three.srt --from 3.5", "no line of")):
         said = run(f"look {call} -o o.png", fails=None, env=env)
         assert said["error"] and says in said["error"]["message"], (call, said)
+
+
+@case
+def faces_are_hidden_wherever_they_go(run):
+    # a made-up person, twice: the picture moves, the second one comes in later, and both are gone at the end
+    shutil.copy(Path(__file__).parent.parent / "brand/example-1.jpg", run.at / "two.jpg")
+    run.make("-loop 1 -framerate 25 -i two.jpg -f lavfi -i sine=d=4 -t 4 -vf scale=1280:-2,crop=960:540:80*t:60,"
+             "drawbox=c=gray:t=fill:enable=gte(t\\\\,3) -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac "
+             "-metadata title=Somebody", "crowd.mp4")
+    off = {"FFMPEG_SKILL_CACHE": "off"}
+    found = run("redact crowd.mp4 --list-faces -o faces.png", env=off)["faces"]
+    assert len(found) == 2 and (run.at / "faces.png").is_file() and all(f["to"] > 2.8 for f in found) and found[1]["from"] > .5, found
+    got = run("redact crowd.mp4 --faces -o hidden.mp4", env=off)
+    assert got["faces"]["found"] == 2 and (run.at / got["faces"]["picture"]).is_file(), got["faces"]
+    one = run("redact crowd.mp4 --faces --except 1 --mode solid -o one.mp4", env=off)["faces"]
+    assert one["stay"] == [1] and [h["face"] for h in one["hidden"]] == [2], one
+    assert not json.loads(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "format_tags=title", "-of", "json",
+                                                   "hidden.mp4"], cwd=run.at))["format"].get("tags", {}).get("title")
+    size = probe_size(run, "crowd.mp4")
+    for at in (.1, 1.5, 2.8, 3.5):
+        was, now, black = (picture(run, n, at, "gray") for n in ("crowd.mp4", "hidden.mp4", "one.mp4"))
+        off_by = [abs(a - b) for a, b in zip(was, now)]
+        if at > 3.1:
+            assert sum(off_by) / len(off_by) < 2, (at, "what is no face stays")
+            continue
+        changed = sum(d > 12 for d in off_by) / len(off_by)
+        assert .005 < changed < .12, (at, changed)
+        dark = [i for i, (a, b) in enumerate(zip(was, black)) if b < 22 and a > 60]
+        if at < .5:  # the second one comes in at 0.8 s
+            assert not dark, (at, len(dark))
+            continue
+        assert len(dark) > 200, (at, len(dark))
+        # the black one is round one face, not round both
+        wide = [i % size[0] for i in dark]
+        assert max(wide) - min(wide) < size[0] / 3, (at, min(wide), max(wide))
+    got = run("redact crowd.mp4 --faces --dry-run --no-picture -o no.mp4", env=off)
+    assert not (run.at / "no.mp4").exists() and not (run.at / "no_hidden.png").exists() and "picture" not in got["faces"], got
+    for call, says in (("a.mp4 --faces", "no face was found"), ("crowd.mp4 --faces --except 9", "--except"),
+                       ("crowd.mp4 --faces --except 1,2", "nobody to hide"), ("crowd.mp4 --faces --mode delogo", "a face moves"),
+                       ("crowd.mp4 --faces --x 3", "fixed rectangle"), ("crowd.mp4 --faces --plan p.json", "--plan"),
+                       ("crowd.mp4 --except 1", "--faces"), ("crowd.mp4 --thorough --x 0 --y 0 --width 20 --height 20", "--faces")):
+        said = run(f"redact {call} -o o.mp4", fails=None, env=off)
+        assert said["error"] and says in said["error"]["message"] + said["error"].get("hint", ""), (call, said)
+
+
+def probe_size(run, name):
+    return [int(x) for x in subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries",
+            "stream=width,height", "-of", "csv=p=0", name], cwd=run.at, text=True).strip().split(",")]
+
+
+@case
+def words_nobody_is_to_hear_are_gone(run):
+    env = listener(run, [("Call", .2, .5), ("Mona", 1.0, 1.4), ("Lease's", 1.4, 1.9), ("office", 2.0, 2.4), ("Monarch", 3.0, 3.5)])
+    (run.at / "said.srt").write_text("1\n00:00:00,200 --> 00:00:02,400\nCall <i>Mona\nLease</i> at the office\n\n"
+                                     "2\n00:00:03,000 --> 00:00:03,500\nMonarch\n")
+    got = run('redact a.mp4 --words "mona lease, Bob" --over-words silence --captions said.srt -o quiet-name.mp4', env=env)
+    (a, b), = got["words"]["hidden"]
+    assert .7 < a <= .92 and 2 <= b < 2.1 and got["words"]["not_heard"] == ["Bob"], got["words"]
+    assert got["words"]["heard"] == "Call *** office Monarch" and any("Bob" in n for n in got["notes"]), got
+    assert (run.at / "quiet-name.srt").read_text() == (run.at / "said.srt").read_text().replace("Mona\nLease", "***")
+    loud = lambda name, a, b: float(re.search(r"max_volume: (\S+)", subprocess.run(
+        ["ffmpeg", "-ss", str(a), "-t", str(b - a), "-i", name, "-af", "volumedetect", "-f", "null", "-"],
+        cwd=run.at, capture_output=True, text=True).stderr)[1])
+    assert loud("quiet-name.mp4", .98, 1.96) < -60 and loud("quiet-name.mp4", .3, .7) > -25 and loud("quiet-name.mp4", 2.1, 3.9) > -25
+    copied = [subprocess.check_output(["ffmpeg", "-v", "error", "-i", n, "-map", "0:v", "-c", "copy", "-f", "md5", "-"], cwd=run.at)
+              for n in ("a.mp4", "quiet-name.mp4")]
+    assert copied[0] == copied[1]
+    run("redact quiet.mp4 --words Mona -o beep.mp4", env=env)
+    assert loud("beep.mp4", 1.1, 1.3) > -25 and loud("beep.mp4", .2, .7) < -60
+    for call, says in (("a.mp4 --words Bob", "none of them was heard"), ("mute.mp4 --words Mona", "no sound"),
+                       ('a.mp4 --words ", ,"', "no word"), ("a.mp4 --words Mona --mode solid", "--faces"),
+                       ("a.mp4 --words Mona --captions a.mp4", ".srt")):
+        said = run(f"redact {call} -o o.mp4", fails=None, env=env)
+        assert said["error"] and says in said["error"]["message"], (call, said)
+    run("redact a.mp4 --x 40 --y 40 --width 60 --height 60 --mode solid -o black.mp4")
+    frame = picture(run, "black.mp4", 1, "gray")
+    assert max(frame[y * 320 + x] for y in range(46, 94) for x in range(46, 94)) < 30
 
 
 def main() -> int:

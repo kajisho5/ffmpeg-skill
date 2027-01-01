@@ -6,7 +6,7 @@ use crate::analysis::{PROBED_VIDEO, seek_args};
 use crate::runner::{limit_for, require_tool, stream_child, timed_out};
 use crate::state::joined;
 pub use editing::facts::{Look, Seen};
-use senses::faces::{Eye, Face, Finder, sizes};
+use senses::faces::{Eye, Face, Finder};
 use senses::written::Watcher;
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 
@@ -136,7 +136,7 @@ fn sample(
     rate: f64,
     cut_flags: Option<&[bool]>,
 ) -> Result<Seen, String> {
-    let ((sw, sh), (pw, ph)) = sizes(shown.0, shown.1);
+    let ((sw, sh), (pw, ph)) = finder.sizes(shown.0, shown.1);
     let from = from.max(0.0);
     let (pre, head) = seek_args(path, from, Some((to - from).max(1.0 / rate)));
     // `head` leaves the pictures on the file's own clock

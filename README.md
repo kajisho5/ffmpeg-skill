@@ -142,6 +142,11 @@ To finish the captions in another editor, `ffmpeg-skill caption talk.mp4 --srt t
 nothing (`.mov`, `.webm`) or on a green screen (`--captions-only green`). If you have the script that was read out, `caption
 talk.mp4 --script talk.txt` spells them as it does and times them by the voice.
 
+Before a video goes out, `ffmpeg-skill redact talk.mp4 --faces` covers every face and follows it, and writes a picture of what
+was hidden to look over. `--list-faces` shows them with numbers, `--except 2` leaves that one. `--words "Ann Example, 090"`
+puts a beep over these words, and `--captions talk.srt` writes the subtitles again without them. A face from behind, in
+profile or half covered, and a word the speech model hears as another one, can be missed: look and listen before you publish.
+
 ### `make short`: a talk becomes a clip
 
 Too long for the place? It writes nothing, lists the sentences by number, and your agent picks the ones worth keeping:
@@ -288,7 +293,7 @@ Optional models, renderers and third-party projects have their own requirements.
 | `pad` | Black and silence before or after a clip |
 | `probe` | What a file is: length, size, rate, codecs, colour, keyframes |
 | `proxy` | A small copy to work with |
-| `redact` | Blur, pixelate or fill in a rectangle |
+| `redact` | Hide faces, words or a rectangle |
 | `render` | A whole edit, written down in one project file |
 | `report` | A page about a delivery: before and after, loudness, checks, commands |
 | `reverse` | Play backwards, the sound too |
