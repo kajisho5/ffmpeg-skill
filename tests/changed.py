@@ -4282,6 +4282,7 @@ def main() -> int:
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 1, help="cases at the same time (default: one for each processor)")
     args = ap.parse_args()
     cases = queue.SimpleQueue()
+    stopped = []
     checked = 0
     for f in CASES:
         if args.only in f.__name__.replace("_", " "):
@@ -4294,7 +4295,7 @@ def main() -> int:
         failed = 0
         try:
             run = Box(args.program.resolve(), at.resolve())
-            while True:
+            while not stopped:
                 try:
                     f = cases.get_nowait()
                 except queue.Empty:
@@ -4307,11 +4308,16 @@ def main() -> int:
                     failed += 1
                     said = str(e) if isinstance(e, AssertionError) else f"{type(e).__name__}: {e}"
                     print(f"FAIL  {name}\n      " + said[:1500].replace("\n", "\n      "), flush=True)
+            return failed
         finally:
             shutil.rmtree(at, ignore_errors=True)
 
     with ThreadPoolExecutor(max(1, min(args.jobs, checked))) as pool:
-        failed = sum(pool.map(work, range(max(1, min(args.jobs, checked)))))
+        try:
+            failed = sum(pool.map(work, range(max(1, min(args.jobs, checked)))))
+        except KeyboardInterrupt:
+            stopped.append(True)  # no further case: leaving the pool waits for those that run
+            raise
     print(f"{checked - failed} of {checked} hold")
     return 1 if failed or not checked else 0
 
