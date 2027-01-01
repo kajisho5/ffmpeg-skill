@@ -3726,6 +3726,7 @@ def an_update_is_all_of_it_or_nothing(run):
     with open(Path(env["HOME"]) / "skills/ffmpeg-skill/SKILL.md", "ab") as f:
         f.write(b"\nAnd always in blue.\n")
     plain, was = was, all_of_it()
+    (Path(env["HOME"]) / "skills/ffmpeg-skill/SKILL.md").chmod(0o600)
     other = Path(env["HOME"]) / ".cursor/skills/ffmpeg-skill"
     (other / "LICENSE").unlink()
     (other / "LICENSE").mkdir()
@@ -3740,6 +3741,8 @@ def an_update_is_all_of_it_or_nothing(run):
     error = do(fails=1)["error"]
     assert "put in place" in error["message"] and "as it was before" in error["hint"], error
     assert all_of_it() == was and version_at(here) == first
+    if os.name != "nt":
+        assert (Path(env["HOME"]) / "skills/ffmpeg-skill/SKILL.md").stat().st_mode & 0o777 == 0o600
     shutil.rmtree(half)
     was = plain
     # a folder that was given by hand is known too, and so is ~/.claude where CLAUDE_CONFIG_DIR leads elsewhere
@@ -3763,6 +3766,22 @@ def an_update_is_all_of_it_or_nothing(run):
     # back, and forth again
     assert do("--rollback")["version"] == first and all_of_it() == was
     assert do("--rollback")["version"] == v10 == version_at(here)
+    # the power went while the second agent had not got it yet: the program is the newest, the instructions are not
+    half = here.parent.parent / "update-4000000001"
+    (half / "old").mkdir(parents=True)
+    shutil.copy(run.program, half / "old" / here.name)
+    (half / "old/1-SKILL.md").write_text("mine")
+    (half / "old/PLACES.txt").write_text("1-SKILL.md: somewhere\n")
+    os.utime(half, (1, 1))
+    places[-1].write_bytes(b"---\nname: ffmpeg-skill\n---\nold")
+    assert do("--check")["updated"] is False and (half / "old/1-SKILL.md").is_file()
+    doc = do()
+    kept, = map(Path, doc["kept"])
+    assert doc["updated"] is True and {f.read_bytes() for f in places} == {was[1]} and not half.exists(), doc
+    assert sorted(p.name for p in kept.iterdir()) == ["1-SKILL.md", "PLACES.txt"] and (kept / "1-SKILL.md").read_text() == "mine"
+    shutil.rmtree(kept)
+    assert do()["updated"] is False
+    assert do("--rollback")["version"] == first and do("--rollback")["version"] == v10
     assert not [p.name for p in here.parent.parent.iterdir() if p.name.startswith("update-")]
     if os.name != "nt": # called by a link with a tool's name while it is replaced: still that tool
         import fcntl
@@ -4243,18 +4262,39 @@ def what_is_finished_stays_when_a_later_file_is_stopped(run):
         while names[1].read_bytes()[:3] == b"old" and p.poll() is None and time.time() < until:
             time.sleep(0.005)
         assert p.poll() is None and time.time() < until, "it ended, or never came to the second one"
+        meter = None
         p.send_signal(signal.SIGSTOP)
-        at_work = subprocess.run(["ps", "-A", "-o", "ppid=,args="], capture_output=True, text=True, check=True).stdout.splitlines()
-        p.send_signal(signal.SIGINT)
-        p.send_signal(signal.SIGCONT)
-        assert p.wait(60) == 130, p.returncode
-        if any(x.split()[0] == str(p.pid) and names[1].name in x for x in at_work):
+        try:
+            at_work = subprocess.run(["ps", "-A", "-o", "ppid=,pid=,args="], capture_output=True, text=True, check=True).stdout.splitlines()
+            meter = next((int(x.split()[1]) for x in at_work if x.split()[0] == str(p.pid) and names[1].name in x), None)
+            if meter:
+                # it waits too: done in the meantime, the second one would be a finished one
+                os.kill(meter, signal.SIGSTOP)
+                state = subprocess.run(["ps", "-o", "stat=", "-p", str(meter)], capture_output=True, text=True).stdout.strip()
+                meter = meter if state.startswith("T") else None
+            p.send_signal(signal.SIGINT)
+        finally:
+            p.send_signal(signal.SIGCONT)
+            time.sleep(0.3)
+            if meter:
+                try:
+                    os.kill(meter, signal.SIGCONT)
+                except ProcessLookupError:
+                    pass
+            try:
+                p.wait(60)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.wait()
+        assert p.returncode == 130, p.returncode
+        if meter:
             break
     else:
         raise AssertionError("never seen while the second one was being measured")
     assert names[0].stat().st_size > 1000, "the finished one was thrown away"
-    assert names[1].read_bytes() == b"old" and names[2].read_bytes() == b"old"
-    assert not [f.name for f in run.at.iterdir() if "ffskill" in f.name]
+    assert [n.stat().st_size for n in names[1:]] == [3, 3], "one that was not finished stands in the place of what was there"
+    left = [f.name for f in run.at.iterdir() if "ffskill" in f.name]
+    assert not left, left
 
 
 # turning video into RGB the quick way is off by up to two on a PC and by three on ARM, and how far changes with FFmpeg
