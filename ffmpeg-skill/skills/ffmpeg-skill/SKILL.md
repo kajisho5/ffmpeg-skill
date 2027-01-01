@@ -36,7 +36,7 @@ With a local vocabulary, use `review INPUT --language zh --glossary terms.txt` o
 Mandarin phrase of 3–32 Han characters or an explicit HEARD=RIGHT pair. Use a pair for shorter names. Check each suggestion against the source
 before accepting it. A similar pronunciation does not establish what was said.
 
-Run `ffmpeg-skill` (or `npx -y --prefer-offline ffmpeg-skill@5.7.1`). For a specified edit, put the changes in **one** call. The answer gives
+Run `ffmpeg-skill` (or `npx -y --prefer-offline ffmpeg-skill@5.8.0`). For a specified edit, put the changes in **one** call. The answer gives
 size, length and check results. Save extra calls for explicit verification or unresolved checks.
 
 ## Change a video or a sound
@@ -148,12 +148,18 @@ keeps short cues at their supplied times. Substitute the actual language. The de
 Add `--mode mux` for a switchable track. When asked to verify it, check language and count with `probe OUT.mp4`.
 For burned text, check a frame inside a cue and one in the gap. A successful encode alone cannot confirm glyphs.
 
+When the person has the script that was read out, `caption IN --script script.txt -o talk.srt` gives captions spelled as it is
+and timed by the voice; say what the result lists under `not_said` and `not_in_script`. Use that file with `edit` or `make short`.
+For captions to lay over the video in another program, `caption IN --srt talk.srt --captions-only -o captions.mov` (transparent;
+also `.webm`), or `--captions-only green -o captions.mp4` where the program takes no transparency.
+
 ## Look
 
 `ffmpeg-skill check IN` only measures (size, length, loudness) and writes nothing. `ffmpeg-skill look IN` makes one
 picture of twelve moments of a video, each with its time; `--from 10:00 --to 15:00` for a part of it. `ffmpeg-skill look IN --strip`
 puts the whole video into one picture, time from left to right, and says at which moments something changes: the first thing
-to ask of a long one. `ffmpeg-skill review IN` lets the person edit by hand in the browser.
+to ask of a long one. `ffmpeg-skill look IN --lines talk.srt` shows one picture for each spoken line with its words under it: use it
+to check that what is shown fits what is said. `ffmpeg-skill review IN` lets the person edit by hand in the browser.
 
 ## Ask once instead of guessing
 
