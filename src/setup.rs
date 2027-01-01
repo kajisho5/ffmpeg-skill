@@ -51,6 +51,16 @@ const MODELS: &[Model] = &[
     },
 ];
 
+/// For curl: a connection that takes half a minute to come, or brings nothing for a whole one, has ended.
+const STUCK: [&str; 6] = [
+    "--connect-timeout",
+    "30",
+    "--speed-limit",
+    "1",
+    "--speed-time",
+    "60",
+];
+
 /// Fetch `url` into `file` with what the system has; what went wrong, otherwise.
 pub fn fetch(url: &str, file: &Path) -> Result<(), String> {
     use std::io::IsTerminal;
@@ -59,12 +69,15 @@ pub fn fetch(url: &str, file: &Path) -> Result<(), String> {
     let bar = if show { "--progress-bar" } else { "-sS" };
     let quiet = if show { "--show-progress" } else { "-nv" };
     let shell = format!(
-        "$ProgressPreference='SilentlyContinue'; Invoke-WebRequest -Uri '{url}' -OutFile '{}'",
+        "$ProgressPreference='SilentlyContinue'; Invoke-WebRequest -TimeoutSec 3600 -Uri '{url}' -OutFile '{}'",
         to.replace('\'', "''") // O'Brien has a home folder too
     );
     let ways: [(&str, Vec<&str>); 3] = [
-        ("curl", vec!["-fL", "--retry", "3", bar, "-o", &to, url]),
-        ("wget", vec!["-q", quiet, "-O", &to, url]),
+        (
+            "curl",
+            [&["-fL", "--retry", "3"], &STUCK[..], &[bar, "-o", &to, url]].concat(),
+        ),
+        ("wget", vec!["-q", quiet, "-T", "60", "-O", &to, url]),
         ("powershell", vec!["-NoProfile", "-Command", &shell]),
     ];
     let mut why = String::from("neither curl nor wget is here");

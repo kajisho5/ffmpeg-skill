@@ -1014,7 +1014,10 @@ pub fn main() {
         );
     }
     let me = Arc::clone(&session);
-    std::thread::spawn(move || me.find_out());
+    std::thread::spawn(move || {
+        me.find_out();
+        crate::update::rests(); // from here on it waits for somebody, and what it starts holds on for itself
+    });
     // Ctrl-C is how somebody who looks at the terminal ends it
     signals::install();
     let me = Arc::clone(&session);

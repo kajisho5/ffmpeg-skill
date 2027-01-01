@@ -343,31 +343,38 @@ fn skill_text(program: &Path) -> String {
     SKILL.replacen(FIND_IT, &format!("(when it is not found: `{call}`)"), 1)
 }
 
+/// What was moved out of the way of its successor in a folder.
+pub fn moved_aside(folder: &Path) -> Vec<PathBuf> {
+    let all = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    all.filter(|e| {
+        let name = e.file_name().to_string_lossy().into_owned();
+        name.starts_with(&format!("{NAME}.old-"))
+    })
+    .map(|e| e.path())
+    .collect()
+}
+
 /// Out of the way of its successor. What an earlier run had to leave there goes now that nobody runs it.
 fn aside(program: &Path) -> io::Result<PathBuf> {
     let folder = program.parent().unwrap_or(Path::new("."));
-    for e in std::fs::read_dir(folder)?.flatten() {
-        let name = e.file_name().to_string_lossy().into_owned();
-        if name.starts_with(&format!("{NAME}.old-")) {
-            let _ = std::fs::remove_file(e.path());
-        }
+    for old in moved_aside(folder) {
+        let _ = std::fs::remove_file(old);
     }
     let old = folder.join(format!("{NAME}.old-{}.exe", std::process::id()));
     std::fs::rename(program, &old)?;
     Ok(old)
 }
 
-/// Copy this program to `to`, also over one that is running.
-fn put_program(to: &Path) -> io::Result<()> {
-    let me = std::env::current_exe()?;
+/// Copy the program `me` to `to`, also over one that is running.
+fn put_program(me: &Path, to: &Path) -> io::Result<()> {
     let same = |a: &Path, b: &Path| matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b);
-    if same(&me, to) {
+    if same(me, to) {
         return Ok(());
     }
     let folder = to.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(folder)?;
     let new = folder.join(format!("{NAME}.new-{}", std::process::id()));
-    std::fs::copy(&me, &new)?;
+    std::fs::copy(me, &new)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -589,23 +596,70 @@ pub fn writes_outside(command: &str) {
     }
 }
 
-/// The agents that have the skill from `setup`: their names, the option of `setup` that means them, and the folder.
-/// One that is a link belongs to whoever made the link.
-pub fn agents_with_it() -> Vec<(&'static str, &'static str, PathBuf)> {
-    let own = var("CLAUDE_CONFIG_DIR").unwrap_or_else(|| home().join(".claude"));
-    [
-        ("Claude Code", "--claude", own),
-        ("Cursor", "--cursor", home().join(".cursor")),
+/// Where the skill is from `setup`: who reads it there, and the folder. `named` are those that were given with --dir.
+/// A link belongs to whoever made it.
+pub fn agents_with_it(named: &[PathBuf]) -> Vec<(String, PathBuf)> {
+    let usual = [
+        ("Claude Code", var("CLAUDE_CONFIG_DIR")),
+        ("Claude Code", Some(home().join(".claude"))),
+        ("Cursor", Some(home().join(".cursor"))),
         (
             "the agents that read ~/.agents/skills",
-            "--codex",
-            home().join(".agents"),
+            Some(home().join(".agents")),
         ),
-    ]
-    .into_iter()
-    .map(|(name, flag, d)| (name, flag, d.join("skills").join(NAME)))
-    .filter(|(_, _, d)| is_ours(d) && !d.is_symlink())
-    .collect()
+    ];
+    let usual = usual.into_iter().filter_map(|(who, d)| {
+        let d = d?.join("skills").join(NAME);
+        Some((who.to_string(), d))
+    });
+    let named = named.iter().map(|d| (d.display().to_string(), d.clone()));
+    let mut seen = vec![];
+    usual
+        .chain(named)
+        .filter(|(_, d)| is_ours(d) && !d.is_symlink())
+        .filter(|(_, d)| {
+            let real = std::fs::canonicalize(d).unwrap_or_else(|_| d.clone());
+            let new = !seen.contains(&real);
+            seen.push(real);
+            new
+        })
+        .collect()
+}
+
+/// The files `setup` writes into such a folder.
+pub fn files_of(folder: &Path) -> [PathBuf; 2] {
+    MANAGED.map(|n| folder.join(n))
+}
+
+/// The program and the files as they were: `kept` is a copy of the one, and the others are (where, what was there).
+pub fn as_before(kept: &Path, files: &[(PathBuf, Option<Vec<u8>>)]) -> io::Result<()> {
+    let same = std::fs::read(own_place()).ok() == std::fs::read(kept).ok();
+    let mut all = if same {
+        Ok(())
+    } else {
+        put_program(kept, &own_place())
+    };
+    for (at, was) in files {
+        if std::fs::read(at).ok() == *was {
+            continue;
+        }
+        let put = match was {
+            None => std::fs::remove_file(at),
+            Some(text) => {
+                let new = at.with_extension(format!("new-{}", std::process::id()));
+                let put = std::fs::write(&new, text).and_then(|()| std::fs::rename(&new, at));
+                put.inspect_err(|_| {
+                    let _ = std::fs::remove_file(&new);
+                })
+            }
+        };
+        all = all.and(put);
+    }
+    // a second name of the same file, on Windows, is the one that was put there last
+    if !same && !cfg!(unix) {
+        put_on_path(&own_place());
+    }
+    all
 }
 
 pub fn run(a: &Parsed) {
@@ -723,13 +777,13 @@ pub fn run(a: &Parsed) {
             json!({"status": "completed", "dry_run": true, "skills": places(&all), "program": program, "ffmpeg_missing": missing}),
         );
     }
-    if let Err(e) = put_program(&program) {
+    if let Err(e) = std::env::current_exe().and_then(|me| put_program(&me, &program)) {
         die(format!(
             "the program could not be put in {}: {e}",
             program.display()
         ));
     }
-    let named = put_on_path(&program);
+    let on_path = put_on_path(&program);
     let text = skill_text(&program);
     let mut lines = vec![];
     for t in &all {
@@ -752,7 +806,10 @@ pub fn run(a: &Parsed) {
             files.join(", ")
         ));
     }
-    lines.push(match &named {
+    if a.str("dir").is_some() {
+        crate::update::remember(&all[all.len() - 1].folder);
+    }
+    lines.push(match &on_path {
         Some(at) => format!("program: {NAME}, by {}", at.display()),
         None => format!(
             "program: {} (the skill knows; to type {NAME} yourself, add that folder to PATH)",
@@ -793,7 +850,7 @@ pub fn run(a: &Parsed) {
     };
     say(
         &lines,
-        json!({"status": "completed", "skills": places(&all), "program": program, "on_path": named, "ffmpeg": state}),
+        json!({"status": "completed", "skills": places(&all), "program": program, "on_path": on_path, "ffmpeg": state}),
     );
     if matches!(state, "missing" | "unsupported") {
         std::process::exit(1);
@@ -854,6 +911,13 @@ fn uninstall(a: &Parsed, all: &[Target]) {
         }
         take(&program);
         crate::update::leftovers().iter().for_each(|p| take(p));
+        // one that still runs cannot go, and is nothing to stop for
+        let folders = [own_place().parent().map(PathBuf::from), path_folder()];
+        for old in folders.iter().flatten().flat_map(|d| moved_aside(d)) {
+            if !st().dry_run {
+                let _ = std::fs::remove_file(old);
+            }
+        }
         // A caller-selected model root can be shared with unrelated programs.
         // Only the default application directory belongs to setup.
         if var("FFMPEG_SKILL_MODELS").is_none() {

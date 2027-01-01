@@ -10,7 +10,8 @@
   version when no edit is running. It is off unless you turn it on. The next run says what happened. A version you rolled back is
   not taken again by itself.
 - An edit that is running is never changed under way: the update waits for it, or says so.
-- A folder given with `setup --dir` or `--project`, a linked folder, a plugin and an npm installation are left alone: each is updated the way it was put there.
+- A folder given with `setup --dir` is updated too, when this version or a later one put the skill there. A project's own copy (`setup --project`), a linked folder, a plugin and an npm installation are left alone: each is updated the way it was put there.
+- A download that stops coming is given up after a minute, here and in `setup speech`.
 
 ## 5.11.0
 

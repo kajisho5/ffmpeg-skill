@@ -3712,7 +3712,10 @@ def an_update_is_all_of_it_or_nothing(run):
     release(run, site, later, v10)
     doc = do("--check")
     assert (doc["newest"], doc["version"], doc["updated"]) == (v10, first, False) and all_of_it() == was, doc
-    # a place for the instructions that cannot be written: the program stays with the old instructions
+    # a place for the instructions that cannot be written: everything stays, and so does what somebody added to them
+    with open(Path(env["HOME"]) / "skills/ffmpeg-skill/SKILL.md", "ab") as f:
+        f.write(b"\nAnd always in blue.\n")
+    plain, was = was, all_of_it()
     other = Path(env["HOME"]) / ".cursor/skills/ffmpeg-skill"
     (other / "LICENSE").unlink()
     (other / "LICENSE").mkdir()
@@ -3720,16 +3723,41 @@ def an_update_is_all_of_it_or_nothing(run):
     assert "put in place" in do(fails=1)["error"]["message"] and all_of_it() == was
     assert (other / "LICENSE/mine").read_text() == "keep" and version_at(here) == first
     shutil.rmtree(other / "LICENSE")
-    for f in (other / "SKILL.md", Path(env["HOME"]) / "skills/ffmpeg-skill/SKILL.md"):
+    was = plain
+    # a folder that was given by hand is known too, and so is ~/.claude where CLAUDE_CONFIG_DIR leads elsewhere
+    run(["setup", "--dir", "team skills", "--no-ffmpeg", "--no-overwrite"], env=env)
+    run(["setup", "--claude", "--no-ffmpeg", "--no-overwrite"], env=dict(env, CLAUDE_CONFIG_DIR=str(Path(env["HOME"]) / ".claude")))
+    places = [run.at / "team skills/ffmpeg-skill/SKILL.md", *(Path(env["HOME"]) / d / "skills/ffmpeg-skill/SKILL.md" for d in ("", ".claude", ".cursor"))]
+    for f in places:
         f.write_bytes(b"---\nname: ffmpeg-skill\n---\nold")
-    doc = do()
-    assert (doc["from"], doc["version"], doc["updated"]) == (first, v10, True) and len(doc["agents"]) == 2, doc
-    assert version_at(here) == v10 and all_of_it()[1:] == was[1:]
+    # one that was stopped half way leaves a folder, and another program of the name can be the first on PATH
+    stopped = here.parent.parent / "update-4000000000"
+    (stopped / "new").mkdir(parents=True)
+    os.utime(stopped, (1, 1))
+    first_on_path = run.at / "another place"
+    first_on_path.mkdir()
+    shutil.copy(run.program, first_on_path)
+    doc = run("update --no-overwrite", env=dict(env, PATH=f"{first_on_path}{os.pathsep}{os.environ['PATH']}"))
+    assert (doc["from"], doc["version"], doc["updated"]) == (first, v10, True) and len(doc["agents"]) == 4, doc
+    assert "another place" in doc["warnings"][0], doc
+    assert version_at(here) == v10 and {f.read_bytes() for f in places} == {was[1]} == {was[2]}
     # back, and forth again
     assert do("--rollback")["version"] == first and all_of_it() == was
     assert do("--rollback")["version"] == v10 == version_at(here)
     assert not [p.name for p in here.parent.parent.iterdir() if p.name.startswith("update-")]
+    if os.name != "nt": # called by a link with a tool's name while it is replaced: still that tool
+        import fcntl
+        (run.at / "probe").symlink_to(here)
+        with open(here.parent / "in-use", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            with subprocess.Popen([run.at / "probe", "a.mp4", "--json"], cwd=run.at, env=dict(os.environ, **env), stdout=subprocess.PIPE) as p:
+                time.sleep(.5)
+                assert p.poll() is None
+                fcntl.flock(lock, fcntl.LOCK_UN)
+                assert "duration" in p.stdout.read().decode()
     # nothing of it stays behind
+    (here.parent / "ffmpeg-skill.old-1.exe").write_bytes(b"")
+    run("setup --claude --uninstall --no-overwrite", env=dict(env, CLAUDE_CONFIG_DIR=str(Path(env["HOME"]) / ".claude")))
     run("setup --uninstall --no-overwrite", env=env)
     assert not here.parent.parent.exists() or not list(here.parent.parent.rglob("*")), list(here.parent.parent.rglob("*"))
     assert "setup has put no" in do(fails=1)["error"]["message"]
@@ -3784,6 +3812,17 @@ def an_update_by_itself_is_for_those_who_asked(run):
     tomorrow()
     use()
     becomes(v11)
+    # what went wrong by itself is said, once
+    v12 = newer(here, 3)
+    release(run, site, later, v12, wrong=True)
+    tomorrow()
+    use()
+    end = time.time() + 20
+    while time.time() < end and v12 not in notes.read_text():
+        time.sleep(.2)
+    said = use()
+    assert "could not be put in place by itself" in said and "did not arrive" in said, said
+    assert "by itself" not in use() and version_at(here) == v11 and json.loads(notes.read_text())["next"] > time.time() + 5000
     assert run("update --auto off --no-overwrite", env=env)["auto"] is False
 
 

@@ -157,14 +157,14 @@ fn main() {
         words.remove(0)
     };
     // the program under a tool's own name: a link, or a copy
-    let own = ffskill::os::path_stem(&program);
+    let linked = ffskill::os::path_stem(&program);
     let step = words.first().is_some_and(|w| w == BY_NAME); // of a run that is there already
     let name = if step {
         words.remove(0);
         ffskill::runner::take_over();
         (!words.is_empty()).then(|| words.remove(0))
-    } else if find(&own).is_some() {
-        Some(own)
+    } else if find(&linked).is_some() {
+        Some(linked.clone())
     } else {
         (!words.is_empty()).then(|| words.remove(0))
     };
@@ -235,7 +235,9 @@ fn main() {
     ffskill::args::set_call(&name, words);
     // what works with files does not see the program change under it; a server that stays open starts one that does
     let works = !["setup", "update", "doctor", "tools", "guide", "mcp"].contains(&name.as_str());
-    let _here = works.then(update::in_use);
+    if works {
+        update::in_use((!step && find(&linked).is_some()).then_some(linked.as_str()));
+    }
     if !step && (works || name == "mcp") {
         update::by_itself(works);
     }

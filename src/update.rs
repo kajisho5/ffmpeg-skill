@@ -5,7 +5,7 @@
 // opens and names files with the system's own means: a lock, a log, the program itself put in place
 #![allow(clippy::disallowed_methods)]
 
-use crate::install::{agents_with_it, own_place, writes_outside};
+use crate::install::{agents_with_it, as_before, files_of, own_place, writes_outside};
 use crate::make::listen::own_folder;
 use crate::setup::fetch;
 use ffskill::args::{Ty, Val, apply_common, common_of, opt, parse_opts, refused};
@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 const RELEASES: &str = "https://github.com/kajisho5/ffmpeg-skill/releases";
@@ -230,20 +231,38 @@ fn lock_file(name: &str) -> Option<File> {
     let mut o = std::fs::OpenOptions::new();
     let o = o.create(true).truncate(false).write(true);
     // beside the program: where `setup` put none there is nothing to keep still
-    o.open(own_folder().join("bin").join(name)).ok()
+    let at = own_folder().join("bin").join(name);
+    // a home that can only be read has the lock all the same
+    o.open(&at).or_else(|_| File::open(&at)).ok()
+}
+
+/// What this run holds on to.
+static HELD: Mutex<Option<File>> = Mutex::new(None);
+
+/// This run only waits from now on, for a click or for the end of another: it can be replaced meanwhile.
+pub fn rests() {
+    HELD.lock().unwrap_or_else(PoisonError::into_inner).take();
 }
 
 /// Held by every run of the program for as long as it works: it starts itself again for single steps, and all of them
 /// are to be of one version. Who comes while one is being replaced waits for that second, and is the new one.
-pub fn in_use() -> Option<File> {
-    let file = lock_file("in-use")?;
+/// `linked` is the tool it was called as, by a link of that name.
+pub fn in_use(linked: Option<&str>) {
+    let Some(file) = lock_file("in-use") else {
+        return;
+    };
     match file.try_lock_shared() {
-        Ok(()) => Some(file),
-        Err(TryLockError::Error(_)) => None,
+        Ok(()) => *HELD.lock().unwrap_or_else(PoisonError::into_inner) = Some(file),
+        Err(TryLockError::Error(_)) => {}
         Err(TryLockError::WouldBlock) => {
-            file.lock_shared().ok()?;
+            if file.lock_shared().is_err() {
+                return;
+            }
             drop(file);
-            let mut again = Command::new(ffskill::os::own_program());
+            let me = ffskill::os::own_program();
+            let named = ffskill::os::path_stem(&me.to_string_lossy());
+            let mut again = Command::new(&me);
+            again.args(linked.filter(|l| *l != named));
             again.args(std::env::args_os().skip(1));
             #[cfg(unix)]
             let _ = std::os::unix::process::CommandExt::exec(&mut again);
@@ -251,7 +270,6 @@ pub fn in_use() -> Option<File> {
             if let Ok(ended) = again.status() {
                 std::process::exit(ended.code().unwrap_or(1));
             }
-            None
         }
     }
 }
@@ -287,29 +305,23 @@ fn nobody_works(alone: bool) -> Result<Option<File>, Wrong> {
     }
 }
 
-/// What `setup` wrote, as it is now.
-fn as_it_is(agents: &[(&str, &str, PathBuf)]) -> Vec<Option<Vec<u8>>> {
-    let files = agents.iter().flat_map(|a| {
-        ["SKILL.md", "LICENSE"]
-            .iter()
-            .map(|n| a.2.join(n))
-            .collect::<Vec<_>>()
-    });
-    std::iter::once(own_place())
-        .chain(files)
-        .map(|p| std::fs::read(p).ok())
-        .collect()
+/// Let `program` put itself and its instructions where the other version's are. Only it knows its own instructions.
+/// Without an agent it is the program alone: what it writes for one goes with this run's folder.
+fn place(program: &Path, folders: &[&Path], work: &Path) -> Result<(), String> {
+    let nobody = [work.join("nobody").join("ffmpeg-skill")];
+    let nobody = nobody.each_ref().map(PathBuf::as_path);
+    let all = if folders.is_empty() {
+        &nobody[..]
+    } else {
+        folders
+    };
+    all.iter().try_for_each(|f| place_in(program, f))
 }
 
-/// Let `program` put itself and its instructions where the other version's are. Only it knows its own instructions.
-fn place(program: &Path, agents: &[(&str, &str, PathBuf)], work: &Path) -> Result<(), String> {
+fn place_in(program: &Path, folder: &Path) -> Result<(), String> {
     let mut c = Command::new(program);
-    c.args(["setup", "--no-ffmpeg", "--json"]);
-    if agents.is_empty() {
-        // the program alone: what it writes for an agent goes with this run's folder
-        c.arg("--dir").arg(work.join("nobody"));
-    }
-    c.args(agents.iter().map(|a| a.1));
+    c.args(["setup", "--no-ffmpeg", "--json", "--dir"]);
+    c.arg(folder.parent().unwrap_or(Path::new(".")));
     let ran = c.stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
     let said: Value = serde_json::from_slice(&ran.stdout).unwrap_or_default();
     // it ends with 1 where FFmpeg is missing, and has done everything here all the same
@@ -330,10 +342,17 @@ fn before() -> PathBuf {
 }
 
 /// `new` in the place of what is here, which is kept; all of it, or everything stays as it was.
-fn switch(new: &Path, work: &Path, alone: bool) -> Result<Vec<&'static str>, Wrong> {
-    let _still = nobody_works(alone)?;
-    let agents = agents_with_it();
-    let was = as_it_is(&agents);
+fn switch(new: &Path, work: &Path) -> Result<Vec<String>, Wrong> {
+    let agents = agents_with_it(&named());
+    let folders: Vec<&Path> = agents.iter().map(|a| a.1.as_path()).collect();
+    let files: Vec<_> = folders
+        .iter()
+        .flat_map(|d| files_of(d))
+        .map(|f| {
+            let was = std::fs::read(&f).ok();
+            (f, was)
+        })
+        .collect();
     let old = work.join("old");
     let kept = old.join(ffskill::os::program("ffmpeg-skill"));
     let copied = std::fs::create_dir_all(&old).and_then(|()| std::fs::copy(own_place(), &kept));
@@ -343,15 +362,14 @@ fn switch(new: &Path, work: &Path, alone: bool) -> Result<Vec<&'static str>, Wro
             "nothing was changed".to_string(),
         )
     })?;
-    if let Err(why) = place(new, &agents, work) {
-        let back = as_it_is(&agents) == was
-            || (place(&kept, &agents, work).is_ok() && as_it_is(&agents) == was);
+    if let Err(why) = place(new, &folders, work) {
         return Err((
             format!("the new version could not be put in place: {why}"),
-            if back {
-                "everything is as it was before".into()
-            } else {
-                "not everything could be put back. `npx -y ffmpeg-skill@latest setup` writes all of it again".into()
+            match as_before(&kept, &files) {
+                Ok(()) => "everything is as it was before".into(),
+                Err(e) => format!(
+                    "not everything could be put back ({e}). `npx -y ffmpeg-skill@latest setup` writes all of it again"
+                ),
             },
         ));
     }
@@ -368,7 +386,7 @@ fn notes() -> PathBuf {
 }
 
 /// What is known from one run to the next: `auto`, `next` (when to look again), `skip` (a version that was rolled back),
-/// `tell` (what happened by itself and was not said yet).
+/// `tell` (what happened by itself and was not said yet), `places` (folders given with `setup --dir`).
 fn known() -> Value {
     let text = std::fs::read_to_string(notes()).unwrap_or_default();
     serde_json::from_str(&text)
@@ -387,6 +405,35 @@ fn note(changes: &[(&str, Value)]) -> std::io::Result<()> {
     std::fs::rename(&new, notes()).inspect_err(|_| {
         let _ = std::fs::remove_file(&new);
     })
+}
+
+fn named() -> Vec<PathBuf> {
+    let all = known();
+    let all = all["places"].as_array().into_iter().flatten();
+    all.filter_map(Value::as_str).map(PathBuf::from).collect()
+}
+
+/// `setup --dir` put the skill there: an update finds it only when it is told.
+pub fn remember(folder: &Path) {
+    let Ok(folder) = std::fs::canonicalize(folder) else {
+        return;
+    };
+    let real = |d: &Path| std::fs::canonicalize(d).unwrap_or_else(|_| d.into());
+    let mut all = named();
+    // not the folders every update looks into, and not what an update has for itself
+    if folder.starts_with(real(&own_folder()))
+        || agents_with_it(&all).iter().any(|(_, d)| real(d) == folder)
+    {
+        return;
+    }
+    all.retain(|d| d.is_dir());
+    all.push(folder);
+    if let Err(e) = note(&[("places", json!(all))]) {
+        eprintln!(
+            "warning: {} cannot be written, so `ffmpeg-skill update` will not know this folder: {e}",
+            notes().display()
+        );
+    }
 }
 
 fn now() -> u64 {
@@ -431,12 +478,15 @@ fn rollback(here: Option<Version>) -> Result<Answer, Wrong> {
         ));
     };
     let work = Work::new()?;
-    let agents = switch(&to, &work.0, false)?;
+    let _still = nobody_works(false)?;
+    let agents = switch(&to, &work.0)?;
     // the one that did not suit is not taken again by itself
     let skip = here.filter(|h| *h > v).map(said);
     let _ = note(&[("skip", json!(skip)), ("tell", Value::Null)]);
     let mut lines = vec![format!("ffmpeg-skill {} is here again", said(v))];
     lines.extend(told(&agents));
+    let other = another(v);
+    lines.extend(other.clone());
     if v < (5, 12, 0) {
         lines.push(
             "it has no `update` yet: `npx -y ffmpeg-skill@latest setup` brings the newest".into(),
@@ -447,13 +497,27 @@ fn rollback(here: Option<Version>) -> Result<Answer, Wrong> {
             said(h)
         ));
     }
-    Ok((
-        lines,
-        json!({"from": here.map(said), "version": said(v), "updated": true, "agents": agents}),
+    let mut doc =
+        json!({"from": here.map(said), "version": said(v), "updated": true, "agents": agents});
+    if let Some(w) = other {
+        doc["warnings"] = json!([w]);
+    }
+    Ok((lines, doc))
+}
+
+/// The name alone can lead to another one: that of npm, or a copy that could not be replaced.
+fn another(v: Version) -> Option<String> {
+    let at = PathBuf::from(ffskill::os::which("ffmpeg-skill")?);
+    let other = version_of(&at).filter(|o| *o != v)?;
+    Some(format!(
+        "! the name ffmpeg-skill alone still leads to {}, in {}; the one that was updated is {}",
+        said(other),
+        at.display(),
+        own_place().display()
     ))
 }
 
-fn told(agents: &[&str]) -> Option<String> {
+fn told(agents: &[String]) -> Option<String> {
     (!agents.is_empty()).then(|| {
         format!(
             "with its instructions for {}; an agent that is open reads them in its next conversation",
@@ -482,16 +546,40 @@ fn take(here: Option<Version>, look_only: bool, alone: bool) -> Result<Answer, W
     if alone && known()["skip"] == json!(said(v)) {
         return Ok((vec![], doc(false)));
     }
-    let new = fetched(&work.0, v, &archive, &sum)?;
-    let agents = switch(&new, &work.0, alone)?;
+    // from here on it costs something: by itself once a day, and what goes wrong is said
+    if alone {
+        let _ = note(&[("next", json!(now() + DAY))]);
+    }
+    let tell = |e: &Wrong| {
+        if alone {
+            let text = format!(
+                "ffmpeg-skill {} is there and could not be put in place by itself: {}; {}",
+                said(v),
+                e.0,
+                e.1
+            );
+            let _ = note(&[("tell", json!(text))]);
+        }
+    };
+    let new = fetched(&work.0, v, &archive, &sum).inspect_err(tell)?;
+    let _still = nobody_works(alone).inspect_err(|_| {
+        // somebody works for long: it is tried again soon
+        let _ = note(&[("next", json!(now() + 3600))]);
+    })?;
+    let agents = switch(&new, &work.0).inspect_err(tell)?;
     let _ = note(&[("skip", Value::Null)]);
     let mut lines = vec![format!("ffmpeg-skill {old} -> {}", said(v))];
     lines.extend(told(&agents));
+    let other = another(v);
+    lines.extend(other.clone());
     lines.push(format!("what is new: {RELEASES}/tag/v{}", said(v)));
     lines.push("`ffmpeg-skill update --rollback` goes back".into());
     let mut doc = doc(true);
     doc["version"] = json!(said(v));
     doc["agents"] = json!(agents);
+    if let Some(w) = other {
+        doc["warnings"] = json!([w]);
+    }
     Ok((lines, doc))
 }
 
@@ -575,6 +663,11 @@ pub fn main() {
     let busy = only
         .as_ref()
         .is_some_and(|f| matches!(f.try_lock(), Err(TryLockError::WouldBlock)));
+    if only.is_some() && !busy {
+        stopped().iter().for_each(|d| {
+            let _ = std::fs::remove_dir_all(d);
+        });
+    }
     let did = if let Some(w) = wish {
         auto(w == "on", here)
     } else if busy && !a.flag("check") {
@@ -611,16 +704,37 @@ pub fn main() {
     }
 }
 
+/// Folders of updates that were stopped half way; one that somebody looks into now is younger.
+fn stopped() -> Vec<PathBuf> {
+    let old = |e: &std::fs::DirEntry| {
+        let at = e.metadata().and_then(|m| m.modified()).ok();
+        let age = at.and_then(|t| t.elapsed().ok());
+        age.is_some_and(|a| a > Duration::from_secs(3600))
+    };
+    works().filter(old).map(|e| e.path()).collect()
+}
+
+fn works() -> impl Iterator<Item = std::fs::DirEntry> {
+    let all = std::fs::read_dir(own_folder()).into_iter().flatten();
+    all.flatten().filter(|e| {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let id = name.strip_prefix("update-");
+        id.is_some_and(|n| n.parse::<u32>().is_ok())
+    })
+}
+
 /// What is gone with `setup --uninstall`, beside the program itself.
 pub fn leftovers() -> Vec<PathBuf> {
     let own = own_folder();
     let bin = own.join("bin");
-    vec![
+    let mut all = vec![
         own.join("before"),
         notes(),
         bin.join("in-use"),
         bin.join("updating"),
-    ]
+    ];
+    all.extend(works().map(|e| e.path()));
+    all
 }
 
 #[cfg(test)]

@@ -659,6 +659,7 @@ fn hold(film: Film, kept: Kept, port: u16) -> ! {
         ffskill::state::remove_temp_dirs();
         std::process::exit(0);
     });
+    crate::update::rests(); // it may wait for days; what it starts says for itself that it works
     server.run(move |asked| screen.answer(asked));
     std::process::exit(0);
 }
