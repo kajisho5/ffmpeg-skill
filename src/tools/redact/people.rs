@@ -15,6 +15,8 @@ const CELLS: f64 = 96.0;
 /// Of two faces near each other each is the one it was where the other is farther from it by twice as much and
 /// so many of its own sizes.
 const CLEAR: f32 = 0.3;
+/// Of its own sizes, how far a face gets in a second: two can have changed places since the last picture.
+const QUICK: f64 = 7.5;
 /// The least half of what is covered, in cells: less could fall between two of them.
 const LEAST: f64 = 1.3;
 
@@ -137,7 +139,15 @@ pub fn people(looks: &[Look], cuts: &[f64], end: f64) -> Vec<Person> {
     let shot_of = |t: f64| cuts.partition_point(|c| *c <= t + 1e-6);
     let mut open: Vec<Open> = vec![];
     let mut done: Vec<Open> = vec![];
+    let mut last: Option<&Look> = None; // the picture before this one, when it came
     for l in looks {
+        // one that stays is the same picture again
+        let moved = last.is_none_or(|p| p.faces != l.faces);
+        let since = last.map_or(0.0, |p| l.t - p.t);
+        let clear = CLEAR.max((QUICK * since) as f32);
+        if moved {
+            last = Some(l);
+        }
         let shot = shot_of(l.t);
         let over = |o: &Open| o.shot != shot || l.t - o.seen[o.seen.len() - 1].0 > LOST;
         done.extend(open.extract_if(.., |o| over(o)));
@@ -167,7 +177,7 @@ pub fn people(looks: &[Look], cuts: &[f64], end: f64) -> Vec<Person> {
         for &(d, i, j) in &pairs {
             let mut rivals = pairs.iter().filter(|p| (p.2 == j) != (p.1 == i));
             if with[j].is_none() && !taken[i] {
-                let doubt = rivals.clone().any(|r| r.0 < 2.0 * d + CLEAR);
+                let doubt = moved && rivals.clone().any(|r| r.0 < 2.0 * d + clear);
                 with[j] = Some((i, rivals.next().is_some(), doubt));
                 taken[i] = true;
             }
@@ -499,6 +509,23 @@ mod tests {
                     let same = |s: &(f64, Face)| s.1.y == p.seen[0].1.y;
                     assert!(p.seen.iter().all(same), "{apart} {step} {begin}: {p:?}");
                 }
+            }
+        }
+        // two who change places from one picture to the next, where these are far apart in time or one stays long
+        let w = face(0., 0.).w;
+        for (every, near) in [(0.1, 0.5), (0.2, 0.8), (2.0, 0.8)] {
+            let looks: Vec<Look> = (0..8)
+                .map(|i| {
+                    let (a, b) = if i < 4 { (0.0, near) } else { (near, 0.0) };
+                    look(
+                        i as f64 * every,
+                        &[(0.4 + a * w, 0.3), (0.4 + b * w, 0.302)],
+                    )
+                })
+                .collect();
+            for p in people(&lasting(&looks, 8.0 * every), &[], 8.0 * every) {
+                let same = |s: &(f64, Face)| s.1.y == p.seen[0].1.y;
+                assert!(p.seen.iter().all(same), "{every}: {p:?}");
             }
         }
         // two who sit cheek to cheek are not somebody else in every picture
