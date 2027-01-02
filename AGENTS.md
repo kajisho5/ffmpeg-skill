@@ -7,7 +7,7 @@ held against the version that is out, [docs/plan-5.0.md](docs/plan-5.0.md) what 
   that is meant gets a line in `tests/meant.txt` and a test of its own in `tests/changed.py`. Any other is a defect.
 - An option that would now mean something else is refused with the whole new call (`args::replaced`).
 - While writing, ask `cargo check` whether it compiles (19 s after a change of the library; `cargo build` takes 94 s), and run
-  only the tests of what you changed (`cargo test --lib NAME`). `cargo build --release` before a
+  only the tests of what you changed (`cargo test NAME`). `cargo build --release` before a
   comparison, which reads `target/release`, and before a push.
 - While working, compare the tool you changed: `python3 .github/scripts/out.py fetch target/out`, then
   `python3 tests/compare.py --before target/out --now target/release --tool T`. CI compares the others.

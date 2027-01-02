@@ -22,7 +22,7 @@ on:
       macos:
         type: boolean
         default: false
-      released: # the commit of a release that has just been made: what is compared is compared with the one before it
+      released: # the commits of releases just made: what is compared is compared with the one before them
         type: string
         default: ""
 permissions:

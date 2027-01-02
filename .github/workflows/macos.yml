@@ -1,8 +1,8 @@
 name: tests on macOS
 # main's round on macOS, apart from the rest of it (ci.yml), because a release needs the same few Macs: an account gets
 # five at a time, and a release has waited 50 minutes for its two. A release that begins ends this round; the end of a
-# release, whatever came of it, starts it again. Every test runs later then. Only when a second run of release.yml begins
-# before that round is through does its comparison go on from the newest release, and not from the one before.
+# release, whatever came of it, starts it again. So nothing is left out, only later. What is
+# compared is compared with the newest release that is a day old: whichever round comes to run has the last one's changes in it.
 on:
   push:
     branches: [main]
@@ -23,6 +23,7 @@ jobs:
       actions: read
     outputs:
       go: ${{ steps.ask.outputs.go }}
+      released: ${{ steps.ask.outputs.released }}
     steps:
       - id: ask
         env:
@@ -31,8 +32,11 @@ jobs:
         run: |
           go=true
           # asked also when a release begins: its event may come after its end. Without an answer nothing is put off
-          n=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/runs?branch=main&per_page=20" --jq "[.workflow_runs[] | select(.status != \"completed\" and .id != $DONE)] | length") || n=0
+          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/runs?branch=main&per_page=20") || runs='{"workflow_runs": []}'
+          n=$(jq "[.workflow_runs[] | select(.status != \"completed\" and .id != $DONE)] | length" <<< "$runs")
           [ "$n" -eq 0 ] || go=false
+          released=$(jq -r '[.workflow_runs[] | select(.updated_at | fromdate > now - 86400) | .head_sha] | unique | join(" ")' <<< "$runs")
+          echo "released=$released" | tee -a "$GITHUB_OUTPUT"
           [ "$go" = true ] || echo "A release is under way: this runs when it is done." >> "$GITHUB_STEP_SUMMARY"
           echo "go=$go" | tee -a "$GITHUB_OUTPUT"
 
@@ -45,4 +49,4 @@ jobs:
       actions: read
     with:
       macos: true
-      released: ${{ github.event.workflow_run.head_sha || '' }}
+      released: ${{ needs.turn.outputs.released }}
