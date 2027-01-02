@@ -528,7 +528,7 @@ fn fontconfig(mut files: Vec<String>, var: &dyn Fn(&str) -> Option<String>) -> L
                 if !(said.is_empty() || said.starts_with(char::is_whitespace)) {
                     continue; // another word that begins like it
                 }
-                let path = path.trim().replace("&amp;", "&");
+                let path = plain(path.trim());
                 let full = match path.strip_prefix('~') {
                     Some(rest) => join(&home, rest.trim_start_matches('/')),
                     None if said.contains("xdg") => join(&base, &path),
@@ -547,6 +547,43 @@ fn fontconfig(mut files: Vec<String>, var: &dyn Fn(&str) -> Option<String>) -> L
     let more: Vec<String> = reads.iter().flat_map(|d| linked(d)).collect();
     reads.extend(more);
     (reads, writes)
+}
+
+/// Text of an XML file with its references as the letters they stand for: `&apos;`, `&#39;`, `&#x27;`.
+fn plain(text: &str) -> String {
+    let mut parts = text.split('&');
+    let mut out = parts.next().unwrap_or_default().to_string();
+    for part in parts {
+        let letter = part.split_once(';').and_then(|(name, rest)| {
+            let number = match name.strip_prefix('#') {
+                Some(n) => match n.strip_prefix('x') {
+                    Some(hex) => u32::from_str_radix(hex, 16).ok(),
+                    None => n.parse().ok(),
+                },
+                None => None,
+            };
+            let letter = match name {
+                "amp" => '&',
+                "lt" => '<',
+                "gt" => '>',
+                "quot" => '"',
+                "apos" => '\'',
+                _ => char::from_u32(number?)?,
+            };
+            Some((letter, rest))
+        });
+        match letter {
+            Some((letter, rest)) => {
+                out.push(letter);
+                out.push_str(rest);
+            }
+            None => {
+                out.push('&');
+                out.push_str(part);
+            }
+        }
+    }
+    out
 }
 
 /// Whether ffmpeg makes more than one file of this name: pictures by number, `%d` or `%03d`. A name that only has a % in
@@ -663,7 +700,8 @@ mod linux {
     }
 
     /// Calls no run has a use for: another program (its memory, a signal to it, its turn at the disk), what all programs of
-    /// a user share (SysV and POSIX messages, memory and semaphores, keys), the network, and what Landlock holds back on no kernel or only on a newer one (the rights, owner and times of a file, emptying one by its name).
+    /// a user share (SysV and POSIX messages, memory and semaphores, keys), the machine itself, where it runs as root
+    /// (its clock, its name, its kernel), the network, and what Landlock holds back on no kernel or only on a newer one (the rights, owner and times of a file, emptying one by its name).
     #[cfg(target_arch = "x86_64")]
     mod call {
         pub const MACHINE: u32 = 0xC000_003E;
@@ -671,11 +709,14 @@ mod linux {
         /// rt_sigqueueinfo, rt_tgsigqueueinfo; truncate; chmod, fchmod, fchmodat, fchmodat2, chown, fchown, lchown,
         /// fchownat; setxattr and its two kin, removexattr and its two; utime, utimes, futimesat, utimensat;
         /// setxattrat, removexattrat, file_setattr; ioprio_set; shmget, shmat, shmctl, semget, semop, semctl, semtimedop,
-        /// msgget, msgsnd, msgrcv, msgctl, mq_open, mq_unlink; add_key, request_key, keyctl
-        pub const REFUSED: [u32; 49] = [
+        /// msgget, msgsnd, msgrcv, msgctl, mq_open, mq_unlink; add_key, request_key, keyctl; reboot, kexec_load, kexec_file_load, init_module, finit_module, delete_module, settimeofday, clock_settime, adjtimex, clock_adjtime, sethostname, setdomainname,
+        /// swapon, swapoff, acct, quotactl, quotactl_fd, bpf, perf_event_open, open_by_handle_at, vhangup, iopl, ioperm, syslog
+        pub const REFUSED: [u32; 73] = [
             41, 101, 310, 311, 425, 62, 200, 424, 129, 297, 76, 90, 91, 268, 452, 92, 93, 94, 260,
             188, 189, 190, 197, 198, 199, 132, 235, 261, 280, 463, 466, 469, 251, 29, 30, 31, 64,
-            65, 66, 220, 68, 69, 70, 71, 240, 241, 248, 249, 250,
+            65, 66, 220, 68, 69, 70, 71, 240, 241, 248, 249, 250, 169, 246, 320, 175, 313, 176,
+            164, 227, 159, 305, 170, 171, 167, 168, 163, 179, 443, 321, 298, 304, 153, 172, 173,
+            103,
         ];
         /// tgkill, prlimit64, sched_setparam, sched_setscheduler, sched_setaffinity, sched_setattr
         pub const ON_ITSELF: [u32; 6] = [234, 302, 142, 144, 203, 314];
@@ -688,10 +729,11 @@ mod linux {
     #[cfg(target_arch = "aarch64")]
     mod call {
         pub const MACHINE: u32 = 0xC000_00B7;
-        pub const REFUSED: [u32; 43] = [
+        pub const REFUSED: [u32; 65] = [
             198, 117, 270, 271, 425, 129, 130, 424, 138, 240, 45, 52, 53, 452, 55, 54, 5, 6, 7, 14,
             15, 16, 88, 463, 466, 469, 30, 194, 196, 195, 190, 193, 191, 192, 186, 189, 188, 187,
-            180, 181, 217, 218, 219,
+            180, 181, 217, 218, 219, 142, 104, 294, 105, 273, 106, 170, 112, 171, 266, 161, 162,
+            224, 225, 89, 60, 443, 280, 241, 265, 58, 116,
         ];
         pub const ON_ITSELF: [u32; 6] = [131, 261, 118, 119, 122, 274];
         pub const SETPRIORITY: u32 = 140;
@@ -710,12 +752,12 @@ mod linux {
     const NOT_PERMITTED: u32 = 0x0005_0001;
     const NOT_THERE: u32 = 0x0005_0026; // as on a kernel that has no such call
     const EMPTIES: u32 = 0o1000; // O_TRUNC
-    /// TIOCSTI and TIOCLINUX type into the terminal, FIOSETOWN and SIOCSPGRP name who gets a socket's signals;
-    /// F_SETOWN and F_SETOWN_EX do so for any file.
-    const ASKED: [(u32, &[u32]); 2] = [
-        (call::IOCTL, &[0x5412, 0x541C, 0x8901, 0x8902]),
-        (call::FCNTL, &[8, 15]),
-    ];
+    /// What may be asked of a device or a file by ioctl, and nothing else: others type into the terminal, or change the
+    /// marks and times of a file that is only open to read. TCGETS, TCGETS2, TIOCGWINSZ, FIONREAD, FIONBIO, FIONCLEX,
+    /// FIOCLEX.
+    const MAY_ASK: [u32; 7] = [0x5401, 0x802C_542A, 0x5413, 0x541B, 0x5421, 0x5450, 0x5451];
+    /// F_SETOWN and F_SETOWN_EX name another program that gets the signals of a file.
+    const MAY_NOT_ASK: [u32; 2] = [8, 15];
 
     /// The filter of the calls, and the step in it that has to hold the number of the process that runs it.
     fn calls() -> (Vec<Step>, usize) {
@@ -749,11 +791,14 @@ mod linux {
                 allow,
             ]);
         }
-        for (number, asked) in ASKED {
+        for (number, asked, then, otherwise) in [
+            (call::IOCTL, &MAY_ASK[..], allow, refuse),
+            (call::FCNTL, &MAY_NOT_ASK[..], refuse, allow),
+        ] {
             let n = asked.len() as u8;
             all.extend([step(EQUAL, 0, n + 3, number), step(LOAD, 0, 0, 24)]);
             all.extend((0..n).map(|i| step(EQUAL, n - i, 0, asked[i as usize])));
-            all.extend([allow, refuse]);
+            all.extend([otherwise, then]);
         }
         // nice() is about oneself; the others are a group's or all of a user's
         all.extend([
@@ -1155,7 +1200,7 @@ mod tests {
         let own = |n: &str, t: &str| crate::files::own(&at(n), t).unwrap();
         own(
             "etc/fonts.conf",
-            "<!-- <dir>/not/this</dir> --><dir>/opt/f &amp; g</dir><dir prefix=\"xdg\">mine</dir>\
+            "<!-- <dir>/not/this</dir> --><dir>/opt/f &amp; g</dir><dir>/opt/it&apos;s &#x3042;&#65;&amp;lt;</dir><dir prefix=\"xdg\">mine</dir>\
              <include ignore_missing=\"yes\">conf.d</include><cachedir>~/kept</cachedir>",
         );
         own(
@@ -1167,6 +1212,7 @@ mod tests {
         let (reads, writes) = fontconfig(vec![at("etc/fonts.conf")], &var);
         for d in [
             "/opt/f & g",
+            "/opt/it's あA&lt;",
             &at(".local/share/mine"),
             &at("MyFonts"),
             &at("etc/conf.d/5.conf"),
@@ -1195,9 +1241,9 @@ f, p, libc, (pipe, _) = sys.argv[1], os.getppid(), ctypes.CDLL(None, use_errno=T
 def of_all(name, *what):
     if getattr(libc, name)(*what) < 0 and ctypes.get_errno() == errno.EPERM:
         raise OSError
-def typed():
+def asked(what, file=pipe):
     try:
-        fcntl.ioctl(pipe, 0x5412, b"x")
+        fcntl.ioctl(file, what, bytes(8))
     except OSError as e:
         if e.errno == errno.EPERM:
             raise
@@ -1214,20 +1260,22 @@ for name, call in (("read", lambda: os.close(os.open(f, 0))), ("truncate", lambd
                    ("processors", lambda: os.sched_setaffinity(p, os.sched_getaffinity(p))),
                    ("own processors", lambda: os.sched_setaffinity(0, os.sched_getaffinity(0))),
                    ("signal by a pipe", lambda: fcntl.fcntl(pipe, fcntl.F_SETOWN, p)),
-                   ("typing", typed), ("shared memory", lambda: of_all("shmget", 0, 4096, 0)),
-                   ("keys", lambda: of_all("syscall", KEYCTL, 0, -4, 0))):
+                   ("typing", lambda: asked(0x5412)), ("marks", lambda: asked(0x40086602, os.open(f, 0))),
+                   ("sealed", lambda: asked(0x40806685, os.open(f, 0))), ("how much waits", lambda: asked(0x541B)), ("shared memory", lambda: of_all("shmget", 0, 4096, 0)),
+                   ("keys", lambda: of_all("syscall", KEYCTL, 0, -4, 0)),
+                   ("machine", lambda: of_all("sethostname", None, 1 << 20)), ("kernel", lambda: of_all("syscall", BPF, -1, 0, 0))):
     try:
         call()
         print(name, "yes")
     except OSError:
         print(name, "no")
 "#;
-        let keyctl = if cfg!(target_arch = "x86_64") {
-            "250"
+        let (keyctl, bpf) = if cfg!(target_arch = "x86_64") {
+            ("250", "321")
         } else {
-            "219"
+            ("219", "280")
         };
-        let more = &more.replace("KEYCTL", keyctl);
+        let more = &more.replace("KEYCTL", keyctl).replace("BPF", bpf);
         let mut paths = Paths::of(&words(&["ffmpeg", "-i", &name, "-"]), None);
         paths.runs.insert(realpath(&python));
         paths.runs.insert(dirname(&dirname(&realpath(&python))));
@@ -1243,7 +1291,7 @@ for name, call in (("read", lambda: os.close(os.open(f, 0))), ("truncate", lambd
             let expected = format!(
                 "read yes;truncate no;empty no;neither no;write {write};chmod no;times no;kill no;own yes;\
                  limit no;set limit no;own limit yes;nice no;user's nice no;own nice yes;processors no;own processors yes;\
-                 signal by a pipe no;typing no;shared memory no;keys no;"
+                 signal by a pipe no;typing no;marks no;sealed no;how much waits yes;shared memory no;keys no;machine no;kernel no;"
             );
             assert_eq!(said, expected, "{}", String::from_utf8_lossy(&out.stderr));
         }

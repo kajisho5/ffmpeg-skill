@@ -62,7 +62,8 @@ rights before it opens a file. Nothing has to be installed, and nobody has to as
 - It can write its own output, and into the temporary folder the run made for itself. Your source cannot be overwritten, except where a whole folder is written, as for HLS or
   pictures in a row: then that folder is open to it.
 - It has no network, cannot look into another program, end it or change its limits, cannot type into your terminal, has no part in
-  the keys, messages and memory that programs of one user share, and cannot change the rights, owner or times of a file.
+  the keys, messages and memory that programs of one user share, and cannot change the rights, owner, marks or times of a file. Where
+  it runs as root, it cannot restart the machine or change its clock, its name or its kernel either.
 
 What it does not do: a broken-in FFmpeg still has the clip it was given, can use up processor time, memory and disk space, and could
 attack the kernel. Only FFmpeg is shut in, not ffmpeg-skill, a listener, a worker or a renderer. It stays open
