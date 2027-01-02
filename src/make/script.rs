@@ -39,7 +39,7 @@ impl Read {
 }
 
 /// Lay `file` beside what was heard, and write into the edit what follows from it. `picked`: the caller named the
-/// sentences to keep, and then both takes of one stay where both are named.
+/// sentences to keep, and a take that is one of those stays. One that is only the beginning of a sentence has no number.
 pub fn read(file: &str, h: &mut Heard, e: &mut Edit, picked: bool) -> Read {
     let stays = plan::chosen(h, e);
     let at: Vec<usize> = (0..h.words.len()).filter(|i| stays[*i]).collect();
@@ -55,23 +55,47 @@ pub fn read(file: &str, h: &mut Heard, e: &mut Edit, picked: bool) -> Read {
     let mut takes = s.takes();
     takes.retain(|run| run.len() >= least && long(run) >= TAKE.0);
 
+    // a word that somebody corrected already keeps that, and so does what the script writes together with it
     let mut words = h.words.clone();
+    let mut settled = vec![false; said.len()];
+    for (t, text) in &e.fix {
+        let Some(i) = plan::at(&h.words, *t) else {
+            continue;
+        };
+        words[i].text = text.clone();
+        if let Ok(n) = at.binary_search(&i) {
+            s.with(n).iter().for_each(|n| settled[*n] = true);
+        }
+    }
     for (n, text) in s.in_place(said.len(), &h.language).into_iter().enumerate() {
         let i = at[n];
         // a take is written as it was heard, for whoever wants it back
-        if text == words[i].text || takes.iter().any(|run| run.contains(&n)) {
+        if settled[n] || text == words[i].text || takes.iter().any(|run| run.contains(&n)) {
             continue;
         }
         e.fix
             .push(((words[i].start + words[i].end) / 2.0, text.clone()));
         words[i].text = text;
     }
-    // what is to stay whole stays whole
-    let stays = |t: &(f64, f64)| picked || e.protect.iter().any(|p| pace::meets(p, t));
-    let takes = takes
-        .iter()
-        .map(|run| (said[run.start].start, said[run.end - 1].end));
-    let (both, out): (Vec<_>, Vec<_>) = takes.partition(stays);
+    let mut named = vec![false; h.words.len()];
+    for s in h.sentences.iter().filter(|_| picked) {
+        let mut its = (s.from..s.to).filter_map(|i| at.binary_search(&i).ok());
+        let whole = its.all(|n| takes.iter().any(|run| run.contains(&n)));
+        named[s.from..s.to].fill(whole);
+    }
+    let (mut both, mut out) = (vec![], vec![]);
+    for run in &takes {
+        let run: Vec<usize> = run.clone().collect();
+        for part in run.chunk_by(|x, y| named[at[*x]] == named[at[*y]]) {
+            let t = (said[part[0]].start, said[part[part.len() - 1]].end);
+            // what is to stay whole stays whole
+            let held = e.protect.iter().any(|p| pace::meets(p, &t));
+            match named[at[part[0]]] || held {
+                true => both.push(t),
+                false => out.push(t),
+            }
+        }
+    }
     e.cut.extend(&out);
 
     // somebody who broke off and went on with something else: the script does not say which of it is meant

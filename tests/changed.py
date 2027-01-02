@@ -2490,7 +2490,10 @@ def a_screen_that_hangs_can_stay(run):
     assert any("left whole, silent or not: 3.8-5.3 s" in d for d in some["did"]), some["did"]
     again = run("make short still.mp4 --from-record p.record.json --title Hello --no-picture -o q.mp4", env=env)
     assert abs(again["seconds"] - some["seconds"]) < 0.05 and again["passed"], again
+    # where the stretch is in an edit of before, a sentence that is left out now is not heard all the same
+    (run.at / "e.json").write_text(json.dumps({"protect": [[5.5, 7]]}))
     for call, why in (("--protect 40-50", "nothing of it is used"), ("--drop 2 --protect 5.5-7", "sentence 2 is left out"),
+                      ("--edit e.json --drop 2", "sentence 2 is left out"), ("--edit e.json --keep 1,3", "sentence 2 is left out"),
                       ("--from-record p.record.json --protect 4-5", "--protect")):
         assert why in run(f"make short still.mp4 {call} -o no.mp4", fails=None, env=env)["error"]["message"], call
 
@@ -2553,6 +2556,17 @@ def a_short_has_the_words_of_its_script_and_the_last_take(run):
     assert shown(short(say(first, (2.2, "Today we build a small"), (6, line), last))) == whole
     got = short(say(first, (2.2, line), (6, "Today we build a small"), last))
     assert any("--cut 6.00-7.6" in n for n in got["notes"]), got
+    # one sentence in which somebody starts again: no number names the first try, so it goes whoever chose the sentences
+    env = say(first, (2.2, "Today we build a small Today we build a small robot arm."), last)
+    assert len(run("make short takes.mp4 --sentences", env=env)["sentences"]) == 3
+    for more in ("", "--keep 1-3", "--keep 1,2,3 --take-out welcome"):
+        got = short(env, more)
+        assert shown(got).count("Today we build") == 1 and any("said twice" in d for d in got["did"]), (more, shown(got))
+    # a word corrected before the script came keeps that, with what the script writes together with it
+    (run.at / "e.json").write_text(json.dumps({"fix": [[3.99, "ROBOT"]]}))
+    env = say(first, (2.2, line), last)
+    got = short(env, "--edit e.json")
+    assert shown(got) == whole.replace("RoboT-arm", "ROBOT arm"), shown(got)
     # a word said twice in a row is no take: it is not written, and nothing is cut in the middle of a sentence
     got = short(say(first, (2.2, "Today we we build a small robot arm."), last))
     assert shown(got) == whole and not any("said twice" in d for d in got["did"]), (shown(got), got["did"])

@@ -334,7 +334,7 @@ pub fn chosen(h: &Heard, e: &Edit) -> Vec<bool> {
 }
 
 /// The word an edit's correction is for: the one said at that moment, or right beside it.
-fn at(words: &[Word], t: f64) -> Option<usize> {
+pub fn at(words: &[Word], t: f64) -> Option<usize> {
     let far = |w: &Word| (w.start - t).max(t - w.end).max(0.0);
     // of two that are said at the same time, the one it was the middle of
     let middle = |w: &Word| ((w.start + w.end) / 2.0 - t).abs();

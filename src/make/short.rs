@@ -403,10 +403,13 @@ fn named(e: &mut Edit, a: &Parsed, h: &Heard) -> bool {
                     .any(|p| p.0 <= middle(&h.words[i]) && middle(&h.words[i]) < p.1)
         })
     });
-    if let Some(n) = lost.filter(|_| a.given.contains(&"protect")) {
+    let given = ["protect", "keep", "drop"]
+        .iter()
+        .any(|k| a.given.contains(k));
+    if let Some(n) = lost.filter(|_| given) {
         die_hint(
             format!(
-                "sentence {} is left out, and --protect says that it stays",
+                "sentence {} is left out, and --protect (or \"protect\" of the edit) says that it stays",
                 n + 1
             ),
             "keep that sentence as well, or protect a shorter stretch",
