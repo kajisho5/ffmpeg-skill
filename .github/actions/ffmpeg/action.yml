@@ -3,11 +3,42 @@ description: FFmpeg, and the fonts the tests draw with, as somebody on this syst
 runs:
   using: composite
   steps:
+    # Ubuntu's mirror has taken 18 minutes to hand these over: they are kept for as long as the runner's image is the same.
+    # A round that leaves nothing out fetches them anew.
     - if: runner.os == 'Linux'
+      id: packages
       shell: bash
+      run: echo "key=ffmpeg-$ImageOS-$ImageVersion-$(uname -m)-1" >> "$GITHUB_OUTPUT"
+    - if: runner.os == 'Linux' && env.EVERYTHING != 'true'
+      id: kept
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/ffmpeg-packages
+        key: ${{ steps.packages.outputs.key }}
+    - if: runner.os == 'Linux'
+      id: install
+      shell: bash
+      env:
+        HIT: ${{ steps.kept.outputs.cache-hit }}
       run: |
+        at=~/ffmpeg-packages
+        # as root: apt's own user may not look into this home
+        if [ "$HIT" = true ]; then
+          if sudo apt-get install -y -qq -o APT::Sandbox::User=root "$at"/*.deb; then exit 0; fi
+          echo "::warning::The packages that were kept do not install: they are fetched again."
+        fi
+        rm -rf "$at" && mkdir -p "$at/partial"
         sudo apt-get update -qq
-        sudo apt-get install -y -qq ffmpeg fonts-dejavu-core fonts-noto-cjk fonts-noto-core fonts-noto-color-emoji
+        sudo apt-get install -y -qq -o Dir::Cache::archives="$at" -o APT::Keep-Downloaded-Packages=true \
+          ffmpeg fonts-dejavu-core fonts-noto-cjk fonts-noto-core fonts-noto-color-emoji
+        sudo rm -rf "$at/partial" "$at/lock"
+        sudo chown -R "$(id -u)" "$at"
+        [ "$HIT" = true ] || echo "fetched=true" >> "$GITHUB_OUTPUT"
+    - if: runner.os == 'Linux' && env.EVERYTHING != 'true' && steps.install.outputs.fetched == 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/ffmpeg-packages
+        key: ${{ steps.packages.outputs.key }}
     # Homebrew's `ffmpeg` has no drawtext, subtitles or zscale; `ffmpeg-full` does, and is keg-only
     - if: runner.os == 'macOS'
       shell: bash

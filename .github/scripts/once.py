@@ -242,6 +242,9 @@ def check():
     for step in later:
         held = "steps.out.outcome == 'success'" in step
         assert held if "cancelled()" in step or "always()" in step else "if: env.STABLE" in step, step
+    # a push to main leaves macOS to macos.yml, which a release puts off: then its end has to start that again
+    mac = (ROOT / ".github/workflows/macos.yml").read_text(encoding="utf-8")
+    assert "workflows: [release]" in mac and "types: [requested, in_progress, completed]" in mac and release.startswith("name: release\n") and "macos: true" in mac
     import out
     assert out.asset("v1.2.3", "win32", "ARM64") == out.asset("v1.2.3", "win32", "AMD64") == "ffmpeg-skill-1.2.3-win32-x64.zip"
     assert out.asset("v1.2.3", "darwin", "arm64") == "ffmpeg-skill-1.2.3-darwin-arm64.tar.gz"

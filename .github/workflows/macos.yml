@@ -1,0 +1,47 @@
+name: tests on macOS
+# main's round on macOS, apart from the rest of it (ci.yml), because a release needs the same few Macs: an account gets
+# five at a time, and a release has waited 50 minutes for its two. A release that begins ends this round; the end of a
+# release, whatever came of it, starts it again. So nothing is left out, only later.
+on:
+  push:
+    branches: [main]
+  workflow_run:
+    workflows: [release]
+    branches: [main]
+    types: [requested, in_progress, completed] # a release that is run again is never `requested` again
+permissions:
+  contents: read
+concurrency:
+  group: macos
+  # a push waits for the round before it: that one may be comparing a release with the one before
+  cancel-in-progress: ${{ github.event_name == 'workflow_run' && github.event.action != 'completed' }}
+jobs:
+  turn:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      go: ${{ steps.ask.outputs.go }}
+    steps:
+      - id: ask
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DONE: ${{ github.event.action == 'completed' && github.event.workflow_run.id || 0 }}
+        run: |
+          go=true
+          # asked also when a release begins: its event may come after its end. Without an answer nothing is put off
+          n=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/runs?branch=main&per_page=20" --jq "[.workflow_runs[] | select(.status != \"completed\" and .id != $DONE)] | length") || n=0
+          [ "$n" -eq 0 ] || go=false
+          [ "$go" = true ] || echo "A release is under way: this runs when it is done." >> "$GITHUB_STEP_SUMMARY"
+          echo "go=$go" | tee -a "$GITHUB_OUTPUT"
+
+  tests:
+    needs: turn
+    if: needs.turn.outputs.go == 'true'
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+      actions: read
+    with:
+      macos: true
+      released: ${{ github.event.workflow_run.head_sha || '' }}
