@@ -1123,8 +1123,16 @@ pub fn spelled(heard: &[Word], script: &str, language: &str, spoken_only: bool) 
     let mut again = tries(&rest, language);
     let mut single = (!again.is_empty()).then(|| without(&again)).filter(as_much);
     if single.is_none() && again.len() > 1 {
-        again.retain(|run| as_much(&without(std::slice::from_ref(run))));
-        single = (!again.is_empty()).then(|| without(&again)).filter(as_much);
+        // one after the other: of three that the script has twice any one may go, and no second one with it
+        let mut gone = vec![];
+        for run in std::mem::take(&mut again) {
+            gone.push(run);
+            match Some(without(&gone)).filter(as_much) {
+                Some(s) => single = Some(s),
+                None => _ = gone.pop(),
+            }
+        }
+        again = gone;
     }
     let gone: Vec<(usize, &Word)> = match single {
         Some(_) => again
@@ -1887,6 +1895,20 @@ mod tests {
             sure: 1.0,
         };
         text.split(' ').enumerate().map(word).collect()
+    }
+
+    #[test]
+    fn a_long_talk_has_every_take_found() {
+        // thirty lines are said once more than the script has them, which has one of them twice itself
+        let (mut script, mut voice) = (String::new(), String::new());
+        for i in 0..900 {
+            let [a, b, c] = [7, 11, 13].map(|by| i * by % 900);
+            let line = format!("word{i} goes to place{a} with thing{b} and number{c} now. ");
+            script += &line.repeat(if i == 450 { 2 } else { 1 });
+            voice += &line.repeat(1 + usize::from(i % 30 == 0) + usize::from(i == 450));
+        }
+        let s = spelled(&said(voice.trim()), &script, "en", false);
+        assert_eq!((s.takes().len(), s.heard), (30, 1.0));
     }
 
     #[test]

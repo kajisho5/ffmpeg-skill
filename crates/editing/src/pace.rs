@@ -127,12 +127,9 @@ pub fn longest_unrequested_rest(
     let there: Vec<Word> = there.collect();
     let said = speech(pcm, chances, &there);
     let rests = said.windows(2).map(|p| {
-        let (start, end) = (p[0].1, p[1].0);
-        let wanted: f64 = restored
-            .iter()
-            .map(|&(a, b)| (end.min(b) - start.max(a)).max(0.))
-            .sum();
-        end - start - wanted
+        // what was asked for twice is there once
+        let left = without(&[(p[0].1, p[1].0)], restored);
+        left.iter().map(|l| l.1 - l.0).sum()
     });
     (!said.is_empty()).then(|| rests.fold(0.0, f64::max))
 }
@@ -402,7 +399,11 @@ pub fn guarded(
         let clear = || !gone.iter().any(|g| g.0 < between.1 && between.0 < g.1);
         if k.0 <= last.1 || (asked || *its) && k.0 - last.1 < SHORT && clear() {
             // the end that is further on says what the next one stands beside
-            *its = if k.1 > last.1 { asked } else { *its };
+            *its = match k.1.total_cmp(&last.1) {
+                std::cmp::Ordering::Greater => asked,
+                std::cmp::Ordering::Equal => asked || *its,
+                std::cmp::Ordering::Less => *its,
+            };
             last.1 = last.1.max(k.1);
         } else {
             out.push((k, asked));
@@ -604,6 +605,11 @@ mod tests {
         let near = vec![(0.0, 2.0), (2.1, 3.0), (5.0, 6.0)];
         assert_eq!(guarded(near.clone(), &[(5.2, 5.5)], &[]), near);
         assert_eq!(guarded(near.clone(), &[], &[]), near);
+        // and one that ends where something ended anyway has no jump behind it either
+        assert_eq!(
+            guarded(near.clone(), &[(1.0, 2.0)], &[]),
+            [(0.0, 3.0), (5.0, 6.0)]
+        );
     }
 
     #[test]
@@ -871,6 +877,8 @@ mod tests {
         assert!(check(&[(2.1, 3.9)]) < 0.7);
         assert!(check(&[(0., 1.9)]) > 1.8);
         assert!(check(&[(1.9, 2.4)]) > 0.7);
+        // the same stretch asked for twice is not there twice
+        assert_eq!(check(&[(1.9, 2.9), (1.9, 2.9)]), check(&[(1.9, 2.9)]));
         assert!((0.7..1.0).contains(&rest(&[word(2.8, 3.1)])));
         // written down where nothing sounds: still a rest
         assert!(rest(&[word(3.4, 3.8)]) > 1.8);

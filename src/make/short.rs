@@ -403,10 +403,7 @@ fn named(e: &mut Edit, a: &Parsed, h: &Heard) -> bool {
                     .any(|p| p.0 <= middle(&h.words[i]) && middle(&h.words[i]) < p.1)
         })
     });
-    let given = ["protect", "keep", "drop"]
-        .iter()
-        .any(|k| a.given.contains(k));
-    if let Some(n) = lost.filter(|_| given) {
+    if let Some(n) = lost {
         die_hint(
             format!(
                 "sentence {} is left out, and --protect (or \"protect\" of the edit) says that it stays",
@@ -987,7 +984,7 @@ fn did(
     };
     if let Some(r) = script.filter(|r| !r.out.is_empty()) {
         did.push(format!(
-            "said twice, so only the last take stays; taken out: {} s (--sentences lists them, --keep NUMBERS chooses)",
+            "said twice, so only the last take stays; taken out: {} s (--protect FROM-TO keeps such a stretch, and --cut takes out the other)",
             times(&r.out)
         ));
     }

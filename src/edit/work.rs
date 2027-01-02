@@ -509,14 +509,10 @@ fn with_moving(
     };
     // a screen that hangs while nobody speaks may be what the video is about: only somebody who knows it can say so
     const LONG: f64 = 2.0;
-    let mut still: Vec<_> = pauses
-        .iter()
-        .zip(&found)
-        .filter(|(p, m)| {
-            m.is_none() && p.1 - p.0 >= LONG && !held.iter().any(|h| pace::meets(h, p))
-        })
-        .map(|(p, _)| *p)
-        .collect();
+    let still = pauses.iter().zip(&found).filter(|(_, m)| m.is_none());
+    let still: Vec<_> = still.map(|(p, _)| *p).collect();
+    let mut still = pace::without(&still, held);
+    still.retain(|p| p.1 - p.0 >= LONG);
     let stay: Vec<_> = pauses
         .iter()
         .zip(found)

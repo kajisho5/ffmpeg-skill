@@ -2476,6 +2476,9 @@ def a_screen_that_hangs_can_stay(run):
     told = " ".join(run("edit still.mp4 --no-pauses --keep-moving -o cut.mp4")["did"])
     assert "--protect FROM-TO" in told and re.search(r"taken out: 3\.\d-[56]\.\d, 9\.\d-11\.\d s", told), told
     assert "FROM-TO" not in " ".join(run("edit still.mp4 --no-pauses --keep-moving --protect 3.4-5.8,9.1-11.5 -o cut.mp4")["did"])
+    # of a pause that stays in part, the long rest that goes all the same
+    told = " ".join(run("edit still.mp4 --no-pauses --keep-moving --protect 3.3-3.6,9.1-11.5 -o cut.mp4")["did"])
+    assert re.search(r"taken out: 3\.6-[56]\.\d s", told), told
     for call, why in (("--protect 4-5", "nothing is taken out"), ("--no-pauses --protect 40-50", "nothing of it is used"),
                       ("--no-pauses --only 0-3 --protect 4-5", "nothing of it is used"), ("--no-pauses --protect 4", "not a stretch"),
                       ("still.mp4 --no-pauses --protect 4-5", "one input")):
@@ -2492,7 +2495,9 @@ def a_screen_that_hangs_can_stay(run):
     assert abs(again["seconds"] - some["seconds"]) < 0.05 and again["passed"], again
     # where the stretch is in an edit of before, a sentence that is left out now is not heard all the same
     (run.at / "e.json").write_text(json.dumps({"protect": [[5.5, 7]]}))
-    for call, why in (("--protect 40-50", "nothing of it is used"), ("--drop 2 --protect 5.5-7", "sentence 2 is left out"),
+    (run.at / "both.json").write_text(json.dumps({"keep": [1, 3], "protect": [[5.5, 7]]}))
+    for call, why in (("--edit both.json", "sentence 2 is left out"),
+                      ("--protect 40-50", "nothing of it is used"), ("--drop 2 --protect 5.5-7", "sentence 2 is left out"),
                       ("--edit e.json --drop 2", "sentence 2 is left out"), ("--edit e.json --keep 1,3", "sentence 2 is left out"),
                       ("--from-record p.record.json --protect 4-5", "--protect")):
         assert why in run(f"make short still.mp4 {call} -o no.mp4", fails=None, env=env)["error"]["message"], call
@@ -2562,6 +2567,10 @@ def a_short_has_the_words_of_its_script_and_the_last_take(run):
     for more in ("", "--keep 1-3", "--keep 1,2,3 --take-out welcome"):
         got = short(env, more)
         assert shown(got).count("Today we build") == 1 and any("said twice" in d for d in got["did"]), (more, shown(got))
+    # the result says how the other one is had
+    went = re.search(r"taken out: (\S+) s", " ".join(got["did"])).group(1)
+    got = short(env, f"--protect {went}")
+    assert shown(got).count("we build a small") == 2, (went, shown(got))
     # a word corrected before the script came keeps that, with what the script writes together with it
     (run.at / "e.json").write_text(json.dumps({"fix": [[3.99, "ROBOT"]]}))
     env = say(first, (2.2, line), last)

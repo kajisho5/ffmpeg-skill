@@ -74,7 +74,7 @@ Too long for the place: it ends with code 3 and lists the sentences by number; c
 `--keep 2,5-7`. Also `--only 1:00-3:00`, `--protect 0:12-0:20` (stays, silent or not), `--take-out "you know"`, `--fix HEARD=RIGHT`, `--max-seconds 45`, `--who left` (of two people), `--page` (one HTML file in which a
 person can change the clip and gets a line to paste back to you).
 With the script that was read out add `--script script.txt`: the captions are spelled as it is, and of a line said twice only the
-last take stays. Say which seconds went; for the other take, `--sentences` lists them by number and `--keep` chooses.
+last take stays. Say which seconds went; for the other take, `--protect` the seconds that went and `--cut` the last one.
 
 ## What needs a tool of its own
 
