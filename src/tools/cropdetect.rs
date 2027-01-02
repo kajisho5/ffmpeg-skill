@@ -383,7 +383,7 @@ pub fn main() {
             info(&format!(
                 "detected crop={w}:{h}:{x}:{y} (source {sw}x{sh}, confidence {:.0}%) -- ffmpeg-skill fit {} --rect {w}:{h}:{x}:{y}",
                 confidence * 100.0,
-                a.input
+                crate::py::shell_quote(&a.input)
             ));
         }
     }

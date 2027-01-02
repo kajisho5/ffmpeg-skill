@@ -91,7 +91,10 @@ impl Plan {
             plan.source("video".into(), text(&d["video"], "path")?, false)?;
             let mut last = String::from("video");
             for el in array(d, "elements")? {
-                fields(el, "type id start end parameters")?;
+                fields(el, "type id start end parameters fit")?;
+                if el.get("fit").is_some() {
+                    ffskill::state::note(NO_FIT);
+                }
                 let id = text(el, "id")?.to_string();
                 let mut params = el.get("parameters").cloned().unwrap_or(json!({}));
                 let o = params.as_object_mut().ok_or("expected parameters")?;
@@ -425,7 +428,8 @@ impl Plan {
         let stage = media::Stage::new(&self.targets[0].path)?;
         let mut paths = self.sources.clone();
         let mut records = vec![];
-        let mut probes = BTreeMap::new();
+        let mut probes: BTreeMap<String, Value> = BTreeMap::new();
+        let mut lost: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for i in order {
             let s = &self.steps[i];
             let inputs: Vec<_> = s.refs.iter().map(|r| paths[r].clone()).collect();
@@ -444,7 +448,7 @@ impl Plan {
                 return Err(format!("{}: conflicting output formats", s.id));
             }
             let ext = if audio && s.kind != "TRACK_SET" {
-                ".wav"
+                ffskill::decision::BETWEEN_STEPS
             } else {
                 exts.first().map(String::as_str).unwrap_or(".mp4")
             };
@@ -475,13 +479,58 @@ impl Plan {
             if probe["stream_counts"][stream].as_u64().unwrap_or(0) == 0 {
                 return Err(format!("{}: missing {stream}", s.id));
             }
+            let mut dropped = vec![];
+            if !audio {
+                for key in &s.refs {
+                    if !probes.contains_key(key) {
+                        let found = media::tool("probe", std::slice::from_ref(&paths[key]))?;
+                        probes.insert(key.clone(), found);
+                    }
+                }
+                let most = |f: &dyn Fn(&Value) -> usize| {
+                    s.refs.iter().map(|r| f(&probes[r])).max().unwrap_or(0)
+                };
+                let list =
+                    |key: &'static str| move |p: &Value| p[key].as_array().map_or(0, Vec::len);
+                for (item, key) in [
+                    ("subtitles", "subtitle_streams"),
+                    ("chapters", "chapters"),
+                    ("sound tracks", "audio_streams"),
+                ] {
+                    // clips one after the other: the chapters of each belong in it
+                    let all = || s.refs.iter().map(|r| list(key)(&probes[r])).sum();
+                    let left = list(key)(&probe);
+                    if match (key, k.as_str()) {
+                        ("chapters", "CONCAT") => left < all(),
+                        ("chapters", _) => left == 0 && most(&list(key)) > 0,
+                        _ => left < most(&list(key)),
+                    } {
+                        dropped.push(json!({"item":item,"reason":"not_carried"}));
+                    }
+                }
+                let mut told: Vec<String> = vec![];
+                for note in s.refs.iter().filter_map(|r| lost.get(r)).flatten() {
+                    if !told.contains(note) {
+                        told.push(note.clone());
+                    }
+                }
+                told.extend(dropped.iter().map(|d| {
+                    let what = d["item"].as_str().unwrap_or("");
+                    format!("{} ({k}) leaves out {what} of its input", s.id)
+                }));
+                lost.insert(s.id.clone(), told);
+            }
             if self.domain == "video-editing" {
                 let src: Vec<_> = s.refs.iter().map(|key| &clips[key]).collect();
-                let clip = timeline::Clip::apply(k, &src, &inputs[0], &s.params, &result, &probe)?;
+                let clip = timeline::Clip::apply(k, &src, &inputs, &s.params, &result, &probe)?;
                 clips.insert(s.id.clone(), clip);
             }
-            records.push(json!({"operation":s.id,"kind":k,"inputs":s.refs,"duration":duration,"stream_counts":probe["stream_counts"],"measurements":result.get("measurements")}));
-            probes.insert(&s.id, probe);
+            let mut record = json!({"operation":s.id,"kind":k,"inputs":s.refs,"duration":duration,"stream_counts":probe["stream_counts"],"measurements":result.get("measurements")});
+            if !dropped.is_empty() {
+                record["source_carry"] = json!({"dropped":dropped});
+            }
+            records.push(record);
+            probes.insert(s.id.clone(), probe);
             paths.insert(s.id.clone(), dst);
         }
         // Check every output, including late exports, before publishing any file.
@@ -493,12 +542,25 @@ impl Plan {
             let tmp = dir.file(&format!("ready{ext}"));
             let src = &paths[&t.from];
             let mut info = probes[&t.from].clone();
+            let mut notes = lost.get(&t.from).cloned().unwrap_or_default();
             let step = self.steps.iter().find(|s| s.id == t.from).unwrap();
-            if self.domain == "audio-production"
-                && step.kind != "TRACK_SET"
-                && !ext.eq_ignore_ascii_case(".wav")
-            {
-                media::tool("audio", &[src.clone(), "-o".into(), tmp.clone()])?;
+            if self.domain == "audio-production" && step.kind != "TRACK_SET" {
+                let peak = sound::peak(src).map_err(|e| format!("{}: {e}", t.path))?;
+                // One step of sixteen bits above full scale is rounding.
+                if peak > 1. + 1. / 32768. {
+                    notes.push(format!(
+                        "the sound goes {:.1} dB over full scale and is cut off there: lower the levels, or finish with NORMALIZE or a limiter",
+                        20. * peak.log10()
+                    ));
+                }
+                // Sixteen bits first, whatever the container, so every format gets the same samples.
+                let pcm = dir.file("pcm.wav");
+                media::tool("audio", &[src.clone(), "-o".into(), pcm.clone()])?;
+                if ext.eq_ignore_ascii_case(".wav") {
+                    files::share(&pcm, &tmp).map_err(|e| format!("{}: {e}", t.path))?;
+                } else {
+                    media::tool("audio", &[pcm, "-o".into(), tmp.clone()])?;
+                }
                 info = media::tool("probe", std::slice::from_ref(&tmp))?;
                 if info["stream_counts"]["audio"] != 1
                     || info["duration"].as_f64().is_none_or(|n| n <= 0.)
@@ -510,6 +572,9 @@ impl Plan {
             }
             info["file"] = json!(t.path);
             let mut item = json!({"id":t.id,"operation":t.from,"path":t.path,"probe":info});
+            if !notes.is_empty() {
+                item["notes"] = json!(notes);
+            }
             if step.kind == "MATCH_REFERENCE" {
                 let goal = records
                     .iter()

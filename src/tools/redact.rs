@@ -20,6 +20,10 @@ use crate::runner::{ffmpeg_base, run_keeping_subtitles};
 use crate::state::{die, info, note};
 use serde_json::json;
 
+mod hidden;
+mod people;
+mod spoken;
+
 const TOOL: &str = "redact";
 
 pub fn options() -> Vec<Opt> {
@@ -54,7 +58,67 @@ pub fn options() -> Vec<Opt> {
             "rectangle height in px (must be even)",
             Val::None,
         ),
-        choice(&["--mode"], "mode", &["blur", "pixelate", "delogo"], "blur"),
+        opt(
+            &["--faces"],
+            "faces",
+            Ty::Flag,
+            "hide every face, and follow it wherever it goes",
+            Val::Bool(false),
+        ),
+        opt(
+            &["--except"],
+            "except",
+            Ty::Str,
+            "with --faces: the faces that stay, by their number in --list-faces: 2 or 1,4-6 (with --thorough here, list them with --thorough too)",
+            Val::None,
+        ),
+        opt(
+            &["--list-faces"],
+            "list_faces",
+            Ty::Flag,
+            "only write a picture with every face and its number",
+            Val::Bool(false),
+        ),
+        opt(
+            &["--words"],
+            "words",
+            Ty::Append,
+            "words nobody is to hear: \"Ann Example,090\"; can be given again",
+            Val::None,
+        ),
+        choice(
+            &["--over-words"],
+            "over_words",
+            &["beep", "silence"],
+            "beep",
+        ),
+        opt(
+            &["--captions"],
+            "captions",
+            Ty::Str,
+            "with --words: a subtitle file (.srt, .vtt) to write again with *** for these words",
+            Val::None,
+        ),
+        opt(
+            &["--thorough"],
+            "thorough",
+            Ty::Flag,
+            "with --faces: look at pictures twice as large, for faces far away; takes about twice as long",
+            Val::Bool(false),
+        ),
+        opt(
+            &["--no-picture"],
+            "no_picture",
+            Ty::Flag,
+            "with --faces: do not write the picture of what was hidden",
+            Val::Bool(false),
+        ),
+        choice(
+            &["--mode"],
+            "mode",
+            &["blur", "pixelate", "solid", "delogo"],
+            "blur",
+        ),
         opt(
             &["--blur-strength"],
             "blur_strength",
@@ -120,6 +184,9 @@ pub fn main() {
     apply_common(TOOL, &opts, &mut a);
     let crf = a.int("crf").unwrap_or(18) as i64;
     let preset = a.str("preset").unwrap();
+    if hidden::asked(&a) {
+        return hidden::main(&a, &opts, crf, &preset);
+    }
     let mode = a.str("mode").unwrap();
     let fps = a.rate("fps");
     refuse_unread(
@@ -128,6 +195,11 @@ pub fn main() {
         &[
             ("blur_strength", mode == "blur", "with --mode blur"),
             ("block_size", mode == "pixelate", "with --mode pixelate"),
+            ("except", false, "with --faces"),
+            ("thorough", false, "with --faces"),
+            ("no_picture", false, "with --faces"),
+            ("over_words", false, "with --words"),
+            ("captions", false, "with --words"),
         ],
     );
 
@@ -135,7 +207,9 @@ pub fn main() {
     let (Some((x, xs)), Some((y, ys)), Some((w, ws)), Some((h, hs))) =
         (num("x"), num("y"), num("width"), num("height"))
     else {
-        die("give the rectangle: --x --y --width --height, in pixels of the picture as it is shown")
+        die(
+            "give the rectangle: --x --y --width --height, in pixels of the picture as it is shown; or --faces, or --words",
+        )
     };
     if x < 0 || y < 0 {
         die(format!("--x/--y must be >= 0, got x={xs} y={ys}"));
@@ -236,6 +310,8 @@ pub fn main() {
             let radius = blur_strength.min(w.min(h) / 2 - 1).max(1);
             let chroma = boxblur_chroma_radius((radius / 2).max(1) as i64);
             format!("{crop},boxblur={radius}:{radius}:{chroma}:{radius}")
+        } else if mode == "solid" {
+            format!("{crop},drawbox=t=fill:c=black")
         } else {
             format!(
                 "{crop},scale={}:{}:flags=neighbor,scale={w}:{h}:flags=neighbor",

@@ -67,6 +67,8 @@ fn idle(w: &Wish, kind: Kind) -> Vec<&'static str> {
         (w.fps.is_some(), "--fps"),
         (w.crossfade > 0.0, "--crossfade"),
         (w.no_pauses, "--no-pauses"),
+        (w.keep_moving, "--keep-moving"),
+        (!w.protect.is_empty(), "--protect"),
         (w.no_ums, "--no-ums"),
         (w.trim, "--trim"),
         (w.fade != (0.0, 0.0), "--fade"),
@@ -84,6 +86,7 @@ fn idle(w: &Wish, kind: Kind) -> Vec<&'static str> {
         (w.contrast != 1.0, "--contrast"),
         (w.saturation != 1.0, "--saturation"),
         (!w.letters.is_empty(), "--text"),
+        (w.downwards, "--text-vertical"),
         (w.logo.is_some(), "--logo"),
         (w.behind.is_some(), "--behind"),
     ];

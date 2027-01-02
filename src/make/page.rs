@@ -10,6 +10,7 @@ use super::listen;
 use super::server::{Answer, Asked, Server};
 use super::sound;
 use super::source::Source;
+use super::terms::Glossary;
 use editing::edit::Edit;
 use editing::facts::{Heard, Seen};
 use editing::plan::{self, Plan};
@@ -25,8 +26,35 @@ use std::time::{Duration, Instant};
 
 const PAGE: &str = include_str!("page.html");
 
-fn held<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(super) fn held<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A saved fix is anchored to the word clock. Reuse the transcript inputs
+/// when copying the command. The dictionary is unnecessary for replay.
+pub(super) fn replay(ask: &Ask, folder: Option<&Path>) -> Vec<String> {
+    let mut args = vec![];
+    for (flag, v) in [
+        ("--captions", &ask.file),
+        ("--language", &ask.language),
+        ("--model", &ask.model),
+    ] {
+        if let Some(v) = v {
+            args.push(flag.to_owned());
+            let model = flag == "--model";
+            if let Some(dir) = folder
+                && (flag == "--captions"
+                    || model
+                        && (Path::new(v).is_dir() || Path::new(v).components().count() > 1)
+                        && listen::installed_model(v).is_none())
+            {
+                args.push(seen_from(dir, v, model));
+            } else {
+                args.push(v.clone());
+            }
+        }
+    }
+    args
 }
 
 /// What the page has to know about the source.
@@ -62,7 +90,7 @@ fn levels(pcm: &[f32]) -> Vec<u8> {
 }
 
 /// JSON inside a script element: nothing in it may end the element.
-fn inline(v: &Value) -> String {
+pub(super) fn inline(v: &Value) -> String {
     v.to_string()
         .replace("</", "<\\/")
         .replace("<!--", "<\\!--")
@@ -85,6 +113,8 @@ static PLANNER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/in-page.wasm")
 pub struct Facts<'a> {
     pub src: &'a Source,
     pub h: &'a Heard,
+    pub ask: &'a Ask,
+    pub suggestions: Option<&'a [Value]>,
     pub seen: &'a Seen,
     pub e: &'a Edit,
     pub plan: &'a Plan,
@@ -120,20 +150,32 @@ fn link(path: &str, folder: &Path) -> String {
 const FILM_SECONDS: f64 = 300.0;
 const FILM_BYTES: f64 = 10e6;
 
-/// What a page that may be sent to somebody says of a file: its path as it was typed or as seen from
-/// the page, and only its name when that would tell where on this machine it lies.
-fn seen_from(folder: &Path, path: &str) -> String {
-    let typed = Path::new(path);
-    if typed.is_relative() {
-        return path.into();
+/// Every path in the replay command is relative to the page directory.
+/// Never expose the original location of a file outside that directory.
+fn seen_from(folder: &Path, path: &str, model: bool) -> String {
+    // Check the target for containment, but keep the typed filename. A link to
+    // draft.srt may have its own .words.json, distinct from the target's.
+    let path = Path::new(path);
+    if let Ok(home) = std::fs::canonicalize(folder)
+        && std::fs::canonicalize(path).is_ok_and(|p| p.starts_with(home))
+        && let Ok(base) = std::path::absolute(folder)
+        && let Ok(typed) = std::path::absolute(path)
+        && let Ok(near) = typed.strip_prefix(base)
+        && near
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)))
+    {
+        if near.as_os_str().is_empty() {
+            return ".".into();
+        }
+        // Keep a directory distinct from an installed model of the same name.
+        if model || near.to_string_lossy().starts_with('-') {
+            return Path::new(".").join(near).to_string_lossy().into_owned();
+        }
+        return near.to_string_lossy().into_owned();
     }
-    let home = std::fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
-    let full = std::fs::canonicalize(path).unwrap_or_else(|_| typed.to_path_buf());
-    let near = full
-        .strip_prefix(&home)
-        .ok()
-        .or(full.file_name().map(Path::new));
-    near.map_or(path.into(), |p| p.to_string_lossy().into())
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    format!("<PATH_TO:{name}>")
 }
 
 /// A small copy of the full source for the editor, including material outside the cut.
@@ -219,7 +261,13 @@ pub fn write(f: &Facts, output: &str, conditions: &[Condition], name: &str) -> V
         "plan": editing::page::drawn(f.plan, f.e),
         "conditions": conditions.iter().map(Condition::to_json).collect::<Vec<_>>(),
     });
-    data["about"]["path"] = json!(seen_from(&folder, &f.src.path));
+    if let Some(items) = f.suggestions {
+        data["about"]["suggestions"] = json!(items);
+    }
+    data["about"]["full_transcript"] =
+        json!(f.ask.file.is_none() && f.ask.within.is_empty() && f.h.known);
+    data["about"]["replay"] = json!(replay(f.ask, Some(&folder)));
+    data["about"]["path"] = json!(seen_from(&folder, &f.src.path, false));
     if !PLANNER.is_empty() {
         data["planner"] = json!(packed(PLANNER));
         data["font"] = json!(packed(senses::letters::OWN_FACE));
@@ -271,6 +319,7 @@ struct Copy {
 struct Session {
     src: Source,
     ask: Ask,
+    glossary: Option<Glossary>,
     cache: Cache,
     edit: Mutex<Edit>,
     heard: Mutex<Option<Arc<Heard>>>,
@@ -290,8 +339,79 @@ struct Session {
     copies: Mutex<Vec<Copy>>,
     work: String,
     made: Mutex<Vec<String>>,
+    /// Where this page has saved its edit.
+    saved: Mutex<Option<String>>,
     /// Since when no page is open: a closed tab says so, and one that is only loaded again is back at once.
     alone: Mutex<Option<Instant>>,
+}
+
+/// A small copy of `of` for a browser that cannot play it as it is.
+pub(super) fn playable(of: &str, kind: &str, out: &str) -> Result<(), String> {
+    let film: &[&str] = if kind == "webm" {
+        &[
+            "-c:v",
+            "libvpx",
+            "-deadline",
+            "realtime",
+            "-cpu-used",
+            "8",
+            "-b:v",
+            "3M",
+            "-c:a",
+            "libopus",
+            "-ac",
+            "2",
+        ]
+    } else {
+        &[
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-crf",
+            "24",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "128k",
+            "-ac",
+            "2",
+            "-movflags",
+            "+faststart",
+        ]
+    };
+    let small = "scale=w='min(iw,960)':h=-2:flags=fast_bilinear,format=yuv420p";
+    let args = [
+        "-v", "error", "-nostdin", "-y", "-i", of, "-map", "0:V:0", "-map", "0:a:0?", "-vf", small,
+        "-g", "24",
+    ];
+    let args = [&args[..], film, &[out]].concat();
+    match ffskill::runner::ffmpeg_command(&args).output() {
+        Ok(o) if o.status.success() => Ok(()),
+        Ok(o) => Err(String::from_utf8_lossy(&o.stderr).trim().to_string()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// The letters of a plan: `PAGE/UNIT.png`, or `title.png`.
+pub(super) fn letters_png(
+    plan: &Plan,
+    room: f64,
+    which: &str,
+    letters: &mut Letters,
+) -> Option<Vec<u8>> {
+    let picture = match which.trim_end_matches(".png").split_once('/') {
+        None => captions::title_picture(
+            plan.title.as_ref().filter(|_| which.starts_with("title"))?,
+            letters,
+        ),
+        Some((page, unit)) => {
+            let page = plan.pages.get(page.parse::<usize>().ok()?)?;
+            let set = captions::set(page, &plan.frame, &plan.look, room, letters);
+            captions::picture(&set, &plan.look, unit.parse().ok(), letters)
+        }
+    };
+    picture.encode_png().ok()
 }
 
 impl Session {
@@ -308,7 +428,8 @@ impl Session {
                 let _done = done;
                 if let Some(f) = &self.ask.file {
                     let said = listen::from_file(f, self.ask.language.as_deref().unwrap_or(""));
-                    let h = Heard::new(said.words, vec![], said.language, said.from, true);
+                    let mut h = Heard::new(said.words, vec![], said.language, said.from, true);
+                    h.cue_starts = said.cue_starts;
                     *held(&self.read) = Some(Arc::new(h));
                 }
                 let h = facts::heard(&self.src, &self.ask, &self.cache, |to, words| {
@@ -351,6 +472,11 @@ impl Session {
         let seen = held(&self.seen);
         let known = h.as_deref().or(read.as_deref());
         let mut about = about(&self.src, known, &seen.0, &held(&self.levels));
+        if let (Some(h), Some(glossary)) = (known, &self.glossary) {
+            about["suggestions"] = json!(glossary.check(h));
+        }
+        about["full_transcript"] = json!(self.ask.file.is_none() && known.is_some_and(|h| h.known));
+        about["replay"] = json!(replay(&self.ask, None));
         if read.is_some() {
             about["early"] = json!(true);
         }
@@ -404,27 +530,21 @@ impl Session {
 
     /// `/letters/PLAN/PAGE/UNIT.png` and `/letters/PLAN/title.png`.
     fn letters(&self, path: &str) -> Option<Vec<u8>> {
-        let parts: Vec<&str> = path.trim_end_matches(".png").split('/').collect();
-        let id: u64 = parts.first()?.parse().ok()?;
+        let (id, which) = path.split_once('/')?;
+        let id: u64 = id.parse().ok()?;
         let p = Arc::clone(held(&self.plans).iter().find(|p| p.id == id)?);
-        let (plan, room) = (&p.plan, p.room);
-        let mut letters = held(&self.letters);
-        let letters = letters.as_mut()?;
-        let picture = if parts.get(1) == Some(&"title") {
-            captions::title_picture(plan.title.as_ref()?, letters)
-        } else {
-            let page = plan.pages.get(parts.get(1)?.parse::<usize>().ok()?)?;
-            let set = captions::set(page, &plan.frame, &plan.look, room, letters);
-            captions::picture(&set, &plan.look, parts.get(2)?.parse().ok(), letters)
-        };
-        picture.encode_png().ok()
+        letters_png(&p.plan, p.room, which, held(&self.letters).as_mut()?)
     }
 
     /// Where the next clip goes: the usual name, or a numbered one where that is somebody else's.
     fn next_output(&self, e: &Edit) -> String {
         let plain = super::output_for(&self.src.path, e);
         let ours = held(&self.made);
-        let free = |p: &str| ours.iter().any(|m| m == p) || !Path::new(p).exists();
+        // the picture of it is written beside it
+        let sheet = |p: &str| format!("{}.png", ffskill::captions::splitext_root(p));
+        let free = |p: &str| {
+            ours.iter().any(|m| m == p) || !(Path::new(p).exists() || Path::new(&sheet(p)).exists())
+        };
         let stem = ffskill::captions::splitext_root(&plain);
         std::iter::once(plain)
             .chain((2..).map(|n| format!("{stem}-{n}.mp4")))
@@ -445,7 +565,7 @@ impl Session {
         let start = || -> Result<std::process::Child, String> {
             let file = format!("{}/edit.json", self.work);
             ffskill::files::own(&file, e.to_json().to_string()).map_err(|e| e.to_string())?;
-            let me = std::env::current_exe().map_err(|e| e.to_string())?;
+            let me = ffskill::os::own_program();
             let mut c = Command::new(me);
             c.args([
                 "make",
@@ -460,15 +580,7 @@ impl Session {
                 "--progress",
                 "--overwrite",
             ]);
-            for (flag, v) in [
-                ("--captions", &self.ask.file),
-                ("--language", &self.ask.language),
-                ("--model", &self.ask.model),
-            ] {
-                if let Some(v) = v {
-                    c.args([flag, v]);
-                }
-            }
+            c.args(replay(&self.ask, None));
             c.stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -590,50 +702,7 @@ impl Session {
         let me = Arc::clone(self);
         std::thread::spawn(move || {
             let out = format!("{}/copy{i}.{kind}", me.work);
-            let film: &[&str] = if kind == "webm" {
-                &[
-                    "-c:v",
-                    "libvpx",
-                    "-deadline",
-                    "realtime",
-                    "-cpu-used",
-                    "8",
-                    "-b:v",
-                    "3M",
-                    "-c:a",
-                    "libopus",
-                    "-ac",
-                    "2",
-                ]
-            } else {
-                &[
-                    "-c:v",
-                    "libx264",
-                    "-preset",
-                    "ultrafast",
-                    "-crf",
-                    "24",
-                    "-c:a",
-                    "aac",
-                    "-b:a",
-                    "128k",
-                    "-ac",
-                    "2",
-                    "-movflags",
-                    "+faststart",
-                ]
-            };
-            let small = "scale=w='min(iw,960)':h=-2:flags=fast_bilinear,format=yuv420p";
-            let args = [
-                "-v", "error", "-nostdin", "-y", "-i", &of, "-map", "0:V:0", "-map", "0:a:0?",
-                "-vf", small, "-g", "24",
-            ];
-            let args = [&args[..], film, &[&out]].concat();
-            let made = match ffskill::runner::ffmpeg_command(&args).output() {
-                Ok(o) if o.status.success() => Ok(out),
-                Ok(o) => Err(String::from_utf8_lossy(&o.stderr).trim().to_string()),
-                Err(e) => Err(e.to_string()),
-            };
+            let made = playable(&of, kind, &out).map(|()| out);
             held(&me.copies)[i].file = Some(made);
         });
         Ok(json!({}))
@@ -659,7 +728,13 @@ impl Session {
                 if edit.as_object().is_some_and(|e| !e.is_empty()) {
                     let q = ffskill::py::shell_quote;
                     let (file, edit) = (q(&self.src.path), q(&edit.to_string()));
-                    eprintln!("what was changed: ffmpeg-skill make short {file} --edit {edit}");
+                    let options = replay(&self.ask, None)
+                        .iter()
+                        .map(|arg| format!(" {}", q(arg)))
+                        .collect::<String>();
+                    eprintln!(
+                        "what was changed: ffmpeg-skill make short {file}{options} --edit {edit}"
+                    );
                 }
             }
         }
@@ -670,12 +745,18 @@ impl Session {
     fn save(&self, body: &[u8]) -> Result<Value, String> {
         let v: Value = serde_json::from_slice(body).map_err(|e| e.to_string())?;
         let e = Edit::from_json(&v)?;
-        let name = format!(
-            "{}.edit.json",
-            ffskill::captions::splitext_root(&self.src.path)
-        );
+        let stem = ffskill::captions::splitext_root(&self.src.path);
+        let mut saved = held(&self.saved);
+        // one that was there before is somebody's edit, too
+        let name = saved.clone().unwrap_or_else(|| {
+            std::iter::once(format!("{stem}.edit.json"))
+                .chain((2..).map(|n| format!("{stem}.edit-{n}.json")))
+                .find(|p| !Path::new(p).exists())
+                .unwrap_or_default()
+        });
         let text = serde_json::to_string_pretty(&e.to_json()).map_err(|e| e.to_string())?;
         ffskill::files::whole_bytes(&name, (text + "\n").as_bytes()).map_err(|e| e.to_string())?;
+        *saved = Some(name.clone());
         Ok(json!({"saved": name}))
     }
 
@@ -740,6 +821,11 @@ fn options() -> Vec<Opt> {
             "an edit to start from, as the page saves it",
         ),
         text(
+            "--glossary",
+            "glossary",
+            "local terms to check after listening: Chinese phrases or HEARD=RIGHT, one per line; suggestions only",
+        ),
+        text(
             "--captions",
             "captions",
             "a cue file (.srt, .vtt) to use instead of listening",
@@ -753,6 +839,32 @@ fn options() -> Vec<Opt> {
             "--model",
             "model",
             "the speech model: base, small, or a folder",
+        ),
+        opt(
+            &["--words"],
+            "words",
+            Ty::Flag,
+            "only list what is said, with the number of every word, for --ask",
+            Val::Bool(false),
+        ),
+        text(
+            "--ask",
+            "ask",
+            "put a question to the person on one screen, and return at once: 2 or 3 openings and words that may go, by their numbers, what you recommend first. JSON, or a file: {\"opening\":[{\"title\":\"...\",\"from\":7,\"why\":\"...\"},{\"from\":1}],\"unsure\":[17]}",
+        ),
+        opt(
+            &["--answer"],
+            "answer",
+            Ty::Optional("wait"),
+            "what they chose, as an edit make short takes. With a value: what they said in the chat, 2 or {\"opening\":2,\"cut\":[17]}",
+            Val::None,
+        ),
+        opt(
+            &["--wait"],
+            "wait",
+            Ty::Float,
+            "with --answer: the seconds to wait for it (0 to 3600)",
+            Val::Float(45.0),
         ),
         opt(
             &["--port"],
@@ -769,12 +881,12 @@ fn options() -> Vec<Opt> {
             Val::Bool(false),
         ),
     ];
-    o.extend(common_of(&["overwrite", "timeout"], 18));
+    o.extend(common_of(&["overwrite", "json", "timeout"], 18));
     o
 }
 
 /// Open the address in this machine's browser, where there is one to open.
-fn show(address: &str) -> bool {
+pub(super) fn show(address: &str) -> Option<std::process::Child> {
     use std::process::{Command, Stdio};
     let mut c = if cfg!(windows) {
         let mut c = Command::new("rundll32");
@@ -786,7 +898,7 @@ fn show(address: &str) -> bool {
         c
     } else {
         if std::env::var_os("DISPLAY").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_none() {
-            return false;
+            return None;
         }
         let mut c = Command::new("xdg-open");
         c.arg(address);
@@ -796,7 +908,7 @@ fn show(address: &str) -> bool {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .is_ok()
+        .ok()
 }
 
 /// `ffmpeg-skill review FILE`.
@@ -805,6 +917,30 @@ pub fn main() {
     let mut a = parse(TOOL, &opts);
     apply_common(TOOL, &opts, &mut a);
     let text = |k: &str| a.str(k).filter(|v| !v.is_empty());
+    let said = ["words", "ask", "answer", "wait"].map(|k| a.given.contains(&k));
+    match said {
+        [_, _, true, _] if said[0] || said[1] => {
+            die("--answer goes alone: --words, then --ask, then --answer")
+        }
+        [true, true, ..] => die("--words lists the numbers, --ask uses them: two calls"),
+        [_, _, false, true] => die("--wait is for --answer"),
+        [_, _, true, _] => super::question::answer(&a, &a.input),
+        [false, false, ..] => {}
+        [words, ..] => {
+            let ask = Ask {
+                file: text("captions"),
+                language: text("language"),
+                model: text("model"),
+                within: vec![],
+            };
+            let base = text("edit").map_or(Edit::default(), |f| super::edit_in(&f));
+            let src = Source::open(&a.input);
+            if words {
+                super::question::words(src, &ask, &base);
+            }
+            super::question::ask(&a, src, ask, base);
+        }
+    }
     // a clip this program made opens as the source and the edit it was made from
     let from = Cache::about(&a.input, true).get("made", &Value::Null);
     let (input, mut e) = match from {
@@ -835,6 +971,7 @@ pub fn main() {
     });
     let session = Arc::new(Session {
         cache: Cache::about(&src.path, true),
+        glossary: Glossary::read(text("glossary")),
         ask: Ask {
             file: text("captions"),
             language: text("language"),
@@ -855,10 +992,11 @@ pub fn main() {
         copies: Mutex::new(vec![]),
         work: ffskill::runner::make_temp_dir("review-"),
         made: Mutex::new(vec![]),
+        saved: Mutex::new(None),
         alone: Mutex::new(None),
     });
     let address = server.address();
-    let opened = !a.flag("no_open") && show(&address);
+    let opened = !a.flag("no_open") && show(&address).is_some();
     if st().json {
         println!(
             "{}",
@@ -876,7 +1014,10 @@ pub fn main() {
         );
     }
     let me = Arc::clone(&session);
-    std::thread::spawn(move || me.find_out());
+    std::thread::spawn(move || {
+        me.find_out();
+        crate::update::rests(); // from here on it waits for somebody, and what it starts holds on for itself
+    });
     // Ctrl-C is how somebody who looks at the terminal ends it
     signals::install();
     let me = Arc::clone(&session);
@@ -888,4 +1029,48 @@ pub fn main() {
         me.end();
     });
     server.run(move |asked| session.answer(asked));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replay_uses_one_base_and_marks_external_files() {
+        let dir = Path::new("src").join("make");
+        let text = |name: &Path| name.to_string_lossy().into_owned();
+        let ask = Ask {
+            file: Some(text(&dir.join("page.html"))),
+            model: Some(text(&dir)),
+            ..Default::default()
+        };
+        assert_eq!(
+            replay(&ask, Some(&dir)),
+            ["--captions", "page.html", "--model", "."]
+        );
+        assert_eq!(seen_from(&dir, "Cargo.toml", false), "<PATH_TO:Cargo.toml>");
+        let unused = Ask {
+            model: Some("uninstalled".into()),
+            file: ask.file.clone(),
+            ..Default::default()
+        };
+        assert_eq!(replay(&unused, Some(&dir))[3], "uninstalled");
+        let external = Ask {
+            model: Some("crates".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            replay(&external, Some(&dir)),
+            ["--model", "<PATH_TO:crates>"]
+        );
+        let relative = Ask {
+            model: Some(text(&dir)),
+            ..Default::default()
+        };
+        assert_eq!(
+            replay(&relative, Some(Path::new("src"))),
+            ["--model".to_string(), text(&Path::new(".").join("make"))]
+        );
+        assert_eq!(replay(&external, None), ["--model", "crates"]);
+    }
 }

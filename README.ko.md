@@ -14,7 +14,7 @@
 
 `npx`를 쓰려면 Node.js 18 이상이 필요합니다. 독립 실행 파일로 기본 편집을 할 때는 Node.js가 필요 없습니다.
 **출처가 불분명한 미디어는 정보를 읽기 전에도 [실행 환경을 격리하세요](SECURITY.md#untrusted-uploads).**
-이 도구는 샌드박스를 자동으로 만들지 않습니다. 외부 엔진, 렌더링 프로젝트 또는 클라우드 에이전트를 사용하기 전에 [개인정보 처리 안내](PRIVACY.md)를 읽어 보세요.
+직접 촬영한 영상처럼 신뢰할 수 있는 파일은 격리하지 않아도 됩니다. 이 도구는 샌드박스를 자동으로 만들지 않습니다. 외부 엔진, 렌더링 프로젝트 또는 클라우드 에이전트를 사용하기 전에 [개인정보 처리 안내](PRIVACY.md)를 읽어 보세요.
 
 ```bash
 npx ffmpeg-skill setup
@@ -23,6 +23,8 @@ npx ffmpeg-skill setup
 [카메라 한 대로 촬영한 인터뷰](docs/interview.md)에서는 두 사람의 위치와 발화 구간 또는 저장한 화자 분리 결과를 이용해 전환을 미리 볼 수 있습니다. 여러 원본을 이어 붙인 시간 기준의 자막에는 `--caption-clock source`를 사용하세요. [기존 명령어 대응표](docs/legacy-commands.md)도 확인하세요.
 
 `make short --page --json`으로 만든 HTML을 공유하기 전에 `page_media.embedded`를 확인하세요. 미리보기에는 삭제한 장면을 포함한 원본 전체가 들어갑니다. 원본이 300초를 넘거나 미리보기 생성에 실패하면 재생에 원본 파일이 필요합니다. 완성된 동영상은 별도 파일입니다.
+
+대사 아래 **Source** 시간을 누르면 원본의 해당 위치로 이동합니다. **Copy cut times**로 원본과 편집본의 구간별 시작 및 종료 시간을 복사합니다. **Individual pauses**에서 원하는 쉼만 복원할 수 있습니다.
 
 사용 중인 에이전트(Claude Code, Cursor, Codex, Gemini CLI, GitHub Copilot, OpenCode, Muse Code)가 찾는 위치에 스킬을 넣고, FFmpeg가 없으면 함께 설치합니다. 그다음에는 에이전트에게 이렇게 말하면 됩니다.
 
@@ -49,6 +51,10 @@ ffmpeg-skill make short talk.mp4 --title "무엇을 바꿀지 말하세요"
 - **원하는 음성 인식 프로그램**: whisper.cpp, faster-whisper, Parakeet 등. [설정 하나](docs/listeners.md)로 연결합니다.
 
 나머지 기능은 이것 없이도 모두 쓸 수 있습니다.
+
+**노래 가사를 한 글자씩:** `ffmpeg-skill caption song.mp4 --lyrics words.txt --karaoke`를 실행하면 노래하는 목소리에 맞춰 가사가 한 글자씩 켜집니다. 처음 한 번만 `ffmpeg-skill setup lyrics`(445 MB)가 필요하고, 모두 내 컴퓨터에서 처리합니다. [설명(영어)](docs/lyrics.md)
+
+**새 버전으로:** `ffmpeg-skill update`. 에이전트에게 부탁해도 됩니다. 프로그램과 설명서가 함께 바뀌고, 도중에 실패하면 모두 그대로입니다. `update --rollback`으로 이전 버전으로 돌아갑니다. `update --auto on`을 하면 ffmpeg-skill을 사용할 때 하루에 한 번쯤 스스로 업데이트합니다. 직접 켜기 전에는 꺼져 있고, CI나 `FFMPEG_SKILL_ROOTS`로 폴더를 제한한 경우에도 동작하지 않습니다.
 
 ## 에이전트가 FFmpeg 명령을 직접 쓰게 하면 안 되나요?
 

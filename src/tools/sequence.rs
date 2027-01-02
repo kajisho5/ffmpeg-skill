@@ -540,7 +540,12 @@ fn concat_list(frames: &[String], rate: (i128, i128)) -> String {
 }
 
 /// undecodable_frames(list, frames, rate): the frames that do not decode; None when unchecked.
-fn undecodable_frames(list: &str, frames: &[String], rate: (i128, i128)) -> Option<Vec<String>> {
+/// The frames that do not decode, and whether those that do are of more than one kind.
+fn undecodable_frames(
+    list: &str,
+    frames: &[String],
+    rate: (i128, i128),
+) -> Option<(Vec<String>, bool)> {
     let cmd: Vec<String> = [
         require_tool("ffprobe").as_str(),
         "-v",
@@ -554,7 +559,7 @@ fn undecodable_frames(list: &str, frames: &[String], rate: (i128, i128)) -> Opti
         "-select_streams",
         "v:0",
         "-show_entries",
-        "frame=best_effort_timestamp_time",
+        "frame=best_effort_timestamp_time,width,height,pix_fmt",
         "-of",
         "csv=p=0",
     ]
@@ -566,8 +571,10 @@ fn undecodable_frames(list: &str, frames: &[String], rate: (i128, i128)) -> Opti
     }
     let r = rate.0 as f64 / rate.1 as f64;
     let mut decoded = std::collections::HashSet::new();
+    let mut kinds = std::collections::HashSet::new();
     for line in crate::analysis::py_splitlines(&out.stdout) {
-        let t = line.trim().trim_end_matches(',');
+        let (t, kind) = line.trim().split_once(',').unwrap_or((line.trim(), ""));
+        kinds.insert(kind.to_string());
         if let Some(x) = crate::state::parse_py_float(t) {
             let v = x * r;
             if v.is_finite() {
@@ -578,14 +585,13 @@ fn undecodable_frames(list: &str, frames: &[String], rate: (i128, i128)) -> Opti
     if decoded.is_empty() {
         return None;
     }
-    Some(
-        frames
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| !decoded.contains(&(*i as i128)))
-            .map(|(_, f)| f.clone())
-            .collect(),
-    )
+    let missing = frames
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !decoded.contains(&(*i as i128)))
+        .map(|(_, f)| f.clone())
+        .collect();
+    Some((missing, kinds.len() > 1))
 }
 
 /// Set by a plan that is run again: what its frames were, and the sequence is no other.
@@ -795,7 +801,9 @@ pub fn main() {
     let text = concat_list(&resolved, rate);
     crate::runner::write_own(&list, &text);
     planfile::makes(&list);
-    match undecodable_frames(&list, &frames, rate) {
+    let read = undecodable_frames(&list, &frames, rate);
+    let mixed = read.as_ref().is_some_and(|r| r.1);
+    match read.map(|r| r.0) {
         None => note(
             "the frames could not be checked before the encode (ffprobe failed on the frame list); a frame that does not decode would be left out of the video",
         ),
@@ -824,6 +832,10 @@ pub fn main() {
         _ => {}
     }
     let mut cmd = ffmpeg_base();
+    if mixed {
+        // begun anew at every picture of another size, the filters would lose the one they still hold
+        cmd.extend(["-reinit_filter".into(), "0".into()]);
+    }
     cmd.extend([
         "-f".into(),
         "concat".into(),

@@ -1258,6 +1258,92 @@ pub fn av_trim(start: f64, end: Option<f64>, rate: f64) -> (String, String) {
     )
 }
 
+/// Freeze and reverse operate on the file clock. When the tracks start
+/// apart, fill the missing picture with the nearest frame and missing sound
+/// with silence *before* splitting or reversing either stream. Less than a
+/// frame is no such gap: the 21 ms of AAC priming in every ordinary Matroska
+/// or TS file are silence, and what is seen and heard is already in step.
+pub fn offset_span(meta: &Value) -> Option<f64> {
+    let (v, a) = stream_starts(meta);
+    let rate = delivered_rate(meta).unwrap_or_else(|| frame_rate(meta));
+    if !truthy(&meta["audio"]) || (v - a).abs() * rate < 1. {
+        return None;
+    }
+    // FFmpeg's Matroska muxer includes a positive start in the end
+    // timestamp. Other formats report elapsed time. Negative AAC priming
+    // is already included in the Matroska duration.
+    let origin = if meta["format"]
+        .as_str()
+        .is_some_and(|f| f.split(',').any(|k| matches!(k, "matroska" | "webm")))
+    {
+        file_origin(meta).max(0.)
+    } else {
+        0.
+    };
+    let end = |track: &str, start: f64| {
+        meta[track]["duration"]
+            .as_f64()
+            .filter(|d| *d > 0.)
+            .map(|d| start + d)
+            .or_else(|| {
+                meta["duration"]
+                    .as_f64()
+                    .map(|d| d - origin)
+                    .filter(|d| *d > 0.)
+            })
+            .unwrap_or_else(|| {
+                crate::state::die(format!("cannot measure the end of offset {track}"))
+            })
+    };
+    Some(end("video", v).max(end("audio", a)) + offset_lead(meta, rate).1)
+}
+
+/// Where the picture of such a file starts, on a whole frame, and how far everything moved to get there:
+/// never back, which would cut off the beginning of the sound. 21 ms are half a frame at 24 fps, where
+/// Matroska's whole milliseconds fell on either side in turn: a third of the frames was lost.
+pub fn offset_lead(meta: &Value, rate: f64) -> (f64, f64) {
+    let start = stream_starts(meta).0.max(0.);
+    let lead = (start * rate - 1e-3).ceil().max(0.) / rate;
+    (lead, (lead - start).max(0.))
+}
+
+pub fn offset_frames(span: f64, rate: f64) -> i64 {
+    (span * rate - 1e-6).ceil().max(1.) as i64
+}
+
+/// Where the chapters of such a file count from: its clock, or its first moment when one of them would
+/// be before that (FFmpeg moves the streams with -output_ts_offset, and not the chapters). They move
+/// with the sound.
+pub fn chapter_origin(meta: &Value, rate: f64) -> f64 {
+    let origin = file_origin(meta);
+    let moved = offset_lead(meta, rate).1;
+    let before = |c: &Value| c["start"].as_f64().unwrap_or(0.) < origin - 1e-3;
+    if meta["chapters"]
+        .as_array()
+        .is_some_and(|c| c.iter().any(before))
+    {
+        -moved
+    } else {
+        origin - moved
+    }
+}
+
+pub fn offset_filters(meta: &Value, span: f64, rate: f64) -> (String, String) {
+    let frames = offset_frames(span, rate);
+    // The sound moves by what the picture moved to get there.
+    let (lead, moved) = offset_lead(meta, rate);
+    let end = frames as f64 / rate;
+    let grid = frame_durations(meta, rate);
+    (
+        format!(
+            "setpts=PTS-STARTPTS+{lead:.6}/TB,{grid}:start_time=0,tpad=stop_mode=clone:stop={frames},trim=end_frame={frames},settb=AVTB,setpts=PTS-STARTPTS,"
+        ),
+        format!(
+            "asetpts=PTS+{moved:.6}/TB,aresample=async=1:first_pts=0,apad=whole_dur={end:.6},atrim=end={end:.6},asetpts=N/SR/TB,"
+        ),
+    )
+}
+
 /// av_clip_length(meta, fps)
 pub fn av_clip_length(meta: &Value, fps: f64) -> f64 {
     let v = meta["video"]["duration"].as_f64().filter(|d| *d != 0.0);
@@ -1692,8 +1778,22 @@ pub fn audio_codec_of(ext: &str) -> Option<Vec<String>> {
     Some(v.iter().map(|s| s.to_string()).collect())
 }
 
+/// The name of a project's sound between two steps, in its private stage folder.
+pub const BETWEEN_STEPS: &str = ".between.wav";
+/// Sound between two steps is floating point: sixteen bits would cut off what a later step turns down.
+pub fn between_steps(path: &str) -> bool {
+    path.ends_with(BETWEEN_STEPS)
+        && crate::os::basename(&crate::os::dirname(path)).starts_with(".ffskill-")
+}
+
 /// audio_codec_for(output, bitrate): a codec the output's container holds, at `bitrate` if given.
 pub fn audio_codec_for(output: &str, bitrate: Option<&str>) -> Vec<String> {
+    if between_steps(output) {
+        // Past 4 GB a plain WAV cannot say how long it is.
+        return ["-c:a", "pcm_f32le", "-rf64", "auto"]
+            .map(String::from)
+            .into();
+    }
     let ext = crate::runner::ext_of(output).to_lowercase();
     let Some(mut args) = audio_codec_of(&ext) else {
         return vec![
@@ -1890,7 +1990,25 @@ pub fn seek_margin(meta: &Value, at: f64) -> f64 {
     let by_timestamp = fmt.split(',').any(|f| f == "mpegts" || f == "mpeg");
     let m = if by_timestamp { 10.0 } else { 1.0 };
     let low = if at < m { at } else { m };
+    if at - low < late_picture(meta) {
+        return at.max(0.0);
+    }
     if low > 0.0 { low } else { 0.0 }
+}
+
+/// When the first picture comes, if that is after the start of the file. An input seek to any place
+/// before it lands on that picture, and the sound up to there is never read.
+pub fn late_picture(meta: &Value) -> f64 {
+    let at = stream_starts(meta).0;
+    if at > 0.001 { at } else { 0.0 }
+}
+
+/// The input seek to `to`: none to the start of a file whose picture comes late.
+pub fn seek_args(meta: &Value, to: f64) -> Vec<String> {
+    if to <= 0.0 && late_picture(meta) > 0.0 {
+        return vec![];
+    }
+    vec!["-ss".into(), format!("{to:.6}")]
 }
 
 /// x264_args(crf, preset, keep_bt709=False): the SDR line with no BT.709 tags and no matrix

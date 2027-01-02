@@ -93,7 +93,8 @@ PROBE_CASES = [[f] for f, _ in PROBE_FIXTURES] + [
 ]
 
 
-def compare_probe(before, program, work):
+def compare_probe(before, program, work, twice=False):
+    program = before if twice else program
     d = work / "probe"
     d.mkdir()
     (d / "meta.txt").write_text(";FFMETADATA1\ntitle=Chaptered\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=1500\ntitle=One\n"
@@ -112,8 +113,8 @@ def compare_probe(before, program, work):
         for base in ([str(before)], [str(program)]):
             proc = subprocess.run(base + argv, cwd=d, capture_output=True, text=True, encoding="utf-8", errors="replace")
             # ffmpeg's log prefixes carry the address of a context, which differs on every run
-            text = re.sub(r"@ (0x)?[0-9a-fA-F]+\]", "@ ADDR]", proc.stdout)
-            got.append((proc.returncode, changes.alike(text)))
+            text = [re.sub(r"@ (0x)?[0-9a-fA-F]+\]", "@ ADDR]", said) for said in (proc.stdout, proc.stderr)]
+            got.append((proc.returncode, changes.alike(text[0]), changes.alike(text[1])))
         same = got[0] == got[1]
         label = "same" if same else "meant" if changes.meant("probe", " ".join(argv)) else "DIFF"
         failures += label == "DIFF"
@@ -121,8 +122,9 @@ def compare_probe(before, program, work):
         if not same:
             import difflib
             print(f"      exit codes: before {got[0][0]}, now {got[1][0]}")
-            for line in list(difflib.unified_diff(got[0][1].splitlines(), got[1][1].splitlines(), "old", "new", lineterm=""))[2:40]:
-                print("      " + line)
+            for old, new in zip(got[0][1:], got[1][1:]):
+                for line in list(difflib.unified_diff(old.splitlines(), new.splitlines(), "old", "new", lineterm=""))[2:40]:
+                    print("      " + line)
     return len(PROBE_CASES), failures
 
 
@@ -3993,6 +3995,40 @@ REFERENCE_MAY_VARY = set(WRITE_TOOLS)
 SECOND_RUNS = []
 
 
+def what_varied(a, b):
+    """In words, what two answers differ in: an encoder's other samples are one thing, another time or count is not."""
+    said = []
+    a, b = json.loads(json.dumps(a)), json.loads(json.dumps(b))
+    da, db = (x.pop("decoded", None) or {} for x in (a, b))
+    rows, heads = [], []
+    for d in (da, db):
+        text, names, seen = d.pop("av", None) or "", {}, []
+        for stream, kind in re.findall(r"^#media_type (\d+): (\w+)", text, re.M):
+            kind = {"video": "picture", "audio": "sound"}.get(kind, kind)
+            seen.append(kind)
+            names[stream] = kind if seen.count(kind) == 1 else f"{kind} {seen.count(kind)}"
+        lines = [[f.strip() for f in line.split(",")] for line in text.splitlines() if line and line[0] != "#"]
+        rows.append([[names.get(r[0], f"stream {r[0]}"), *r[1:]] for r in lines])
+        about = re.findall(r"^#(\w+) (\d+): (.*)", text, re.M)
+        heads.append({(what, names.get(stream, f"stream {stream}")): value for what, stream, value in about if what != "media_type"})
+    for what in sorted({r[0] for part in rows for r in part}):
+        one, two = ([r for r in part if r[0] == what] for part in rows)
+        if len(one) != len(two):
+            said.append(f"COUNT of the {what}: {len(one)} and {len(two)}")
+        elif [r[1:4] for r in one] != [r[1:4] for r in two]:
+            said.append(f"TIMES of the {what}")
+        other = sum(x[-1] != y[-1] for x, y in zip(one, two))
+        if other:
+            said.append(f"samples of the {what} in {other} of {len(one)}")
+    for what, stream in sorted(set(heads[0]) & set(heads[1])):
+        if heads[0][what, stream] != heads[1][what, stream]:
+            said.append(f"{'TIME BASE' if what == 'tb' else what} of the {stream}")
+    if da != db:
+        said.append("what is said of the streams")
+    said += [f"the answer's {k}" for k in sorted(set(a) | set(b)) if a.get(k) != b.get(k)]
+    return "; ".join(said) or "nothing"
+
+
 def compare_write_tool(tool, before, program, work: Path, fx: Path, twice: bool, only: str = ""):
     if tool == "render":  # projects, not one input: its own fixtures, cases and runner
         import compare_render
@@ -4085,13 +4121,13 @@ def compare_write_tool(tool, before, program, work: Path, fx: Path, twice: bool,
                 of_now.append(run(sides[1][1], f"{tool}_{i:02d}_new{n + 3}"))
             if any(a == b for a in of_before for b in of_now):
                 same, label = True, "same (on a second run)"
-                SECOND_RUNS.append(f"{tool} {name}")
+                SECOND_RUNS.append(f"{tool} {name} [{what_varied(results['old'], results['new'])}]")
             elif before2 != results["old"] or now2 != results["new"]:
                 for side, base in sides:
                     results[side] = run(base, f"{tool}_{i:02d}_{side}_nd", ["NONDET"])
                 same = results["old"] == results["new"]
                 label = "same (output varies)" if same else "DIFF"
-                SECOND_RUNS.append(f"{tool} {name}")
+                SECOND_RUNS.append(f"{tool} {name} [{what_varied(of_before[0], of_now[0])}]")
             else:
                 results["new"] = now2
         if not same and changes.meant(tool, name):
@@ -5005,7 +5041,7 @@ def main() -> int:
     changes.read_meant(Path(args.before) / ("ffmpeg-skill" + EXE))
     total, failures = 0, 0
     if "probe" in tools:
-        n, f = compare_probe(before / ("probe" + EXE), rs / ("probe" + EXE), work)
+        n, f = compare_probe(before / ("probe" + EXE), rs / ("probe" + EXE), work, args.twice)
         total, failures = total + n, failures + f
     writing = [t for t in tools if t in WRITE_TOOLS]
     if writing:
@@ -5033,7 +5069,9 @@ def main() -> int:
     if changes.MET:
         print(f"{len(changes.MET)} of them differ as tests/meant.txt says: {', '.join(changes.MET)}")
     if SECOND_RUNS:
-        print(f"{len(SECOND_RUNS)} of them on a second run, since the first differed: {', '.join(SECOND_RUNS)}")
+        print(f"{len(SECOND_RUNS)} of them on a second run, since the first differed in:")
+        for run in SECOND_RUNS:
+            print(f"      {run}")
     return 1 if failures or changes.OF_PYTHON else 0
 
 

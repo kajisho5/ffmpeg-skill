@@ -167,9 +167,15 @@ pub(super) fn assign(doc: &Value) -> Answer {
             active.push(t)
         }
         active.retain(|t| t.1 > start);
+        // Active turns are sorted by start. Count each instant once per
+        // speaker, including when two overlapping analysis windows agree.
         let mut scores = BTreeMap::new();
+        let mut covered = BTreeMap::new();
         for &(a, b, id) in &active {
-            *scores.entry(id).or_insert(0.) += (end.min(b) - start.max(a)).max(0.);
+            let through = covered.entry(id).or_insert(start);
+            let until = end.min(b);
+            *scores.entry(id).or_insert(0.) += (until - through.max(a)).max(0.);
+            *through = through.max(until);
         }
         let best = scores.values().copied().fold(0., f64::max);
         let mut winners = scores.iter().filter(|(_, v)| best - **v <= 1e-9);

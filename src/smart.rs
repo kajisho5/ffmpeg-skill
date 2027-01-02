@@ -13,7 +13,7 @@
 
 use crate::color::carried_tags;
 use crate::cutting::{self as c, Packets};
-use crate::decision::{aac_args, concat_list_line, seek_margin, truthy};
+use crate::decision::{aac_args, concat_list_line, seek_args, seek_margin, truthy};
 use crate::round_to;
 use crate::runner::{
     Output, ext_of, fail_if_classified, ffmpeg_base, require_tool, run_ffmpeg, run_ffmpeg_quiet,
@@ -477,6 +477,12 @@ pub struct Job<'a> {
     pub declick: f64,
 }
 
+/// A format whose start ffmpeg works out anew from the streams it is to read.
+fn by_timestamp(meta: &Value) -> bool {
+    let format = meta["format"].as_str().unwrap_or("");
+    format.split(',').any(|f| matches!(f, "mpegts" | "mpeg"))
+}
+
 fn strs(a: &[&str]) -> Vec<String> {
     a.iter().map(|s| s.to_string()).collect()
 }
@@ -545,10 +551,16 @@ pub fn cut(j: &Job) -> Result<Map<String, Value>, Fallback> {
             } else {
                 let n = part.frames.unwrap_or(0);
                 let m = reach.min(start);
+                // such a file begins, for ffmpeg, with the first stream that is taken: here the picture
+                let late = if by_timestamp(j.meta) {
+                    crate::decision::late_picture(j.meta)
+                } else {
+                    0.0
+                };
                 let trim = format!(
                     "trim=start={:.6}:end={:.6},setpts=PTS-STARTPTS",
-                    m - half,
-                    m + n as f64 * frame - half
+                    m - half - late,
+                    m + n as f64 * frame - half - late
                 );
                 let mut cmd = ffmpeg_base();
                 cmd.extend(["-ss".into(), format!("{:.6}", start - m)]);
@@ -628,8 +640,8 @@ pub fn cut(j: &Job) -> Result<Map<String, Value>, Fallback> {
         for (i, (s, e)) in j.segments.iter().enumerate() {
             let first = plans[i][0].start;
             let end = plans[i][plans[i].len() - 1].end.unwrap_or(*e);
-            let m = reach.min(*s);
-            cmd.extend(["-ss".into(), format!("{:.6}", s - m)]);
+            let m = seek_margin(j.meta, *s);
+            cmd.extend(seek_args(j.meta, s - m));
             cmd.extend(["-t".into(), format!("{:.6}", m + (end - s) + 1.0)]);
             cmd.extend(["-i".into(), j.src.into()]);
             let (a, b) = (m + (first - s), m + (end - s));

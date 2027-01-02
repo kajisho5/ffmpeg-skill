@@ -157,6 +157,8 @@ struct Meta {
     width: u32,
     height: u32,
     hdr: bool,
+    /// Filters that bring the picture to BT.709, which every segment is written and labelled as.
+    colour: String,
     frames: Option<u64>,
 }
 fn probe(path: &str, count: bool) -> Result<Meta, String> {
@@ -188,7 +190,13 @@ fn probe(path: &str, count: bool) -> Result<Meta, String> {
             .ok()
             .filter(|x| x.is_finite() && *x > 0.)
     };
+    // a picture that starts late ends that much later
+    let start = |v: &Value| v["start_time"].as_str().and_then(|s| s.parse::<f64>().ok());
+    let late = start(video)
+        .zip(start(&info["format"]))
+        .map_or(0., |(v, f)| (v - f).max(0.));
     let duration = seconds(&video["duration"])
+        .map(|d| d + late)
         .or_else(|| seconds(&info["format"]["duration"]))
         .ok_or("unknown video duration")?;
     let mut width = video["width"].as_u64().ok_or("unknown width")? as u32;
@@ -218,6 +226,8 @@ fn probe(path: &str, count: bool) -> Result<Meta, String> {
         .find(|s| rate(s).is_ok())
         .ok_or("unknown video frame rate")?
         .to_string();
+    let hdr = is_hdr(video);
+    let colour = to_bt709(video, width, height);
     Ok(Meta {
         duration,
         audio_duration: streams
@@ -234,14 +244,62 @@ fn probe(path: &str, count: bool) -> Result<Meta, String> {
         fps,
         width,
         height,
-        hdr: matches!(
-            video["color_transfer"].as_str(),
-            Some("smpte2084" | "arib-std-b67")
-        ),
+        hdr,
+        colour,
         frames: video["nb_read_frames"]
             .as_str()
             .and_then(|s| s.parse().ok()),
     })
+}
+fn is_hdr(video: &Value) -> bool {
+    matches!(
+        video["color_transfer"].as_str(),
+        Some("smpte2084" | "arib-std-b67")
+    )
+}
+/// Filters from the colours of a video stream to BT.709. The size is the one the filters see, upright.
+fn to_bt709(video: &Value, width: u32, height: u32) -> String {
+    let wide = ["color_space", "color_primaries"]
+        .iter()
+        .any(|k| video[k].as_str().is_some_and(|s| s.starts_with("bt2020")));
+    if is_hdr(video) {
+        "zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p,".into()
+    } else if wide {
+        ffskill::color::bt2020_sdr_to_bt709_chain(video) + ","
+    } else {
+        let mut line = video.clone();
+        (line["width"], line["height"]) = (json!(width), json!(height));
+        ffskill::color::mix_color_chains(&[json!({"video":line})], false).remove(0)
+    }
+}
+/// The same for a picture laid over the film, whose transparency has to stay.
+fn layer_to_bt709(path: &str) -> Result<String, String> {
+    let args = [
+        "-v",
+        "error",
+        "-select_streams",
+        "v:0",
+        "-show_streams",
+        "-of",
+        "json",
+        path,
+    ];
+    let out = runner::ffprobe_quiet(&args)
+        .filter(|r| r.code == 0)
+        .ok_or_else(|| format!("ffprobe failed for {path}"))?;
+    let info: Value = serde_json::from_str(&out.stdout).map_err(|e| e.to_string())?;
+    let video = &info["streams"][0];
+    let size = |k: &str| video[k].as_u64().unwrap_or(0) as u32;
+    let colour = to_bt709(video, size("width"), size("height"));
+    let clear = ffskill::alpha::in_pixels(video["pix_fmt"].as_str().unwrap_or(""))
+        || ffskill::alpha::in_vp9(path);
+    Ok(
+        if ffskill::decision::is_rgb(&json!({"video":video})) || clear && !colour.is_empty() {
+            "scale=out_color_matrix=bt709:out_range=tv,format=yuva420p,".into()
+        } else {
+            colour
+        },
+    )
 }
 impl Meta {
     fn fit(&self, width: u32, height: u32) -> (u32, u32) {

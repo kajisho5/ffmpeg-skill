@@ -252,8 +252,8 @@ fn media_rows(meta: &Value, ld: Option<[f64; 3]>) -> Vec<(String, String)> {
                 format!(
                     "{} {}×{} @ {} fps, {}",
                     p(v, "codec"),
-                    p(v, "width"),
-                    p(v, "height"),
+                    crate::analysis::display_size(v).0,
+                    crate::analysis::display_size(v).1,
                     p(v, "fps"),
                     p(v, "pix_fmt")
                 )

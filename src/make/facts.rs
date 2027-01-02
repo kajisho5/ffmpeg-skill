@@ -35,6 +35,9 @@ pub struct Ask {
 /// What an edit uses, a little wider, when that is less than the source: of a talk of an hour only the two
 /// minutes asked for are listened to.
 pub fn hull(e: &Edit, src: &Source) -> Vec<(f64, f64)> {
+    if e.full_transcript && !e.fix.is_empty() {
+        return vec![];
+    }
     around(&e.only, src)
 }
 
@@ -62,6 +65,16 @@ pub fn around(stretches: &[(f64, f64)], src: &Source) -> Vec<(f64, f64)> {
 
 /// `told`: the seconds listened to and the words so far, while it goes on.
 pub fn heard(src: &Source, ask: &Ask, cache: &Cache, told: impl FnMut(f64, &[Word])) -> Heard {
+    recording(src, ask, cache, told, None)
+}
+
+fn recording(
+    src: &Source,
+    ask: &Ask,
+    cache: &Cache,
+    told: impl FnMut(f64, &[Word]),
+    raw: Option<&mut Vec<Value>>,
+) -> Heard {
     let nothing = || Heard::new(vec![], vec![], String::new(), String::new(), false);
     let mut out = nothing();
     let model = if ask.file.is_some() {
@@ -109,6 +122,17 @@ pub fn heard(src: &Source, ask: &Ask, cache: &Cache, told: impl FnMut(f64, &[Wor
                 (out.language, out.from, out.known) = (said.language, said.from, true);
                 all = said.words;
             }
+            // Capture model output before fillers are removed or punctuation moves.
+            if let Some(raw) = raw {
+                raw.extend(all.iter().map(|w| {
+                    json!([
+                        w.text,
+                        few(w.start + zero),
+                        few(w.end + zero),
+                        few(w.sure as f64)
+                    ])
+                }));
+            }
             out.speech = pace::speech(&pcm, &chances, &all);
             (out.words, out.ums) = heard::apart(all, &out.language);
             // what still sounds between a word and the "um" it runs into is the beginning of the "um", or
@@ -149,6 +173,7 @@ pub fn heard(src: &Source, ask: &Ask, cache: &Cache, told: impl FnMut(f64, &[Wor
     }
     if let Some(f) = &ask.file {
         let said = listen::from_file(f, ask.language.as_deref().unwrap_or(""));
+        out.cue_starts = said.cue_starts;
         (out.words, out.language, out.from, out.known) =
             (said.words, said.language, said.from, true);
     }
@@ -174,6 +199,7 @@ pub fn heard(src: &Source, ask: &Ask, cache: &Cache, told: impl FnMut(f64, &[Wor
     };
     let ums = out.ums;
     let mut h = Heard::new(out.words, speech, out.language, out.from, out.known);
+    h.cue_starts = out.cue_starts;
     h.ums = ums;
     h
 }
@@ -222,7 +248,7 @@ fn from_json(v: &Value) -> Option<Heard> {
     Some(h)
 }
 
-fn seen_to_json(s: &Seen) -> Value {
+pub(super) fn seen_to_json(s: &Seen) -> Value {
     let face = |f: &Face| -> Value {
         let mut n = vec![f.score, f.x, f.y, f.w, f.h];
         n.extend(f.marks.iter().flat_map(|m| [m.0, m.1]));
@@ -237,7 +263,7 @@ fn seen_to_json(s: &Seen) -> Value {
     })
 }
 
-fn seen_from_json(v: &Value) -> Option<Seen> {
+pub(super) fn seen_from_json(v: &Value) -> Option<Seen> {
     let face = |f: &Value| -> Option<Face> {
         let n: Vec<f32> = f
             .as_array()?
@@ -341,10 +367,15 @@ fn in_runs(src: &Source, runs: Vec<(f64, f64)>, cache: &Cache) -> Seen {
 }
 
 /// Listen, and look at the same time where the source is short enough to look at all of it.
-pub fn both(src: &Source, ask: &Ask, cache: &Cache) -> (Heard, Option<Seen>) {
+pub fn both(
+    src: &Source,
+    ask: &Ask,
+    cache: &Cache,
+    raw: Option<&mut Vec<Value>>,
+) -> (Heard, Option<Seen>) {
     std::thread::scope(|s| {
         let eyes = (src.seconds <= LOOK_AT_ALL).then(|| s.spawn(|| seen(src, &[], cache)));
-        let h = heard(src, ask, cache, |_, _| {});
+        let h = recording(src, ask, cache, |_, _| {}, raw);
         (h, eyes.map(joined))
     })
 }

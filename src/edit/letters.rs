@@ -11,7 +11,7 @@ use crate::make::source::Source;
 use editing::captions::{self, Frame, Look, Title, band, top};
 use editing::pace;
 use editing::pages::{Page, Shape, Unit, pages, rows_by};
-use editing::places::Safe;
+use editing::places::{Safe, WIDEST};
 use editing::plan::free;
 use editing::style::{Ink, Measure, Style};
 use editing::{
@@ -47,10 +47,12 @@ pub struct Said {
     letters: Letters,
 }
 
-/// The frame's space for letters: what the app covers of an upright one, five parts in a hundred else.
+/// The frame's space for letters: what the app covers of an upright one, the most any of them does where none is
+/// named and it has a phone's shape, five parts in a hundred else.
 fn safe(w: &Wish, f: &Frame) -> Safe {
     match w.place {
         Some(p) if f.height > f.width => p.covers,
+        None if f.width * 16 <= f.height * 10 => WIDEST,
         _ => Safe::all(0.05),
     }
 }
@@ -60,7 +62,7 @@ fn room(w: &Wish, f: &Frame) -> f64 {
     1.0 - 2.0 * edges.left.max(edges.right)
 }
 
-fn language_of(text: &str) -> &'static str {
+pub(super) fn language_of(text: &str) -> &'static str {
     match breaks::script_of(text) {
         "" => "en",
         l => l,
@@ -68,12 +70,12 @@ fn language_of(text: &str) -> &'static str {
 }
 
 /// Lines no wider than `widest`, as few and as even as they can be.
-fn wrapped(
+pub(super) fn wrapped(
     text: &str,
     language: &str,
     widest: f32,
     style: &Style,
-    letters: &mut Letters,
+    letters: &mut impl Measure,
 ) -> Vec<String> {
     let given: Vec<&str> = text
         .lines()
@@ -445,9 +447,9 @@ pub fn file(said: &Said, ext: &str) -> String {
 }
 
 /// What letters already fill: a stretch of the frame's height, for a while.
-struct Filled {
-    high: (f64, f64),
-    span: (u64, u64),
+pub(super) struct Filled {
+    pub high: (f64, f64),
+    pub span: (u64, u64),
 }
 
 /// Everything written on the picture, drawn as films of their own.
@@ -542,6 +544,10 @@ pub fn over(w: &Wish, work: &Work, dir: &str, said: Option<&mut Said>, g: &mut G
             g.did.push(s.did.clone());
         }
     }
+    if w.downwards {
+        super::downwards::over(w, work, dir, &edges, &filled, g, &mut out);
+        return out;
+    }
     if let Some(t) = w.title.as_deref().filter(|t| !t.trim().is_empty())
         && !work.sound_only()
     {
@@ -584,53 +590,73 @@ pub fn over(w: &Wish, work: &Work, dir: &str, said: Option<&mut Said>, g: &mut G
         let (wide, tall) = (block.width as f64, block.height as f64);
         let part = tall / f.height as f64;
         let (fw, fh) = (f.width as f64, f.height as f64);
-        // from one side of the free space to the other
-        let across = |a: f64| edges.left * fw + a * ((1.0 - edges.left - edges.right) * fw - wide);
-        let down = |a: f64| edges.top * fh + a * ((1.0 - edges.top - edges.bottom) * fh - tall);
         let (x, y) = match w.letters_at {
-            Some(At::Side(a, b)) => (across(a), down(b)),
-            Some(At::Point(a, b)) => (a * fw - wide / 2.0, b * fh - tall / 2.0),
-            Some(At::Corner(a, b)) => (a, b),
+            Some(at) => at.corner((wide, tall), (fw, fh), &edges),
             None => {
                 let (high, low) = (edges.top + part / 2.0, 1.0 - edges.bottom - part / 2.0);
                 let taken = taken(&filled, span);
                 let y = free(&[low, high], (high, low), part, &work.faces, span, &taken);
-                (across(0.5), y * fh - tall / 2.0)
+                let middle = At::Side(0.5, 0.0).corner((wide, tall), (fw, fh), &edges);
+                (middle.0, y * fh - tall / 2.0)
             }
+        };
+        // without a named place they stand in the middle as the captions do, clear of the buttons of any app
+        let middle = matches!(w.letters_at, None | Some(At::Side(0.5, _)));
+        let x = if w.place.is_none() && middle {
+            (fw - wide) / 2.0
+        } else {
+            x
         };
         filled.push(Filled {
             high: (y / fh, (y + tall) / fh),
             span,
         });
         let file = format!("{dir}/letters{n}.mov");
-        drawn::block_film(&block, span.1 - span.0, f.rate, &file);
-        let around = block.around as f64;
-        let begin = if span.0 == 0 {
-            String::new()
-        } else {
-            format!("setpts=round(PTS+{:.6}/TB),", f.seconds(span.0))
-        };
-        let even = |v: f64| (v / 2.0).round() as i64 * 2;
-        out.push(Over {
-            input: g.input(&["-i".into(), file]),
-            before: begin,
-            at: format!("{}:{}", even(x - around), even(y - around)),
-            stays: false,
-        });
-        g.did.push(match l.to {
-            _ if span == (0, f.frames) => format!("{:?} on the picture", l.text),
-            Some(t) => format!("{:?} from {} to {} s", l.text, short(l.from), short(t)),
-            None => format!("{:?} from {} s on", l.text, short(l.from)),
-        });
+        out.push(laid_over(&block, span, (x, y), &file, f, g));
+        g.did.push(told(l, span, f));
     }
     out
+}
+
+/// A block of letters as a film of its own, its upper left corner at a pixel of the picture.
+pub(super) fn laid_over(
+    block: &drawn::Block,
+    span: (u64, u64),
+    (x, y): (f64, f64),
+    file: &str,
+    f: &Frame,
+    g: &mut Graph,
+) -> Over {
+    drawn::block_film(block, span.1 - span.0, f.rate, file);
+    let around = block.around as f64;
+    let begin = if span.0 == 0 {
+        String::new()
+    } else {
+        format!("setpts=round(PTS+{:.6}/TB),", f.seconds(span.0))
+    };
+    let even = |v: f64| (v / 2.0).round() as i64 * 2;
+    Over {
+        input: g.input(&["-i".into(), file.into()]),
+        before: begin,
+        at: format!("{}:{}", even(x - around), even(y - around)),
+        stays: false,
+    }
+}
+
+/// What was written and when, in a few words.
+pub(super) fn told(l: &Wanted, span: (u64, u64), f: &Frame) -> String {
+    match l.to {
+        _ if span == (0, f.frames) => format!("{:?} on the picture", l.text),
+        Some(t) => format!("{:?} from {} to {} s", l.text, short(l.from), short(t)),
+        None => format!("{:?} from {} s on", l.text, short(l.from)),
+    }
 }
 
 fn short(t: f64) -> String {
     ffskill::py::g((t * 100.0).round() / 100.0)
 }
 
-fn missing(letters: &str) {
+pub(super) fn missing(letters: &str) {
     if !letters.is_empty() {
         note(format!(
             "no font on this machine has {letters}: those letters are missing"
@@ -639,7 +665,7 @@ fn missing(letters: &str) {
 }
 
 /// Letters of another colour; dark ones are read against a light edge.
-fn inked(style: Style, ink: Ink) -> Style {
+pub(super) fn inked(style: Style, ink: Ink) -> Style {
     let dark = ink.0 as u32 * 3 + ink.1 as u32 * 6 + (ink.2 as u32) < 900;
     let style = Style { ink, ..style };
     if !dark {
@@ -674,7 +700,9 @@ fn laid(w: &Wish, f: &Frame, l: &Wanted, room: f64) -> drawn::Block {
         None => f.width.min(f.height) as f64 * 0.075,
     } as f32;
     let block = draw(size);
-    let k = (widest / block.width.max(1.0)).min(f.height as f32 * 0.9 / block.height.max(1.0));
+    let edges = safe(w, f);
+    let highest = f.height as f32 * (1.0 - edges.top - edges.bottom) as f32;
+    let k = (widest / block.width.max(1.0)).min(highest / block.height.max(1.0));
     if k < 1.0 { draw(size * k) } else { block }
 }
 

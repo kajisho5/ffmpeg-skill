@@ -111,16 +111,18 @@ jobs:
           esac
           python3 npm/release.py on-npm --wait
       - name: The release, and with it the tag
+        id: out
         run: gh release edit "$TAG" --draft=false --prerelease="$([ "$STABLE" = true ] && echo false || echo true)"
 
-      # What follows shows the release in other places. A step that fails turns the run red and undoes nothing.
+      # What follows shows the release in other places. A step that fails turns the run red and undoes nothing, and
+      # the others still run; none of them does before npm and GitHub both have the version (steps.out).
       - name: The branch plugin hosts install from
         if: env.STABLE == 'true'
         run: python3 npm/release.py plugin --push
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-        if: ${{ !cancelled() && env.STABLE == 'true' }}
+        if: ${{ !cancelled() && steps.out.outcome == 'success' && env.STABLE == 'true' }}
       - name: The MCP registry
-        if: ${{ !cancelled() && env.STABLE == 'true' }}
+        if: ${{ !cancelled() && steps.out.outcome == 'success' && env.STABLE == 'true' }}
         env:
           PUBLISHER: v1.8.1
         run: |
@@ -136,5 +138,5 @@ jobs:
           "$at/mcp-publisher" login github-oidc
           "$at/mcp-publisher" publish
       - name: The website
-        if: ${{ !cancelled() && env.STABLE == 'true' }}
+        if: ${{ !cancelled() && steps.out.outcome == 'success' && env.STABLE == 'true' }}
         run: gh workflow run pages.yml --ref main

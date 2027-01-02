@@ -98,6 +98,8 @@ fn followed(shot: &Shot, rate: f64) -> Followed {
                 }
             }
         }
+        let gone = |t: &Track| t.last().is_some_and(|(last, _)| i > last + 1);
+        let gaps: Vec<bool> = tracks.iter().map(gone).collect();
         let mut new = vec![];
         for (j, face) in faces.iter().enumerate() {
             let best = pairs
@@ -108,20 +110,20 @@ fn followed(shot: &Shot, rate: f64) -> Followed {
                 new.push(vec![(i, face.clone())]);
                 continue;
             };
-            let gap = tracks[k].last().is_some_and(|(last, _)| i > last + 1);
+            // after a gap the place is only foretold: another face has to be clearly further from it
+            let apart = if gaps[k] { 0.5 } else { 0.2 };
             // The best track belongs to a much closer current face. The
             // newcomer gets a separate track regardless of detection order.
-            if !gap
-                && pairs
-                    .iter()
-                    .any(|&(a, b, e)| a == k && b != j && e + 0.2 < d)
+            if pairs
+                .iter()
+                .any(|&(a, b, e)| a == k && b != j && e + apart < d)
             {
                 new.push(vec![(i, face.clone())]);
                 continue;
             }
             if pairs
                 .iter()
-                .any(|&(a, b, e)| ((a == k) != (b == j)) && (gap || e <= d + 0.2))
+                .any(|&(a, b, e)| ((a == k) != (b == j)) && e <= d + apart)
             {
                 ambiguous[i] = true;
                 continue;
@@ -351,7 +353,7 @@ fn follow(
     }
     let first: Vec<f64> = faces
         .iter()
-        .take((rate / 2.0) as usize)
+        .take(((rate / 2.0) as usize).max(1))
         .map(|(_, f)| ideal(f))
         .collect();
     let way = tight(&room, first.iter().sum::<f64>() / first.len() as f64);
@@ -474,6 +476,34 @@ mod tests {
         assert!(a.coverage.contains(&(96, 102, "ambiguous")));
         s.seen[16].1.pop();
         assert!(plan(&[s], WIDE, 15.).with_face < 19);
+    }
+
+    #[test]
+    fn a_face_that_returns_is_followed_again_past_another_who_is_clearly_further() {
+        let each = [(0.52, "reacquired", 19), (0.57, "ambiguous", 10)];
+        for ((other, state, seen), at) in each.into_iter().flat_map(|e| [(e, 0), (e, 1)]) {
+            let mut s = shot(0, 150, |n| {
+                (!(60..=90).contains(&n)).then_some(0.2 + n as f32 / 240.)
+            });
+            s.seen[16].1.insert(at, face(other, 0.1));
+            let p = plan(&[s], WIDE, 30.);
+            assert!(p.coverage.contains(&(96, 102, state)), "{:?}", p.coverage);
+            assert!(p.with_face >= seen, "{}", p.with_face);
+        }
+    }
+
+    #[test]
+    fn a_walker_at_one_picture_a_second_is_followed() {
+        let mut s = shot(0, 12, |_| None);
+        s.seen = (0..12)
+            .map(|n| (n, vec![face(0.2 + 0.05 * n as f32, 0.1)]))
+            .collect();
+        let p = plan(&[s], WIDE, 1.0);
+        assert!(
+            p.moves.iter().all(|m| m.x0.is_finite() && m.x1.is_finite()),
+            "{p:?}"
+        );
+        assert_eq!(p.in_frame, p.with_face);
     }
 
     #[test]

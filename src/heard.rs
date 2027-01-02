@@ -30,6 +30,8 @@ pub struct Ask<'a> {
     pub within: Option<(f64, f64)>,
     /// Names as they are to be written.
     pub names: &'a [String],
+    /// Nobody has to say anything: no words are an answer too.
+    pub may_be_silent: bool,
     /// What else can be done where nothing can listen: `write the cues by hand with --text`.
     pub otherwise: &'a str,
 }
@@ -68,7 +70,16 @@ impl Heard {
         };
         pages(&self.words, &self.language, &shape, |t| width(t) as f32)
             .into_iter()
-            .map(|p| (p.start, p.end, p.text().replace('\n', gap)))
+            .map(|p| {
+                let text = if gap.is_empty() {
+                    // a space that was written at the end of a line is still one
+                    let all: String = p.units().map(|u| u.text.as_str()).collect();
+                    all.trim().to_string()
+                } else {
+                    p.text().replace('\n', gap)
+                };
+                (p.start, p.end, text)
+            })
             .collect()
     }
 }
@@ -405,7 +416,7 @@ pub fn words(path: &str, ask: &Ask) -> Heard {
     if let Some((from, to)) = ask.within {
         let inside = |w: &Word| (from..to).contains(&((w.start + w.end) / 2.0));
         heard.words.retain(inside);
-    } else if heard.words.is_empty() {
+    } else if heard.words.is_empty() && !ask.may_be_silent {
         die_with(
             "input",
             format!("{} found no speech in {path}", heard.from),

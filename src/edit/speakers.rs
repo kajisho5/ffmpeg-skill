@@ -269,6 +269,12 @@ pub fn read(path: &str, w: &Wish, work: &Work) -> Switches {
         let choice = span.choice.unwrap_or_else(|| last.clone());
         let mut start = span.start;
         if choice.1 != last.1 {
+            // A pause or an overlap too short for a shot of its own does not leave the speaker, or
+            // the wide view would hold on into the next words.
+            if span.reason != "manual" && span.until - span.start < minimum {
+                emit(span.start, span.end, &last, "minimum");
+                continue;
+            }
             if matches!(span.reason, "mapped" | "anchor") {
                 start = start.max(unlocked);
                 if start >= span.end || span.until.saturating_sub(start) < minimum {

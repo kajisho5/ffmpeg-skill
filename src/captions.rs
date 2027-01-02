@@ -582,7 +582,7 @@ pub fn splitext_root(p: &str) -> String {
 
 /// _SRT_CUE_SHAPE: ^\s*\d+:\d+[\d:.,]*\s*-->\s*\d+:\d+[\d:.,]*(\s|$) -- no backtracking
 /// changes where any part of it ends: the class holds no space and no '-'.
-fn cue_shape(line: &str, digit: fn(char) -> bool) -> bool {
+pub(crate) fn cue_shape(line: &str, digit: fn(char) -> bool) -> bool {
     let s: Vec<char> = line.chars().collect();
     let n = s.len();
     let clock = |i: usize| -> Option<usize> {
@@ -742,6 +742,20 @@ fn checked_blocks(
 }
 
 /// _VTT_INLINE.sub("", text)
+/// The characters WebVTT writes by name; `&` last, so that `&amp;lt;` stays `&lt;`.
+fn vtt_characters(text: &str) -> String {
+    [
+        ("&lt;", "<"),
+        ("&gt;", ">"),
+        ("&nbsp;", "\u{a0}"),
+        ("&lrm;", "\u{200e}"),
+        ("&rlm;", "\u{200f}"),
+        ("&amp;", "&"),
+    ]
+    .iter()
+    .fold(text.to_string(), |t, (name, c)| t.replace(name, c))
+}
+
 fn strip_vtt_inline(text: &str) -> String {
     let s: Vec<char> = text.chars().collect();
     let n = s.len();
@@ -844,7 +858,7 @@ pub fn parse_srt_with_ids(path: &str) -> (Vec<Cue>, Vec<Option<String>>) {
         let (a, b) = srt_timing_times(times);
         let mut text = pystrip(&body.join("\n")).to_string();
         if vtt {
-            text = pystrip(&strip_vtt_inline(&text)).to_string();
+            text = pystrip(&vtt_characters(&strip_vtt_inline(&text))).to_string();
         }
         let s = parse_time(&a, None, false);
         let e = s.and_then(|s| parse_time(&b, None, false).map(|e| (s, e)));

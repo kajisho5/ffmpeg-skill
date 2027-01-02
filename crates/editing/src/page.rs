@@ -40,6 +40,70 @@ pub fn read_written(v: &Value) -> Option<Vec<Written>> {
     v.as_array()?.iter().map(row).collect()
 }
 
+/// Presentation only. Keep sentence numbers and word indices intact for saved edits.
+fn review_rows(h: &Heard) -> Vec<(usize, usize, usize)> {
+    let mut rows = vec![];
+    let zh = h
+        .language
+        .split(['-', '_'])
+        .next()
+        .is_some_and(|l| l.eq_ignore_ascii_case("zh"));
+    for (n, s) in h.sentences.iter().enumerate() {
+        let mut start = s.from;
+        while start < s.to {
+            let mut end = s.to;
+            if zh {
+                let mut chars = 0;
+                let mut best = None;
+                for i in start..s.to {
+                    let w = &h.words[i];
+                    chars += w.text.chars().count();
+                    if i == start {
+                        continue;
+                    }
+                    if h.cue_starts.binary_search(&i).is_ok() {
+                        end = i;
+                        break;
+                    }
+                    let prev = &h.words[i - 1];
+                    let gap = w.start - prev.end;
+                    let score = gap
+                        + if prev.text.ends_with(['，', '、', '；', '：', ',', ';', ':']) {
+                            0.5
+                        } else {
+                            0.0
+                        };
+                    if score >= 0.16 && i - start >= 2 && best.is_none_or(|(_, v)| score >= v) {
+                        best = Some((i, score));
+                    }
+                    if chars > 32 || w.end - h.words[start].start > 8.0 {
+                        end = best.map_or(i, |(k, _)| k);
+                        break;
+                    }
+                }
+            }
+            rows.push((start, end, n + 1));
+            start = end;
+        }
+    }
+    rows
+}
+
+/// Half-open elapsed seconds, computed from cumulative frame counts, never
+/// by adding rounded span durations. A cut through a quote gives separate spans.
+pub fn cut_times(p: &Plan) -> Value {
+    let mut at = 0;
+    p.pieces
+        .iter()
+        .map(|&(a, b)| {
+            let start = at;
+            at += b - a;
+            let time = |n| few(p.frame.seconds(n));
+            json!({"source":[time(a),time(b)],"clip":[time(start),time(at)]})
+        })
+        .collect()
+}
+
 /// About a source: its picture and time, and what is known so far of its words and faces.
 pub fn about(clip: &Clip, h: Option<&Heard>, seen: &Seen) -> Value {
     let face = |f: &Face| -> Value {
@@ -64,7 +128,9 @@ pub fn about(clip: &Clip, h: Option<&Heard>, seen: &Seen) -> Value {
     if let Some(h) = h {
         let word = |w: &Word| json!([w.text, few(w.start), few(w.end), few(w.sure as f64)]);
         v["words"] = h.words.iter().map(word).collect();
+        v["cues"] = json!(h.cue_starts);
         v["sentences"] = h.sentences.iter().map(|s| json!([s.from, s.to])).collect();
+        v["rows"] = json!(review_rows(h));
         v["speech"] = h.speech.iter().map(pair).collect();
         v["ums"] = h.ums.iter().map(pair).collect();
         v["language"] = json!(h.language);
@@ -117,6 +183,8 @@ pub fn read(v: &Value) -> Option<(Clip, Heard, Seen)> {
         v["known"].as_bool().unwrap_or(false),
     );
     heard.ums = list("ums").iter().map(two).collect::<Option<_>>()?;
+    let count = |n: &Value| Some(n.as_u64()? as usize);
+    heard.cue_starts = list("cues").iter().map(count).collect::<Option<_>>()?;
     let seen = Seen {
         looks: list("faces").iter().map(look).collect::<Option<_>>()?,
         cuts: list("cuts")
@@ -146,6 +214,8 @@ pub fn drawn(p: &Plan, e: &Edit) -> Value {
         "most": e.most(),
         "frame": [p.frame.width, p.frame.height],
         "frames": p.frame.frames,
+        "cut_times":cut_times(p),
+        "pause_gaps":p.pause_gaps.iter().map(pair).collect::<Vec<_>>(),
         "kept": p.kept.iter().map(pair).collect::<Vec<_>>(),
         "view": [part(p.window.view.0), part(p.window.view.1)],
         "across": p.window.across,
@@ -190,6 +260,45 @@ mod tests {
     }
 
     #[test]
+    fn chinese_rows_prefer_cues_without_changing_saved_sentence_numbers() {
+        let words = (0..20)
+            .map(|i| Word {
+                text: "片段".into(),
+                start: 8. + i as f64,
+                end: 8.8 + i as f64,
+                sure: 1.,
+            })
+            .collect();
+        let mut h = Heard::new(words, vec![], "zh-TW".into(), "test.srt".into(), true);
+        assert_eq!(h.sentences.len(), 1);
+        h.cue_starts = vec![0, 7, 14];
+        assert_eq!(review_rows(&h), [(0, 7, 1), (7, 14, 1), (14, 20, 1)]);
+        h.cue_starts.clear();
+        assert_eq!(review_rows(&h), [(0, 8, 1), (8, 16, 1), (16, 20, 1)]);
+        for lang in ["ja", "en"] {
+            h.language = lang.into();
+            assert_eq!(review_rows(&h), [(0, 20, 1)]);
+        }
+    }
+
+    #[test]
+    fn overlapping_cues_keep_their_own_words() {
+        let words = "甲乙丙丁戊己庚辛"
+            .chars()
+            .zip([0., 1., 2., 3., 4., 3., 4., 5.])
+            .map(|(c, t)| Word {
+                text: c.to_string(),
+                start: t,
+                end: t + 1.,
+                sure: 1.,
+            })
+            .collect();
+        let mut h = Heard::new(words, vec![], "zh".into(), "two.srt".into(), true);
+        h.cue_starts = vec![0, 5];
+        assert_eq!(review_rows(&h), [(0, 5, 1), (5, 8, 1)]);
+    }
+
+    #[test]
     fn a_page_that_reads_the_facts_back_plans_the_same_clip() {
         let words = "Hey, hello there. This is what we say today. And that was all.";
         let words: Vec<Word> = words
@@ -206,7 +315,8 @@ mod tests {
             .chunks(3)
             .map(|c| (c[0].start, c[c.len() - 1].end))
             .collect();
-        let h = Heard::new(words, speech, "en".into(), "a test".into(), true);
+        let mut h = Heard::new(words, speech, "en".into(), "a test".into(), true);
+        h.cue_starts = vec![0, 4, 9];
         let clip = Clip {
             shown: (1920, 1080),
             rate: (30000, 1001),
@@ -241,6 +351,7 @@ mod tests {
             read(&serde_json::from_str(&text).unwrap()).unwrap()
         };
         let (c1, h1, s1) = through(&clip, &h, &seen);
+        assert_eq!(h1.cue_starts, h.cue_starts);
         let (c2, h2, s2) = through(&c1, &h1, &s1);
         let e = Edit::from_json(&json!({"cut": [[2.4, 2.9]], "title": "What we say"})).unwrap();
         let one = drawn(&plan(&c1, &h1, &s1, &e, &mut Even).unwrap(), &e);

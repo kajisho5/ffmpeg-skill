@@ -49,6 +49,13 @@ fn ratio(t: f64) -> String {
 fn time(t: f64) -> Value {
     json!({"seconds":format!("{:.6}",t.max(0.)),"rational":ratio(t)})
 }
+/// Where the picture starts on the clock of the file. The priming of AAC before zero is never heard,
+/// so it is no late picture.
+fn lead(input: &Value) -> f64 {
+    let start = input["video"]["start_time"].as_f64().unwrap_or(0.);
+    (start - ffskill::decision::file_origin(input).max(0.)).max(0.)
+}
+/// A film on the clock of its file. `duration` is where its picture ends.
 #[derive(Clone, Default)]
 pub(super) struct Clip {
     duration: f64,
@@ -56,12 +63,15 @@ pub(super) struct Clip {
 }
 impl Clip {
     pub(super) fn load(id: &str, path: &str, still: bool) -> Result<Self, String> {
+        let mut start = 0.;
         let duration = if still {
             0.
         } else {
             let p = media::tool("probe", &[path.to_string()])?;
-            p["video"]["duration"]
-                .as_f64()
+            start = lead(&p);
+            // the length of the file counts from its beginning, the picture's own from where it starts
+            ffskill::analysis::own_length(&p["video"])
+                .map(|n| start + n)
                 .or_else(|| p["duration"].as_f64())
                 .filter(|n| *n > 0.)
                 .ok_or_else(|| format!("{id}: missing duration"))?
@@ -70,9 +80,9 @@ impl Clip {
             duration,
             segments: vec![Segment {
                 source: id.into(),
-                start: 0.,
+                start,
                 end: duration,
-                offset: 0.,
+                offset: start,
                 rate: 1.,
                 image: false,
                 held_frame: None,
@@ -104,16 +114,96 @@ impl Clip {
         self.duration = at + (to - from) / speed;
         Ok(())
     }
+    fn later(&mut self, by: f64) {
+        self.duration += by;
+        for s in &mut self.segments {
+            s.start += by;
+            s.end += by;
+            if s.start < 0. {
+                s.offset = s.at(0.);
+                s.start = 0.;
+            }
+        }
+    }
+    // A leading or trailing held picture is still live time for words
+    // and captions. Keep source coordinates on the file clock throughout.
+    fn held(&self, end: f64, rate: f64) -> Result<Self, String> {
+        let mut out = self.clone();
+        let live = |s: &&Segment| !s.image;
+        let first = self.segments.iter().find(live).ok_or("no first frame")?;
+        if first.start > 0. {
+            let lead = Segment {
+                start: 0.,
+                end: first.start,
+                offset: first.offset - first.start * first.rate,
+                held_frame: Some(first.held_frame.unwrap_or(first.offset)),
+                ..first.clone()
+            };
+            out.segments.insert(0, lead);
+        }
+        if end > self.duration + 1e-9 {
+            let last = self.segments.iter().rfind(live).ok_or("no last frame")?;
+            let frame = (self.duration - 1. / rate).max(last.start);
+            out.segments.push(Segment {
+                start: self.duration,
+                end,
+                offset: last.at(self.duration),
+                held_frame: Some(last.held_frame.unwrap_or_else(|| last.at(frame))),
+                ..last.clone()
+            });
+            out.duration = end;
+        }
+        Ok(out)
+    }
     pub(super) fn apply(
         kind: &str,
         inputs: &[&Self],
-        source: &str,
+        files: &[String],
         p: &Value,
         result: &Value,
         probe: &Value,
     ) -> Result<Self, String> {
         let c = inputs[0];
+        use ffskill::decision::{
+            av_clip_length, frame_rate, offset_frames, offset_lead, offset_span,
+        };
+        let retimed = matches!(kind, "SPEED" | "CONDENSE" | "PUNCH_IN" | "TRIM" | "CUT");
+        let input = if retimed || matches!(kind, "FREEZE" | "REVERSE") {
+            media::tool("probe", &files[..1])?
+        } else {
+            Value::Null
+        };
+        let span = offset_span(&input);
+        let held;
+        let c = if input.is_null() {
+            c
+        } else {
+            let rate = frame_rate(&input);
+            // Freeze and reverse go on for as long as the sound does.
+            let end = match span {
+                _ if rate <= 0. || retimed => c.duration,
+                Some(span) => offset_frames(span, rate) as f64 / rate,
+                None if kind == "REVERSE" && !input["audio"].is_null() => {
+                    offset_frames(av_clip_length(&input, rate), rate) as f64 / rate
+                }
+                None => c.duration - lead(&input),
+            };
+            let mut on_tool = c.clone();
+            if matches!(kind, "FREEZE" | "REVERSE") {
+                // Less than a frame is no late picture to these tools: they begin with it.
+                let to = span.map_or(0., |_| offset_lead(&input, rate).0);
+                on_tool.later(to - lead(&input));
+            }
+            held = on_tool.held(end, rate)?;
+            &held
+        };
         let mut new = Self::default();
+        // Without a change of speed the cutter made it, and says what it cut.
+        let kind = match kind {
+            "CONDENSE" if result["measurements"]["played"].is_null() => "CUT",
+            "PUNCH_IN" => "CONDENSE",
+            _ => kind,
+        };
         match kind {
             "CONCAT" => {
                 let report = &result["result"];
@@ -129,22 +219,28 @@ impl Clip {
                     .as_u64()
                     .ok_or("missing transition measurement")?;
                 let mut pos = 0u64;
-                for (i, (clip, n)) in inputs.iter().zip(frames).enumerate() {
+                for (i, ((clip, file), n)) in inputs.iter().zip(files).zip(frames).enumerate() {
                     let n = n
                         .as_u64()
                         .filter(|v| *v > overlap)
                         .ok_or("invalid join duration")?;
                     let length = n as f64 / rate;
-                    new.append(clip, 0., length, pos as f64 / rate, 1.)?;
+                    // Every clip plays from its first picture, and holds the last one under its sound.
+                    let start = lead(&media::tool("probe", std::slice::from_ref(file))?);
+                    let clip = clip.held(start + length, rate)?;
+                    new.append(&clip, start, start + length, pos as f64 / rate, 1.)?;
                     pos = pos.checked_add(n).ok_or("join frame count overflow")?;
                     if i + 1 < inputs.len() {
                         pos -= overlap
                     }
                 }
-                if probe["video"]["nb_frames"].as_u64() != Some(pos) {
+                let made = probe["video"]["nb_frames"].as_u64().or_else(|| {
+                    let long = ffskill::analysis::own_length(&probe["video"])?;
+                    Some((long * rate).round() as u64)
+                });
+                if made != Some(pos) {
                     return Err(format!(
-                        "expected {pos} video frames after join, measured {}",
-                        probe["video"]["nb_frames"]
+                        "expected {pos} video frames after join, measured {made:?}"
                     ));
                 }
                 new.duration = pos as f64 / rate;
@@ -163,8 +259,7 @@ impl Clip {
                         seconds(&report["requested_end"])?,
                     )]
                 };
-                use ffskill::decision::{frame_rate, grid_at_or_after, on_frame, stream_starts};
-                let input = media::tool("probe", &[source.into()])?;
+                use ffskill::decision::{grid_at_or_after, on_frame, stream_starts};
                 let origin = stream_starts(&input).0;
                 let rate = frame_rate(&input);
                 if rate <= 0. {
@@ -220,9 +315,18 @@ impl Clip {
                 }
             }
             "CONDENSE" => {
-                for (a, b, f) in video_fx::pieces(p, c.duration)? {
-                    new.append(c, a, b, new.duration, f)?;
+                let played = &result["measurements"]["played"];
+                let played = played.as_array().ok_or("missing played ranges")?;
+                let mut at = 0.;
+                // The last part goes on for as long as its sound.
+                let end = seconds(&played.last().ok_or("missing played ranges")?[1])?;
+                let c = c.held(end, frame_rate(&input).max(1.))?;
+                for s in played {
+                    let (a, b, long) = (seconds(&s[0])?, seconds(&s[1])?, seconds(&s[2])?);
+                    new.append(&c, a, b, at, (b - a) / long)?;
+                    at += long;
                 }
+                new.duration = at;
             }
             "SPEED" => new.append(c, 0., c.duration, 0., seconds(&p["factor"])?)?,
             "IMAGE_INSERT" => {
@@ -260,9 +364,12 @@ impl Clip {
                 }
             }
             "FREEZE" => {
-                let at = p.get("at").map(seconds).transpose()?.unwrap_or(c.duration);
+                let at = p
+                    .get("at")
+                    .map(seconds)
+                    .transpose()?
+                    .unwrap_or(span.unwrap_or(c.duration));
                 let hold = seconds(&p["hold"])?;
-                let input = media::tool("probe", &[source.into()])?;
                 let grid = ffskill::tools::freeze::placement(
                     &input,
                     c.duration,
@@ -324,15 +431,16 @@ impl Clip {
         json!({"duration_known":true,"duration":time(self.duration),"tracks":tracks})
     }
     pub(super) fn project(&self, data: &Value, probe: &Value) -> Answer {
-        let actual = probe["video"]["duration"]
-            .as_f64()
-            .ok_or("timing requires measured video duration")?;
+        let actual = lead(probe)
+            + ffskill::analysis::own_length(&probe["video"])
+                .ok_or("timing requires measured video duration")?;
         let fps = probe["video"]["fps"]
             .as_f64()
             .filter(|v| *v > 0.)
             .ok_or("missing frame rate")?;
-        if (actual - self.duration).abs() > 0.5 / fps + 1e-6 {
-            return Err("render differs from timeline by more than half a frame".into());
+        // a stretch is written in whole frames: up to one more than the time that was asked for
+        if (actual - self.duration).abs() > 1. / fps + 1e-6 {
+            return Err("render differs from timeline by more than a frame".into());
         }
         // A word crossing a picture hold still occupies one continuous
         // source interval. Coalesce only when both clocks are contiguous.

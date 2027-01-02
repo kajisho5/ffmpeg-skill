@@ -135,12 +135,23 @@ fn conformed_frames(v: &Value, rate: f64, src_dur: f64) -> i64 {
     round_int(own_length(v).unwrap_or(src_dur) * rate)
 }
 
+/// How many frames there are on the way there.
+fn there(v: &Value, rate: f64, src_dur: f64) -> i64 {
+    match truthy(&v["variable_frame_rate_suspected"]) {
+        true => conformed_frames(v, rate, src_dur),
+        false => frame_count(v, rate, src_dur),
+    }
+}
+
 fn boomerang_graph(meta: &Value, src_dur: f64, times: Option<i128>) -> String {
     let v = &meta["video"];
-    let frames = match nz(&v["nb_frames"]) {
-        Some(n) => n as i64,
-        None => round_int(nz(&v["duration"]).unwrap_or(src_dur) * nz(&v["fps"]).unwrap_or(30.0)),
+    let uneven = truthy(&v["variable_frame_rate_suspected"]);
+    // the frames the filter gets: an uneven clip is put on the nominal rate first
+    let counted = match uneven {
+        true => fraction(&nominal_rate(v)),
+        false => nz(&v["fps"]),
     };
+    let frames = there(v, counted.unwrap_or(30.0), src_dur);
     if frames < 3 {
         die(format!(
             "--boomerang needs a clip of at least 3 frames, got {frames}"
@@ -170,8 +181,13 @@ fn boomerang_graph(meta: &Value, src_dur: f64, times: Option<i128>) -> String {
         Some(t) => t - 1,
     };
     let rate = nominal_rate(v);
+    // on one rate before it is turned round, or every picture would be shown equally long
+    let steady = match uneven {
+        true => format!("fps={rate},"),
+        false => String::new(),
+    };
     format!(
-        "[0:v]split[f][r];[f]setpts=PTS-STARTPTS[fw];\
+        "[0:v]{steady}split[f][r];[f]setpts=PTS-STARTPTS[fw];\
          [r]trim=start_frame=1,reverse,trim=start_frame=1,setpts=PTS-STARTPTS[bw];\
          [fw][bw]concat=n=2:v=1:a=0,loop=loop={repeats}:size={LOOP_FILTER_MAX_FRAMES},\
          setpts=N/(({rate})*TB),fps={rate}[v]"
@@ -274,6 +290,41 @@ fn seamless_unit_cmd(
     cmd.extend(maps);
     cmd.extend(["-c:v", "ffv1", "-fps_mode", "passthrough"].map(String::from));
     cmd.push(unit.to_string());
+    cmd
+}
+
+/// Read by the list of files, this one would play what it does not play by itself: the pictures before the
+/// beginning that a cut without encoding leaves behind an edit list, or the time before a clock that does not
+/// start at 0.
+fn own_clock(meta: &Value, path: &str) -> bool {
+    if crate::probe::played(meta) != meta["duration"].as_f64() {
+        return true;
+    }
+    let first = crate::runner::ffprobe_quiet(&[
+        "-v",
+        "error",
+        "-select_streams",
+        "v:0",
+        "-read_intervals",
+        "%+#1",
+        "-show_entries",
+        "packet=flags",
+        "-of",
+        "csv=p=0",
+        path,
+    ]);
+    first.is_some_and(|o| o.stdout.lines().next().is_some_and(|f| f.contains('D')))
+}
+
+/// The clip as it plays, for the list of files to read.
+fn plain_unit_cmd(src: &str, unit: &str, has_audio: bool) -> Vec<String> {
+    let mut cmd = ffmpeg_base();
+    cmd.extend(["-i", src, "-map", "0:v:0"].map(String::from));
+    cmd.extend(["-c:v", "ffv1", "-fps_mode", "passthrough"].map(String::from));
+    if has_audio {
+        cmd.extend(["-map", "0:a:0", "-c:a", "flac"].map(String::from));
+    }
+    cmd.push(unit.into());
     cmd
 }
 
@@ -513,6 +564,9 @@ pub fn main() {
                 ),
                 true,
             );
+        } else if own_clock(&meta, &input) {
+            repeat = crate::os::path_join(&dir, "unit.mkv");
+            run_ffmpeg(plain_unit_cmd(&input, &repeat, has_audio), true);
         }
         let line = concat_list_line(&repeat) + "\n";
         crate::runner::write_own(&listfile, &line.repeat((stream_loop + 1) as usize));
@@ -575,7 +629,7 @@ pub fn main() {
         None => {
             let t = times.unwrap_or(0) as f64;
             if boomerang {
-                t * (2 * frame_count(v, fps, src_dur) - 2) as f64 / fps
+                t * (2 * there(v, fps, src_dur) - 2) as f64 / fps
             } else {
                 t * unit
             }

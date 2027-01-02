@@ -10,7 +10,6 @@
 use crate::analysis::guard_sidecar;
 use crate::args::{Opt, Ty, Val, apply_common, common_plain, opt, parse_many};
 use crate::decision::truthy;
-use crate::emit::emit_none;
 use crate::os::path_child;
 use crate::probe::{Role, probe};
 use crate::py::{path_str, path_with_suffix, py_str, repr};
@@ -274,6 +273,9 @@ fn write_cues(path: &str, overwrite: bool) -> Result<(), String> {
     crate::runner::write_own(path, CUES);
     Ok(())
 }
+
+/// The steps that write no file: `verified: false` says of them that there was none to look at.
+const READS: [&str; 2] = ["loudness measure", "silence list"];
 
 /// step(name, argv, timeout): one step run as its tool and what it said.
 fn step(name: &str, argv: &[String], timeout: f64, overwrite: bool, fast: bool) -> Value {
@@ -832,7 +834,7 @@ pub fn main() {
     let files_v: Vec<Value> = results.into_iter().map(Value::Object).collect();
     let mut extra: Vec<(String, Value)> = vec![
         ("report".into(), json!(report)),
-        ("files".into(), json!(files_v)),
+        ("files".into(), json!(&files_v)),
         ("failed".into(), json!(failed)),
         ("total".into(), json!(total)),
         ("out_dir".into(), json!(kept_dir)),
@@ -859,6 +861,23 @@ pub fn main() {
         );
     }
     if as_json {
-        emit_none(extra);
+        let steps: Vec<Value> = files_v
+            .iter()
+            .flat_map(|f| f["steps"].as_array().cloned().unwrap_or_default())
+            .map(|mut s| {
+                // a step that ran to its end, and then did not find its own file to be what was asked for
+                let writes = !s["step"].as_str().is_some_and(|n| READS.contains(&n));
+                if writes && s["verified"] == false {
+                    s["ok"] = json!(false);
+                }
+                s
+            })
+            .collect();
+        extra.push(("verification".into(), json!(steps)));
+        let read: Vec<String> = files_v
+            .iter()
+            .filter_map(|f| f["file"].as_str().map(String::from))
+            .collect();
+        crate::emit::emit_none_with(extra, &read);
     }
 }

@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """A check runs again only when something it depends on is not what it was when it passed.
 
-    once.py run NAME      run the check NAME, unless it passed before with the very same things
+    once.py run NAME...   run these checks, each unless it passed before with the very same things, and whatever
+                          the one before found
     once.py ask NAME...   todo=true if one of them has to run, todo=false if none has; nothing is run
     once.py check         whether this file still says the truth about the repository
+    once.py parts         key=..., what the compiled packages of others are kept under: .github/actions/parts
 
 What a check depends on is its command, the system, the files behind it, as git knows them, and for a comparison the
 version that is out, which it compares with (REFERENCE, its tag). The single tools are a library (src/lib.rs) that cannot use the program's other commands (the modules of
@@ -41,7 +43,7 @@ CHECKS = {
     "clippy-program": (PROGRAM, (), ["cargo clippy --release -- -D warnings"]),
     "test": (PROGRAM, ("skills",), ["cargo test --release"]),
     "changed": (PROGRAM, ("brand/example-1.jpg",), [f"python tests/changed.py --program {P}"]),
-    "edit": (PROGRAM, (), [f"{EDIT} --jobs 4"]),
+    "edit": (PROGRAM, (), [f"{EDIT} --jobs 4", f"python tests/edit_long.py {P}"]),
     "edit-sample": (PROGRAM, (), [f"{EDIT} --part ordinary,whole,moment,clock,twice,guessed,local --jobs 3"]),
     "mcp": (PROGRAM, (), [f"python tests/mcp.py --program {P}"]),
     "prove": (PROGRAM, (), [
@@ -50,14 +52,16 @@ CHECKS = {
         f"python tests/prove_faults.py --program {P} --jobs 4",
     ]),
     # an edit of an edit says one call that does both: it makes the same as the two. A third of the pairs, two minutes;
-    # after a change of src/edit/chain.rs run them all
-    "chains": (PROGRAM, (), [f"python tests/chains.py --program {P} --jobs 4 --part 1/3"]),
+    # all of them in a round that leaves nothing out, and while src/edit/chain.rs is not what it is in the version that is out
+    "chains": (PROGRAM, (), [f"python tests/chains.py --program {P} --jobs 4 --part {{PAIRS}}"]),
     # the same call once more, after one of the files it reads was changed
     "stale": (PROGRAM, (), [f"python tests/stale.py --program {P} --jobs 4"]),
     "issues": (PROGRAM, PAGES, [f"python tests/issues.py --program {P}"]),
+    # the benchmark's graders let through what is right, and nothing that only looks like it from outside
+    "graders": ((".github/actions", "benchmarks/tasks.py"), (), ["python tests/graders.py --jobs 4"]),
     "odd": (PROGRAM, (), [f"python tests/odd.py --program {P} --count 1500 --jobs 4"]),
     "bounds": (PROGRAM, (), [f"python tests/bounds.py --program {P} --jobs 4"]),
-    "npm": (PROGRAM, ("npm", *PAGES), [f"python npm/build.py --try {P}"]),
+    "npm": (PROGRAM, ("npm", "THIRD_PARTY_NOTICES.txt", *PAGES), [f"python npm/build.py --try {P}"]),
     # drawn text in 24 scripts, mixed scripts and emoji: the font, the line breaks, the pictures
     "text": (LIBRARY, ("tests/text.jsonl.gz",), [
         "cargo build --release --example text",
@@ -66,7 +70,7 @@ CHECKS = {
     ]),
     "words": (LIBRARY, MEANT, [OUT, "python tests/compare_words.py --before target/out --now target/release --jobs 4"]),
     "compare": (LIBRARY, MEANT, [OUT, "python tests/compare.py --before target/out --now built --shard {SHARD}/6 --every {EVERY}"]),
-    "compare-sample": (LIBRARY, MEANT, [OUT, "python tests/compare.py --before target/out --now target/release --every 12"]),
+    "compare-sample": (LIBRARY, MEANT, [OUT, "python tests/compare.py --before target/out --now target/release --shard {SHARD}/2 --every 12"]),
 }
 
 
@@ -127,8 +131,36 @@ def files(name):
 
 
 def told(name, every=None):
-    """The commands of a check, with this round's numbers in them."""
-    return [line.format(SHARD=os.environ.get("SHARD", ""), EVERY=every or os.environ.get("EVERY", "")) for line in CHECKS[name][2]]
+    """The commands of a check, with this round's numbers in them. `every` = "1": those of a round that has all cases."""
+    pairs = "1/1" if every == "1" or name == "chains" and all_pairs() else "1/3"
+    return [line.format(SHARD=os.environ.get("SHARD", ""), EVERY=every or os.environ.get("EVERY", ""), PAIRS=pairs) for line in CHECKS[name][2]]
+
+
+def git(*a):
+    return subprocess.run(["git", *a], cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
+
+
+def out_here(tag):
+    """The version that is out, fetched when this copy does not have it."""
+    if git("rev-parse", "-q", "--verify", f"refs/tags/{tag}").returncode:
+        git("fetch", "-q", "--depth", "1", "origin", f"refs/tags/{tag}:refs/tags/{tag}")
+
+
+def all_pairs():
+    tag, chain = os.environ.get("REFERENCE", ""), "src/edit/chain.rs"
+    if os.environ.get("EVERYTHING") == "true" or not tag:
+        return True
+    out_here(tag)
+    return git("rev-parse", "-q", "--verify", f"{tag}:{chain}").stdout.strip() != tracked(chain)[chain]
+
+
+def parts():
+    """What decides how the packages others wrote are compiled: which they are, how the manifests ask for them, and Rust."""
+    rust = subprocess.run(["rustc", "-vV"], capture_output=True, text=True, check=True).stdout
+    had = tracked("Cargo.toml", "Cargo.lock", "crates/*/Cargo.toml", ".cargo", "rust-toolchain.toml")
+    had.update({f: but_its_version(f) for f in ("Cargo.toml", "Cargo.lock")})
+    whole = hashlib.sha256(json.dumps([rust, sorted(had.items())]).encode()).hexdigest()
+    return f"parts-{platform.system()}-{platform.machine()}-{whole[:32]}"
 
 
 def key(name, every=None):
@@ -141,9 +173,7 @@ def as_it_is_out(name):
     tag = os.environ.get("REFERENCE", "")
     if CHECKS[name][1] is not MEANT or not tag:
         return False
-    git = lambda *a: subprocess.run(["git", *a], cwd=ROOT, capture_output=True, text=True, encoding="utf-8")  # noqa: E731
-    if git("rev-parse", "-q", "--verify", f"refs/tags/{tag}").returncode:
-        git("fetch", "-q", "--depth", "1", "origin", f"refs/tags/{tag}:refs/tags/{tag}")
+    out_here(tag)
     was = {line.split("\t", 1)[1]: line.split()[2] for line in git("ls-tree", "-r", tag).stdout.splitlines()}
     was.update({f: but_its_version(f, git("show", f"{tag}:{f}").stdout) for f in ("Cargo.toml", "Cargo.lock") if f in was})
     now = files(name)
@@ -177,7 +207,9 @@ def run(name):
     for line in told(name):
         words = line.split()
         print(f"$ {line}", flush=True)
+        begun = time.time()
         done = subprocess.run([sys.executable if words[0] == "python" else words[0], *words[1:]], cwd=ROOT)
+        print(f"  {time.time() - begun:.0f} s", flush=True)
         if done.returncode:
             return done.returncode
     KEPT.mkdir(exist_ok=True)
@@ -197,10 +229,25 @@ def check():
     assert apart and not lib & set(apart), lib & set(apart)
     assert not re.search(r'#\[path', (ROOT / "src/lib.rs").read_text(encoding="utf-8")), "a module of the library has another place"
     flow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-    named = {n for m in re.finditer(r"once\.py (?:run|ask) ([\w -]+)", flow) for n in m[1].split()}
+    named = {n for m in re.finditer(r"(?:once\.py run|checks:) ([\w -]+)", flow) for n in m[1].split()}
     assert named == set(CHECKS), named ^ set(CHECKS)
+    # the steps that need FFmpeg and the program ask for the very checks that are run after them
+    for job in re.split(r"\n  (?=\w+:\n)", flow.split("\njobs:\n", 1)[1]):
+        asked, done = (re.findall(rf"once\.py {does} (.+?)(?: >> .*)?$", job, re.M) for does in ("ask", "run"))
+        assert asked == done, (job[:30], asked, done)
+    # nothing shows a version in other places before npm and GitHub both have it
+    release = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+    later = re.split(r"\n      - ", release.split("gh release edit", 1)[1])[1:]
+    assert len(later) == 4, later
+    for step in later:
+        held = "steps.out.outcome == 'success'" in step
+        assert held if "cancelled()" in step or "always()" in step else "if: env.STABLE" in step, step
+    import out
+    assert out.asset("v1.2.3", "win32", "ARM64") == out.asset("v1.2.3", "win32", "AMD64") == "ffmpeg-skill-1.2.3-win32-x64.zip"
+    assert out.asset("v1.2.3", "darwin", "arm64") == "ffmpeg-skill-1.2.3-darwin-arm64.tar.gz"
+    assert told("chains", "1")[0].endswith("--part 1/1")
     of = {n: files(n) for n in CHECKS}
-    for f, all_of, none_of in (("src/make/server.rs", {"test", "edit", "mcp"}, {"compare", "text", "words"}), ("src/tools/cut.rs", set(CHECKS), set()),
+    for f, all_of, none_of in (("src/make/server.rs", {"test", "edit", "mcp"}, {"compare", "text", "words"}), ("src/tools/cut.rs", set(CHECKS) - {"graders"}, {"graders"}),
                                ("tests/compare_batch.py", {"compare", "compare-sample"}, {"edit", "test"}), ("README.md", {"npm", "issues"}, {"compare", "test"})):
         assert all(f in of[n] for n in all_of) and not any(f in of[n] for n in none_of), f
     assert all(any(f.startswith(".github/actions/") for f in had) for had in of.values())
@@ -213,6 +260,9 @@ if __name__ == "__main__":
     what, names = (sys.argv[1:2] or [""])[0], sys.argv[2:]
     if what == "check":
         sys.exit(check())
+    if what == "parts":
+        print(f"key={parts()}")
+        sys.exit(0)
     if what not in ("run", "ask") or not names or set(names) - set(CHECKS):
         sys.exit(__doc__)
     if what == "ask":
@@ -220,4 +270,7 @@ if __name__ == "__main__":
         print(f"todo={'true' if open_ else 'false'}")
         print("to run: " + (", ".join(open_) or "nothing"), file=sys.stderr)
         sys.exit(0)
-    sys.exit(next((c for c in map(run, names) if c), 0))
+    bad = [n for n in names if run(n)]
+    if bad:
+        print(f"did not pass: {', '.join(bad)}")
+    sys.exit(1 if bad else 0)

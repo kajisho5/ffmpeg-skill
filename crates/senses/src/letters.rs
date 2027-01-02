@@ -5,8 +5,8 @@
 
 use cosmic_text::fontdb::{self, Family};
 use cosmic_text::{
-    Attrs, Buffer, CacheKey, CacheKeyFlags, Fallback, FontSystem, LetterSpacing, Metrics, Shaping,
-    SwashCache, SwashContent, Weight, Wrap,
+    Attrs, Buffer, CacheKey, CacheKeyFlags, Fallback, FeatureTag, FontFeatures, FontSystem,
+    LetterSpacing, Metrics, Shaping, SwashCache, SwashContent, Weight, Wrap,
 };
 use tiny_skia::{
     FillRule, FilterQuality, LineJoin, Paint, Path, PathBuilder, Pixmap, PixmapPaint, Rect, Stroke,
@@ -32,7 +32,13 @@ struct Glyph {
     y: f32,
     word: usize,
     picture: bool,
+    turn: Turn,
 }
+
+/// What an outline is multiplied with before it goes to its place: two rows of two.
+pub(crate) type Turn = [f32; 4];
+/// As it is.
+pub(crate) const WHOLE: Turn = [1.0, 0.0, 0.0, 1.0];
 
 /// One line of text ready to be drawn.
 pub struct Line {
@@ -42,6 +48,24 @@ pub struct Line {
     pub width: f32,
     /// Characters no font of this machine has.
     pub missing: Vec<char>,
+}
+
+impl Line {
+    /// Which forms of its font a word is drawn with.
+    pub(crate) fn forms(&self, word: usize) -> Vec<u16> {
+        let own = self.glyphs.iter().filter(|g| g.word == word);
+        own.map(|g| g.key.glyph_id).collect()
+    }
+
+    /// Each word somewhere else: how it is turned, and where its left end on the baseline goes.
+    pub(crate) fn place(&mut self, put: &[(Turn, f32, f32)]) {
+        for g in &mut self.glyphs {
+            let (t, x, y) = put[g.word];
+            let along = g.x - self.words[g.word].0;
+            let own = (along * t[0] + g.y * t[1], along * t[2] + g.y * t[3]);
+            (g.x, g.y, g.turn) = (x + own.0, y + own.1, t);
+        }
+    }
 }
 
 /// The faces to look for when the asked one lacks a letter, on every system at once.
@@ -163,6 +187,23 @@ pub struct Letters {
     shapes: SwashCache,
 }
 
+/// What makes a sign of the text before it an emoji.
+const IN_COLOUR: char = '\u{fe0f}';
+
+/// A text in stretches, and which of them are signs that are asked for in colour.
+fn runs(text: &str) -> Vec<(&str, bool)> {
+    use unicode_segmentation::UnicodeSegmentation;
+    let mut out: Vec<(usize, usize, bool)> = vec![];
+    for (at, g) in text.grapheme_indices(true) {
+        let sign = g.contains(IN_COLOUR);
+        match out.last_mut() {
+            Some(o) if o.2 == sign => o.1 = at + g.len(),
+            _ => out.push((at, at + g.len(), sign)),
+        }
+    }
+    out.into_iter().map(|(a, b, s)| (&text[a..b], s)).collect()
+}
+
 impl Letters {
     /// `language`: a code like `ja`; it decides which country's form a Chinese character takes.
     /// `more`: folders with fonts of the caller's own.
@@ -198,8 +239,69 @@ impl Letters {
         })
     }
 
+    /// Whether a face has pictures in colour, as its table of contents says. One without draws an emoji as an
+    /// outline, like any letter.
+    fn in_colour(&self, id: fontdb::ID) -> bool {
+        let tables = |data: &[u8], index: u32| {
+            let int = |at: usize| Some(u32::from_be_bytes(data.get(at..at + 4)?.try_into().ok()?));
+            let from = match data.get(..4)? {
+                b"ttcf" => int(12 + 4 * index as usize)? as usize,
+                _ => 0,
+            };
+            let count = int(from + 4)? >> 16;
+            (0..count as usize)
+                .filter_map(|i| data.get(from + 12 + 16 * i..from + 16 + 16 * i))
+                .any(|t| [b"COLR", b"CBDT", b"sbix", b"SVG "].iter().any(|c| t == *c))
+                .then_some(())
+        };
+        let found = self.fonts.db().with_face_data(id, tables);
+        found.flatten().is_some()
+    }
+
+    /// The installed face that has the emoji in colour, and its weight: it is found by that alone.
+    fn emoji_face(&self) -> Option<(String, Weight)> {
+        let named = |f: &fontdb::FaceInfo| Some((f.families.first()?.0.clone(), f.weight));
+        let all = self
+            .fonts
+            .db()
+            .faces()
+            .filter(|f| self.is_emoji_face(f.id) && self.in_colour(f.id));
+        let mut names: Vec<_> = all.filter_map(named).collect();
+        names.sort_by_key(|n| !n.0.contains("Color"));
+        names.into_iter().next()
+    }
+
     /// `words` in a row, each with the space it carries, shaped as one line.
     pub fn line(&mut self, words: &[&str], style: &Style) -> Line {
+        self.shaped(words, style, &[], false)
+    }
+
+    /// The installed face that East Asian text is drawn with.
+    pub(crate) fn square_face(&self) -> Option<&'static str> {
+        let all = cjk(self.fonts.locale()).iter().chain(cjk("ja"));
+        all.copied().find(|f| self.has(f))
+    }
+
+    /// What `outline` covers of a word: left, top, right and bottom, from its left end on the baseline.
+    pub(crate) fn ink(&mut self, line: &Line, word: usize) -> Option<[f32; 4]> {
+        let b = self.outlines(line, 0.0, 0.0, |w| w == word)?.bounds();
+        let from = line.words[word].0;
+        Some([b.left() - from, b.top(), b.right() - from, b.bottom()])
+    }
+
+    /// `faces`: a face of its own for some words. `down`: with the forms a font has for text from top to bottom.
+    pub(crate) fn shaped(
+        &mut self,
+        words: &[&str],
+        style: &Style,
+        faces: &[Option<&str>],
+        down: bool,
+    ) -> Line {
+        let colours = words
+            .iter()
+            .any(|w| w.contains(IN_COLOUR))
+            .then(|| self.emoji_face())
+            .flatten();
         let family = Family::Name(&style.family);
         let attrs = Attrs::new()
             .family(family)
@@ -209,14 +311,41 @@ impl Letters {
         if style.spacing != 0.0 {
             attrs.letter_spacing_opt = Some(LetterSpacing(style.spacing));
         }
+        if down {
+            let mut forms = FontFeatures::new();
+            forms.enable(FeatureTag::new(b"vert"));
+            attrs = attrs.font_features(forms);
+        }
         let mut buffer = Buffer::new(&mut self.fonts, Metrics::new(style.size, style.size * 1.25));
         buffer.set_wrap(Wrap::None);
         buffer.set_size(None, None);
         buffer.set_rich_text(
-            words
-                .iter()
-                .enumerate()
-                .map(|(i, w)| (*w, attrs.clone().metadata(i))),
+            words.iter().enumerate().flat_map(|(i, w)| {
+                let mut own = attrs.clone().metadata(i);
+                if let Some(Some(face)) = faces.get(i) {
+                    own = own.family(Family::Name(face));
+                }
+                // U+FE0F asks for the colours, which a face for text that has the sign does not give
+                match &colours {
+                    Some((face, weight)) if w.contains(IN_COLOUR) => {
+                        let own = own.clone().family(Family::Name(face)).weight(*weight);
+                        runs(w)
+                            .into_iter()
+                            .map(|(s, sign)| {
+                                (
+                                    s,
+                                    if sign {
+                                        own.clone()
+                                    } else {
+                                        attrs.clone().metadata(i)
+                                    },
+                                )
+                            })
+                            .collect()
+                    }
+                    _ => vec![(*w, own)],
+                }
+            }),
             &attrs,
             Shaping::Advanced,
             None,
@@ -255,6 +384,7 @@ impl Letters {
                     y: g.y - g.font_size * g.y_offset,
                     word: g.metadata,
                     picture: false,
+                    turn: WHOLE,
                 });
             }
         }
@@ -273,13 +403,17 @@ impl Letters {
     /// An emoji in its own colours, `side` pixels square, as an installed colour face draws it; None
     /// where no face does.
     pub fn emoji(&mut self, cluster: &str, side: u32) -> Option<Pixmap> {
+        // a face for text may have the sign, too, but not its colours
+        let face = self.emoji_face();
         let style = Style {
+            weight: face.as_ref().map_or(400, |f| f.1.0),
             edge: 0.0,
             soft: 0.0,
             drop: 0.0,
             ..Style::caption(side as f32)
         };
-        let line = self.line(&[cluster], &style);
+        let named = face.as_ref().map(|f| f.0.as_str());
+        let line = self.shaped(&[cluster], &style, &[named], false);
         let drawn = !line.glyphs.is_empty() && line.glyphs.iter().all(|g| g.picture);
         if !drawn || !line.missing.is_empty() {
             return None;
@@ -334,13 +468,29 @@ impl Letters {
             let Some(commands) = self.shapes.get_outline_commands(&mut self.fonts, g.key) else {
                 continue;
             };
+            let t = g.turn;
+            // an outline goes up where the picture goes down
+            let to = |x: f32, up: f32| {
+                let y = -up;
+                (dx + (x * t[0] + y * t[1]), dy + (x * t[2] + y * t[3]))
+            };
             for c in commands {
                 match *c {
-                    C::MoveTo(p) => path.move_to(dx + p.x, dy - p.y),
-                    C::LineTo(p) => path.line_to(dx + p.x, dy - p.y),
-                    C::QuadTo(a, p) => path.quad_to(dx + a.x, dy - a.y, dx + p.x, dy - p.y),
+                    C::MoveTo(p) => {
+                        let p = to(p.x, p.y);
+                        path.move_to(p.0, p.1)
+                    }
+                    C::LineTo(p) => {
+                        let p = to(p.x, p.y);
+                        path.line_to(p.0, p.1)
+                    }
+                    C::QuadTo(a, p) => {
+                        let (a, p) = (to(a.x, a.y), to(p.x, p.y));
+                        path.quad_to(a.0, a.1, p.0, p.1)
+                    }
                     C::CurveTo(a, b, p) => {
-                        path.cubic_to(dx + a.x, dy - a.y, dx + b.x, dy - b.y, dx + p.x, dy - p.y)
+                        let (a, b, p) = (to(a.x, a.y), to(b.x, b.y), to(p.x, p.y));
+                        path.cubic_to(a.0, a.1, b.0, b.1, p.0, p.1)
                     }
                     C::Close => path.close(),
                 }
@@ -555,6 +705,18 @@ impl Measure for Letters {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_face_of_outlines_is_not_one_in_colour() {
+        let l = Letters::new("en", &[]);
+        let of = |name: &str| {
+            let mut all = l.fonts.db().faces();
+            all.find(|f| f.families.iter().any(|n| n.0 == name))
+                .map(|f| l.in_colour(f.id))
+        };
+        assert_eq!(of(OWN), Some(false));
+        assert!(of("Noto Color Emoji") != Some(false) && of("Segoe UI Emoji") != Some(false));
+    }
 
     #[test]
     fn a_word_has_its_own_place_on_the_line() {

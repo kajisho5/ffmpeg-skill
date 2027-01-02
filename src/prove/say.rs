@@ -593,7 +593,9 @@ pub fn one(
         .find_map(|x| {
             let own = |h: &&Run| h.what == x.what && h.from < x.to - 0.3 && h.to > x.from + 0.3;
             let h = r.heard.iter().flatten().find(own)?;
-            ((h.speed() - x.speed()).abs() > 0.03).then(|| (x.speed(), h.speed()))
+            // a picture more at the end of a short stretch is no drift
+            let apart = x.long() * (1.0 - x.speed() / h.speed()).abs();
+            ((h.speed() - x.speed()).abs() > 0.03 && apart > 0.1).then(|| (x.speed(), h.speed()))
         });
     if let Some((a, b)) = parts {
         mind.push(format!(

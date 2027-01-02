@@ -45,7 +45,8 @@ pub fn asked() -> bool {
 /// A file this run reads that no command names.
 pub fn reads(path: &str) {
     let mut p = plan();
-    if p.path.is_some() && Path::new(path).is_file() && !p.reads.iter().any(|r| r == path) {
+    let known = p.makes.contains(path) || p.reads.iter().any(|r| r == path);
+    if p.path.is_some() && Path::new(path).is_file() && !known {
         p.reads.push(path.into());
     }
 }
@@ -280,9 +281,10 @@ pub fn write(output: Option<&str>, extra: &[(String, Value)]) -> Option<String> 
     crate::analysis::write_sidecar(&path, &(crate::pretty(&doc) + "\n"));
     plan().written = true;
     info(&format!(
-        "plan written: {path} ({} command(s), {} input(s)); run it with ffmpeg-skill render {path}",
+        "plan written: {path} ({} command(s), {} input(s)); run it with ffmpeg-skill render {}",
         lines.len(),
-        inputs.len()
+        inputs.len(),
+        crate::py::shell_quote(&path)
     ));
     Some(path)
 }

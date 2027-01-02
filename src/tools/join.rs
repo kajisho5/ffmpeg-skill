@@ -1217,6 +1217,17 @@ fn short_last_frame(v: &Value, q: (i128, i128)) -> bool {
 
 /// with_whole_picture(meta, q)
 fn with_whole_picture(meta: &Value, q: (i128, i128)) -> Value {
+    // Matroska tells the length of a stream in a tag. The length of the whole file has the priming of
+    // AAC in it, and gave the clip a frame more than it has.
+    let mut known = meta.clone();
+    for stream in ["video", "audio"] {
+        if meta[stream]["duration"].is_null()
+            && let Some(own) = crate::analysis::own_length(&meta[stream])
+        {
+            known[stream]["duration"] = json!(own);
+        }
+    }
+    let meta = &known;
     let v = &meta["video"];
     let text = match &v["r_frame_rate"] {
         Value::String(s) if !s.is_empty() => s.clone(),

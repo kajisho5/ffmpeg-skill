@@ -7,6 +7,7 @@
 //! --audition writes a small clip of each join; --speech-aware keeps the breaths inside a
 //! sentence. Every run measures the level at each cut (cut_points, cut_warnings), tells digital
 //! silence from quiet sound, and with no silence found says what --threshold would find one.
+//! --keep-moving leaves the silences in which the picture changes (moving.rs).
 //! --filler takes the filler words out as well, and the sentence flags treat a pause after the end of
 //! a sentence differently, both from measured words: a whisper JSON (--words), or what the speech
 //! model of this machine hears (--transcribe, heard.rs; 4.x called a program somebody had installed).
@@ -37,6 +38,7 @@ use crate::runner::{
 };
 use crate::state::{die, info, parse_py_float, refuse, st, warn};
 use serde_json::{Map, Value, json};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 mod spoken;
@@ -190,6 +192,13 @@ pub fn options() -> Vec<Opt> {
             Val::Int(400),
         ),
         choice(&["--preset"], "preset", &X264_PRESETS, "medium"),
+        opt(
+            &["--keep-moving"],
+            "keep_moving",
+            Ty::Flag,
+            "leave a silence in when the picture changes in it: what a click shows on a screen recording. Somebody in front of a camera always moves, so there nearly every pause stays",
+            Val::Bool(false),
+        ),
         opt(&["--profile"], "profile", Ty::Str, "", Val::None),
         opt(
             &["--protect-ranges"],
@@ -483,17 +492,28 @@ fn cut_levels(path: &str, tm: &TimeMap, duration: f64, fillers: &[Span]) -> Opti
         raw.clone(),
     ];
     let out = run_analysis(cmd, false, false);
-    let data = std::fs::read(&raw).unwrap_or_default();
-    if out.code != 0 || data.is_empty() {
+    let mut file = std::fs::File::open(&raw).ok();
+    let size = file.as_ref().and_then(|f| f.metadata().ok());
+    let size = size.map_or(0, |m| m.len());
+    if out.code != 0 || size == 0 {
         remove_temp_dir(&tmp);
         return None;
     }
     let mut res = vec![];
     for (t, ot, edge) in points {
         let first = 0i64.max((t * CUT_LEVEL_RATE as f64).round_ties_even() as i64 - half) as usize;
-        let start = (first * frame).min(data.len());
-        let end = (start + 2 * half as usize * frame).min(data.len());
-        let chunk = &data[start..end];
+        // only what stands around the cut is read: the sound of a long recording is large
+        let mut data = vec![];
+        let read = file.as_mut().map(|f| {
+            f.seek(SeekFrom::Start((first * frame) as u64))?;
+            f.take(2 * half as u64 * frame as u64)
+                .read_to_end(&mut data)
+        });
+        if !matches!(read, Some(Ok(_))) {
+            remove_temp_dir(&tmp);
+            return None;
+        }
+        let chunk = &data[..];
         let chunk = &chunk[..chunk.len() / frame * frame];
         let block: Vec<i64> = chunk
             .as_chunks::<2>()
@@ -708,6 +728,7 @@ pub fn main() {
     let filler_list = a.flag("filler_list");
     let transcribe = a.flag("transcribe");
     let speech_aware = a.flag("speech_aware");
+    let keep_moving = a.flag("keep_moving");
     let threshold = a.float("threshold").unwrap();
     let min_silence = a.float("min_silence").unwrap();
     let margin = a.float("margin").unwrap();
@@ -725,6 +746,11 @@ pub fn main() {
     if audition.is_some() && (filler_list || pacing) {
         die(
             "--audition writes clips of the cut's joins; --filler-list, --profile, --protect-ranges and --extract-profile make no such cut here",
+        );
+    }
+    if keep_moving && pacing {
+        die(
+            "--keep-moving keeps silences of a cut by --threshold; --profile, --protect-ranges and --extract-profile find their own pauses",
         );
     }
     if let Some(d) = &audition
@@ -871,6 +897,11 @@ pub fn main() {
             (filler || by_sentence) && words.is_none(),
             "with --filler or a --sentence-* flag, and without --words (which it would replace)",
         ),
+        (
+            "keep_moving",
+            !filler || speech_aware || by_sentence,
+            "where silences are taken out (--filler alone takes none)",
+        ),
         ("engine", asr, "with --transcribe"),
         ("model", asr, "with --transcribe"),
     ];
@@ -888,6 +919,9 @@ pub fn main() {
     let meta = probe(&input, Role::Input);
     if !truthy(&meta["audio"]) {
         die("input has no audio stream to analyse");
+    }
+    if keep_moving && !truthy(&meta["video"]) {
+        die("--keep-moving looks at the picture, and this input has none");
     }
     let duration = input_length(&meta, &input);
     let sound = sound_span(&meta, duration);
@@ -941,19 +975,27 @@ pub fn main() {
             );
         }
     }
-    let quiet: Vec<Span> = if by_sentence {
-        let own = |(span, at): (&Span, &&str)| {
-            let tail = if *at == "sentence_end" {
-                sentence_tail
-            } else {
-                tail
-            };
-            inside_margin(&[*span], duration, tail, lead, sound)
+    // each silence and what goes of it: the margins stay
+    let own = |(i, span): (usize, &Span)| {
+        let tail = if positions.get(i) == Some(&"sentence_end") {
+            sentence_tail
+        } else {
+            tail
         };
-        silences.iter().zip(&positions).flat_map(own).collect()
-    } else {
-        inside_margin(&silences, duration, tail, lead, sound)
+        let goes = inside_margin(&[*span], duration, tail, lead, sound);
+        goes.first().map(|q| (*span, *q))
     };
+    let mut cuts: Vec<(Span, Span)> = silences.iter().enumerate().filter_map(own).collect();
+    let mut moved = vec![];
+    if keep_moving && Path::new(&input).exists() {
+        let whole = |(s, q): &(Span, Span)| (pmin(s.0, q.0), pmax(pmin(s.1, duration), q.1));
+        let found = crate::moving::moving(&input, &cuts.iter().map(whole).collect::<Vec<_>>())
+            .unwrap_or_else(|| die("--keep-moving: the picture of this input could not be read"));
+        let mut stays = found.iter().map(Option::is_some);
+        cuts.retain(|_| stays.next() != Some(true));
+        moved = found.into_iter().flatten().collect();
+    }
+    let quiet: Vec<Span> = cuts.iter().map(|c| c.1).collect();
     let video_out = truthy(&meta["video"]) && !is_audio_output(output_arg.as_deref().unwrap_or(""));
     let kept_of = |out: &[Span]| {
         let keeps = keep_ranges(&merge_spans(out), duration, min_keep);
@@ -992,6 +1034,17 @@ pub fn main() {
     summary.insert("removed_seconds".into(), json!(r3(silence_only)));
     if !filler_only {
         summary.insert("margins".into(), json!({"lead": lead, "tail": tail}));
+    }
+    if keep_moving {
+        let one = |m: &crate::moving::Moving| json!({"start": r3(m.from), "end": r3(m.to), "changes_at": r3(m.at), "changed_part": r3(m.part)});
+        summary.insert(
+            "kept_moving".into(),
+            json!(moved.iter().map(one).collect::<Vec<_>>()),
+        );
+        info(&format!(
+            "--keep-moving: {} silence(s) stay, the picture changes in them",
+            moved.len()
+        ));
     }
     if let Some(s) = sentence {
         summary.insert("silence_positions".into(), json!(positions));

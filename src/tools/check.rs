@@ -285,20 +285,44 @@ fn aspect_name(w: i64, h: i64) -> String {
     } else {
         (w / d, h / d)
     };
-    let f = n as f64 / m as f64;
-    for (name, tn, td) in [
+    match known_aspect(n as f64 / m as f64) {
+        Some(name) => name.into(),
+        None => format!("{n}:{m}"),
+    }
+}
+
+/// The name of a shape that has one.
+fn known_aspect(f: f64) -> Option<&'static str> {
+    [
         ("16:9", 16, 9),
         ("9:16", 9, 16),
         ("1:1", 1, 1),
         ("4:5", 4, 5),
         ("4:3", 4, 3),
         ("21:9", 7, 3),
-    ] {
-        if (f - tn as f64 / td as f64).abs() < 0.02 {
-            return name.into();
-        }
-    }
-    format!("{n}:{m}")
+    ]
+    .into_iter()
+    .find(|(_, w, h)| (f - f64::from(*w) / f64::from(*h)).abs() < 0.02)
+    .map(|(name, ..)| name)
+}
+
+/// `16:9`, `1920:1080` or `1.91:1`: the two sides.
+fn ratio(text: &str) -> Option<(f64, f64)> {
+    let (w, h) = text.trim().split_once(':')?;
+    let side = |t: &str| t.trim().parse::<f64>().ok();
+    let good = |v: &f64| v.is_finite() && *v > 0.0;
+    Some((side(w).filter(good)?, side(h).filter(good)?))
+}
+
+/// Whether a file of these sides, which [`aspect_name`] calls `has`, is what was asked for, however it is written.
+fn same_aspect(asked: &str, has: &str, sides: (i64, i64)) -> bool {
+    let Some((w, h)) = ratio(asked) else {
+        return asked == has;
+    };
+    let asked = w / h;
+    // two shapes of one name are the same, and any others that are as near as that
+    known_aspect(asked).is_some_and(|name| name == has)
+        || (asked - sides.0 as f64 / sides.1 as f64).abs() < 0.02
 }
 
 const YUV_PREFIXES: [&str; 12] = [
@@ -424,15 +448,16 @@ fn picture_rows(r: &mut Rows, spec: &Spec, place: Option<&str>, meta: &Value) {
         (w, h) = (h, w);
     }
     let shown = display_size(v);
-    let aspect = match shown {
-        (a, b) if a != 0 && b != 0 => aspect_name(a, b),
-        _ => aspect_name(w, h),
+    let sides = match shown {
+        (a, b) if a != 0 && b != 0 => (a, b),
+        _ => (w, h),
     };
+    let aspect = aspect_name(sides.0, sides.1);
     let allowed = spec.aspects.as_ref().filter(|x| !x.is_empty());
     match allowed {
         Some(list) => r.add(
             "aspect",
-            if list.contains(&aspect) { "PASS" } else { "FAIL" },
+            if list.iter().any(|x| same_aspect(x, &aspect, sides)) { "PASS" } else { "FAIL" },
             aspect.clone(),
             &list.join("/"),
             &format!("ffmpeg-skill fit --aspect {} --fit pad (keeps everything, adds bars) or crop (fills the frame, loses the edges: check the subject with ffmpeg-skill look)", list[0]),
@@ -913,6 +938,7 @@ pub fn main() {
     let aspect = a.str("aspect").filter(|s| !s.is_empty());
     let own = |d: &str| a.float(d);
     let stated = aspect.is_some()
+        || a.str("levels").is_some()
         || ["max_duration", "lufs", "tp", "max_mb"]
             .iter()
             .any(|d| own(d).is_some());
@@ -928,6 +954,15 @@ pub fn main() {
         None => {}
     }
     if let Some(list) = &aspect {
+        if let Some(bad) = list.split(',').find(|x| ratio(x).is_none()) {
+            crate::args::usage_error(
+                TOOL,
+                &format!(
+                    "--aspect {:?} is no shape: write 9:16, or 16:9,1:1",
+                    bad.trim()
+                ),
+            );
+        }
         spec.aspects = Some(list.split(',').map(|x| x.trim().to_string()).collect());
     }
     spec.lufs = own("lufs").or(spec.lufs);
@@ -984,9 +1019,27 @@ pub fn main() {
     track_rows(&mut r, place, &meta);
     sound_rows(&mut r, &spec, place, &input, &meta, !a.flag("no_loudness"));
 
+    if !dry_run_input_pending(&input) && crate::dark::all_black(&input, &meta) {
+        r.add(
+            "picture",
+            if place.is_some() { "FAIL" } else { "WARN" },
+            json!("black all the way"),
+            "something to see",
+            "look at the file this was made from: ffmpeg-skill look FILE. Nothing that changes the sound, the size or the loudness gives it a picture",
+            "whoever opens it sees a black picture",
+        );
+    }
     let mut notes: Vec<String> = vec![];
     if place.is_none() && !stated {
         notes.push("no place and no limit was named, so the file is only described; name a --platform, or what you ask of it: --max-duration, --aspect, --lufs, --tp, --max-mb".into());
+    }
+    // YouTube makes a Short of what is upright or square and lasts three minutes at most
+    let (wide, high) = display_size(&meta["video"]);
+    let brief = meta["duration"]
+        .as_f64()
+        .is_some_and(|d| d > 0.0 && d <= 180.0);
+    if place == Some("youtube") && wide > 0 && high >= wide && brief {
+        notes.push("YouTube makes a Short of this one, which has rules of its own: ask with --platform shorts".into());
     }
     if a.flag("content") {
         let length = meta["duration"].as_f64().unwrap_or(0.0);
@@ -996,6 +1049,40 @@ pub fn main() {
     if let Some(standard) = a.str("levels").filter(|_| !dry_run_input_pending(&input)) {
         let ask = (standard.as_str(), window, tolerance);
         levels = levels_row(&input, &meta["video"], ask, &mut notes, &mut r);
+    }
+    // Platform defaults can be advisory. An explicit requirement must
+    // have its own measured result or fail with the reason it is missing.
+    for (name, expected, audio) in [
+        ("aspect", aspect.clone(), false),
+        ("legal levels", a.str("levels"), false),
+        (
+            "loudness",
+            own("lufs").map(|v| format!("{} LUFS", g(v))),
+            true,
+        ),
+        (
+            "true peak",
+            own("tp").map(|v| format!("<= {} dBTP", g(v))),
+            true,
+        ),
+    ] {
+        let Some(expected) = expected else { continue };
+        if let Some(row) = r.find(name) {
+            if row["status"] == "WARN" && row["measured"].is_null() {
+                row["status"] = json!("FAIL");
+            }
+            continue;
+        }
+        let reason = if audio && !truthy(&meta["audio"]) {
+            "the input has no audio stream"
+        } else if audio && a.flag("no_loudness") {
+            "--no-loudness disables the requested measurement"
+        } else if !audio && !truthy(&meta["video"]) {
+            "the input has no video stream"
+        } else {
+            "the requested measurement is unavailable"
+        };
+        r.add(name, "FAIL", "not measured", &expected, "", reason);
     }
     // each asks for itself, so a dry run's skipped measurement is said once a row
     let there = |asked: bool| asked && !dry_run_input_pending(&ask.reference);

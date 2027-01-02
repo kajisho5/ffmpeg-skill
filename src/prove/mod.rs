@@ -38,6 +38,9 @@ pub fn main() {
     let words = ffskill::args::argv();
     let own = words.iter().take_while(|w| w.starts_with("--")).count();
     let (own, words) = words.split_at(own);
+    // behind a whole command in one word it can only be this program's
+    let behind = words.len() == 2 && words[1] == "--json" && words[0].contains(char::is_whitespace);
+    let words = if behind { &words[..1] } else { words };
     if words.is_empty() || own.iter().any(|w| w == "--help") || words[0] == "-h" {
         println!("{HELP}");
         std::process::exit(if own.is_empty() && words.is_empty() {
@@ -53,7 +56,7 @@ pub fn main() {
             None,
         );
     }
-    st().json = own.iter().any(|w| w == "--json");
+    st().json = behind || own.iter().any(|w| w == "--json");
     let (runs, others) = command::commands(words)
         .unwrap_or_else(|why| ffskill::args::refused(&why, &[], Some("command_unreadable")));
     let dir = make_temp_dir("prove-");
@@ -166,7 +169,15 @@ fn prove(runs: &[Command], dir: &str) -> Result<Proven, String> {
     }
     let read: Vec<&File> = files.iter().collect();
     let ours = runs.iter().any(|r| !r.own.is_empty());
-    let stands = Stands::new(&read, dir, ours)?;
+    let mut stands = Stands::new(&read, dir, ours)?;
+    for f in runs.iter().flat_map(|r| &r.inputs) {
+        if f.get("f") == Some("concat")
+            && let Ok(parts) = run::listed(f)
+        {
+            let cut = parts.iter().filter(|p| p.1.contains("point"));
+            cut.for_each(|(path, _)| stands.weave(path));
+        }
+    }
     let mut left_out: Vec<String> = stands
         .all
         .iter()

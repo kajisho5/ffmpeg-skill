@@ -49,6 +49,7 @@ pub fn open_at(meta: &Value, at: f64, clock: bool) -> Opened {
     let from = match (clock, by_clock(meta)) {
         (true, true) if at <= 60.0 => 0.0,
         (true, true) => at - 30.0,
+        _ if at < ffskill::decision::late_picture(meta) => 0.0,
         _ => at,
     };
     let mut options = vec![];
@@ -62,7 +63,7 @@ pub fn open_at(meta: &Value, at: f64, clock: bool) -> Opened {
     Opened {
         options,
         early: at - from,
-        at: if clock { zero + at } else { 0.0 },
+        at: if clock { zero + at } else { at - from },
     }
 }
 
@@ -71,7 +72,7 @@ impl Source {
     pub fn any(path: &str) -> Source {
         let meta = probe(path, Role::Input);
         let v = &meta["video"];
-        let seconds = meta["duration"].as_f64().or(v["duration"].as_f64());
+        let seconds = ffskill::probe::played(&meta).or(v["duration"].as_f64());
         let clip = Clip {
             shown: if v.is_null() { (0, 0) } else { display_size(v) },
             rate: if v.is_null() { (30, 1) } else { rate_of(v) },
@@ -99,6 +100,20 @@ impl Source {
         }
     }
 
+    /// Say so where the picture has an alpha channel and what was made of it has none. Whether anything in it is
+    /// transparent is not looked at, and not said.
+    pub fn had_alpha(&self) {
+        let v = &self.meta["video"];
+        // FFmpeg reads every GIF as if it had one, and a palette seldom holds a colour one can see through
+        let none = v["codec"] == "gif" || v["pix_fmt"] == "pal8";
+        if !none && ffskill::alpha::in_file(&self.meta, &self.path) {
+            note(format!(
+                "{} has an alpha channel and what was made of it has none: where it is transparent, it is filled now (a video whose picture is not edited keeps the channel, and so does ffmpeg-skill export --preset prores4444)",
+                self.path
+            ));
+        }
+    }
+
     /// How many channels its first sound track has.
     pub fn channels(&self) -> i64 {
         self.meta["audio"]["channels"].as_i64().unwrap_or(0)
@@ -117,8 +132,7 @@ impl Source {
             die("this file has no picture; make needs a video");
         }
         let shown = display_size(v);
-        let seconds = meta["duration"]
-            .as_f64()
+        let seconds = ffskill::probe::played(&meta)
             .or(v["duration"].as_f64())
             .unwrap_or(0.0);
         if shown.0 < 16 || shown.1 < 16 || seconds < 0.5 {

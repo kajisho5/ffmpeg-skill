@@ -1,8 +1,8 @@
 # Cut a conversation from several takes
 
 `video-editing/takes` runs in the local CLI. It accepts a single JSON request or
-`- --json` with the request on stdin. Check `contract --json` under `integrations`
-before using it. A successful command and editorial approval are separate results.
+`- --json` with the request on stdin. Check that `contract --names --json` has it under
+`integrations` before using it. A successful command and editorial approval are separate results.
 
 ## Read the footage
 
@@ -26,7 +26,7 @@ ffmpeg-skill video-editing/takes '{"action":"prepare","sources":{"A":"a.mp4","B"
   Read `takes_packed.md` for repeated phrases, mistakes and required moments.
   Lines split at speaker changes and gaps of at least `silence` seconds (default
   0.5). Recorded gaps between words can contain other sounds.
-* `suggest` uses the existing English and Japanese filler lexicon to propose
+* `suggest` uses the English, Japanese and Chinese filler lists to propose
   retained ranges, in take ID order. It skips takes without words and needs
   non-overlapping word timestamps in the other takes. Review and reorder these candidates, especially laughter, intentional
   pauses, false starts and overlapping speakers. Otherwise `ranges` starts empty.

@@ -152,6 +152,11 @@ pub fn refuse_input_outside(path: &str) {
     crate::cache::noticed(path);
 }
 
+/// May this be written? For one of several places where the next will do as well.
+pub fn allowed(path: &str) -> bool {
+    outside_refusal(path, true).is_none()
+}
+
 pub fn refuse_output_outside(path: &str) {
     refuse_outside(path, true)
 }
@@ -271,6 +276,12 @@ pub fn remember(path: &str) {
     st().written.insert(real);
     record(path, found_at(path));
     report_committed(path);
+}
+
+/// Whether what is at `path` is what this run last saw or wrote there.
+pub fn is_as_left(path: &str) -> bool {
+    let known = st().checked.get(&key_of(path)).cloned();
+    known.is_none_or(|(_, then)| found_at(path) == then)
 }
 
 /// runner.refuse_changed_output(path, cleanup): under the output's lock, right before `path` is

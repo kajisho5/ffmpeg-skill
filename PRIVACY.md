@@ -9,7 +9,11 @@ requested the work can receive those results and may send them to its own servic
 
 - npm and plugin installation contact their respective hosts. `setup` can call the system
   package manager to install FFmpeg. Use `--no-ffmpeg` to skip that step. `setup speech`
-  downloads the selected speech model from Hugging Face.
+  downloads the selected speech model from Hugging Face, `setup lyrics` the models that follow a song.
+- `update` asks GitHub for the newest release and downloads it. It does so only when you run it, or about once a day after
+  `update --auto on`. Nothing about you, your machine or your files is sent, beyond what any download shows a server. The
+  archive must have the checksum that was published with it. Both come from the same release over HTTPS: this finds a damaged
+  download, and is no signature.
 - Optional listeners, workers, compatibility providers and renderer projects run separate
   code with their own data policies. Review them before use. For confidential jobs, use
   trusted local tools, preinstall assets and enforce network isolation outside the program.
@@ -18,7 +22,9 @@ requested the work can receive those results and may send them to its own servic
   Check `page_media.embedded` with `--json`. For sources over 300 seconds or a failed
   preview, playback requires the original at the reported location. The finished
   export is always a separate file. Even a page without video can disclose the
-  transcript, local file paths and edit decisions. Send only the rendered clip
+  transcript, local file paths and edit decisions. With `--glossary`, matched
+  suggestions can appear in JSON and the HTML, including for discarded material.
+  The dictionary stays local. Review and make short compare it after transcription. Send only the rendered clip
   if a recipient should see just the approved cut.
 - [Isolate untrusted media before inspection](https://github.com/kajisho5/ffmpeg-skill/blob/main/SECURITY.md#untrusted-uploads).
 

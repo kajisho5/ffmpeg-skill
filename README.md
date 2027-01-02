@@ -26,7 +26,7 @@
 
 Use Node.js 18 or later for `npx`. The standalone program needs no Node.js for basic edits.
 **Before opening untrusted media**, even with `ffprobe`, [isolate the job](SECURITY.md#untrusted-uploads).
-The skill does not start a sandbox. Review the [privacy notes](PRIVACY.md) before using
+Your own recordings need no isolation. The skill does not start a sandbox. Review the [privacy notes](PRIVACY.md) before using
 external workers, renderer projects or a hosted agent.
 
 ```bash
@@ -43,6 +43,10 @@ To caption what is said, and to take the ums out, it needs something to listen w
 - **any listener you like**, whisper.cpp, faster-whisper or Parakeet for one: [one setting](docs/listeners.md)
 
 Everything else works without it.
+
+**A new version:** `ffmpeg-skill update`, or ask your agent to do it. The program and its instructions change together or not at
+all, `update --rollback` goes back, and `update --auto on` lets it do so by itself, about once a day, when ffmpeg-skill is used. That is off until you turn
+it on, and it never happens in CI or where `FFMPEG_SKILL_ROOTS` limits the folders.
 
 <details>
 <summary>For an app without a shell: the same as an MCP server</summary>
@@ -69,9 +73,10 @@ Choose the opening from one take and the answer from another. Compare repeated l
 time a title to a word and check every join in the finished video. The [local takes workflow](docs/takes.md)
 brings the editing steps of video-use into the Rust program.
 
-[See the operations from 19 specialist skills](docs/changes-5.6.md), including camera matching, audio
-reference matching, subtitle layout, OTIO exchange and delivery checks. Run `ffmpeg-skill contract --json`
-to see what is available. External models and renderers are optional.
+**My 19 separate skills are in this one now.** I used to publish subtitles, colour, sound, transcription, thumbnails, delivery checks
+and the rest as a repository each. [Many of their operations are built in here](docs/changes-5.6.md#the-19-skills), so one installation covers
+camera matching, audio reference matching, subtitle layout, OTIO exchange and more. [Which command became which, and what still needs its own skill](docs/legacy-commands.md).
+Run `ffmpeg-skill contract --json` to see what is available. External models and renderers are optional.
 
 ## You say it, it is done
 
@@ -124,7 +129,7 @@ ffmpeg-skill edit talk.mp4 -o out.mp4 --from 0:15 --to 0:25 \
 | several clips in one | `edit a.mp4 b.mp4@5-12 -o out.mp4`, each melting into the next with `--crossfade 1` |
 | another shape, following a face (of several, the one that fills most of the picture) | `--frame 9:16` · `1:1` · `4:5`, or all of it with `--bars` or `--fit blur`; not a face but this: `--focus left` · `350,360`; from 4 s on something else: `--bars --focus right@4` · `all@4-6` |
 | it ready for a place | `--for tiktok` · `reels` · `shorts` · `x` · `linkedin` · `youtube` |
-| words on it | `--captions subs.srt` · `--captions auto` · `--title "..."` · `--text "ANNA@1-4"` · `--logo logo.png` |
+| words on it | `--captions subs.srt` · `--captions auto` · `--title "..."` · `--text "ANNA@1-4"` · `--text-vertical` · `--logo logo.png --logo-size 10%` |
 | somebody out of a green screen | `--behind harbour.mp4`, or a photo |
 | other sound | `--lufs -14` · `--clean` (hum and noise out) · `--music song.mp3` · `--audio new.wav` · `--gain 6` · `--sound-delay 0.2` · `--mute` |
 | no pauses, no ums, another speed, fades | `--no-pauses` · `--no-ums` · `--trim` (silence at the ends) · `--speed 2` · `--fade 1` |
@@ -136,7 +141,22 @@ ffmpeg-skill edit talk.mp4 -o out.mp4 --from 0:15 --to 0:25 \
 `ffmpeg-skill edit --help` has all of them.
 
 To find something in a long video, `ffmpeg-skill look talk.mp4 --strip` puts all of it into one picture and names the moments at
-which something changes.
+which something changes. `look talk.mp4 --lines talk.srt` shows what is seen while each line is said, with the words under it.
+
+To finish the captions in another editor, `ffmpeg-skill caption talk.mp4 --srt talk.srt --captions-only` writes them alone, on
+nothing (`.mov`, `.webm`) or on a green screen (`--captions-only green`). If you have the script that was read out, `caption
+talk.mp4 --script talk.txt` spells them as it does and times them by the voice. Where one of the two
+says "not" and the other does not, the captions follow the voice and the place is named. `--spoken-only` leaves out every word of the script that nobody said. `--write-words words.json` keeps the whole comparison, word by word.
+`ffmpeg-skill make short talk.mp4 --script talk.txt` does it for a short, and where a line was said twice only the last take stays.
+
+For a song, `ffmpeg-skill caption song.mp4 --lyrics words.txt --karaoke` lights up its words **letter by letter as they are sung**
+(English word by word). The voice is taken out of the music for it, on your machine; `--animate beat` lets the letters swell with the music, and lines that
+may be at a wrong time are named. `ffmpeg-skill setup lyrics` fetches the models once (445 MB). [How exact it is](docs/lyrics.md).
+
+Before a video goes out, `ffmpeg-skill redact talk.mp4 --faces` covers every face and follows it, and writes a picture of what
+was hidden to look over. `--list-faces` shows them with numbers, `--except 2` leaves that one. `--words "Ann Example, 090"`
+puts a beep over these words, and `--captions talk.srt` writes the subtitles again without them. A face from behind, in
+profile or half covered, and a word the speech model hears as another one, can be missed: look and listen before you publish.
 
 ### `make short`: a talk becomes a clip
 
@@ -174,12 +194,38 @@ For originals over 300 seconds or a failed preview, the page needs the original 
 `page_media.required_source`. Keep the same relative layout. An absolute file link works only where
 that path exists. The finished export always stays separate. [What the page can reveal](PRIVACY.md).
 
+To be able to change one thing later, add `--record`. It writes how the clip was made beside it: what was cut and why, the
+captions, every check. `ffmpeg-skill record talk_short.record.json` reads it in plain words, and
+
+```bash
+ffmpeg-skill make short talk.mp4 --from-record talk_short.record.json --fix "HEARD=RIGHT" -o fixed.mp4
+```
+
+corrects that word and leaves the cuts, the sound and every other caption as they were. The record has no folders in it, but it
+does have what is said and where faces are.
+
+Your agent can use the browser to ask you. When it cannot decide how the clip should begin, it puts two or three openings
+on one screen (`review --ask`). You play them, pick one, and it goes on from your answer. Nothing is rendered before that,
+and "You decide" is always an answer.
+
+Click **Source** under a transcript row to hear it in the original recording. **Copy cut times** lists each
+source and clip range in elapsed time. Use **Individual pauses** to restore one automatic cut. The timeline’s **Only this** action
+keeps the selected interval and clears previous manual cuts. Chinese text can occupy several rows with
+the same sentence number. For a corrected transcript, start with `ffmpeg-skill review talk.mp4 --captions corrected.srt --language zh`.
+
+**Check Mandarin terms locally.** Put `口播素材` and `改到滿意` on separate lines in a UTF-8 file, then run
+`ffmpeg-skill review talk.mp4 --language zh --glossary terms.txt`. Review can suggest `口播素材` for `口播素菜`.
+Use **Source** to check the recording and **Apply** to accept one spelling. Undo works as usual.
+The same file works with `make short --sentences --json` and `make short --details --json`.
+[How matches work, limits and the private benchmark](docs/mandarin.md).
+
 ## Checked, not assumed
 
 Every file that is written is opened again and measured: its size and shape, its length, its frame rate, whether the
 sound is there and as loud as it should be, whether it stays under the limit you gave. What did not come out right is
 said first, and what cannot be measured is reported as not measured. A file that is already there is replaced only when
 you say `--overwrite`, and your source is never touched.
+[What happens when a file is too big, a dubbed line too long or a camera drops frames](docs/questions.md).
 
 ## Why not let the agent write FFmpeg itself?
 
@@ -193,8 +239,14 @@ agent said about them was not read.
 | **ffmpeg-skill 5.0** | **72 of 72** | **6,157 tokens** | **2 min 16 s** | **27** |
 
 <sub>Averages for all 24 in one sitting, with a small, inexpensive model, the three ways at the same time on one machine
-(2026-12-23). The requests are older than 5.0 and were known while it was written.
+(2026-12-23). The requests are older than 5.0 and were known while it was written. The files were graded by their shape,
+length, format and streams, and in part by their content; since 5.6.12 the graders look at the picture and the sound
+of every one but the pauses, where they look at the sound and the length. These runs have not been repeated with them.
 [What was asked and how it is graded](benchmarks/three_ways.py) · [every run](benchmarks/results/2026-12-23.json)</sub>
+
+**With the smallest model too.** Claude Haiku 4.5, effort medium, with nothing but the installed skill: of 16 things asked for
+in three requests it made 13 with 5.8.0, 15 with 5.11.0 and all 16 with 5.13.0 and 5.14.0, in one run each.
+[The chart, every call and every answer](benchmarks/small-models/README.md)
 
 ### And how much quicker than 4.x is it?
 
@@ -266,7 +318,7 @@ Optional models, renderers and third-party projects have their own requirements.
 | `pad` | Black and silence before or after a clip |
 | `probe` | What a file is: length, size, rate, codecs, colour, keyframes |
 | `proxy` | A small copy to work with |
-| `redact` | Blur, pixelate or fill in a rectangle |
+| `redact` | Hide faces, words or a rectangle |
 | `render` | A whole edit, written down in one project file |
 | `report` | A page about a delivery: before and after, loudness, checks, commands |
 | `reverse` | Play backwards, the sound too |
@@ -308,6 +360,7 @@ Environment variables. None has to be set.
 | `FFMPEG_SKILL_HYPERFRAMES_CLI` | Absolute path to a trusted hyperframes.mjs entry point for rendering |
 | `FFMPEG_SKILL_MODELS` | Where the speech models lie |
 | `FFMPEG_SKILL_LISTENER` | Another program that listens in place of the model ffmpeg-skill brings, as its command line: `whisper-cli -m small.bin -ojf -of {out} -l {language:auto} -f {wav}` ([more](docs/listeners.md)) |
+| `FFMPEG_SKILL_RELEASES` | Where `update` gets a new version from, in place of GitHub: an `https://` or `file://` address of a copy laid out the same way |
 | `FFMPEG_SKILL_USAGE_LOG` | `1`, or a file of your own: a line for each run, which `doctor --usage` counts. Nothing is recorded unless it is set |
 
 <!-- /settings -->
@@ -320,7 +373,7 @@ Environment variables. None has to be set.
 |---|---|---|
 | to run it | Python 3.10 and FFmpeg | FFmpeg |
 | a request with five wishes | five tools, or a project file | one `edit`, one encode |
-| what an agent reads first | 15,475 characters | 6,719 characters |
+| what an agent reads first | 15,475 characters | 14,667 characters |
 | the review page | shows a finished file and takes notes | an editor that makes the file |
 | an upright frame | the middle, or a path you give | follows the face |
 | captions from speech | an engine you install | `setup speech` |

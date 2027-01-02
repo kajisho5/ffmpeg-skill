@@ -15,6 +15,7 @@ use editing::pace::{self, Pace};
 use editing::placement::placed;
 use editing::places::Place;
 use editing::plan::{WHOLE, Window, framed, whole};
+use ffskill::moving::moving;
 use ffskill::state::{die, die_hint, note, st};
 
 /// How a part's picture fills the frame.
@@ -41,7 +42,7 @@ pub struct Sight {
 #[derive(Clone)]
 pub struct Part {
     pub src: Source,
-    source_offset: f64,
+    pub(super) source_offset: f64,
     /// First and last-plus-one frame of each stretch used, on the source's own grid.
     pub pieces: Vec<(u64, u64)>,
     /// How many frames of the output it fills.
@@ -82,6 +83,8 @@ pub struct Work {
     pub keep_sound: bool,
     /// Everything that is heard has one channel, and so has what is made.
     pub mono: bool,
+    /// The language the input says its sound is in, for a track that is written anew.
+    pub language: Option<String>,
     pub did: Vec<String>,
     pub switches: super::speakers::Switches,
     pub caption_reports: Vec<serde_json::Value>,
@@ -223,7 +226,9 @@ fn clock(t: f64) -> String {
 /// The stretches that are asked for by their times, as they were said; none is all of it. The first and the last
 /// seconds are those of the stretches that were named, where some were.
 fn asked(w: &Wish, i: &Input, end: f64) -> Vec<(f64, f64)> {
-    let named = &i.only;
+    // `a.mp4@3-`: to its end
+    let close = |k: &(f64, f64)| (k.0, if k.1.is_finite() { k.1 } else { end.max(k.0) });
+    let named = &i.only.iter().map(close).collect::<Vec<_>>();
     if named.is_empty() {
         if let Some(n) = w.last {
             return vec![((end - n).max(0.0), end)];
@@ -312,6 +317,11 @@ fn stretches(
     did: &mut Vec<String>,
 ) -> Vec<(f64, f64)> {
     let end = src.seconds;
+    // with several files it is said which one is meant
+    let whose = match w.inputs.len() {
+        1 => String::new(),
+        _ => format!("{}: ", i.path),
+    };
     let mut kept = asked(w, i, end);
     if let Some(k) = kept.iter().find(|k| k.0 >= end) {
         die_hint(
@@ -337,19 +347,67 @@ fn stretches(
     if kept.is_empty() {
         kept.push((0.0, end));
     } else if kept.len() == 1 {
+        let (from, to) = (kept[0].0, kept[0].1.min(end));
+        let left = match (from > 0.05, to < end - 0.05) {
+            (true, true) => format!(
+                " (left out: its first {} and its last {})",
+                clock(from),
+                clock(end - to)
+            ),
+            (true, false) => format!(" (left out: its first {})", clock(from)),
+            (false, true) => format!(" (left out: its last {})", clock(end - to)),
+            _ => String::new(),
+        };
         did.push(format!(
-            "{} to {} of {}",
-            clock(kept[0].0),
-            clock(kept[0].1.min(end)),
+            "{whose}{} to {} of {}{left}",
+            clock(from),
+            clock(to),
             clock(end)
         ));
     } else {
-        did.push(format!("{} stretches of {}", kept.len(), clock(end)));
+        did.push(format!("{whose}{} stretches of {}", kept.len(), clock(end)));
     }
     if !w.cut.is_empty() {
+        let long =
+            |all: &[(f64, f64)]| all.iter().map(|k| k.1.min(end) - k.0.min(end)).sum::<f64>();
+        let before = long(&kept);
         kept = uncut(kept, w);
-        let out: f64 = w.cut.iter().map(|c| c.1.min(end) - c.0.min(end)).sum();
-        did.push(format!("took out {out:.1} s"));
+        let out = before - long(&kept);
+        did.push(format!("{whose}took out {out:.1} s"));
+    }
+    let held: Vec<(f64, f64)> = w
+        .protect
+        .iter()
+        .flat_map(|p| kept.iter().map(|k| (p.0.max(k.0), p.1.min(k.1).min(end))))
+        .filter(|p| p.1 - p.0 > 0.01)
+        .collect();
+    if let Some(p) = w
+        .protect
+        .iter()
+        .find(|p| !held.iter().any(|h| pace::meets(p, h)))
+    {
+        die_hint(
+            format!(
+                "--protect {} to {}: nothing of it is used of {}",
+                clock(p.0),
+                clock(p.1),
+                i.path
+            ),
+            if p.0 >= end {
+                "ffmpeg-skill probe FILE shows its length"
+            } else {
+                "it is counted in the seconds of the input, within what --from, --to, --only and --cut leave"
+            },
+        );
+    }
+    if src.sound && !held.is_empty() {
+        let all = held
+            .iter()
+            .map(|h| format!("{} to {}", clock(h.0), clock(h.1)));
+        did.push(format!(
+            "left as it is, silent or not: {}",
+            all.collect::<Vec<_>>().join(", ")
+        ));
     }
     let trims = w.trim && (ends.0 || ends.1);
     let said = if (w.no_pauses || trims) && src.sound {
@@ -371,6 +429,8 @@ fn stretches(
                 // the first sound keeps its beginning and the last one its end
                 let from = if ends.0 { first.0 - 0.1 } else { 0.0 }.max(0.0);
                 let to = if ends.1 { last.1 + 0.25 } else { end }.min(end);
+                let from = held.iter().fold(from, |t, h| t.min(h.0));
+                let to = held.iter().fold(to, |t, h| t.max(h.1));
                 kept = kept
                     .into_iter()
                     .map(|k| (k.0.max(from), k.1.min(to)))
@@ -393,7 +453,8 @@ fn stretches(
         }
     }
     let ums = if w.no_ums && src.sound {
-        ums(src, &kept)
+        let free = |u: &(f64, f64)| !held.iter().any(|h| pace::meets(h, u));
+        ums(src, &kept).into_iter().filter(free).collect()
     } else {
         vec![]
     };
@@ -408,17 +469,28 @@ fn stretches(
     } else if w.no_ums {
         note("nobody says um in it: none was taken out");
     }
+    if w.keep_moving && !src.meta["video"].is_object() {
+        die(format!(
+            "--keep-moving looks at the picture, and {} has none",
+            src.path
+        ));
+    }
     if w.no_pauses && src.sound {
         if said.is_empty() {
             note("there is nothing to hear in this sound: no pause was taken out");
         } else {
             let before: f64 = kept.iter().map(|k| k.1.min(end) - k.0).sum();
             let talk = pace::without(&said, &ums);
-            let talk = pace::keep(&talk, &ums, &[], end, &Pace::default());
+            let mut paced = pace::keep(&talk, &ums, &[], end, &Pace::default());
+            if w.keep_moving {
+                paced = with_moving(src, paced, &talk, &kept, &ums, &held, did);
+            }
+            paced = pace::guarded(paced, &held, &ums);
             kept = kept
                 .iter()
                 .flat_map(|k| {
-                    talk.iter()
+                    paced
+                        .iter()
                         .map(|t| (t.0.max(k.0), t.1.min(k.1)))
                         .collect::<Vec<_>>()
                 })
@@ -429,6 +501,91 @@ fn stretches(
         }
     }
     kept
+}
+
+/// `talk` and the pauses around it in which the picture changes. Only those in `kept` are looked at, and where
+/// somebody hesitates (`ums`) is no pause. `talk` reaches into the silence beside what is `said`: whether the picture
+/// changes is asked of the whole silence.
+fn with_moving(
+    src: &Source,
+    talk: Vec<(f64, f64)>,
+    said: &[(f64, f64)],
+    kept: &[(f64, f64)],
+    ums: &[(f64, f64)],
+    held: &[(f64, f64)],
+    did: &mut Vec<String>,
+) -> Vec<(f64, f64)> {
+    let ends = talk.iter().map(|t| t.0).chain([src.seconds]);
+    let starts = [0.0].into_iter().chain(talk.iter().map(|t| t.1));
+    let pauses: Vec<_> = starts
+        .zip(ends)
+        .flat_map(|p| kept.iter().map(move |k| (p.0.max(k.0), p.1.min(k.1))))
+        .filter(|p| p.1 - p.0 > 0.01)
+        .collect();
+    let pauses = pace::without(&pauses, ums);
+    let whole = |p: &(f64, f64)| {
+        let within = kept.iter().find(|k| k.0 <= p.0 && p.1 <= k.1).unwrap_or(p);
+        let heard = || said.iter().chain(ums);
+        let from = heard().map(|s| s.1).filter(|t| *t <= p.0);
+        let to = heard().map(|s| s.0).filter(|t| *t >= p.1);
+        (from.fold(within.0, f64::max), to.fold(within.1, f64::min))
+    };
+    let silences: Vec<_> = pauses.iter().map(whole).collect();
+    let Some(found) = moving(&src.path, &silences) else {
+        die(format!(
+            "--keep-moving: the picture of {} could not be read",
+            src.path
+        ));
+    };
+    // a screen that hangs while nobody speaks may be what the video is about: only somebody who knows it can say so
+    const LONG: f64 = 2.0;
+    let still = pauses.iter().zip(&found).filter(|(_, m)| m.is_none());
+    let still: Vec<_> = still.map(|(p, _)| *p).collect();
+    let mut still = pace::without(&still, held);
+    still.retain(|p| p.1 - p.0 >= LONG);
+    let stay: Vec<_> = pauses
+        .iter()
+        .zip(found)
+        .filter_map(|(p, m)| m.map(|_| *p))
+        .collect();
+    still.sort_by(|a, b| (b.1 - b.0).total_cmp(&(a.1 - a.0)));
+    if !still.is_empty() {
+        let more = if still.len() > 3 { ", ..." } else { "" };
+        still.truncate(3);
+        still.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let all = still.iter().map(|p| format!("{:.1}-{:.1}", p.0, p.1));
+        did.push(format!(
+            "silent and nothing moves, so taken out: {}{more} s. If the screen hangs there and that is to be seen: --protect FROM-TO",
+            all.collect::<Vec<_>>().join(", ")
+        ));
+    }
+    if stay.is_empty() {
+        did.push("the picture changes in none of the pauses".into());
+        return talk;
+    }
+    let said = stay
+        .iter()
+        .take(5)
+        .map(|m| format!("{} to {}", clock(m.0), clock(m.1)));
+    did.push(format!(
+        "left {} in which the picture changes: {}{}",
+        match stay.len() {
+            1 => "a pause".into(),
+            n => format!("{n} pauses"),
+        },
+        said.collect::<Vec<_>>().join(", "),
+        if stay.len() > 5 { ", ..." } else { "" }
+    ));
+    let mut all: Vec<_> = talk.into_iter().chain(stay).collect();
+    all.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut out: Vec<(f64, f64)> = vec![];
+    for t in all {
+        match out.last_mut() {
+            Some(last) if t.0 <= last.1 + 1e-6 => last.1 = last.1.max(t.1),
+            _ => out.push(t),
+        }
+    }
+    out
 }
 
 /// Where somebody only hesitates in the stretches that are used.
@@ -539,10 +696,18 @@ pub fn plan(w: &Wish) -> Work {
     let sources: Vec<Source> = w.inputs.iter().map(|i| Source::any(&i.path)).collect();
     let pictured = !matches!(kind, Kind::Sound | Kind::Words);
     if pictured && let Some(s) = sources.iter().find(|s| s.shown.0 == 0) {
-        die_hint(
-            format!("{} has no picture", s.path),
-            "a sound goes into .mp3, .m4a or .wav, or under a video with --audio",
-        );
+        let under = match &sources[..] {
+            // a picture and a song: what was meant is a picture as long as the song
+            [still, song] if still.still && song.shown.0 == 0 && song.seconds > 0.0 => format!(
+                "a picture that stands as long as the sound: ffmpeg-skill edit {}@0-{} --audio {} -o {}",
+                ffskill::py::shell_quote(&still.path),
+                ffskill::py::g(song.seconds.ceil()),
+                ffskill::py::shell_quote(&song.path),
+                ffskill::py::shell_quote(&output)
+            ),
+            _ => "a sound goes into .mp3, .m4a or .wav, or under a video with --audio".into(),
+        };
+        die_hint(format!("{} has no picture", s.path), under);
     }
     // the first input's frame and rate are the output's
     let lead = &sources[0];
@@ -601,7 +766,43 @@ pub fn plan(w: &Wish) -> Work {
         let mut n: u64 = pieces.iter().map(|p| p.1 - p.0).sum();
         if src.still && kind != Kind::Still {
             // a picture stands for three seconds, or as long as it is asked to
-            let long = i.only.first().map_or(3.0, |o| o.1 - o.0);
+            let long = i
+                .only
+                .first()
+                .map(|o| o.1 - o.0)
+                .filter(|l| l.is_finite())
+                .unwrap_or(3.0);
+            // alone with a sound, as long as the sound is more likely what was meant
+            if count == 1
+                && i.only.is_empty()
+                && let Some(f) = w.audio.as_ref().or(w.music.as_ref())
+            {
+                // a sound in the place of the picture's own begins later when asked; music does not. Of one that
+                // begins earlier only as much is read as the picture is long, and then its first part left out
+                let late = if w.audio.is_some() {
+                    w.delay.max(0.0)
+                } else {
+                    0.0
+                };
+                let sound = Source::any(f).seconds + late;
+                let stands = long / w.speed;
+                if sound > stands + 0.5 {
+                    let ends = [("--from", w.from.is_some()), ("--to", w.to.is_some())];
+                    let ends: Vec<&str> = ends.iter().filter(|e| e.1).map(|e| e.0).collect();
+                    let without = match ends.is_empty() {
+                        true => String::new(),
+                        false => format!(" and leave out {}", ends.join(" and ")),
+                    };
+                    note(format!(
+                        "{} stands for {} s and the sound goes on to {}: for all of it write {}@0-{}{without}",
+                        i.path,
+                        ffskill::py::g((stands * 10.0).round() / 10.0),
+                        clock(sound),
+                        ffskill::py::shell_quote(&i.path),
+                        ffskill::py::g((sound * w.speed).ceil())
+                    ));
+                }
+            }
             n = src.frame(long).max(1);
             pieces = vec![(0, n)];
         }
@@ -656,6 +857,7 @@ pub fn plan(w: &Wish) -> Work {
         caption_clock_mismatch: None,
         tracks: vec![],
         own_tracks: vec![],
+        language: None,
         switches: Default::default(),
         caption_reports: vec![],
         keep_picture: false,
@@ -717,6 +919,24 @@ fn channels(w: &Wish, work: &mut Work) {
         .map(|s| (s.path.as_str(), s.channels()))
         .collect();
     work.mono = !all.is_empty() && all.iter().all(|s| s.1 == 1);
+    let spoken = work.parts.iter().filter(|p| p.src.sound);
+    let mut languages: Vec<&str> = spoken
+        .map(|p| {
+            let said = p.src.meta["audio_streams"][0]["language"].as_str();
+            said.filter(|l| !l.is_empty()).unwrap_or("und")
+        })
+        .collect();
+    languages.sort_unstable();
+    languages.dedup();
+    match languages[..] {
+        ["und"] | [] => {}
+        [one] if w.audio.is_none() => work.language = Some(one.into()),
+        [_] => note("the sound is another file's now: the file no longer says its language"),
+        _ => note(format!(
+            "the inputs' sound is in several languages ({}): the file does not say one",
+            languages.join(", ")
+        )),
+    }
     if let Some((path, n)) = all.iter().find(|s| s.1 > 2) {
         note(format!(
             "the sound of {path} has {n} channels; what is made has two"
@@ -1106,6 +1326,23 @@ fn keep(w: &Wish, work: &mut Work) {
         && out::holds_sound(&work.output, &p.src);
 }
 
+/// That the whole picture is smaller than it was, or bigger, where its shape is the same.
+fn smaller((w, h): (f64, f64), (fw, fh): (f64, f64)) -> String {
+    let part = w / fw;
+    if (part - h / fh).abs() > 0.01 {
+        return String::new();
+    }
+    format!(
+        " (the whole picture {} {:.0}% as wide)",
+        if part < 1.0 {
+            "made smaller,"
+        } else {
+            "made bigger,"
+        },
+        part * 100.0
+    )
+}
+
 /// What was done, in the fewest words that tell it.
 fn say(w: &Wish, work: &mut Work) {
     let shown = turned(w, &work.parts[0].src);
@@ -1138,8 +1375,15 @@ fn say(w: &Wish, work: &mut Work) {
             Shown::All => String::new(),
         };
         did.push(format!(
-            "{}x{} from {}x{}{how}",
-            f.width, f.height, shown.0, shown.1
+            "{}x{} from {}x{}{how}{}",
+            f.width,
+            f.height,
+            shown.0,
+            shown.1,
+            smaller(
+                (f.width as f64, f.height as f64),
+                (shown.0 as f64, shown.1 as f64)
+            )
         ));
     }
     let one = |p: &Part| p.views.iter().all(|v| matches!(v.shown, Shown::All));
@@ -1160,6 +1404,34 @@ fn say(w: &Wish, work: &mut Work) {
     }
     if w.turn > 0 {
         did.push(format!("turned by {} degrees", w.turn));
+    }
+    let seen = !matches!(work.kind, Kind::Sound | Kind::Words);
+    for (asked, what) in [
+        (w.mirror.0, "left and right changed places"),
+        (w.mirror.1, "upside down"),
+        (w.gray, "black and white"),
+    ] {
+        if asked && seen {
+            did.push(what.into());
+        }
+    }
+    if let Some(src) = work.parts.first().map(|p| &p.src)
+        && w.fps.is_some()
+        && !src.still
+        && src.rate != work.frame.rate
+        && matches!(work.kind, Kind::Video | Kind::Gif)
+    {
+        let (to, from) = (work.frame.rate, src.rate);
+        let said =
+            |r: (u32, u32)| ffskill::py::g((r.0 as f64 / r.1 as f64 * 1000.0).round() / 1000.0);
+        did.push(format!(
+            "{} pictures a second from {}",
+            said(to),
+            said(from)
+        ));
+    }
+    if w.mute && work.kind == Kind::Video && work.parts.iter().any(|p| p.src.sound) {
+        did.push("without sound".into());
     }
     if w.speed != 1.0 {
         did.push(format!("{}x speed", ffskill::py::g(w.speed)));

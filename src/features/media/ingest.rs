@@ -39,6 +39,7 @@ fn walk(
     root: &str,
     parts: &mut Vec<String>,
     files: &mut BTreeMap<String, Vec<String>>,
+    folders: &mut Vec<Vec<String>>,
 ) -> Result<(), String> {
     check_path(root, false)?;
     if parts.len() > 64 {
@@ -63,7 +64,8 @@ fn walk(
         let kind = entry.file_type().map_err(|e| e.to_string())?;
         parts.push(name);
         if kind.is_dir() {
-            walk(&path, parts, files)?;
+            folders.push(parts.clone());
+            walk(&path, parts, files, folders)?;
         } else if kind.is_file() {
             if files.len() >= 100000 {
                 return Err("more than 100000 source files".into());
@@ -191,19 +193,28 @@ pub(super) fn tree(src: &str, out: &str, p: &Map<String, Value>) -> Answer {
         return Err("refusing to replace existing history or manifest".into());
     }
     let mut inventory = BTreeMap::new();
-    walk(src, &mut vec![], &mut inventory)?;
+    let mut folders = vec![];
+    walk(src, &mut vec![], &mut inventory, &mut folders)?;
     if inventory.is_empty() {
         return Err("empty source card".into());
     }
     let now = utc_now();
     if Path::new(out).is_dir() {
         let mut prior = BTreeMap::new();
-        walk(out, &mut vec![], &mut prior)?;
+        walk(out, &mut vec![], &mut prior, &mut vec![])?;
         if prior.keys().any(|k| !resume || !inventory.contains_key(k)) {
             return Err("destination is not empty or has unrelated files".into());
         }
     }
     directory(out)?;
+    // Empty folders as well: a card is told by them.
+    for parts in &folders {
+        let mut path = out.to_owned();
+        for part in parts {
+            path = os::path_join(&path, part);
+            directory(&path)?;
+        }
+    }
     let mut rows = String::new();
     let mut entries = vec![];
     let mut reused = 0;
@@ -235,13 +246,36 @@ pub(super) fn tree(src: &str, out: &str, p: &Map<String, Value>) -> Answer {
         if actual != sha || id != read_id || size != bytes {
             return Err(format!("destination readback mismatch: {key}"));
         }
+        // The day it was shot is often written nowhere else.
+        if let Ok(shot) = fs::metadata(&input).and_then(|m| m.modified()) {
+            files::dated(Path::new(&output), shot);
+        }
         write!(rows,r#"<hash><path size="{size}" lastmodificationdate="{mtime}">{}</path><c4 action="original">{id}</c4></hash>"#,xml(key)).unwrap();
         entries.push(json!({"path":key,"size":size,"sha256":sha,"mtime":mtime}));
     }
     let mut latest = BTreeMap::new();
-    walk(src, &mut vec![], &mut latest)?;
-    if latest != inventory {
+    let mut now_there = vec![];
+    walk(src, &mut vec![], &mut latest, &mut now_there)?;
+    folders.sort();
+    now_there.sort();
+    if latest != inventory || now_there != folders {
         return Err("source inventory changed during copy".into());
+    }
+    // Two folders whose names differ in case alone are one on a disk that does not tell them apart. Such a disk may
+    // also write a name in other code points than it was given: the folder is asked for, and not its name.
+    let mut made = std::collections::BTreeSet::new();
+    for parts in &folders {
+        let path = parts
+            .iter()
+            .fold(out.to_owned(), |p, part| os::path_join(&p, part));
+        let there =
+            os::file_id(&path).ok_or_else(|| format!("{path}: the copied folder is not there"))?;
+        if !made.insert(there) {
+            return Err(format!(
+                "the destination cannot hold the folder {} beside another of nearly the same name",
+                parts.join("/")
+            ));
+        }
     }
     let manifest = json!({"schema":"ingest/manifest@1","tool":concat!("ffmpeg-skill ",env!("CARGO_PKG_VERSION")),"source":src,"created_at":now,"hash":"sha256","files":entries});
     check_path(&dir, true)?;

@@ -127,7 +127,10 @@ pub fn emoji_clusters(text: &[char]) -> Vec<(usize, Vec<char>)> {
                 && at(j + 1).is_some_and(|m| !tail(m) && (is_emoji(m) || by_default(m)))
             {
                 j += 2;
-            } else if j == start + 1 && regional(c) && regional(n) {
+            } else if j == start + 1 && regional(c) && regional(n)
+                || c == '\u{1f3f4}' && ('\u{e0020}'..='\u{e007f}').contains(&n)
+            {
+                // the flag of a country, or the black one with the letters of a part of one
                 j += 1;
             } else {
                 break;

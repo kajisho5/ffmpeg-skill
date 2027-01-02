@@ -12,6 +12,7 @@ pub const ABOUT: &[(&str, &str)] = &[
     ("make short", "Somebody talking becomes a vertical clip: ums and pauses out, face in the frame, captions on the words"),
     ("review", "The same by hand, in the browser: strike a word and the picture is cut"),
     ("setup", "Put the program and its skill where your agents find them, and get FFmpeg; `setup speech`: the model that hears words"),
+    ("update", "The newest version in the place of this one, program and instructions together; --rollback goes back, --auto on does it once a day"),
     ("doctor", "What works on this machine, and what to run for what does not"),
     ("mcp", "The same for an app without a shell: an MCP server on stdin and stdout"),
     ("audio", "Clean up a voice, lay music under it, change level, fades, pan and channels"),
@@ -42,7 +43,7 @@ pub const ABOUT: &[(&str, &str)] = &[
     ("pad", "Black and silence before or after a clip"),
     ("probe", "What a file is: length, size, rate, codecs, colour, keyframes"),
     ("proxy", "A small copy to work with"),
-    ("redact", "Blur, pixelate or fill in a rectangle"),
+    ("redact", "Hide faces, words or a rectangle"),
     ("render", "A whole edit, written down in one project file"),
     ("report", "A page about a delivery: before and after, loudness, checks, commands"),
     ("reverse", "Play backwards, the sound too"),
@@ -75,6 +76,7 @@ pub const SETTINGS: &[(&str, &str)] = &[
     ("FFMPEG_SKILL_HYPERFRAMES_CLI", "Absolute path to a trusted hyperframes.mjs entry point for rendering"),
     ("FFMPEG_SKILL_MODELS", "Where the speech models lie"),
     ("FFMPEG_SKILL_LISTENER", "Another program that listens in place of the model ffmpeg-skill brings, as its command line: `whisper-cli -m small.bin -ojf -of {out} -l {language:auto} -f {wav}` ([more](docs/listeners.md))"),
+    ("FFMPEG_SKILL_RELEASES", "Where `update` gets a new version from, in place of GitHub: an `https://` or `file://` address of a copy laid out the same way"),
     ("FFMPEG_SKILL_USAGE_LOG", "`1`, or a file of your own: a line for each run, which `doctor --usage` counts. Nothing is recorded unless it is set"),
 ];
 

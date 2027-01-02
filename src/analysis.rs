@@ -267,18 +267,30 @@ pub fn decode_pcm_mono_checked(
     seconds: Option<f64>,
     start: f64,
 ) -> Vec<f64> {
-    decoded(path, rate, seconds, start).unwrap_or_else(|stderr| {
-        let err = stderr.trim();
-        let mut opts = DieOpts::default();
-        if let Some((reason, hint, details)) = crate::runner::classify_ffmpeg_failure(err) {
-            (opts.reason, opts.hint, opts.details) = (Some(reason), Some(hint), Some(details));
-        }
-        die_with(
-            "ffmpeg",
-            format!("could not decode audio from {path}:\n{err}"),
-            opts,
-        )
-    })
+    decoded(path, rate, seconds, start).unwrap_or_else(|stderr| undecoded(path, &stderr))
+}
+
+fn undecoded(path: &str, stderr: &str) -> ! {
+    let err = stderr.trim();
+    let mut opts = DieOpts::default();
+    if let Some((reason, hint, details)) = crate::runner::classify_ffmpeg_failure(err) {
+        (opts.reason, opts.hint, opts.details) = (Some(reason), Some(hint), Some(details));
+    }
+    die_with(
+        "ffmpeg",
+        format!("could not decode audio from {path}:\n{err}"),
+        opts,
+    )
+}
+
+/// The whole sound as it is decoded, two bytes a sample; a file that cannot be decoded ends the run.
+pub fn decode_whole(path: &str, track: &str, rate: i64) -> Vec<i16> {
+    let mut all = vec![];
+    let ran = stream_pcm(path, track, rate, |piece| all.extend_from_slice(piece));
+    match ran {
+        Ok(()) => all,
+        Err(stderr) => undecoded(path, &stderr),
+    }
 }
 
 /// decode_pcm_mono(path, rate, seconds=, start=, check=False)
@@ -298,6 +310,82 @@ pub fn decode_channel(
     start: f64,
     channel: Option<usize>,
 ) -> Result<Vec<f64>, String> {
+    let out = run_analysis(
+        pcm_call(path, PROBED_AUDIO, rate, seconds, start, channel),
+        false,
+        false,
+    );
+    if out.code != 0 || out.raw.is_empty() {
+        return Err(out.stderr);
+    }
+    let samples = out.raw.as_chunks::<2>().0.iter();
+    Ok(samples
+        .map(|b| i16::from_le_bytes(*b) as f64 / 32768.0)
+        .collect())
+}
+
+/// A length of a block in samples, and what is done with every block.
+pub type Reader<'a> = (usize, &'a mut dyn FnMut(&[f64]));
+
+/// What [`decode_pcm_mono`] gives, handed over in blocks, so that a long recording is never held whole. Each
+/// of `readers` is a block length in samples and what is done with every block; the last may be shorter.
+/// False when the file cannot be decoded: what was handed over is then no measurement.
+pub fn read_pcm_mono(path: &str, rate: i64, readers: &mut [Reader]) -> bool {
+    let mut held: Vec<Vec<f64>> = readers.iter().map(|_| vec![]).collect();
+    let ran = stream_pcm(path, PROBED_AUDIO, rate, |piece| {
+        let samples: Vec<f64> = piece.iter().map(|s| *s as f64 / 32768.0).collect();
+        for ((step, each), held) in readers.iter_mut().zip(&mut held) {
+            held.extend_from_slice(&samples);
+            let whole = held.len() / *step * *step;
+            held[..whole].chunks(*step).for_each(&mut **each);
+            held.drain(..whole);
+        }
+    });
+    for ((_, each), held) in readers.iter_mut().zip(&held) {
+        if !held.is_empty() {
+            each(held);
+        }
+    }
+    ran.is_ok()
+}
+
+/// An audio track as mono samples, a piece at a time, or what ffmpeg says when there are none.
+fn stream_pcm(
+    path: &str,
+    track: &str,
+    rate: i64,
+    mut each: impl FnMut(&[i16]),
+) -> Result<(), String> {
+    let cmd = guard_input_names(pcm_call(path, track, rate, None, 0.0, None));
+    refuse_url_media(&cmd);
+    let limit = limit_for(&cmd);
+    let mut any = false;
+    let ran = crate::runner::stream_whole(&cmd, 1 << 16, limit, |piece| {
+        any = true;
+        let samples = piece.as_chunks::<2>().0.iter();
+        let samples: Vec<i16> = samples.map(|b| i16::from_le_bytes(*b)).collect();
+        each(&samples);
+        true
+    });
+    let Some(out) = ran else {
+        timed_out(&cmd, limit.unwrap_or(0.0))
+    };
+    if out.code == 0 && any {
+        Ok(())
+    } else {
+        Err(out.stderr)
+    }
+}
+
+/// The call that decodes an audio track (`a:0`) to mono samples on the clock of the file.
+fn pcm_call(
+    path: &str,
+    track: &str,
+    rate: i64,
+    seconds: Option<f64>,
+    start: f64,
+    channel: Option<usize>,
+) -> Vec<String> {
     crate::planfile::reads(path);
     let ffmpeg = require_tool("ffmpeg");
     let pan = channel
@@ -325,7 +413,7 @@ pub fn decode_channel(
     cmd.extend(
         [
             "-map",
-            &format!("0:{PROBED_AUDIO}"),
+            &format!("0:{track}"),
             "-vn",
             "-af",
             &format!("asetpts=PTS-{origin:.6}/TB,aresample=async=1:first_pts=0{pan}"),
@@ -340,23 +428,17 @@ pub fn decode_channel(
         .iter()
         .map(|s| s.to_string()),
     );
-    let out = run_analysis(cmd, false, false);
-    if out.code != 0 || out.raw.is_empty() {
-        return Err(out.stderr);
-    }
-    let samples = out.raw.as_chunks::<2>().0.iter();
-    Ok(samples
-        .map(|b| i16::from_le_bytes(*b) as f64 / 32768.0)
-        .collect())
+    cmd
 }
 
 /// rms_envelope(samples, step): RMS per block of `step` samples, the short tail block kept.
 pub fn rms_envelope(samples: &[f64], step: usize) -> Vec<f64> {
     let step = step.max(1);
-    samples
-        .chunks(step)
-        .map(|block| (block.iter().fold(0.0, |s, x| s + x * x) / block.len() as f64).sqrt())
-        .collect()
+    samples.chunks(step).map(rms).collect()
+}
+
+pub fn rms(block: &[f64]) -> f64 {
+    (block.iter().fold(0.0, |s, x| s + x * x) / block.len() as f64).sqrt()
 }
 
 /// decode_gray_frames(path, fps, w, h, start=, seconds=, check=False): 8-bit grey frames.
@@ -571,7 +653,7 @@ pub fn chars_upto(s: &str, n: usize) -> String {
 
 /// emit.input_length(): an input's length; an unread one is refused.
 pub fn input_length(meta: &Value, path: &str) -> f64 {
-    let length = meta["duration"].as_f64();
+    let length = crate::probe::played(meta);
     let fmt = meta["format"].as_str().unwrap_or("");
     let still = fmt == "image2" || fmt.ends_with("_pipe");
     if length.is_none() && !truthy(&meta["dry_run"]) && !still {

@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 976" width="860" height="976" role="img" aria-label="Made, of 16: 5.8.0 13, 5.11.0 in work 13, 5.11.0 15, 5.13.0 in work 15, 5.13.0 16, 5.14.0 16; Calls that were refused: 5.8.0 7, 5.11.0 in work 1, 5.11.0 2, 5.13.0 in work 0, 5.13.0 3, 5.14.0 2; Turns until the answer: 5.8.0 44, 5.11.0 in work 36, 5.11.0 31, 5.13.0 in work 31, 5.13.0 35, 5.14.0 26; Time: 5.8.0 206 s, 5.11.0 in work 141 s, 5.11.0 171 s, 5.13.0 in work 134 s, 5.13.0 139 s, 5.14.0 204 s; Cost: 5.8.0 $0.32, 5.11.0 in work $0.28, 5.11.0 $0.27, 5.13.0 in work $0.22, 5.13.0 $0.24, 5.14.0 $0.20">
+<style>
+text{font:14px system-ui,-apple-system,"Segoe UI",sans-serif;fill:#57606a}
+.h{font-size:17px;font-weight:600;fill:#1f2328} .t{font-weight:600;fill:#1f2328} .v{font-weight:600;fill:#1f2328} .m{font-size:13px}
+.bg{fill:#fff} .was{fill:#afb8c1} .now{fill:#0969da}
+@media (prefers-color-scheme:dark){text{fill:#9198a1} .h,.t,.v{fill:#f0f6fc} .bg{fill:#0d1117} .was{fill:#4b535d} .now{fill:#4493f8}}
+</style>
+<rect class="bg" width="860" height="976" rx="8"/>
+<text x="24" y="34" class="h">Claude Haiku 4.5, effort medium: the first three requests, one run with each version</text>
+<text x="24" y="79" class="t">Made, of 16</text><text x="24" y="97" class="m">more is better</text>
+<text x="290" y="77" class="m" text-anchor="end">5.8.0</text><path class="was" d="M300 64h353.5a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-353.5z"/><text x="665.5" y="77" class="m">13</text>
+<text x="290" y="103" class="m" text-anchor="end">5.11.0 in work</text><path class="was" d="M300 90h353.5a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-353.5z"/><text x="665.5" y="103" class="m">13</text>
+<text x="290" y="129" class="m" text-anchor="end">5.11.0</text><path class="was" d="M300 116h408.5a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-408.5z"/><text x="720.5" y="129" class="m">15</text>
+<text x="290" y="155" class="m" text-anchor="end">5.13.0 in work</text><path class="was" d="M300 142h408.5a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-408.5z"/><text x="720.5" y="155" class="m">15</text>
+<text x="290" y="181" class="m" text-anchor="end">5.13.0</text><path class="was" d="M300 168h436.0a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-436.0z"/><text x="748.0" y="181" class="m">16</text>
+<text x="290" y="207" class="m" text-anchor="end">5.14.0</text><path class="now" d="M300 194h436.0a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-436.0z"/><text x="748.0" y="207" class="v">16</text>
+<text x="24" y="257" class="t">Calls that were refused</text><text x="24" y="275" class="m">fewer is better</text>
+<text x="290" y="255" class="m" text-anchor="end">5.8.0</text><path class="was" d="M300 242h436.0a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-436.0z"/><text x="748.0" y="255" class="m">7</text>
+<text x="290" y="281" class="m" text-anchor="end">5.11.0 in work</text><path class="was" d="M300 268h58.9a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-58.9z"/><text x="370.9" y="281" class="m">1</text>
+<text x="290" y="307" class="m" text-anchor="end">5.11.0</text><path class="was" d="M300 294h121.7a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-121.7z"/><text x="433.7" y="307" class="m">2</text>
+<text x="290" y="333" class="m" text-anchor="end">5.13.0 in work</text><text x="311.0" y="333" class="m">0</text>
+<text x="290" y="359" class="m" text-anchor="end">5.13.0</text><path class="was" d="M300 346h184.6a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-184.6z"/><text x="496.6" y="359" class="m">3</text>
+<text x="290" y="385" class="m" text-anchor="end">5.14.0</text><path class="now" d="M300 372h121.7a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-121.7z"/><text x="433.7" y="385" class="v">2</text>
+<text x="24" y="435" class="t">Turns until the answer</text><text x="24" y="453" class="m">fewer is better</text>
+<text x="290" y="433" class="m" text-anchor="end">5.8.0</text><path class="was" d="M300 420h436.0a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-436.0z"/><text x="748.0" y="433" class="m">44</text>
+<text x="290" y="459" class="m" text-anchor="end">5.11.0 in work</text><path class="was" d="M300 446h356.0a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-356.0z"/><text x="668.0" y="459" class="m">36</text>
+<text x="290" y="485" class="m" text-anchor="end">5.11.0</text><path class="was" d="M300 472h306.0a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-306.0z"/><text x="618.0" y="485" class="m">31</text>
+<text x="290" y="511" class="m" text-anchor="end">5.13.0 in work</text><path class="was" d="M300 498h306.0a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-306.0z"/><text x="618.0" y="511" class="m">31</text>
+<text x="290" y="537" class="m" text-anchor="end">5.13.0</text><path class="was" d="M300 524h346.0a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-346.0z"/><text x="658.0" y="537" class="m">35</text>
+<text x="290" y="563" class="m" text-anchor="end">5.14.0</text><path class="now" d="M300 550h256.0a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-256.0z"/><text x="568.0" y="563" class="v">26</text>
+<text x="24" y="613" class="t">Time</text><text x="24" y="631" class="m">less is better</text>
+<text x="290" y="611" class="m" text-anchor="end">5.8.0</text><path class="was" d="M300 598h436.0a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-436.0z"/><text x="748.0" y="611" class="m">206 s</text>
+<text x="290" y="637" class="m" text-anchor="end">5.11.0 in work</text><path class="was" d="M300 624h297.2a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-297.2z"/><text x="609.2" y="637" class="m">141 s</text>
+<text x="290" y="663" class="m" text-anchor="end">5.11.0</text><path class="was" d="M300 650h361.2a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-361.2z"/><text x="673.2" y="663" class="m">171 s</text>
+<text x="290" y="689" class="m" text-anchor="end">5.13.0 in work</text><path class="was" d="M300 676h282.2a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-282.2z"/><text x="594.2" y="689" class="m">134 s</text>
+<text x="290" y="715" class="m" text-anchor="end">5.13.0</text><path class="was" d="M300 702h292.9a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-292.9z"/><text x="604.9" y="715" class="m">139 s</text>
+<text x="290" y="741" class="m" text-anchor="end">5.14.0</text><path class="now" d="M300 728h431.7a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-431.7z"/><text x="743.7" y="741" class="v">204 s</text>
+<text x="24" y="791" class="t">Cost</text><text x="24" y="809" class="m">less is better</text>
+<text x="290" y="789" class="m" text-anchor="end">5.8.0</text><path class="was" d="M300 776h436.0a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-436.0z"/><text x="748.0" y="789" class="m">$0.32</text>
+<text x="290" y="815" class="m" text-anchor="end">5.11.0 in work</text><path class="was" d="M300 802h377.2a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-377.2z"/><text x="689.2" y="815" class="m">$0.28</text>
+<text x="290" y="841" class="m" text-anchor="end">5.11.0</text><path class="was" d="M300 828h363.6a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-363.6z"/><text x="675.6" y="841" class="m">$0.27</text>
+<text x="290" y="867" class="m" text-anchor="end">5.13.0 in work</text><path class="was" d="M300 854h298.0a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-298.0z"/><text x="610.0" y="867" class="m">$0.22</text>
+<text x="290" y="893" class="m" text-anchor="end">5.13.0</text><path class="was" d="M300 880h321.2a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-321.2z"/><text x="633.2" y="893" class="m">$0.24</text>
+<text x="290" y="919" class="m" text-anchor="end">5.14.0</text><path class="now" d="M300 906h266.6a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-266.6z"/><text x="578.6" y="919" class="v">$0.20</text>
+<text x="24" y="962" class="m">One run each: small differences in time and cost can be chance. Other tests ran beside 5.14.0, which cost it time.</text>
+</svg>

@@ -639,6 +639,17 @@ const ALSO: [(&str, &str); 8] = [
 ];
 
 /// Parse argv as the tool's argparse would; `opts` is every option in the parser's order.
+/// The option a word of the command line names: `--senten` is `--sentences`, as parse() reads it.
+pub fn full_name(opts: &[Opt], word: &str) -> String {
+    let all = || opts.iter().flat_map(|o| o.names.iter().copied());
+    let mut begins =
+        all().filter(|n| word.len() > 2 && word.starts_with("--") && n.starts_with(word));
+    match (all().any(|n| n == word), begins.next(), begins.next()) {
+        (false, Some(only), None) => only.to_string(),
+        _ => word.to_string(),
+    }
+}
+
 pub fn parse(tool: &str, opts: &[Opt]) -> Parsed {
     parse_opts(tool, opts, true, &[])
 }

@@ -49,8 +49,10 @@ const DRAWN: &[&str] = &[
     "letters_at",
     "letters_ink",
     "letters_size",
+    "downwards",
     "logo",
     "logo_at",
+    "logo_size",
 ];
 const FADE: &[&str] = &["fade", "fade_in", "fade_out"];
 const SOUND: &[&str] = &[
@@ -182,6 +184,10 @@ impl Call {
         if picture && (self.has(DRAWN) || self.has(FADE)) || next.has(DRAWN) && self.has(FADE) {
             return None;
         }
+        // whether the picture changes in a pause is asked of what the first call made
+        if next.has(&["keep_moving"]) && (shaped(self) || self.has(COLOUR)) {
+            return None;
+        }
         // two sizes one after the other are rounded twice, and any other two depend on which came first
         if both(SHAPE) || shaped(self) && shaped(next) {
             return None;
@@ -254,10 +260,16 @@ impl Call {
             "letters_at",
             "letters_ink",
             "letters_size",
+            "downwards",
             "old_captions",
             "captions_to",
         ];
         if both(written) || both(looks) {
+            return None;
+        }
+        // columns make room for a logo of the same call only
+        let beside = |a: &Call, b: &Call| a.has(&["downwards"]) && b.has(&["logo"]);
+        if beside(self, next) || beside(next, self) {
             return None;
         }
         let same = |w: &(&str, _)| next.has(&[w.0]) && w.0 != "tags";
@@ -377,11 +389,19 @@ pub fn begin(words: &[String], w: &Wish, work: &Work) -> Option<Way> {
     let Some(all) = before() else {
         return Some(alone);
     };
-    if mine > 0 && all.encodes > 1 {
+    let out = ffskill::runner::realpath(&work.output);
+    // over one of its own inputs that call could not be made
+    let over = all
+        .call
+        .inputs
+        .iter()
+        .any(|i| ffskill::runner::realpath(i) == out);
+    if mine > 0 && all.encodes > 1 && !over {
         ffskill::state::note(format!(
-            "{} was made by edit: one call does all of it, and encodes the picture once instead of {} times: {}",
+            "{} was made by edit: one call does all of it, and encodes the picture once instead of {} times: {} --overwrite",
             w.inputs[0].path,
             all.encodes,
+            // the file is there now
             all.call.said(&work.output)
         ));
     }
@@ -560,6 +580,8 @@ mod tests {
         for (one, other) in [
             ("--title Hi", "--frame 9:16"),
             ("--title Hi", "--gray"),
+            ("--text 12 --text-vertical", "--logo in.mp4"),
+            ("--logo in.mp4", "--text 12 --text-vertical"),
             ("--fade 1", "--title Hi"),
             ("--fade 1", "--cut 1-2"),
             ("--cut 1-2", "--from 3"),
@@ -593,6 +615,7 @@ mod tests {
             ("--for reels", "--fade 1"),
             ("--fade 1", "--lufs -14"),
             ("--text A --text-at top", "--text B"),
+            ("--text A --text-vertical", "--title B"),
             ("--tag a=b", "--no-tags"),
             ("--title A", "--title B"),
         ] {

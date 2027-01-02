@@ -27,11 +27,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # a push goes out only while the version it names is one that can be installed: release.yml starts this for a new one
+      # it goes out only while the version it names is one that can be installed: release.yml starts this for a new one
       - id: out
         run: |
           tag="refs/tags/v$(python3 npm/manifests.py --check)"
-          if [ "$GITHUB_EVENT_NAME" != push ] || [ -n "$(git ls-remote origin "$tag")" ]; then echo "go=true"; else echo "go=false"; fi | tee -a "$GITHUB_OUTPUT"
+          if [ -n "$(git ls-remote origin "$tag")" ]; then echo "go=true"; else echo "go=false"; fi | tee -a "$GITHUB_OUTPUT"
       - run: python3 site/build.py _site
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
         if: steps.out.outputs.go == 'true'

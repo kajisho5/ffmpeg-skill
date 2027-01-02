@@ -71,7 +71,7 @@ pub(super) fn apply(inputs: &[String], out: &str, params: &Value) -> Answer {
     {
         let spec = stage.file("eq.json");
         files::own(&spec, eq["eq_file"].to_string()).map_err(|e| e.to_string())?;
-        path = stage.file("equalised.wav");
+        path = stage.file(&format!("equalised{BETWEEN_STEPS}"));
         audio(vec![target.clone(), "--eq-file".into(), spec], &path)?;
     }
     let adjusted = read(&path, None)?;

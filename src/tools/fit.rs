@@ -1311,6 +1311,10 @@ pub fn main() {
                     regridded = true;
                 }
                 if has_audio {
+                    // atempo leaves the time before a sound that starts late as long as it was.
+                    if stream_starts(&meta).1 > 1e-3 {
+                        af.push("aresample=async=1:first_pts=0".into());
+                    }
                     af.push(atempo_chain(factor, rate.unwrap_or(0)));
                 }
             }
@@ -1333,7 +1337,9 @@ pub fn main() {
             };
             kept = Some((start, target));
             let m = seek_margin(&meta, round_to(start, 3));
-            if round_to(start, 3) > 0.0 {
+            if round_to(start, 3) - m > 0.0
+                || (round_to(start, 3) > 0.0 && crate::decision::late_picture(&meta) == 0.0)
+            {
                 pre_input.extend(["-ss".into(), format!("{:.3}", start - m)]);
             }
             let keep = if rate.is_none() && fps.is_none() && !from_center {
@@ -1692,7 +1698,18 @@ pub fn main() {
         ("out", fade_out, out_seek + (total - fade_out).max(0.0)),
     ] {
         if secs > 0.0 && total > 0.0 {
-            vf.push(format!("fade=t={kind}:st={:.3}:d={}", at.max(0.0), g(secs)));
+            // a picture that comes later than the sound comes up from its own beginning
+            let late = crate::decision::late_picture(&meta) - kept.map_or(0.0, |k| k.0);
+            let seen = if kind == "in" {
+                at + late.max(0.0) / factor
+            } else {
+                at
+            };
+            vf.push(format!(
+                "fade=t={kind}:st={:.3}:d={}",
+                seen.max(0.0),
+                g(secs)
+            ));
             if has_audio {
                 af.push(format!(
                     "afade=t={kind}:st={:.3}:d={}",
@@ -1767,7 +1784,7 @@ pub fn main() {
             kept.map(|_| target + chap_lead),
         );
     }
-    let dropped = if retimed || pre_input.iter().any(|x| x == "-ss") {
+    let dropped = if retimed || out_seek > 0.0 {
         let mut c = cmd.clone();
         c.push(output.clone());
         run_ffmpeg(c, true);

@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>One question</title>
+<style>
+:root{--ink:#101013;--panel:#17171b;--raise:#24242c;--line:#2c2c35;--text:#f4f4f5;--soft:#a8a8b3;--lit:#ffd60a;--wash:#4a430f;--onlit:#16161a;--bad:#ff7566;
+  --sans:Inter,"Inter Variable","SF Pro Text",-apple-system,"Segoe UI","Hiragino Sans","Hiragino Kaku Gothic ProN","Yu Gothic UI","Noto Sans JP",system-ui,sans-serif}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;min-height:100dvh;display:flex;flex-direction:column;background:var(--ink);color:var(--text);font:15px/1.5 var(--sans);-webkit-font-smoothing:antialiased;overflow-wrap:anywhere}
+button,input{font:inherit;color:inherit}
+button{background:none;border:0;padding:0;cursor:pointer}
+button:disabled{opacity:.5;cursor:default}
+main{flex:1;width:100%;max-width:780px;margin:0 auto;padding:28px 20px;display:flex;flex-direction:column;gap:20px}
+h1{font-size:24px;line-height:1.35;margin:0;text-wrap:balance}
+h1 small{display:block;font-size:15px;font-weight:400;color:var(--soft);margin-top:4px;text-wrap:wrap}
+h2{font-size:18px;margin:10px 0 0}
+.picks{display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));gap:16px}
+.picks.one{max-width:260px}
+.pick{display:flex;flex-direction:column;gap:8px;border-radius:14px;padding:8px;background:var(--panel);outline:2px solid var(--line);cursor:pointer}
+.one .pick{cursor:default}
+.pick:has(:checked){outline:3px solid var(--lit);background:var(--wash)}
+.pick:has(input:focus-visible){box-shadow:0 0 0 6px #fff}
+input[type=radio]{position:absolute;opacity:0;pointer-events:none}
+.shot{position:relative;border-radius:10px;overflow:hidden;background:#000;display:grid}
+.shot canvas{display:block;width:100%}
+.shot button{position:absolute;inset:calc(50% - 26px) auto auto calc(50% - 26px);width:52px;height:52px;border-radius:50%;background:#f4f4f5e6;color:var(--ink);display:grid;place-items:center}
+.shot.on button{opacity:0}.shot.on:hover button,.shot.on button:focus-visible{opacity:1}
+.shot svg{width:20px;height:20px;fill:currentColor}
+.pick b{font-size:16px;line-height:1.4}
+.pick span{font-size:14px;color:var(--soft)}
+.pick:has(:checked) span{color:#d9d2ab}
+.odd{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding:12px 0;border-top:1px solid var(--line);font-size:16px}
+.odd p{margin:0;flex:1 1 240px}
+.odd mark{background:var(--wash);color:inherit;border-radius:4px;padding:1px 3px}
+.odd.cut mark{text-decoration:line-through 2px var(--lit)}
+.two{display:flex;background:var(--raise);border-radius:10px;padding:3px}
+.two label{display:grid;place-items:center;min-height:44px;padding:0 20px;border-radius:8px;cursor:pointer;font-weight:600}
+.two label:has(:checked){background:var(--text);color:var(--ink)}
+.two label:has(:focus-visible){outline:3px solid var(--lit);outline-offset:2px}
+:focus-visible{outline:3px solid var(--lit);outline-offset:2px}
+.go{position:sticky;bottom:0;background:var(--panel);border-top:1px solid var(--line);padding:12px 20px calc(12px + env(safe-area-inset-bottom,0px))}
+.go div{max-width:740px;margin:0 auto;display:flex;flex-wrap:wrap;gap:10px}
+.go input{flex:1 1 220px;min-height:48px;border-radius:10px;border:1px solid #6b6b78;background:var(--raise);padding:0 14px;font-size:16px}
+.go button{min-height:48px;padding:0 22px;border-radius:10px;font-weight:700;background:var(--raise)}
+.go .main{background:var(--lit);color:var(--onlit)}
+#note{margin:0;color:var(--soft)}#note.bad{color:var(--bad)}
+.end{margin:auto;text-align:center;max-width:26em}.end p{color:var(--soft);font-size:17px}
+@media(max-width:560px){main{padding:18px 14px;gap:16px}.picks{gap:8px}.pick{padding:5px}.pick b{font-size:14px}.pick span{font-size:13px}.shot button{inset:calc(50% - 22px) auto auto calc(50% - 22px);width:44px;height:44px}.shot svg{width:16px;height:16px}.go{padding-inline:14px}.go input{flex-basis:100%}.go button{flex:1}}
+</style>
+</head>
+<body>
+<main id="ask"></main>
+<form class="go" id="go"><div><input id="wish" maxlength="2000" autocomplete="off"><button type="button" id="leave"></button><button class="main" id="on"></button></div></form>
+<video id="v0" playsinline preload="auto" hidden></video><video id="v1" playsinline preload="auto" muted hidden></video><video id="v2" playsinline preload="auto" muted hidden></video>
+<script>
+'use strict';
+const DATA = /*DATA*/null;
+const JA = (navigator.language || '').startsWith('ja');
+const say = (en, ja) => JA ? ja : en;
+const $ = id => document.getElementById(id);
+const el = (tag, props = {}, ...inside) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k.startsWith('on')) e[k] = v; else e.setAttribute(k, v === true ? '' : v);
+  }
+  e.append(...inside.filter(x => x !== null && x !== undefined && x !== false));
+  return e;
+};
+const PLAY = 'M4 2l14 8-14 8z', STOP = 'M4 3h4v14H4zM12 3h4v14h-4z';
+const icon = d => { const t = el('span'); t.innerHTML = `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="${d}"/></svg>`; return t.firstChild; };
+const ask = async (path, body) => {
+  const r = await fetch(path, {method: 'POST', body: JSON.stringify(body)});
+  if (!r.ok) throw new Error(await r.text());
+  const v = await r.json();
+  if (v.error) throw new Error(v.error);
+  return v;
+};
+document.documentElement.lang = JA ? 'ja' : 'en';
+document.title = say('One question', '1つだけ聞かせてください');
+
+const V = [$('v0'), $('v1')], fps = DATA.rate[0] / DATA.rate[1];
+const cut = new Set(DATA.unsure.keys());
+let picked = 0, plans = [], id = 0, cards = [], now = null, over = false;
+
+/* ---------- the question ---------- */
+const many = DATA.openings.length > 0;
+const list = many ? DATA.openings : [{}];
+const note = el('p', {id: 'note', role: 'status'});
+function build() {
+  cards = list.map((o, i) => {
+    const canvas = el('canvas', {width: 9, height: 16});
+    const name = o.title || (o.words ? say(`“${o.words}…”`, `「${o.words}…」`) : say('The clip', '動画'));
+    const button = el('button', {type: 'button', 'aria-label': say(`Play: ${name}`, `再生: ${name}`), onclick: e => { e.preventDefault(); choose(i); now && now.i === i ? stop() : play(i); }}, icon(PLAY));
+    const long = el('span');
+    const card = el(many ? 'label' : 'div', {class: 'pick'},
+      many && el('input', {type: 'radio', name: 'opening', value: i, checked: i === 0, 'aria-label': name, onchange: () => { picked = i; if (now && now.i !== i) stop(); }}),
+      el('div', {class: 'shot'}, canvas, button), el('b', {}, name), long);
+    return {card, canvas, button, long, name, letters: new Map()};
+  });
+  const picks = el('div', {class: many ? 'picks' : 'picks one', role: many ? 'radiogroup' : null, 'aria-label': many ? say('Openings', '冒頭の候補') : null}, ...cards.map(c => c.card));
+  picks.style.setProperty('--n', list.length);
+  const doubt = ([before, words, after], i) => {
+    const gap = DATA.spaced ? ' ' : '';
+    const row = el('div', {class: 'odd cut', role: 'radiogroup', 'aria-label': words});
+    const one = (on, text) => el('label', {}, el('input', {type: 'radio', name: `d${i}`, checked: on, onchange: () => { on ? cut.add(i) : cut.delete(i); row.classList.toggle('cut', on); replan(); }}), text);
+    row.append(el('p', {}, before && before + gap, el('mark', {}, words), after && gap + after), el('div', {class: 'two'}, one(true, say('Take out', '消す')), one(false, say('Leave in', '残す'))));
+    return row;
+  };
+  const doubts = DATA.unsure.map(doubt);
+  const small = el('small', {}, say('Play them and choose. Nothing has been rendered yet.', '再生して選んでください。書き出しはまだしていません。'));
+  const which = say(doubts.length > 1 ? 'Should these words go?' : 'Should this go?', 'この言葉は消しますか？');
+  $('ask').append(...many
+    ? [el('h1', {}, say('Which opening?', '冒頭はどれにしますか？'), small), picks, ...(doubts.length ? [el('h2', {}, which)] : [])]
+    : [el('h1', {}, which, small)],
+    ...(doubts.length ? [el('div', {}, ...doubts)] : []), ...(many ? [] : [picks]), note);
+  $('wish').placeholder = say('Anything else you would like', 'ほかの希望があれば');
+  $('wish').setAttribute('aria-label', $('wish').placeholder);
+  $('leave').textContent = say('You decide', 'おまかせ');
+  $('on').textContent = say('Go on with this', 'これで続ける');
+}
+function choose(i) { picked = i; const r = cards[i].card.querySelector('input'); if (r) r.checked = true; }
+function tell(text, bad) { note.textContent = text || ''; note.className = bad ? 'bad' : ''; }
+async function send(by) {
+  stop();
+  const all = by === 'ai';
+  for (const b of ['leave', 'on']) $(b).disabled = true;
+  try {
+    await ask('answer', {opening: all ? 1 : picked + 1, cut: all ? [...DATA.unsure.keys()] : [...cut].sort((a, b) => a - b), wish: $('wish').value, by});
+    over = true;
+    V.forEach(v => v.removeAttribute('src')); $('go').hidden = true;
+    const h = el('h1', {tabindex: '-1'}, say('Thank you. Your AI goes on from here.', 'ありがとうございます。続きはAIが進めます。'));
+    $('ask').replaceChildren(el('div', {class: 'end'}, h, el('p', {}, say('You can close this page and go back to the chat.', 'このページは閉じて、会話に戻ってください。'))));
+    h.focus();
+  } catch (e) {
+    for (const b of ['leave', 'on']) $(b).disabled = false;
+    tell(e instanceof TypeError ? say('This page is no longer connected. Please answer in the chat.', 'このページはもうつながっていません。会話の中で答えてください。') : e.message, true);
+  }
+}
+$('go').addEventListener('submit', e => { e.preventDefault(); send('you'); });
+$('leave').onclick = () => send('ai');
+
+/* ---------- the plans: exactly what would be made ---------- */
+let turn = 0;
+async function replan() {
+  const mine = ++turn;
+  stop();
+  try {
+    const p = await ask('plans', {cut: [...cut].sort((a, b) => a - b)});
+    if (mine !== turn) return;
+    stop(); // it may have been started again while this was asked for
+    ({id, plans} = p);
+  } catch (e) { if (mine === turn) tell(e.message, true); return; }
+  cards.forEach((c, i) => {
+    const p = plans[i], why = list[i].why, dpr = Math.min(2, devicePixelRatio || 1);
+    c.letters.clear();
+    c.canvas.width = Math.round(c.card.clientWidth * dpr); c.canvas.height = Math.round(c.canvas.width * p.frame[1] / p.frame[0]);
+    c.long.textContent = `${why ? why + (JA ? '。' : '. ') : ''}${p.seconds.toFixed(1)}${say(' s', '秒')}`;
+  });
+  stills(mine);
+}
+/* the first caption of each, one after the other */
+async function stills(mine) {
+  const v = $('v2');
+  for (const [i, p] of plans.entries()) {
+    const g = p.pages[0], at = g ? g[0] + .7 * (g[1] - g[0]) : Math.min(.5, p.seconds / 2);
+    await ready(v);
+    if (mine !== turn || over) return;
+    await new Promise(done => { v.addEventListener('seeked', done, {once: true}); v.currentTime = toSource(p, at); });
+    if (mine !== turn || over) return;
+    if (!now || now.i !== i) { cards[i].still = at; draw(i, v, at); }
+  }
+}
+const ready = v => v.readyState >= 1 ? Promise.resolve() : new Promise(r => v.addEventListener('loadedmetadata', r, {once: true}));
+function toSource(p, c) {
+  for (const [a, b] of p.kept) { if (c < b - a) return a + c; c -= b - a; }
+  return p.kept[p.kept.length - 1][1] - .5 / fps;
+}
+function edgeAt(p, frame) {
+  const m = p.moves.find(x => x[0] <= frame && frame < x[1]) || p.moves[p.moves.length - 1];
+  return !m ? 0 : m[1] <= m[0] + 1 ? m[2] : m[2] + (m[3] - m[2]) * (Math.min(frame, m[1]) - m[0]) / (m[1] - m[0]);
+}
+function letter(i, which) {
+  const all = cards[i].letters;
+  let l = all.get(which);
+  if (!l) {
+    l = new Image();
+    l.onload = () => { l.ok = true; if (!now || now.i !== i) again(i); };
+    l.src = `letters/${id}/${i}/${which}.png`;
+    all.set(which, l);
+  }
+  return l.ok ? l : null;
+}
+/* a still whose letters came after its picture */
+function again(i) { const c = cards[i]; if (c.back) paint(i, c.back, c.still); }
+function draw(i, v, c) {
+  const card = cards[i];
+  if (!now || now.i !== i) {
+    // kept, so that the letters can be laid on it when they are there
+    const b = card.back = el('canvas', {width: card.canvas.width, height: card.canvas.height});
+    picture(b.getContext('2d'), i, v, c);
+    paint(i, b, c);
+  } else { picture(card.canvas.getContext('2d'), i, v, c); written(i, c); }
+}
+function paint(i, back, c) { cards[i].canvas.getContext('2d').drawImage(back, 0, 0); written(i, c); }
+function picture(ctx, i, v, c) {
+  const p = plans[i], {width: W, height: H} = ctx.canvas, [top, bottom] = p.view, high = bottom - top;
+  const edge = edgeAt(p, Math.round(c * fps)), [x, y, w, h] = p.across ? [edge, top, p.part, high] : [0, top + edge * high, 1, p.part * high];
+  ctx.imageSmoothingQuality = 'high';
+  if (v.readyState >= 2) ctx.drawImage(v, x * v.videoWidth, y * v.videoHeight, w * v.videoWidth, h * v.videoHeight, 0, 0, W, H);
+}
+function written(i, c) {
+  const p = plans[i], ctx = cards[i].canvas.getContext('2d'), {width: W, height: H} = ctx.canvas, s = W / p.frame[0];
+  const n = p.pages.findIndex(g => c >= g[0] - 1e-3 && c < g[1]);
+  if (n >= 0) {
+    const units = p.pages[n][2].flat();
+    let u = -1;
+    units.forEach((x, j) => { if (x[1] <= c + .5 / fps) u = j; });
+    const l = letter(i, `${n}/${u < 0 ? 'none' : u}`) || letter(i, `${n}/${Math.max(0, u - 1)}`);
+    units.forEach((_, j) => letter(i, `${n}/${j}`));
+    if (p.pages[n + 1]) letter(i, `${n + 1}/0`);
+    if (l) ctx.drawImage(l, 0, p.captions_top * s, p.band[0] * s, p.band[1] * s);
+  }
+  if (p.title && c < p.title.seconds) {
+    const l = letter(i, 'title');
+    if (l) ctx.drawImage(l, 0, p.title.at * H - l.height * s / 2, W, l.height * s);
+  }
+}
+
+/* ---------- playing: two players take turns, so a cut is not heard ---------- */
+async function play(i) {
+  stop();
+  if (!plans[i]) return;
+  const run = now = {i, n: 0, k: 0, before: 0};
+  cards[i].button.replaceChildren(icon(STOP)); cards[i].button.parentNode.classList.add('on');
+  const [a, b] = V;
+  await ready(a);
+  if (now !== run) return;
+  a.currentTime = plans[i].kept[0][0]; a.muted = false; b.muted = true;
+  if (plans[i].kept[1]) b.currentTime = plans[i].kept[1][0];
+  try { await a.play(); } catch { if (now === run) stop(); return; }
+  if (now === run) requestAnimationFrame(tick); else a.pause();
+}
+function tick() {
+  if (!now) return;
+  const {i} = now, p = plans[i], piece = p.kept[now.n], v = V[now.k];
+  if (v.currentTime >= piece[1] - .25 / fps || v.ended) {
+    const next = p.kept[now.n + 1];
+    if (!next) return stop();
+    now.before += piece[1] - piece[0]; now.n++; now.k = 1 - now.k;
+    const w = V[now.k];
+    if (Math.abs(w.currentTime - next[0]) > .05) w.currentTime = next[0];
+    w.muted = false; w.play().catch(() => {});
+    v.pause(); v.muted = true;
+    const then = p.kept[now.n + 1];
+    if (then) v.currentTime = then[0];
+  } else if (v.readyState >= 2 && v.currentTime >= piece[0] - .02) draw(i, v, now.before + Math.max(0, v.currentTime - piece[0]));
+  requestAnimationFrame(tick);
+}
+function stop() {
+  if (!now) return;
+  const {i} = now; now = null;
+  V.forEach(v => { v.pause(); });
+  cards[i].button.replaceChildren(icon(PLAY)); cards[i].button.parentNode.classList.remove('on');
+  again(i);
+}
+
+/* ---------- the film, or a copy this browser can play ---------- */
+const plays = kind => document.createElement('video').canPlayType(kind);
+let copied = false;
+function load(url) { for (const v of [...V, $('v2')]) { v.src = url; v.load(); } }
+async function copy() {
+  if (copied || over) return;
+  copied = true;
+  tell(say('This browser cannot play the film as it is: making a copy…', 'このブラウザでは元の映像を再生できないので、見るための写しを作っています…'));
+  try {
+    const kind = plays('video/mp4; codecs="avc1.42E01E, mp4a.40.2"') ? 'mp4' : 'webm';
+    let c;
+    while (!(c = await ask('copy', {kind})).url) await new Promise(r => setTimeout(r, 400));
+    load(c.url); tell(''); if (plans.length) stills(turn);
+  } catch (e) { tell(e.message, true); }
+}
+$('v2').addEventListener('error', () => { if (!over) copy(); });
+$('v2').addEventListener('loadedmetadata', () => { if (!$('v2').videoWidth) copy(); });
+
+if (DATA) {
+  build();
+  load('source');
+  replan();
+  // closing it is no answer while another tab still has it
+  const tabs = new BroadcastChannel(location.pathname), still = () => { if (!over) ask('here', {}).catch(() => {}); };
+  tabs.onmessage = () => setTimeout(still, 800);
+  addEventListener('pagehide', () => { tabs.postMessage(1); navigator.sendBeacon('bye'); });
+  addEventListener('pageshow', e => { if (e.persisted) still(); });
+}
+</script>
+</body>
+</html>

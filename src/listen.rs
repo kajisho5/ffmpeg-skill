@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 pub struct Said {
     pub words: Vec<Word>,
+    pub cue_starts: Vec<usize>,
     pub language: String,
     /// `captions.srt`, or `whisper small`.
     pub from: String,
@@ -43,16 +44,20 @@ fn whole(folder: &Path) -> bool {
     FILES.iter().all(|f| folder.join(f).is_file())
 }
 
+/// The installed model of this name takes priority over a same-named directory.
+pub fn installed_model(name: &str) -> Option<PathBuf> {
+    let folder = models().join(format!("whisper-{name}"));
+    whole(&folder).then_some(folder)
+}
+
 /// The model folder `--model` names (a size or a folder), or the best one that is here.
 pub fn model(asked: Option<&str>) -> Option<(String, PathBuf)> {
     // the caller's own choice of a listener, unless the call names a model
     if let (None, Some(other)) = (asked, listener::asked()) {
         return Some(other);
     }
-    let here = models();
     if let Some(name) = asked {
-        let folder = here.join(format!("whisper-{name}"));
-        if whole(&folder) {
+        if let Some(folder) = installed_model(name) {
             return Some((format!("whisper {name}"), folder));
         }
         let folder = PathBuf::from(name);
@@ -63,6 +68,7 @@ pub fn model(asked: Option<&str>) -> Option<(String, PathBuf)> {
         let label = format!("the model in {last}");
         return whole(&folder).then_some((label, folder));
     }
+    let here = models();
     ["large", "medium", "small", "base", "tiny"]
         .into_iter()
         .map(|s| (format!("whisper {s}"), here.join(format!("whisper-{s}"))))
@@ -90,19 +96,54 @@ pub fn from_file(path: &str, language: &str) -> Said {
         end,
         sure: 1.0,
     };
-    let words = if timed.is_empty() {
-        shared_out(&cues, &language)
+    let mut cue_starts = vec![];
+    // times that belong to another text (it was corrected or translated since) say nothing about what is said here
+    let letters = |t: &str| -> String {
+        let kept = t.chars().filter(|c| c.is_alphanumeric());
+        kept.flat_map(char::to_lowercase).collect()
+    };
+    let of = |cues: &[(f64, f64, String)]| -> String {
+        cues.iter().map(|c| letters(&strip_markup(&c.2))).collect()
+    };
+    let same = of(&cues) == timed.iter().map(|w| letters(&w.2)).collect::<String>();
+    let words = if timed.is_empty() || !same {
+        let mut words = vec![];
+        for cue in &cues {
+            let mut line = shared_out(std::slice::from_ref(cue), &language);
+            // where as many words were timed in a cue as it has, each has its own time
+            let inside = |w: &&(f64, f64, String)| {
+                (cue.0..cue.1).contains(&((w.0 + w.1) / 2.0)) && !letters(&w.2).is_empty()
+            };
+            let its: Vec<_> = timed.iter().filter(inside).collect();
+            if its.len() == line.len() {
+                for (w, t) in line.iter_mut().zip(its) {
+                    (w.start, w.end) = (t.0, t.1);
+                }
+            }
+            if !line.is_empty() {
+                cue_starts.push(words.len());
+                words.extend(line);
+            }
+        }
+        words
     } else {
-        timed
+        let words: Vec<_> = timed
             .into_iter()
             .map(|(a, b, t)| word(t.trim().to_string(), a, b))
             .filter(|w| !w.text.is_empty())
-            .collect()
+            .collect();
+        // A separate word timing track does not carry cue IDs.
+        for cue in &cues {
+            cue_starts.push(words.partition_point(|w| w.start + 0.001 < cue.0));
+        }
+        cue_starts.sort_unstable();
+        words
     };
     let name = Path::new(path)
         .file_name()
         .map_or(path.to_string(), |n| n.to_string_lossy().into());
     Said {
+        cue_starts,
         words,
         language,
         from: name,
@@ -174,6 +215,7 @@ pub fn hear(
     });
     Said {
         words: heard.words,
+        cue_starts: vec![],
         language: heard.language,
         from: name.clone(),
     }

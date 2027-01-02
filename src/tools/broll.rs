@@ -14,10 +14,10 @@ use crate::color::{
     as_limited, drawn_chain_full, draws_chroma, mix_color_chains_line, validate_color,
 };
 use crate::decision::{
-    X264_PRESETS, aac_args, av_trim, cfr_args, cfr_at_input, conform_output_t, conform_to_length,
-    default_output, fmt_secs, frame_durations, frame_rate, frame_window, grid_at_or_after,
-    on_frame, overlay_format, silence_filter, stream_starts, time_arg_in, truthy, video_args_mixed,
-    window_expr, windowed_overlay_x,
+    PAD_SOUND_FROM_ZERO, X264_PRESETS, aac_args, av_trim, cfr_args, cfr_at_input, conform_output_t,
+    conform_to_length, default_output, fmt_secs, frame_durations, frame_rate, frame_window,
+    grid_at_or_after, on_frame, overlay_format, silence_filter, stream_starts, time_arg_in, truthy,
+    video_args_mixed, window_expr, windowed_overlay_x,
 };
 use crate::emit::emit;
 use crate::probe::{Role, probe};
@@ -419,8 +419,14 @@ pub fn main() {
                 } else {
                     String::new()
                 };
+                // amix begins with its first input: what is laid over it is timed from 0, so it has to begin there
+                let from_zero = if stream_starts(&meta_a).1 > 0.001 {
+                    format!(",{PAD_SOUND_FROM_ZERO}")
+                } else {
+                    String::new()
+                };
                 parts.push(format!(
-                    "[0:a:0]aformat=sample_rates=48000:channel_layouts={layout}{gate}[a0]"
+                    "[0:a:0]aformat=sample_rates=48000:channel_layouts={layout}{from_zero}{gate}[a0]"
                 ));
                 layers.push("[a0]".into());
             }

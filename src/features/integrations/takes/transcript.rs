@@ -49,6 +49,10 @@ pub(super) fn validate(words: &mut [Word], path: &str, duration: f64) -> Result<
     let mut last = 0.;
     for w in words {
         w.text = w.text.split_whitespace().collect::<Vec<_>>().join(" ");
+        // The sound is often a little longer than the picture, and the last word ends in it.
+        if w.start < duration && w.end <= duration + 0.5 {
+            w.end = w.end.min(duration);
+        }
         if !matches!(w.kind.as_str(), "word" | "audio_event")
             || !w.start.is_finite()
             || !w.end.is_finite()
@@ -261,7 +265,7 @@ pub(super) fn suggestions(
         .map(|w| json!({"start":w.start,"end":w.end,"text":w.text}))
         .collect();
     let hits = detect(
-        &json!({"duration":duration,"words":raw,"pad":0.,"merge_gap":0.,"lexicon":{"presets":["en","ja"]}}),
+        &json!({"duration":duration,"words":raw,"pad":0.,"merge_gap":0.,"lexicon":{"presets":["en","ja","zh"]}}),
     )?;
     let mut keep = vec![true; words.len()];
     for run in hits["runs"].as_array().unwrap() {
@@ -312,6 +316,15 @@ mod tests {
     }
 
     #[test]
+    fn suggestions_leave_out_what_is_only_a_sound() {
+        let said = ["嗯", "那个", "呃", "um", "えーと", "好"];
+        let words: Vec<_> = (0..).zip(said).map(|(n, s)| token(s, n as f64)).collect();
+        let kept = suggestions("A", &words, 6., 0.5).unwrap();
+        let starts: Vec<_> = kept.iter().map(|r| r["start"].as_f64().unwrap()).collect();
+        assert_eq!(starts, [1., 5.]);
+    }
+
+    #[test]
     fn pack_preserves_events_and_splits_on_speaker_and_gap() {
         let mut a = token("laughs", 0.3);
         a.kind = "audio_event".into();
@@ -324,7 +337,14 @@ mod tests {
     }
     #[test]
     fn no_unreadable_listener_results() {
+        // a last word that runs a little past the picture ends with it
         let mut w = [token("late", 0.9)];
+        assert!(validate(&mut w, "voice", 0.95).is_ok());
+        assert_eq!((w[0].start, w[0].end), (0.9, 0.95));
+        // one that runs far past it, or begins after it, was not heard in this file
+        w[0].end = 1.46;
+        assert!(validate(&mut w, "voice", 0.95).is_err());
+        let mut w = [token("late", 0.96)];
         assert!(validate(&mut w, "voice", 0.95).is_err());
         w[0].end = w[0].start;
         assert!(validate(&mut w, "voice", 2.).is_err());

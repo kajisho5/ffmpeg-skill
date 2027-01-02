@@ -133,6 +133,72 @@ impl Line {
     pub fn audio_args(&self) -> Vec<String> {
         strs(self.audio)
     }
+
+    /// From here on this run writes the line, where the ffmpeg of this machine can.
+    fn begin(&'static self) -> &'static Line {
+        let encoders = ffmpeg_encoders();
+        if !encoders.is_empty() && !encoders.contains(self.encoder) {
+            die_with(
+                "missing_tool",
+                format!(
+                    "--alpha-codec {} needs the {} encoder and this ffmpeg build has none",
+                    self.name, self.encoder
+                ),
+                DieOpts {
+                    hint: Some("ffmpeg-skill doctor lists the encoders this build has; --alpha-codec prores4444 or png need only FFmpeg's own encoders".into()),
+                    reason: Some("encoder_missing".into()),
+                    details: Some(json!({"name": self.encoder})),
+                    ..Default::default()
+                },
+            );
+        }
+        st().alpha_line = Some(self);
+        self
+    }
+}
+
+/// The line of a tool that has no `--alpha-codec`: the one `output` is usual for, ProRes 4444 where nothing
+/// was named.
+pub fn for_output(flag: &str, output: Option<&str>) -> &'static Line {
+    let codec = st().codec.clone();
+    if let Some(codec) = codec {
+        input(
+            format!("{flag} transparent writes its own format; --codec {codec} cannot carry an alpha channel"),
+            Some("drop --codec; the end of the output's name chooses: .mov (ProRes 4444) or .webm (VP9)".into()),
+        );
+    }
+    let ext = output.map_or(String::new(), |o| ext_of(o).to_lowercase());
+    let line = match ext.is_empty() {
+        true => Some(&LINES[0]),
+        false => LINES.iter().find(|l| l.exts.contains(&ext.as_str())),
+    };
+    line.unwrap_or_else(|| {
+        input(
+            format!("{flag} transparent needs a .mov, .webm or .mkv output; a {ext} file holds no transparency"),
+            Some(format!("pass -o NAME.mov, or {flag} green for a green screen in any file")),
+        )
+    })
+    .begin()
+}
+
+/// The `alpha` step of a file in which something was drawn on nothing.
+pub fn drawn_on_nothing(output: &str) -> Value {
+    let (written, plane, codec) = written_line(output);
+    let read = stats(output, codec.as_deref());
+    let drawn = |s: &Stats| s.per_frame.iter().any(|m| *m > 0.0);
+    let reason = match &read {
+        _ if !plane => Some("no_alpha_plane"),
+        None => Some("not_measured: the transparency of the file could not be read"),
+        Some(s) if !s.seen_through() => Some("opaque_everywhere"),
+        Some(s) if !drawn(s) => Some("nothing_drawn"),
+        _ => None,
+    };
+    let mut step = json!({"step": "alpha", "property": "drawn_on_nothing", "ok": reason.is_none(),
+        "measured": mean_of(read.as_ref()), "written": written});
+    if let Some(r) = reason {
+        step["reason"] = json!(r);
+    }
+    step
 }
 
 /// check_alpha_args(): the line `flag` (`--keep-alpha`, `--transparent`) asks for, or None where it
@@ -179,24 +245,7 @@ pub fn line(a: &Parsed, flag: &str, output: Option<&str>) -> Option<&'static Lin
             Some(format!("pass -o NAME{}", line.exts[0])),
         );
     }
-    let encoders = ffmpeg_encoders();
-    if !encoders.is_empty() && !encoders.contains(line.encoder) {
-        die_with(
-            "missing_tool",
-            format!(
-                "--alpha-codec {} needs the {} encoder and this ffmpeg build has none",
-                line.name, line.encoder
-            ),
-            DieOpts {
-                hint: Some("ffmpeg-skill doctor lists the encoders this build has; --alpha-codec prores4444 or png need only FFmpeg's own encoders".into()),
-                reason: Some("encoder_missing".into()),
-                details: Some(json!({"name": line.encoder})),
-                ..Default::default()
-            },
-        );
-    }
-    st().alpha_line = Some(line);
-    Some(line)
+    Some(line.begin())
 }
 
 fn input(message: String, hint: Option<String>) -> ! {
@@ -432,9 +481,14 @@ impl Stats {
 
 /// None when no frame can be read.
 pub fn stats(path: &str, codec: Option<&str>) -> Option<Stats> {
+    stats_after(path, codec, "")
+}
+
+/// [`stats`] of what is left after `before`, filters that end in a comma.
+pub fn stats_after(path: &str, codec: Option<&str>, before: &str) -> Option<Stats> {
     let vp9 = codec == Some("vp9") && vp9_can_be_read();
     let decoder: &[&str] = if vp9 { &["-c:v", "libvpx-vp9"] } else { &[] };
-    frame_means(decoder, path, "format=rgba,alphaextract")
+    frame_means(decoder, path, &format!("{before}format=rgba,alphaextract"))
 }
 
 /// The mean of every frame's grey after `chain`. `reading`: the options in front of its `-i`.

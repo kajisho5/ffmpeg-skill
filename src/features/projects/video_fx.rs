@@ -162,6 +162,60 @@ fn sequence(src: &str, out: &str, p: &Value, punch: bool) -> Answer {
     } else {
         pieces(p, duration)?
     };
+    // On the frames of the source, once: cut one by one, every part was rounded up to a whole picture,
+    // so frames came twice and the sound had a hole at each join.
+    let origin = ffskill::decision::stream_starts(&info).0;
+    let frame = |t: f64| {
+        let on = origin + ((t - origin) * fps).round() / fps;
+        if on < 0.5 / fps { 0. } else { on }
+    };
+    let asked = spans.clone();
+    let spans: Vec<_> = spans
+        .into_iter()
+        .map(|(a, b, f)| {
+            let end = if b >= duration - 0.5 / fps {
+                b
+            } else {
+                frame(b)
+            };
+            (frame(a), end, f)
+        })
+        .filter(|(a, b, _)| b - a > 0.5 / fps)
+        .collect();
+    if spans.is_empty() {
+        return Err("nothing is left that is as long as one frame".into());
+    }
+    // What was asked for and fell between two frames is not passed over in silence.
+    let changed = |list: &[(f64, f64, f64)]| list.iter().filter(|s| s.2 != 1.).count();
+    if changed(&spans) != changed(&asked) {
+        let short = asked
+            .iter()
+            .filter(|s| s.2 != 1.)
+            .min_by(|x, y| (x.1 - x.0).total_cmp(&(y.1 - y.0)));
+        let (a, b, _) = short.ok_or("missing range")?;
+        return Err(format!("segment {a:.3}-{b:.3}s is shorter than one frame"));
+    }
+    // A picture that ends before its sound is held by the join below, and not by the cutter.
+    let shown = origin + ffskill::analysis::own_length(&info["video"]).unwrap_or(duration - origin);
+    let held = spans.last().is_some_and(|s| s.1 > shown + 1. / fps);
+    if !punch && !held && spans.iter().all(|s| s.2 == 1.) {
+        let kept: Vec<_> = spans
+            .iter()
+            .map(|(a, b, _)| format!("{a:.6}-{b:.6}"))
+            .collect();
+        let cut = media::tool(
+            "cut",
+            &[
+                src.into(),
+                "--segments".into(),
+                kept.join(","),
+                "--accurate".into(),
+                "-o".into(),
+                out.into(),
+            ],
+        )?;
+        return Ok(json!({"result":cut,"measurements":{"window":null,"spans":spans}}));
+    }
     let dir = media::Stage::new(out)?;
     let mut parts = vec![];
     for (i, &(a, b, f)) in spans.iter().enumerate() {
@@ -211,15 +265,76 @@ fn sequence(src: &str, out: &str, p: &Value, punch: bool) -> Answer {
             parts.push(part)
         }
     }
-    if parts.len() == 1 {
-        files::put_new(&parts[0], out).map_err(|e| e.to_string())?;
+    // Each part has the chapters of its own place, and a film made of them only those of the first.
+    let chapters = info["chapters"].as_array().is_some_and(|c| !c.is_empty());
+    let whole = if chapters {
+        dir.file(&format!("whole{}", os::ext_of(out)))
     } else {
-        media::run(
+        out.to_string()
+    };
+    let lengths = if parts.len() == 1 {
+        files::put_new(&parts[0], &whole).map_err(|e| e.to_string())?;
+        let made = media::tool("probe", std::slice::from_ref(&whole))?;
+        vec![
+            made["video"]["duration"]
+                .as_f64()
+                .or(made["duration"].as_f64()),
+        ]
+    } else {
+        let joined = media::run(
             "video-editing/concat",
-            &json!({"inputs":parts,"output":out,"params":{"transition":"none","width":width,"height":height,"fps":info["video"]["avg_frame_rate"]}}),
+            &json!({"inputs":parts,"output":whole,"params":{"transition":"none","width":width,"height":height,"fps":info["video"]["avg_frame_rate"]}}),
         )?;
+        let report = &joined["result"];
+        let rate = seconds(&report["frame_rate"])?;
+        let frames = report["clip_frames"].as_array();
+        let frames = frames.ok_or("missing join frame counts")?.iter();
+        frames.map(|n| n.as_f64().map(|n| n / rate)).collect()
+    };
+    let played: Option<Vec<_>> = spans
+        .iter()
+        .zip(lengths)
+        .map(|((a, b, _), long)| Some((*a, *b, long?)))
+        .collect();
+    let played = played.ok_or("a part was not measured")?;
+    if chapters {
+        let mut cmd = ffskill::runner::ffmpeg_base();
+        cmd.extend(["-i".into(), whole]);
+        let mut cmd =
+            ffskill::runner::with_mapped_chapters(cmd, &info, |t| in_film(&played, t), None);
+        for x in [
+            "-map",
+            "0:V",
+            "-map",
+            "0:a?",
+            "-c",
+            "copy",
+            "-movflags",
+            "+faststart",
+        ] {
+            cmd.push(x.into());
+        }
+        cmd.push(out.into());
+        let made = ffskill::runner::run_ffmpeg_quiet(cmd);
+        if made.code != 0 {
+            return Err(format!(
+                "the chapters were not written: {}",
+                made.stderr.trim()
+            ));
+        }
     }
-    Ok(json!({"measurements":{"window":crop,"spans":spans}}))
+    Ok(json!({"measurements":{"window":crop,"spans":spans,"played":played}}))
+}
+/// Where a moment of the source is in the film; the next moment that is played, for one that is not.
+fn in_film(played: &[(f64, f64, f64)], t: f64) -> f64 {
+    let mut at = 0.;
+    for &(a, b, long) in played {
+        if t < b {
+            return at + (t - a).max(0.) * long / (b - a);
+        }
+        at += long;
+    }
+    at
 }
 pub(super) fn render(k: &str, inputs: &[String], out: &str, p: &mut Value) -> Answer {
     let src = &inputs[0];

@@ -148,6 +148,6 @@ pub(super) fn lower_thirds(doc: &Value) -> Answer {
     }
     check(!elements.is_empty(), "no lower thirds")?;
     Ok(
-        json!({"schema":"motion-graphics/request@1","video":{"path":r.video},"output":{"path":r.output,"overwrite":false},"elements":elements}),
+        json!({"schema":"motion-graphics/request@1","video":{"path":r.video},"output":{"path":r.output},"elements":elements}),
     )
 }

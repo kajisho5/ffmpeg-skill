@@ -210,8 +210,73 @@ pub fn held(o: &mut OpenOptions) -> &mut OpenOptions {
     o
 }
 
+/// Mark an output lock's file as in use, through the system's own lock on it, which ends with the process however
+/// that ends. On Windows such a lock would keep others from reading who holds it.
+pub fn keep_locked(file: &std::fs::File) {
+    // one that is just looking, see `kept_locked`, has its own lock on it for a moment
+    #[cfg(unix)]
+    for _ in 0..1000 {
+        match file.try_lock() {
+            Err(std::fs::TryLockError::WouldBlock) => {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            _ => break,
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = file;
+}
+
+/// Give the written lock `tmp` the name `path`, which must be free, and have it open and marked as in use. Where
+/// the system can, it is marked before it has the name: nobody ever sees it without.
+pub fn name_lock(file: std::fs::File, tmp: &str, path: &str) -> std::io::Result<std::fs::File> {
+    #[cfg(unix)]
+    {
+        keep_locked(&file);
+        std::fs::hard_link(tmp, path)?;
+        Ok(file)
+    }
+    #[cfg(not(unix))]
+    {
+        drop(file); // Windows links and removes only a closed file
+        std::fs::hard_link(tmp, path)?;
+        const SHARING_VIOLATION: i32 = 32; // one that is just looking has it open, see `kept_locked`
+        for _ in 0..1000 {
+            match held(OpenOptions::new().write(true)).open(path) {
+                Err(e) if e.raw_os_error() == Some(SHARING_VIOLATION) => {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                other => return other,
+            }
+        }
+        held(OpenOptions::new().write(true)).open(path)
+    }
+}
+
+/// Whether a process that is still there marked it so; also where the system cannot tell.
+pub fn kept_locked(path: &str) -> bool {
+    // shared: several that look at once do not take one another for the one that has it
+    #[cfg(unix)]
+    let free = std::fs::File::open(path).is_ok_and(|f| f.try_lock_shared().is_ok());
+    // a lock's file is open without leave to delete it, see `held`: who asks for that is refused
+    #[cfg(windows)]
+    let free = {
+        use std::os::windows::fs::OpenOptionsExt;
+        const DELETE: u32 = 0x0001_0000;
+        let mut asks = OpenOptions::new();
+        asks.access_mode(DELETE).share_mode(1 | 2 | 4);
+        asks.open(path).is_ok()
+    };
+    #[cfg(not(any(unix, windows)))]
+    let free = {
+        let _ = path;
+        false
+    };
+    !free
+}
+
 /// os.mkdir(path, 0o700)
-fn make_private_dir(path: &str) -> std::io::Result<()> {
+pub fn make_private_dir(path: &str) -> std::io::Result<()> {
     #[allow(unused_mut)]
     let mut b = std::fs::DirBuilder::new();
     #[cfg(unix)]
@@ -223,12 +288,20 @@ fn make_private_dir(path: &str) -> std::io::Result<()> {
 }
 
 /// A side file in the run's private directory, 0600, its line ends as they are.
-pub fn write_private(path: &str, text: &str) -> std::io::Result<()> {
+pub fn write_private(path: &str, text: impl AsRef<[u8]>) -> std::io::Result<()> {
     use std::io::Write;
     let mut o = OpenOptions::new();
     o.write(true).create(true).truncate(true);
     let mut f = new_file(&mut o, 0o600, false).open(path)?;
-    f.write_all(text.as_bytes())
+    f.write_all(text.as_ref())
+}
+
+/// A link at `at` that leads to the file `to`.
+pub fn link_to(to: &std::path::Path, at: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    return std::os::unix::fs::symlink(to, at);
+    #[cfg(windows)]
+    return std::os::windows::fs::symlink_file(to, at);
 }
 
 /// The folders to a path that are not there yet, for nobody else to look into.
@@ -459,6 +532,18 @@ pub fn program(name: &str) -> String {
     format!("{name}{}", std::env::consts::EXE_SUFFIX)
 }
 
+/// This program's own file, to start it again. Where another version was put in its place meanwhile, Linux says
+/// "(deleted)" behind the name; the one that is there now is the one to start.
+pub fn own_program() -> std::path::PathBuf {
+    let me = std::env::current_exe()
+        .unwrap_or_else(|_| std::env::args_os().next().unwrap_or_default().into());
+    let name = me.to_string_lossy();
+    match name.strip_suffix(" (deleted)") {
+        Some(now) if !me.exists() => now.into(),
+        _ => me,
+    }
+}
+
 /// How a child ended, as subprocess's returncode: minus the signal that ended it, and on Windows
 /// the unsigned code the system gives (ffmpeg's -2 is 4294967294 there).
 pub fn exit_code(status: std::process::ExitStatus) -> i64 {
@@ -555,12 +640,60 @@ mod win {
     #[link(name = "kernel32")]
     unsafe extern "system" {
         pub fn GetFileInformationByHandle(file: *mut c_void, info: *mut FileInformation) -> i32;
+        pub fn SetHandleInformation(object: *mut c_void, mask: u32, flags: u32) -> i32;
     }
+}
+
+/// The program goes on when this one has ended, and nobody who reads what this one says has to wait for it:
+/// it gets no Ctrl-C that is meant for this one, no window, and none of this one's own ends of pipes.
+pub fn stays_behind(c: &mut std::process::Command) {
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(c, 0);
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        const HANDLE_FLAG_INHERIT: u32 = 1;
+        std::os::windows::process::CommandExt::creation_flags(
+            c,
+            CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW,
+        );
+        for h in [
+            std::io::stdin().as_raw_handle(),
+            std::io::stdout().as_raw_handle(),
+            std::io::stderr().as_raw_handle(),
+        ] {
+            // one that is not there cannot be handed on either
+            unsafe { win::SetHandleInformation(h, HANDLE_FLAG_INHERIT, 0) };
+        }
+    }
+}
+
+/// A PowerShell single-quoted literal. Smart quotes are delimiters too.
+pub fn powershell_literal(text: &str) -> String {
+    let mut quoted = String::from("'");
+    for c in text.chars() {
+        quoted.push(c);
+        if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201a}' | '\u{201b}') {
+            quoted.push(c);
+        }
+    }
+    quoted.push('\'');
+    quoted
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn powershell_quote_marks_stay_in_the_file_name() {
+        assert_eq!(
+            powershell_literal("Bob’s ‘one’ O'Brien.mp4"),
+            "'Bob’’s ‘‘one’’ O''Brien.mp4'"
+        );
+    }
 
     #[cfg(unix)]
     #[test]

@@ -14,7 +14,7 @@
 
 O `npx` requer Node.js 18 ou superior. O executável independente edita sem Node.js.
 **[Isole o ambiente](SECURITY.md#untrusted-uploads) antes de abrir mídia de origem desconhecida**, até para consultar os metadados.
-A ferramenta não cria um sandbox. Consulte a [política de privacidade](PRIVACY.md) antes de usar agentes na nuvem, projetos de renderização ou mecanismos externos.
+As suas próprias gravações não precisam de isolamento. A ferramenta não cria um sandbox. Consulte a [política de privacidade](PRIVACY.md) antes de usar agentes na nuvem, projetos de renderização ou mecanismos externos.
 
 ```bash
 npx ffmpeg-skill setup
@@ -23,6 +23,8 @@ npx ffmpeg-skill setup
 Em [entrevistas com uma câmera](docs/interview.md), confira os cortes a partir das posições e dos turnos de fala ou de um resultado de diarização salvo. Para legendas no tempo dos originais concatenados, use `--caption-clock source`. Veja a [tabela de comandos antigos](docs/legacy-commands.md).
 
 Antes de compartilhar o HTML de `make short --page --json`, confira `page_media.embedded`. A prévia inclui toda a gravação, até as cenas removidas. Se o original passar de 300 segundos ou a prévia falhar, será preciso ter o original para reproduzir o vídeo. O corte final fica em outro arquivo.
+
+Clique no tempo **Source** abaixo da fala para voltar à gravação original. **Copy cut times** copia o início e o fim de cada trecho no original e no clipe. Em **Individual pauses**, restaure apenas as pausas desejadas.
 
 O comando coloca a skill onde os agentes da sua máquina a procuram (Claude Code, Cursor, Codex, Gemini CLI, GitHub Copilot,
 OpenCode, Muse Code) e instala o FFmpeg se ele faltar. Depois, é só
@@ -48,6 +50,10 @@ ffmpeg-skill make short talk.mp4 --title "Diga o que deve mudar"
 Para legendas a partir da fala, e para tirar os "ãh", escolha uma vez quem escuta: o **Whisper small**, que o programa roda sozinho, sem Python
 (`npx ffmpeg-skill setup speech`, 250 MB), ou **outro de sua preferência**, como whisper.cpp, faster-whisper ou Parakeet
 ([uma configuração](docs/listeners.md)). Todo o resto funciona sem isso.
+
+**Letra de música, letra por letra:** `ffmpeg-skill caption song.mp4 --lyrics words.txt --karaoke` acende a letra da música junto com a voz. Rode antes, uma vez, `ffmpeg-skill setup lyrics` (445 MB). Tudo acontece na sua máquina. [Como funciona, em inglês](docs/lyrics.md)
+
+**Nova versão:** `ffmpeg-skill update`, ou peça ao seu agente. O programa e as instruções mudam juntos ou nada muda, `update --rollback` volta à versão anterior e `update --auto on` atualiza sozinho, cerca de uma vez por dia, quando o ffmpeg-skill é usado. Fica desligado até você ligar e nunca acontece em CI nem onde `FFMPEG_SKILL_ROOTS` limita as pastas.
 
 ## Por que não deixar o agente escrever o FFmpeg?
 

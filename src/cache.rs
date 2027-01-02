@@ -155,6 +155,11 @@ fn by_sound(path: &str, track: &str) -> Option<Cache> {
     (ran.code == 0).then(|| Cache::of(&format!("sound|{sum}|{}", how.stdout.trim())))
 }
 
+/// Whether somebody did that, and nothing found it out.
+fn theirs(what: &str) -> bool {
+    matches!(what, "edit" | "made" | "question")
+}
+
 impl Cache {
     /// Answers about something that is no file.
     pub fn of(about: &str) -> Cache {
@@ -180,7 +185,15 @@ impl Cache {
 
     /// Where that answer is kept.
     pub fn place(&self, what: &str, depends: &Value) -> Option<PathBuf> {
-        let name = sha256_hex(format!("{EDITION}|{}|{what}|{depends}", self.about).as_bytes());
+        // what somebody did is theirs in every version; what was found out is found out again by another
+        match theirs(what) {
+            true => self.place_of("theirs", what, depends),
+            false => self.place_of(&EDITION.to_string(), what, depends),
+        }
+    }
+
+    fn place_of(&self, edition: &str, what: &str, depends: &Value) -> Option<PathBuf> {
+        let name = sha256_hex(format!("{edition}|{}|{what}|{depends}", self.about).as_bytes());
         Some(
             self.folder
                 .as_ref()?
@@ -189,7 +202,11 @@ impl Cache {
     }
 
     pub fn get(&self, what: &str, depends: &Value) -> Option<Value> {
-        let file = self.place(what, depends)?;
+        let mut file = self.place(what, depends)?;
+        if theirs(what) && !file.is_file() {
+            // until 5.11 it was kept as what was found out is
+            file = self.place_of(&EDITION.to_string(), what, depends)?;
+        }
         let text = std::fs::read(&file).ok()?;
         let answer = serde_json::from_slice(&text).ok()?;
         // asked for again: it stays another while
@@ -259,7 +276,7 @@ impl Cache {
             return;
         }
         let part = file.with_extension(format!("{}.part", std::process::id()));
-        if write_private(&part.to_string_lossy(), &answer.to_string()).is_ok() {
+        if write_private(&part.to_string_lossy(), answer.to_string()).is_ok() {
             let _ = crate::files::put(&part.to_string_lossy(), &file.to_string_lossy());
         }
         let _ = std::fs::remove_file(&part);
@@ -467,6 +484,26 @@ mod kept {
             c.once("seen", &on, || {}, || Some(json!(2))),
             Some(json!(1))
         );
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn an_edit_of_the_version_before_is_still_there() {
+        let folder = std::env::temp_dir().join(format!("ffskill-edits-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let c = Cache {
+            folder: Some(folder.clone()),
+            about: "a film".into(),
+        };
+        let old = EDITION.to_string();
+        for what in ["edit", "made", "question"] {
+            let file = c.place_of(&old, what, &Value::Null).unwrap();
+            write_private(&file.to_string_lossy(), "1").unwrap();
+            assert_eq!(c.get(what, &Value::Null), Some(json!(1)), "{what}");
+            // what is done now counts
+            c.put(what, &Value::Null, &json!(2));
+            assert_eq!(c.get(what, &Value::Null), Some(json!(2)), "{what}");
+        }
         let _ = std::fs::remove_dir_all(folder);
     }
 }

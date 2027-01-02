@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::io::Read;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 #[derive(Default)]
@@ -84,38 +84,88 @@ pub fn version_said(doc: &str) {
     }
 }
 
+/// The version a program of FFmpeg says it is, and whether that is a release; (0, 0) when unreadable.
+fn version_of(exe: String, name: &str) -> ((i64, i64), bool) {
+    let nothing = ((0, 0), false);
+    let Some(o) = capture_plain(&[exe, "-version".into()], Some(probe_limit()), false) else {
+        return nothing;
+    };
+    let (text, own) = (o.stdout, format!("{name} version"));
+    if let Some(v) = text
+        .find(&own)
+        .and_then(|i| release(text[i + own.len()..].trim_start()))
+    {
+        return (v, true);
+    }
+    // a build from the source names no release: its libavutil tells which it comes after
+    let digits = |l: &str| -> String {
+        let rest = l["libavutil".len()..].trim_start();
+        rest.chars().take_while(char::is_ascii_digit).collect()
+    };
+    text.lines()
+        .find(|l| l.starts_with("libavutil"))
+        .and_then(|l| digits(l).parse::<i64>().ok())
+        .filter(|n| n - 52 >= 4)
+        .map_or(nothing, |n| ((n - 52, 0), false))
+}
+
+fn too_old((v, release): ((i64, i64), bool)) -> bool {
+    v != (0, 0) && (v.0 < 6 || (release && v < (6, 1)))
+}
+
+/// One of the two programs of FFmpeg, as this machine has it: what `setup` and `doctor` both go by.
+pub struct Part {
+    pub name: &'static str,
+    pub path: Option<String>,
+    /// (0, 0) when it does not say.
+    pub version: (i64, i64),
+    pub too_old: bool,
+}
+
+pub fn parts() -> [Part; 2] {
+    ["ffmpeg", "ffprobe"].map(|name| {
+        let path = which(name);
+        let said = path
+            .clone()
+            .map_or(((0, 0), false), |p| version_of(p, name));
+        Part {
+            name,
+            path,
+            version: said.0,
+            too_old: too_old(said),
+        }
+    })
+}
+
 /// (major, minor) of the build on PATH from `ffprobe -version`, (0, 0) when unreadable; read once.
 pub fn ffmpeg_version() -> (i64, i64) {
     let known = st().ffmpeg_version;
     if let Some((v, _)) = known {
         return v;
     }
-    let mut found = ((0, 0), false);
-    if let Some(exe) = which("ffprobe") {
-        let out = capture_plain(&[exe, "-version".into()], Some(probe_limit()), false);
-        if let Some(o) = out {
-            let text = o.stdout;
-            let re_rel = text
-                .find("ffprobe version")
-                .and_then(|i| release(text[i + "ffprobe version".len()..].trim_start()));
-            if let Some(v) = re_rel {
-                found = (v, true);
-            } else if let Some(line) = text.lines().find(|l| l.starts_with("libavutil")) {
-                let n: String = line["libavutil".len()..]
-                    .trim_start()
-                    .chars()
-                    .take_while(char::is_ascii_digit)
-                    .collect();
-                if let Ok(n) = n.parse::<i64>()
-                    && n - 52 >= 4
-                {
-                    found = ((n - 52, 0), false);
-                }
-            }
-        }
-    }
+    let found = which("ffprobe").map_or(((0, 0), false), |exe| version_of(exe, "ffprobe"));
     st().ffmpeg_version = Some(found);
     found.0
+}
+
+/// The end of a run on a machine whose FFmpeg is older than what is supported.
+pub fn refuse_old(name: &str, v: (i64, i64)) -> ! {
+    die_with(
+        "missing_tool",
+        format!(
+            "FFmpeg {}.{} (read from {name} -version) is not supported since ffmpeg-skill 3.0.0 (5.x was deprecated in 2.14.0): a newer build is needed, FFmpeg 6.1 or later. On {}:\n{}",
+            v.0,
+            v.1,
+            os::SYSTEM,
+            os::UPGRADE_HINT
+        ),
+        DieOpts {
+            code: Some(127),
+            reason: Some("ffmpeg_unsupported".into()),
+            details: Some(json!({"version": format!("{}.{}", v.0, v.1), "required": "6.1"})),
+            ..Default::default()
+        },
+    )
 }
 
 /// The absolute path of ffmpeg/ffprobe, its build checked (refused below 6.1), or a missing_tool exit.
@@ -125,23 +175,8 @@ pub fn require_tool(name: &str) -> String {
     };
     let v = ffmpeg_version();
     let release = st().ffmpeg_version.map(|x| x.1).unwrap_or(false);
-    if v != (0, 0) && (v.0 < 6 || (release && v < (6, 1))) {
-        die_with(
-            "missing_tool",
-            format!(
-                "FFmpeg {}.{} (read from ffprobe -version) is not supported since ffmpeg-skill 3.0.0 (5.x was deprecated in 2.14.0): a newer build is needed, FFmpeg 6.1 or later. On {}:\n{}",
-                v.0,
-                v.1,
-                os::SYSTEM,
-                os::UPGRADE_HINT
-            ),
-            DieOpts {
-                code: Some(127),
-                reason: Some("ffmpeg_unsupported".into()),
-                details: Some(json!({"version": format!("{}.{}", v.0, v.1), "required": "6.1"})),
-                ..Default::default()
-            },
-        );
+    if too_old((v, release)) {
+        refuse_old("ffprobe", v);
     }
     if let Some((build, why)) = untested(v, release) {
         note_untested(v, build, &why);
@@ -324,7 +359,7 @@ fn capture_child(
     );
     let shown = cmd;
     let (cmd, _graphs) = if is_ffmpeg(cmd) {
-        crate::longfilter::in_files(cmd)
+        crate::longfilter::in_files(&pin_aac_coder(cmd.to_vec()))
     } else {
         (cmd.to_vec(), Default::default())
     };
@@ -434,6 +469,16 @@ pub fn stream_child(
     limit: Option<f64>,
     mut each: impl FnMut(Vec<u8>) -> bool,
 ) -> Option<Output> {
+    stream_whole(cmd, size, limit, |piece| piece.len() < size || each(piece))
+}
+
+/// [`stream_child`] with the incomplete last piece.
+pub fn stream_whole(
+    cmd: &[String],
+    size: usize,
+    limit: Option<f64>,
+    mut each: impl FnMut(Vec<u8>) -> bool,
+) -> Option<Output> {
     use crate::signals;
     use std::sync::mpsc::{RecvTimeoutError, sync_channel};
     if signals::pending() != 0 {
@@ -455,8 +500,10 @@ pub fn stream_child(
     let (tx, rx) = sync_channel::<Vec<u8>>(4);
     let reader = std::thread::spawn(move || {
         loop {
-            let mut buf = vec![0u8; size];
-            if stdout.read_exact(&mut buf).is_err() || tx.send(buf).is_err() {
+            let mut buf = Vec::with_capacity(size);
+            let read = (&mut stdout).take(size as u64).read_to_end(&mut buf);
+            let last = read.is_err() || buf.len() < size;
+            if (!buf.is_empty() && tx.send(buf).is_err()) || last {
                 return;
             }
         }
@@ -501,11 +548,107 @@ pub fn stream_child(
     })
 }
 
+/// A child whose pipes this run reads or writes itself while the child is watched beside it: past
+/// --timeout, or when this run is interrupted, it is stopped and the run ends as for any other child,
+/// even while the other side of a pipe stands still.
+pub struct Piped {
+    pub stdin: Option<ChildStdin>,
+    pub stdout: Option<ChildStdout>,
+    stderr: std::thread::JoinHandle<Vec<u8>>,
+    ended: std::thread::JoinHandle<ExitStatus>,
+}
+
+impl Piped {
+    /// `feed`: its stdin is a pipe; `heard`: its stdout is.
+    pub fn start(cmd: &[String], feed: bool, heard: bool) -> Piped {
+        use crate::signals;
+        if signals::pending() != 0 {
+            interrupted(&[]);
+        }
+        let pipe = |wanted: bool| {
+            if wanted {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            }
+        };
+        let cmd = if feed {
+            // what is fed comes from this run itself: nothing but the pipe is read
+            let mut cmd = cmd.to_vec();
+            let at = cmd.iter().position(|x| x == "-i").unwrap_or(cmd.len());
+            cmd.splice(
+                at..at,
+                ["-protocol_whitelist".to_string(), "pipe".to_string()],
+            );
+            cmd
+        } else {
+            guard_input_names(cmd.to_vec())
+        };
+        let cmd = pin_aac_coder(cmd);
+        let mut child = match Command::new(&cmd[0])
+            .args(&cmd[1..])
+            .stdin(pipe(feed))
+            .stdout(pipe(heard))
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(c) => c,
+            Err(_) => missing_tool(&basename(&cmd[0])),
+        };
+        let stderr = read_all(child.stderr.take().unwrap());
+        let (stdin, stdout) = (child.stdin.take(), child.stdout.take());
+        let limit = limit_for(&cmd);
+        let t0 = Instant::now();
+        let ended = std::thread::spawn(move || {
+            loop {
+                match child.try_wait() {
+                    Ok(Some(status)) => return status,
+                    Ok(None) => {}
+                    Err(_) => return child.wait().unwrap(),
+                }
+                if signals::pending() != 0 {
+                    signals::stop_child(&mut child, false);
+                    if !signals::reports() {
+                        interrupted(&cmd);
+                    }
+                    return child.wait().unwrap();
+                }
+                if let Some(l) = limit
+                    && t0.elapsed().as_secs_f64() > l
+                {
+                    os::kill(&mut child);
+                    let _ = child.wait();
+                    timed_out(&cmd, l);
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        });
+        Piped {
+            stdin,
+            stdout,
+            stderr,
+            ended,
+        }
+    }
+
+    /// Its exit code and what it said, once its pipes are done with.
+    pub fn end(self) -> (i64, String) {
+        drop((self.stdin, self.stdout));
+        let status = self.ended.join().unwrap();
+        let said = self.stderr.join().unwrap_or_default();
+        (
+            os::exit_code(status),
+            String::from_utf8_lossy(&said).into_owned(),
+        )
+    }
+}
+
 /// runner._on_signal(): the stopped command's partial output removed, and what is kept said.
 fn interrupted(cmd: &[String]) -> ! {
     if !cmd.is_empty() {
         cleanup_partial_output(cmd);
     }
+    undo();
     let signum = crate::signals::pending();
     let (kept, clause) = kept_clause();
     die_with(
@@ -602,6 +745,7 @@ pub fn limit_for(cmd: &[String]) -> Option<f64> {
 
 pub fn timed_out(cmd: &[String], seconds: f64) -> ! {
     cleanup_partial_output(cmd);
+    undo();
     let advice = if is_ffmpeg(cmd) || seconds < PROBE_TIMEOUT {
         "Raise --timeout (or FFMPEG_SKILL_TIMEOUT) if the job is genuinely that long, or check the input for a stall".to_string()
     } else {
@@ -679,7 +823,7 @@ fn execute(cmd: &[String]) -> Output {
 }
 
 /// "File ended prematurely..." / "... partial file": the run read an incomplete input.
-fn incomplete_input(line: &str) -> Option<String> {
+pub fn incomplete_input(line: &str) -> Option<String> {
     if let Some(i) = line.find("File ended prematurely") {
         let rest = &line[i..];
         let end = if rest["File ended prematurely".len()..].starts_with(" at pos.") {
@@ -1048,7 +1192,7 @@ pub fn guard_input_names(cmd: Vec<String>) -> Vec<String> {
 pub fn ffmpeg_command(args: &[&str]) -> Command {
     let mut cmd = vec![require_tool("ffmpeg")];
     cmd.extend(args.iter().map(|a| a.to_string()));
-    let cmd = guard_input_names(cmd);
+    let cmd = pin_aac_coder(guard_input_names(cmd));
     let mut c = Command::new(&cmd[0]);
     c.args(&cmd[1..]);
     c
@@ -2056,10 +2200,88 @@ fn cleanup_partial_output(cmd: &[String]) {
 
 /// What an earlier pass of this run wrote under the name this one writes over: once this one goes wrong or is
 /// stopped, it is not what was asked for, and does not stay there.
-fn drop_earlier_pass() {
+pub fn drop_earlier_pass() {
     let earlier = st().earlier_pass.take();
     if let Some(earlier) = earlier {
-        let _ = std::fs::remove_file(earlier);
+        let key = realpath(&earlier);
+        if crate::bounds::is_as_left(&earlier) {
+            let _ = std::fs::remove_file(&earlier);
+        }
+        st().written.remove(&key);
+        put_back(&earlier);
+    }
+}
+
+/// The file `output` is about to take the place of stays under a hidden name until the run has ended well: another
+/// pass may be needed, and that one can fail or be stopped.
+fn keep_old(output: &str) {
+    let ours = st().written.contains(&realpath(output));
+    if ours || !Path::new(output).is_file() || st().kept_old.iter().any(|(o, _)| o == output) {
+        return;
+    }
+    let Ok(hidden) = crate::files::reserve(output, Some("old")) else {
+        return;
+    };
+    let _ = std::fs::remove_file(&hidden);
+    // a second name for it, so that there is a file at `output` at every moment; not every disk can
+    if crate::files::put_new(output, &hidden)
+        .or_else(|_| crate::files::put(output, &hidden))
+        .is_ok()
+    {
+        st().kept_old.push((output.to_string(), hidden));
+    }
+}
+
+/// What stands at `output` is a pass that was not good enough, and it is made again: whatever ends the run before
+/// that is done takes this pass away, and the file that was there before comes back.
+pub fn make_again(output: &str) {
+    if st().written.contains(&realpath(output)) {
+        st().earlier_pass = Some(output.to_string());
+    }
+}
+
+/// The run was stopped before it could say that what it wrote is good: the files it took the place of are back.
+/// A pass that was to be made again goes first: afterwards its name stands for the file that came back.
+fn undo() {
+    drop_earlier_pass();
+    let old: Vec<String> = {
+        let s = st();
+        let done = |o: &String| s.delivered.iter().any(|(d, _)| realpath(d) == realpath(o));
+        let all = s.kept_old.iter().map(|(o, _)| o.clone());
+        all.filter(|o| !done(o)).collect()
+    };
+    for output in old {
+        st().written.remove(&realpath(&output));
+        put_back(&output);
+    }
+}
+
+/// The file this run took the place of is where it was.
+fn put_back(output: &str) {
+    let mut s = st();
+    let Some(i) = s.kept_old.iter().position(|(o, _)| o == output) else {
+        return;
+    };
+    let (_, hidden) = s.kept_old.remove(i);
+    drop(s);
+    if Path::new(output).exists() && !crate::bounds::is_as_left(output) {
+        // another run has put its own file there since: that one is newer than both
+        let _ = std::fs::remove_file(&hidden);
+        return;
+    }
+    if crate::files::put(&hidden, output).is_ok() {
+        // two names of one file: giving the one to the other leaves both
+        let _ = std::fs::remove_file(&hidden);
+    }
+}
+
+/// `output` is made and found good, and the run goes on to another file: what stood there before is not needed again.
+pub fn settled(output: &str) {
+    let mut s = st();
+    if let Some(i) = s.kept_old.iter().position(|(o, _)| o == output) {
+        let (_, hidden) = s.kept_old.remove(i);
+        drop(s);
+        let _ = std::fs::remove_file(hidden);
     }
 }
 
@@ -2233,6 +2455,25 @@ fn picture_reads(graph: &str, inputs: &[usize]) -> Vec<(usize, usize)> {
         .collect()
 }
 
+/// The tool's own scaling to square pixels, to even sides: it comes after the one that made the picture even.
+fn even_squares(graph: &str) -> String {
+    let steps = graph.split(',').map(|step| {
+        let (head, size) = step.split_once("scale=")?;
+        let (w, h) = size.split_once(':')?;
+        let (w, h): (u32, u32) = (w.parse().ok()?, h.parse().ok()?);
+        Some(format!("{head}scale={}:{}", w / 2 * 2, h / 2 * 2))
+    });
+    let words: Vec<&str> = graph.split(',').collect();
+    let all: Vec<String> = steps
+        .enumerate()
+        .map(|(i, even)| {
+            let squares = words.get(i + 1).is_some_and(|n| n.starts_with("setsar=1"));
+            even.filter(|_| squares).unwrap_or_else(|| words[i].into())
+        })
+        .collect();
+    all.join(",")
+}
+
 /// The odd-size retry: the same command with an even scale at the end of its -vf; in a
 /// -filter_complex, on each read of the first input's picture, the source the tools' graphs keep the
 /// size of, through every input that opens that file (a cut opens it once per range).
@@ -2258,7 +2499,7 @@ fn odd_dimension_retry(cmd: &[String], stderr: &str) -> Option<Vec<String>> {
             done = *to;
         }
         rest.push_str(&graph[done..]);
-        new[i + 1] = even + &rest;
+        new[i + 1] = even + &even_squares(&rest);
         return Some(new);
     }
     if let Some(i) = new.iter().position(|a| a == "-vf") {
@@ -2399,9 +2640,21 @@ fn fold_matrix(cmd: Vec<String>) -> Vec<String> {
     r
 }
 
-/// -aac_coder fast after every AAC encoder from FFmpeg 9.1 on.
+/// -aac_coder fast after every AAC encoder from FFmpeg 9.1 on: the other two can go on for ever, as at 16 kHz where
+/// sound follows a silence. Every ffmpeg that is started goes through here; a command that is shown as well does so before that.
 pub fn pin_aac_coder(cmd: Vec<String>) -> Vec<String> {
-    if ffmpeg_version() < (9, 1) || cmd.contains(&"-aac_coder".to_string()) {
+    let mut sounds = cmd
+        .iter()
+        .enumerate()
+        .skip(1)
+        .filter(|(i, a)| *a == "aac" && codec_option(&cmd[i - 1]).as_deref() == Some("a"));
+    if sounds.next().is_none() || cmd.contains(&"-aac_coder".to_string()) {
+        return cmd;
+    }
+    let v = ffmpeg_version();
+    // a build that names no release says at most which one it comes after
+    let named = st().ffmpeg_version.is_some_and(|known| known.1);
+    if v < if named { (9, 1) } else { (9, 0) } {
         return cmd;
     }
     let mut out = vec![];
@@ -2420,7 +2673,8 @@ pub use crate::lock::{Held, Lock, release_locks};
 /// playlist with its pieces. It is written under a hidden name and takes its own when it is whole, so that a
 /// run that is killed leaves no half of one behind.
 fn one_file(output: &str) -> bool {
-    !output.contains('%') && can_stage(output)
+    let pictures = IMAGE2_EXT.contains(&ext_of(output).to_lowercase().as_str());
+    !(pictures && output.contains('%')) && can_stage(output)
 }
 
 fn can_stage(output: &str) -> bool {
@@ -2435,7 +2689,7 @@ fn can_stage(output: &str) -> bool {
 
 /// What runs that were killed have left of `output` under their hidden names.
 fn sweep_siblings(d: &str, stem: &str, ext: &str) {
-    let front = format!(".{stem}.ffskill-");
+    let front = format!(".{}.ffskill-", crate::files::hidden_stem(stem));
     let Ok(all) = std::fs::read_dir(if d.is_empty() { "." } else { d }) else {
         return;
     };
@@ -2444,10 +2698,17 @@ fn sweep_siblings(d: &str, stem: &str, ext: &str) {
         let Some(rest) = name.to_str().and_then(|n| n.strip_prefix(&front)) else {
             continue;
         };
+        let old = rest.starts_with("old-");
         let pid = rest.strip_suffix(ext).unwrap_or("").split('-');
         let pid = pid.filter_map(|p| p.parse::<i32>().ok()).next();
         if pid.is_some_and(|p| p > 0 && !crate::signals::alive(p)) {
-            let _ = std::fs::remove_file(e.path());
+            // the file such a run was to take the place of comes back where nothing stands in its place
+            let place = path_join(d, &format!("{stem}{ext}"));
+            if !old || std::fs::symlink_metadata(&place).is_ok() {
+                let _ = std::fs::remove_file(e.path());
+            } else {
+                let _ = crate::files::put(&e.path().to_string_lossy(), &place);
+            }
         }
     }
 }
@@ -2458,7 +2719,10 @@ pub fn sweep_left(output: &str) {
     let base = basename(output);
     let ext = ext_of(&base);
     sweep_siblings(&dirname(output), &base[..base.len() - ext.len()], &ext);
-    let lock = path_join(&dirname(output), &format!(".{base}.ffskill-lock"));
+    let lock = path_join(
+        &dirname(output),
+        &format!(".{}.ffskill-lock", crate::files::hidden_stem(&base)),
+    );
     if Path::new(&lock).exists() {
         // taken over, since its owner is gone, and given back
         drop(Lock::acquire(output));
@@ -2761,8 +3025,10 @@ fn run_told(
             let _ = std::fs::remove_file(&tmp);
         } else if proc.code == 0 {
             refuse_changed_output(&output, Some(&tmp));
+            keep_old(&output);
             if let Err(e) = crate::files::put(&tmp, &output) {
                 cleanup_partial_output(&exec_cmd);
+                put_back(&output);
                 die_with(
                     "output",
                     format!("could not replace {output} with the new output: {e}"),
@@ -2831,7 +3097,7 @@ pub fn place_output(src: &str, dst: &str) {
 pub fn sibling_temp(dst: &str, tag: &str) -> String {
     let (d, base) = (dirname(dst), basename(dst));
     let ext = ext_of(&base);
-    let stem = &base[..base.len() - ext.len()];
+    let stem = crate::files::hidden_stem(&base[..base.len() - ext.len()]);
     let pid = std::process::id();
     let join = |name: String| path_join(&d, &name);
     let mut path = join(format!(".{stem}.ffskill-{tag}-{pid}{ext}"));
@@ -3421,9 +3687,7 @@ pub fn child_limit() -> Option<f64> {
 
 /// The command that starts the tool `name`: this program again, whatever name it was started by.
 pub fn sibling_tool(name: &str) -> Vec<String> {
-    let me = std::env::current_exe()
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_else(|_| std::env::args().next().unwrap_or_default());
+    let me = crate::os::own_program().to_string_lossy().into_owned();
     vec![me, crate::tools::BY_NAME.into(), name.into()]
 }
 
@@ -3658,4 +3922,35 @@ pub fn default_selection_maps(meta: &Value, dst: &str) -> Vec<String> {
         ]);
     }
     maps
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_run_stopped_between_two_passes_gives_the_old_file_back() {
+        let dir = tempfile_dir();
+        let path = dir.join("out.mp4").to_string_lossy().into_owned();
+        crate::files::own(&path, "old").unwrap();
+        keep_old(&path);
+        // a file of its own, as each pass is: the old one has a second name
+        let pass = format!("{path}.pass");
+        crate::files::own(&pass, "the first pass").unwrap();
+        crate::files::put(&pass, &path).unwrap();
+        remember(&path);
+        make_again(&path);
+        undo();
+        // what ends the run asks for the same again
+        drop_earlier_pass();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "old");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn tempfile_dir() -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("ffskill-two-passes-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
 }

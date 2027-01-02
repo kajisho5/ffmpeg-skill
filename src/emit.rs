@@ -184,6 +184,32 @@ fn lost_bit_depth(output: &str, meta: &Value) -> bool {
     false
 }
 
+/// What could be seen through in the source is filled in the output, and nobody asked for that.
+fn lost_alpha(output: &str, meta: &Value) -> bool {
+    let kept = truthy(&meta["video"]) && crate::alpha::in_file(meta, output);
+    let mut s = st();
+    let ext = ext_of(output).to_lowercase();
+    if several_sources(output, &[&s.video_inputs])
+        || !media_ext(output)
+        || STILL_EXT.contains(&ext.as_str())
+        || !truthy(&meta["video"])
+        || !s.first_input.as_ref().is_some_and(|f| f.alpha)
+        || kept
+        // a run that writes it as a picture of its own has not lost it
+        || s.commands.iter().any(|c| c.contains("alphaextract"))
+        || s.notes
+            .iter()
+            .any(|n| n.contains("alpha") || n.contains("transparen"))
+    {
+        return false;
+    }
+    s.notes.push(
+        "the source has an alpha channel and this output has none: what was transparent in it is filled (ffmpeg-skill export --preset prores4444 keeps it)"
+            .into(),
+    );
+    true
+}
+
 const CARRY_CONTENT: [&str; 6] = [
     "subtitles",
     "chapters",
@@ -675,6 +701,7 @@ fn report_losses(
     let tracks = lost_audio_tracks(compared, found);
     let hdr10 = lost_hdr10_metadata(compared, found);
     let depth = lost_bit_depth(compared, found);
+    let clear = lost_alpha(compared, found);
     let one = source_carry(compared, told);
     if one.is_none() && !told && streams.is_none() {
         report_lost_subtitles(compared, found, shown);
@@ -689,6 +716,9 @@ fn report_losses(
     }
     if depth {
         carried.lost("bit_depth", "encode");
+    }
+    if clear {
+        carried.lost("alpha", "encode");
     }
     let gone = streams.map(|s| s["dropped"].clone());
     for d in gone.iter().filter_map(Value::as_array).flatten() {
@@ -1157,14 +1187,12 @@ fn decode_step(path: &str, meta: &Value, kinds: &[&str]) -> Value {
             .unwrap_or(origin);
         let head_from = (start - origin).max(0.0);
         let mut cmd = base.clone();
-        cmd.extend([
-            "-ss".into(),
-            format!("{head_from:.3}"),
-            "-i".into(),
-            path.into(),
-            "-t".into(),
-            crate::py::g(window),
-        ]);
+        // a seek to the very start of a file whose picture comes late gives nothing before that picture: where that
+        // is a good part of what is read here, the file is read from its first byte
+        if head_from > 0.0 || crate::decision::late_picture(meta) < 0.1 {
+            cmd.extend(["-ss".into(), format!("{head_from:.3}")]);
+        }
+        cmd.extend(["-i".into(), path.into(), "-t".into(), crate::py::g(window)]);
         cmd.extend(sel.clone());
         let head = crate::analysis::run_analysis(cmd, false, false);
         let mut f = Map::new();
