@@ -72,6 +72,14 @@ pub fn reserve(to: &str, tag: Option<&str>) -> Result<String, (String, io::Error
     }
 }
 
+/// An empty file where none is.
+pub fn empty(path: &str) -> io::Result<()> {
+    let mut o = std::fs::OpenOptions::new();
+    new_file(o.write(true).create_new(true), 0o666, false)
+        .open(path)
+        .map(drop)
+}
+
 /// Write `to`, and give it its name when `make` is through.
 pub fn whole(to: &str, make: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
     if Path::new(to).is_dir() {
@@ -158,6 +166,13 @@ static OWN: Mutex<Vec<String>> = Mutex::new(vec![]);
 pub fn own_folder(path: &str) {
     let full = crate::runner::abspath(path);
     OWN.lock().unwrap_or_else(|e| e.into_inner()).push(full);
+}
+
+/// The folder of the run's own that `path` lies in.
+pub(crate) fn folder_of(path: &str) -> Option<String> {
+    let folders = OWN.lock().unwrap_or_else(|e| e.into_inner());
+    let found = folders.iter().find(|d| Path::new(path).starts_with(d))?;
+    Some(Path::new(found).to_string_lossy().into_owned())
 }
 
 /// A file nobody but this run looks for: in a folder of its own, or under a hidden name of its own.

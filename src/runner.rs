@@ -368,6 +368,7 @@ fn capture_child(
         program.current_dir(dir);
     }
     crate::signals::ends_with_us(&mut program, sibling);
+    let held = crate::sandbox::confine(&mut program, &cmd, directory);
     let mut child = match program
         .args(&cmd[1..])
         .envs(crate::gpu::child_env())
@@ -450,7 +451,10 @@ fn capture_child(
     }
     let raw = out_h.join().unwrap_or_default();
     let stdout = String::from_utf8_lossy(&raw).into_owned();
-    let stderr = String::from_utf8_lossy(&err_h.join().unwrap_or_default()).into_owned();
+    let mut stderr = String::from_utf8_lossy(&err_h.join().unwrap_or_default()).into_owned();
+    if held.shut_in && !status.success() {
+        stderr += crate::sandbox::refused(&stderr);
+    }
     let out = Output {
         code: os::exit_code(status),
         stdout,
@@ -485,7 +489,9 @@ pub fn stream_whole(
         interrupted(&[]);
     }
     let cmd = guard_input_names(cmd.to_vec());
-    let mut child = match Command::new(&cmd[0])
+    let mut program = Command::new(&cmd[0]);
+    let _held = crate::sandbox::confine(&mut program, &cmd, None);
+    let mut child = match program
         .args(&cmd[1..])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -556,6 +562,7 @@ pub struct Piped {
     pub stdout: Option<ChildStdout>,
     stderr: std::thread::JoinHandle<Vec<u8>>,
     ended: std::thread::JoinHandle<ExitStatus>,
+    _held: crate::sandbox::Held,
 }
 
 impl Piped {
@@ -585,7 +592,9 @@ impl Piped {
             guard_input_names(cmd.to_vec())
         };
         let cmd = pin_aac_coder(cmd);
-        let mut child = match Command::new(&cmd[0])
+        let mut program = Command::new(&cmd[0]);
+        let held = crate::sandbox::confine(&mut program, &cmd, None);
+        let mut child = match program
             .args(&cmd[1..])
             .stdin(pipe(feed))
             .stdout(pipe(heard))
@@ -628,6 +637,7 @@ impl Piped {
             stdout,
             stderr,
             ended,
+            _held: held,
         }
     }
 
@@ -1188,13 +1198,17 @@ pub fn guard_input_names(cmd: Vec<String>) -> Vec<String> {
     guard_input_protocols(guard_input_formats(cmd))
 }
 
-/// ffmpeg to be started by the caller itself, its inputs guarded like everybody's.
-pub fn ffmpeg_command(args: &[&str]) -> Command {
+/// ffmpeg to be started by the caller itself, its inputs guarded like everybody's, in `folder` where one is named.
+pub fn ffmpeg_command(args: &[&str], folder: Option<&str>) -> Command {
     let mut cmd = vec![require_tool("ffmpeg")];
     cmd.extend(args.iter().map(|a| a.to_string()));
     let cmd = pin_aac_coder(guard_input_names(cmd));
     let mut c = Command::new(&cmd[0]);
     c.args(&cmd[1..]);
+    if let Some(d) = folder {
+        c.current_dir(d);
+    }
+    crate::sandbox::confine(&mut c, &cmd, folder).stays();
     c
 }
 

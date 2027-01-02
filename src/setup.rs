@@ -378,7 +378,7 @@ pub fn doctor() {
     if st().json {
         println!(
             "{}",
-            json!({"status": "completed", "ready": needed, "version": version, "skill": skilled, "skill_of_another_version": older, "ffmpeg": own, "ffmpeg_path": ffmpeg, "ffprobe": probe, "missing": missing, "speech": model, "lyrics": ffskill::lyrics::ready(), "no_font_for": without})
+            json!({"status": "completed", "ready": needed, "version": version, "skill": skilled, "skill_of_another_version": older, "sandbox": ffskill::sandbox::open_here().is_none(), "ffmpeg": own, "ffmpeg_path": ffmpeg, "ffprobe": probe, "missing": missing, "speech": model, "lyrics": ffskill::lyrics::ready(), "no_font_for": without})
         );
     } else {
         println!(
@@ -405,6 +405,13 @@ pub fn doctor() {
         if let Some((_, why)) = &untested {
             println!("it is {why}");
         }
+        println!(
+            "sandbox: {}",
+            ffskill::sandbox::open_here().map_or(
+                "FFmpeg sees only the files of its own run, and no network".into(),
+                |why| format!("none, FFmpeg runs as any program does ({why})")
+            )
+        );
         println!("{}", model.map_or("speech: no model yet, so no captions from what is said -> ffmpeg-skill setup speech".into(), |m| format!("speech: {m}")));
         if ffskill::lyrics::ready() {
             println!("lyrics: ready to follow a song");

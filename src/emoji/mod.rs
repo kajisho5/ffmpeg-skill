@@ -320,6 +320,7 @@ fn drawn(text: &str, side: usize, style: &str, fonts_dir: Option<&str>) -> Optio
             .arg(format!("color=c=black:s={side}x{side}:d=0.04"))
             .args(["-vf", &filter, "-frames:v", "1", "-f", "rawvideo"])
             .args(["-pix_fmt", "rgb24", "-"]);
+        let mut cmd = crate::sandbox::confined(cmd);
         printed(&mut cmd, Duration::from_secs(20))
     });
     remove_temp_dir(&dir);

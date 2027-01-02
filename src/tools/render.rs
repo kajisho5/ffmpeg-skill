@@ -881,6 +881,7 @@ fn stage_recipe(
         return None;
     }
     absorb_stage(name, &doc);
+    crate::sandbox::take(&doc["named"]);
     Some(doc)
 }
 
@@ -1154,7 +1155,7 @@ impl Run {
                 None => return Err("loudness_not_planned"),
             }
         }
-        let mut spec = json!({"input": f.src, "output": f.output, "meta": plan,
+        let mut spec = json!({"input": f.src, "output": f.output, "meta": plan, "named": crate::sandbox::names(),
             "vf": Some(gr.chains.join(",")).filter(|c| !c.is_empty()), "af": af});
         if !gr.parts.is_empty() {
             spec["graph"] = json!(gr.parts.join(";"));
