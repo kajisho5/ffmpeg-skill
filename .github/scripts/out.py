@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The version of ffmpeg-skill that is out, to hold this one against (tests/compare.py).
 
-    out.py name            its tag, e.g. v5.2.1: the newest that is not this very commit
+    out.py name            its tag, e.g. v5.2.1: the newest that is not this very commit, nor one of RELEASED, just made
     out.py fetch FOLDER    its program for this system, taken from its release, checked and unpacked there
 
 A release's tag is made last, when its files are there. REFERENCE names another tag."""
@@ -25,8 +25,9 @@ def name():
     if os.environ.get("REFERENCE"):
         return os.environ["REFERENCE"]
     here = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    new = [here, *os.environ.get("RELEASED", "").split()]
     said = subprocess.run(["git", "ls-remote", "--tags", FROM, "v*"], capture_output=True, text=True, check=True).stdout
-    tags = [(tuple(map(int, m[2].split("."))), m[2]) for m in re.finditer(r"^(\w+)\trefs/tags/v(\d+\.\d+\.\d+)$", said, re.M) if m[1] != here]
+    tags = [(tuple(map(int, m[2].split("."))), m[2]) for m in re.finditer(r"^(\w+)\trefs/tags/v(\d+\.\d+\.\d+)$", said, re.M) if m[1] not in new]
     return "v" + max(tags)[1]
 
 

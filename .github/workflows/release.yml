@@ -16,6 +16,8 @@ permissions:
 concurrency:
   group: release
   cancel-in-progress: false
+env:
+  EVERYTHING: true # nothing kept from another round is used for what is shipped: .github/actions/ffmpeg
 jobs:
   version:
     if: github.repository == 'kajisho5/ffmpeg-skill' && github.ref == 'refs/heads/main'
