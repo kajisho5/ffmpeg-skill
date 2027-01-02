@@ -25,7 +25,7 @@ of source material or when preview creation fails, playback requires the origina
 `page_media.required_source`. The HTML can still disclose paths and transcript text.
 The final export is separate. Share just the export for an approved cut.
 
-Run `ffmpeg-skill` (or `npx -y --prefer-offline ffmpeg-skill@5.13.0`). For a specified edit, put the changes in **one** call. The answer gives
+Run `ffmpeg-skill` (or `npx -y --prefer-offline ffmpeg-skill@5.13.1`). For a specified edit, put the changes in **one** call. The answer gives
 size, length and check results. Save extra calls for explicit verification or unresolved checks.
 Whatever needs what is **said** (`--captions auto`, `--no-ums`, `make short`, `redact --words`) needs the speech model:
 `ffmpeg-skill setup speech` once, before the first of them.
