@@ -45,6 +45,10 @@ pub struct Row {
     pub script: String,
     /// What the captions have of it; empty: nothing.
     pub caption: String,
+    /// The same with the spaces a text without spaces between its words has all the same.
+    written: String,
+    /// Which of the words that were heard these are.
+    its: Vec<usize>,
     pub why: &'static str,
 }
 
@@ -63,6 +67,40 @@ pub struct Spelled {
     /// How much of what was heard the script has, 0 to 1.
     pub written: f64,
 }
+
+impl Spelled {
+    /// For each of the `count` words that were heard, what the captions write in its place. What the script has and
+    /// nobody heard, as far as it is written, goes with the word before it.
+    pub fn in_place(&self, count: usize, language: &str) -> Vec<String> {
+        let gap = if breaks::unspaced(language) { "" } else { " " };
+        let mut out = vec![String::new(); count];
+        let mut last: Option<usize> = None;
+        let mut first = String::new();
+        for r in self.rows.iter().filter(|r| !r.written.trim().is_empty()) {
+            match (r.its.first(), last) {
+                (Some(i), _) => {
+                    out[*i] = format!("{}{}", std::mem::take(&mut first), r.written);
+                    last = Some(*i);
+                }
+                (None, Some(i)) => out[i] = format!("{}{gap}{}", out[i], r.written),
+                (None, None) => first = format!("{first}{}{gap}", r.written),
+            }
+        }
+        out
+    }
+
+    /// The words that were said again right after, one run for each time.
+    pub fn takes(&self) -> Vec<Range<usize>> {
+        let its = self.rows.iter().filter(|r| r.why == "said_twice");
+        let mut all: Vec<usize> = its.flat_map(|r| r.its.clone()).collect();
+        all.sort_unstable();
+        let runs = all.chunk_by(|x, y| y - x == 1);
+        runs.map(|run| run[0]..run[run.len() - 1] + 1).collect()
+    }
+}
+
+/// How many words somebody says before they start again, at most.
+const LONGEST: usize = 150;
 
 /// The letters that count of a text: no marks, no spaces, no capitals, wide Latin as narrow.
 fn letters(text: &str) -> Vec<char> {
@@ -821,6 +859,8 @@ fn only_heard(at: usize, w: &Word, shown: bool, why: &'static str) -> Row {
         start: w.start,
         end: w.end,
         caption: if shown { text.clone() } else { String::new() },
+        written: if shown { w.text.clone() } else { String::new() },
+        its: vec![at],
         heard: text,
         script: String::new(),
         why,
@@ -924,9 +964,14 @@ fn in_both(
         its.sort_unstable();
         its.dedup();
         let caption = join(its.iter().map(|n| words[*n].text.as_str()).collect());
+        let written = match gap {
+            "" => its.iter().map(|n| words[*n].text.as_str()).collect(),
+            _ => caption.clone(),
+        };
         let sound = group.heard.map_or(0..0, |(a, b)| a..b + 1);
         let sound: Vec<usize> = sound.filter(|n| !free[*n]).collect();
         let at = sound.first().copied().unwrap_or(at);
+        let theirs = sound.clone();
         let sound: Vec<&Word> = sound.iter().map(|n| &heard[*n]).collect();
         let sound_text = join(sound.iter().map(|w| w.text.as_str()).collect());
         let before = rows.last().map(|r| r.end);
@@ -950,6 +995,8 @@ fn in_both(
             heard: sound_text,
             script,
             caption,
+            written,
+            its: theirs,
             why,
         });
     }
@@ -1017,6 +1064,29 @@ fn denied_by_one(rows: &[Row], language: &str) -> Vec<usize> {
     open
 }
 
+/// Which words are said again right after, by somebody who starts again: at least three of them in a row.
+fn tries(heard: &[Word], language: &str) -> Vec<bool> {
+    let sounds: Vec<Vec<char>> = heard.iter().map(|w| letters(&w.text)).collect();
+    let least = if breaks::unspaced(language) { 4 } else { 8 };
+    let mut out = vec![false; heard.len()];
+    let mut i = 0;
+    while i < heard.len() {
+        let again = |long: &usize| {
+            let (one, two) = (&sounds[i..i + long], &sounds[i + long..i + 2 * long]);
+            one == two && one.iter().map(Vec::len).sum::<usize>() >= least
+        };
+        let far = ((heard.len() - i) / 2).min(LONGEST);
+        match (3..=far).rev().find(again) {
+            Some(long) => {
+                out[i..i + long].fill(true);
+                i += long;
+            }
+            None => i += 1,
+        }
+    }
+    out
+}
+
 /// `script` at the times of `heard`. `spoken_only`: every word nobody said is left out, however few they are.
 pub fn spelled(heard: &[Word], script: &str, language: &str, spoken_only: bool) -> Spelled {
     // an um is no word of the script, wrongly heard, unless the script has it
@@ -1032,13 +1102,31 @@ pub fn spelled(heard: &[Word], script: &str, language: &str, spoken_only: bool) 
     };
     let (out, rest): (Vec<_>, Vec<_>) = heard.iter().enumerate().partition(|w| is_um(&w.1));
     let (at, rest): (Vec<usize>, Vec<Word>) = rest.into_iter().map(|w| (w.0, w.1.clone())).unzip();
-    let mut all = beside_each_other(&rest, script, language, spoken_only);
+    let plain = beside_each_other(&rest, script, language, spoken_only);
+    // Of a line said twice the letters could meet the first half of one and the second of the other. With the last
+    // of them alone they cannot; but where less of the script is heard then, it is the script that says it twice.
+    let again = tries(&rest, language);
+    let (gone, once): (Vec<_>, Vec<_>) = at.iter().zip(&rest).enumerate().partition(|w| again[w.0]);
+    let (at_once, once): (Vec<usize>, Vec<Word>) =
+        once.iter().map(|w| (*w.1.0, w.1.1.clone())).unzip();
+    let single = (!gone.is_empty())
+        .then(|| beside_each_other(&once, script, language, spoken_only))
+        .filter(|s| s.heard >= plain.heard - 1e-9);
+    let (mut all, at, gone) = match single {
+        Some(s) => (s, at_once, gone),
+        None => (plain, at.clone(), vec![]),
+    };
     for r in &mut all.rows {
         r.at = at.get(r.at).copied().unwrap_or(0);
+        r.its = r.its.iter().filter_map(|n| at.get(*n)).copied().collect();
     }
     all.rows.extend(
         out.into_iter()
             .map(|w| only_heard(w.0, w.1, false, "hesitation")),
+    );
+    all.rows.extend(
+        gone.into_iter()
+            .map(|(_, (at, w))| only_heard(*at, w, false, "said_twice")),
     );
     all.rows.sort_by_key(|r| r.at);
     // what nobody said has no time of its own: it stands between its neighbours
@@ -1279,11 +1367,33 @@ fn beside_each_other(heard: &[Word], script: &str, language: &str, spoken_only: 
         .collect();
     let twice = |run: &[usize], order: &[usize]| {
         let at = order.partition_point(|n| *n < run[0]);
-        let same = |from: Option<usize>| {
-            let its = from.and_then(|n| order.get(n..n + run.len()));
-            its.is_some_and(|its| its.iter().zip(run).all(|(x, y)| sounds[*x] == sounds[*y]))
+        // the `long` words up to `to` are those from there on
+        let again = |to: usize, long: usize| {
+            let (one, two) = (to.checked_sub(long), order.get(to..to + long));
+            let one = one.map(|from| &order[from..to]);
+            let pairs = one.zip(two).map(|(x, y)| x.iter().zip(y));
+            pairs.is_some_and(|mut p| p.all(|(x, y)| sounds[*x] == sounds[*y]))
         };
-        same(Some(at + run.len())) || same(at.checked_sub(run.len()))
+        // from the one that stays backwards: each try before it is how the one behind it begins
+        let mut left = run.len();
+        while let Some(long) = (1..=left).rev().find(|long| again(at + left, *long)) {
+            left -= long;
+            if left == 0 {
+                return true;
+            }
+        }
+        // or onwards
+        let mut done = 0;
+        while let Some(long) = (1..=run.len() - done)
+            .rev()
+            .find(|long| again(at + done, *long))
+        {
+            done += long;
+            if done == run.len() {
+                return true;
+            }
+        }
+        false
     };
 
     // Where one of the two says "not" and the other does not, the captions have what was heard.
@@ -1758,6 +1868,89 @@ mod tests {
             sure: 1.0,
         };
         text.split(' ').enumerate().map(word).collect()
+    }
+
+    #[test]
+    fn every_try_but_the_last_is_a_take() {
+        let of = |voice: &str, script: &str| {
+            let s = spelled(&said(voice), script, "en", false);
+            let shown: Vec<String> = s.words.iter().map(|w| w.text.clone()).collect();
+            let takes: Vec<(usize, usize)> = s.takes().iter().map(|t| (t.start, t.end)).collect();
+            (takes, shown.join(" "))
+        };
+        let script = "Hello there. We build a small RoboT-arm. Now the base.";
+        for (voice, takes) in [
+            (
+                "hello there we build a small robot arm now the base",
+                vec![],
+            ),
+            (
+                "hello there we build a small robot arm we build a small robot arm now the base",
+                vec![(2, 8)],
+            ),
+            (
+                "hello there we build a small we build a small robot arm now the base",
+                vec![(2, 6)],
+            ),
+            (
+                "hello there we build a we build a small we build a small robot arm now the base",
+                vec![(2, 9)],
+            ),
+            (
+                "hello there we build a small robot arm we build a small robot arm we build a small robot arm now the base",
+                vec![(2, 14)],
+            ),
+        ] {
+            assert_eq!(of(voice, script), (takes, script.to_string()), "{voice}");
+        }
+        // a word said twice within it does not join the first half of one take to the second of the other
+        let (takes, shown) = of(
+            "hello there we build a small and and robot arm we build a small and and robot arm now the base",
+            "Hello there. We build a small and RoboT-arm. Now the base.",
+        );
+        assert_eq!(
+            (takes, shown.as_str()),
+            (
+                vec![(2, 10), (14, 15)],
+                "Hello there. We build a small and RoboT-arm. Now the base."
+            )
+        );
+        // what the script says twice is said twice
+        let twice = "Hello there. We build a small one, we build a small one. Now the base.";
+        let (takes, shown) = of(
+            "hello there we build a small one we build a small one now the base",
+            twice,
+        );
+        assert_eq!((takes, shown.as_str()), (vec![], twice));
+        // what is like it and not the same is no take
+        let (takes, shown) = of(
+            "hello there we built a tall robot arm we build a small robot arm now the base",
+            script,
+        );
+        assert!(
+            takes.is_empty() && shown.contains("built a tall"),
+            "{shown}"
+        );
+    }
+
+    #[test]
+    fn the_spelling_has_a_place_at_each_word_that_was_heard() {
+        let of = |voice: &str, script: &str| {
+            let heard = said(voice);
+            spelled(&heard, script, "en", false).in_place(heard.len(), "en")
+        };
+        let its = of("we met mona lease in parris", "We met Mona Lisa in Paris!");
+        assert_eq!(its.len(), 6);
+        assert_eq!(its.join(" "), "We met Mona Lisa in Paris!");
+        // two words that are one in the script: nothing is lost, and every word that was heard is answered for
+        let its = of("a small robot arm here", "A small RoboT-arm here.");
+        assert_eq!(its.len(), 5);
+        let all: Vec<&str> = its
+            .iter()
+            .map(|t| t.trim())
+            .filter(|t| !t.is_empty())
+            .collect();
+        assert_eq!(all.join(" "), "A small RoboT-arm here.");
     }
 
     #[test]

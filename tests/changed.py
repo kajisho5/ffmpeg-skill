@@ -2446,6 +2446,130 @@ def a_pause_in_which_the_screen_changes_can_stay(run):
 
 
 @case
+def a_screen_that_hangs_can_stay(run):
+    # somebody talks, 2.5 s of silence in which nothing moves, twice over
+    said = Path(__file__).resolve().parents[1] / "crates/senses/tests/hesitating.s16"
+    run.make(f"""-f s16le -ar 16000 -ac 1 -i {shlex.quote(said.as_posix())} -filter_complex "asplit=3[a][b][c];[a]atrim=0:3.2,asetpts=N/SR/TB[x];
+             [b]atrim=0:3.2,asetpts=N/SR/TB[y];[c]atrim=0:3.2,asetpts=N/SR/TB[z];aevalsrc=0:d=2.5:s=16000,asplit[g][h];
+             [x][g][y][h][z]concat=n=5:v=0:a=1" """, "said.wav")
+    run.make("""-f lavfi -i color=0xE8E8E8:s=640x360:r=25:d=14.6 -i said.wav -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac -shortest""", "still.mp4")
+    plain = run("edit still.mp4 --no-pauses -o cut.mp4")
+    some = run("edit still.mp4 --no-pauses --protect 3.8-5.3 -o cut.mp4")
+    assert abs(some["seconds"] - plain["seconds"] - 1.5) < 0.1 and any("3.8 s to 5.3 s" in d for d in some["did"]), (plain, some)
+    # both, said once or twice
+    both = [run(f"edit still.mp4 --no-pauses {more} -o cut.mp4")["seconds"]
+            for more in ("--protect 3.8-5.3,9.6-10.9", "--protect 3.8-5.3 --protect 9.6-10.9")]
+    assert abs(both[0] - plain["seconds"] - 2.8) < 0.1 and both[0] == both[1], both
+    # a stretch that begins a little after the speech and ends a little before it leaves no jump behind: as good as one over all of it
+    near = [run(f"edit still.mp4 --no-pauses --protect {t} -o cut.mp4")["seconds"] for t in ("3.2-6.05", "2.7-6.4")]
+    assert abs(near[0] - near[1]) < 0.05 and near[0] - plain["seconds"] > 2, (near, plain)
+    # what is named to go goes, and nothing comes back from outside of what is used
+    less = run("edit still.mp4 --no-pauses --protect 3.8-5.3 --cut 4-5 -o cut.mp4")
+    assert abs(less["seconds"] - plain["seconds"] - 0.5) < 0.1, less
+    tight = run("edit still.mp4 --no-pauses --only 0-4.3 --protect 3.8-5.3 -o cut.mp4")
+    assert abs(tight["seconds"] - run("edit still.mp4 --no-pauses --only 0-4.3 -o cut.mp4")["seconds"] - 0.5) < 0.12, tight
+    # the silence at an end: somebody speaks from 3.4 on
+    run.make("-i still.mp4 -vf tpad=start_duration=3:start_mode=clone -af adelay=3000:all=1 -c:v libx264 -preset ultrafast -c:a aac", "late.mp4")
+    ends = [run(f"edit late.mp4 --trim {more} -o cut.mp4")["seconds"] for more in ("", "--protect 1-2")]
+    assert abs(ends[1] - ends[0] - 2.3) < 0.1, ends
+    # whoever asks for the pauses in which something moves is told of the long ones in which nothing does
+    told = " ".join(run("edit still.mp4 --no-pauses --keep-moving -o cut.mp4")["did"])
+    assert "--protect FROM-TO" in told and re.search(r"taken out: 3\.\d-[56]\.\d, 9\.\d-11\.\d s", told), told
+    assert "FROM-TO" not in " ".join(run("edit still.mp4 --no-pauses --keep-moving --protect 3.4-5.8,9.1-11.5 -o cut.mp4")["did"])
+    for call, why in (("--protect 4-5", "nothing is taken out"), ("--no-pauses --protect 40-50", "nothing of it is used"),
+                      ("--no-pauses --only 0-3 --protect 4-5", "nothing of it is used"), ("--no-pauses --protect 4", "not a stretch"),
+                      ("still.mp4 --no-pauses --protect 4-5", "one input")):
+        assert why in run(f"edit still.mp4 {call} -o cut.mp4", fails=None)["error"]["message"], call
+
+    # the same in a short, where the check of the longest pause knows that it was asked for
+    words = [(w, t + i * .4, t + i * .4 + .35) for t in (.2, 5.9, 11.6) for i, w in enumerate("so this is where it hangs.".split())]
+    env = listener(run, words)
+    plain = run("make short still.mp4 --no-picture -o s.mp4", env=env)
+    some = run("make short still.mp4 --no-picture --protect 3.8-5.3 --record -o p.mp4", env=env)
+    assert abs(some["seconds"] - plain["seconds"] - 1.5) < 0.15 and some["passed"], (plain, some)
+    assert any("left whole, silent or not: 3.8-5.3 s" in d for d in some["did"]), some["did"]
+    again = run("make short still.mp4 --from-record p.record.json --title Hello --no-picture -o q.mp4", env=env)
+    assert abs(again["seconds"] - some["seconds"]) < 0.05 and again["passed"], again
+    for call, why in (("--protect 40-50", "nothing of it is used"), ("--drop 2 --protect 5.5-7", "sentence 2 is left out"),
+                      ("--from-record p.record.json --protect 4-5", "--protect")):
+        assert why in run(f"make short still.mp4 {call} -o no.mp4", fails=None, env=env)["error"]["message"], call
+
+
+@case
+def a_short_has_the_words_of_its_script_and_the_last_take(run):
+    def say(*lines, language="en", gap=" "):
+        words = []
+        for at, line in lines:
+            for i, w in enumerate(line.split(gap)):
+                words.append((w, round(at + i * .33, 2), round(at + i * .33 + .28, 2)))
+        on = "+".join(f"between(t,{a},{b})" for _, a, b in words)
+        run.make(f"""-f lavfi -i testsrc2=s=320x180:r=25:d=12 -f lavfi -i anoisesrc=c=pink:a=0.4:d=12:s=7
+                 -af "volume='if({on},1,0)':eval=frame" -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac""", "takes.mp4")
+        return listener(run, words, language)
+
+    def short(env, more=""):
+        return run(f"make short takes.mp4 --script read.txt --no-picture --details -o t.mp4 {more}", env=env)
+
+    def shown(got):
+        return " | ".join(c[2].replace("\n", " ") for c in got["captions"])
+
+    (run.at / "read.txt").write_text("Welcome to the show.\nToday we build a small RoboT-arm.\nLet us begin with the base.\n")
+    first, line, last = (.3, "Welcome to the show."), "Today we build a small robot arm.", (9.5, "Let us begin with the base.")
+    whole = "Welcome to the show | Today we build a small RoboT-arm | Let us begin with the base"
+    env = say(first, (2.2, line), (6, line), last)
+    got = short(env, "--record")
+    assert shown(got) == whole and any("2.2-4.5 s" in d and "said twice" in d for d in got["did"]), (shown(got), got["did"])
+    assert not any(a < 4 and 2.3 < b for a, b in got["kept"]), got["kept"]
+    record = json.loads((run.at / "t.record.json").read_text())
+    assert ["said twice"] == [w for c in record["cut"] if c["from"] < 3 < c["to"] for w in c["why"] if w != "pause"], record["cut"]
+    again = run("make short takes.mp4 --from-record t.record.json --fix RoboT-arm=ROBOT --no-picture --details -o u.mp4", env=env)
+    assert shown(again) == whole.replace("RoboT-arm", "ROBOT") and again["kept"] == got["kept"], shown(again)
+    # the edit alone makes the same clip: the spelling is in it
+    (run.at / "e.json").write_text(json.dumps(got["edit"]))
+    alone = run("make short takes.mp4 --edit e.json --no-picture --details -o v.mp4", env=env)
+    assert shown(alone) == whole and alone["kept"] == got["kept"], shown(alone)
+    # the list names the take that goes, and its numbers are those of a list without a script
+    listed = run("make short takes.mp4 --script read.txt --sentences", env=env)
+    assert listed["said_again_later"] == [2] and len(listed["sentences"]) == 4, listed
+    plain = run("make short takes.mp4 --sentences", env=env)["sentences"]
+    assert [s[::2] for s in plain] == [s[::2] for s in listed["sentences"]], (plain, listed)
+    # somebody likes the first one better, or wants both
+    other = short(env, "--drop 3")
+    assert shown(other) == whole and any(a < 2.3 and 4.4 < b for a, b in other["kept"]), other
+    both = short(env, "--keep 1-4")
+    assert shown(both).count("Today we build") == 2 and any("both kept" in d for d in both["did"]), (shown(both), both["did"])
+    held = short(env, "--protect 2-4.6")
+    assert shown(held).count("Today we build") == 2, shown(held)
+    fixed = short(env, "--fix RoboT-arm=ROBOT")
+    assert shown(fixed) == whole.replace("RoboT-arm", "ROBOT"), shown(fixed)
+    # three takes, one of them broken off: the last stays
+    for second in ("Today we build a small", line):
+        got = short(say(first, (2, second), (4.4, line), (6.9, line), last))
+        assert shown(got) == whole and not any(a < 6.5 and 2.1 < b for a, b in got["kept"]), (second, shown(got), got["kept"])
+    # a slip in the first take: it stays, and the result says how it goes
+    got = short(say(first, (2.2, "Today we built a tall robot arm."), (6, line), last))
+    assert "Today we built" in shown(got) and any("--cut 2.20-4.4" in n for n in got["notes"]), got
+    # broken off in the first take, and in the last: the script does not say what that one is for
+    assert shown(short(say(first, (2.2, "Today we build a small"), (6, line), last))) == whole
+    got = short(say(first, (2.2, line), (6, "Today we build a small"), last))
+    assert any("--cut 6.00-7.6" in n for n in got["notes"]), got
+    # a word said twice in a row is no take: it is not written, and nothing is cut in the middle of a sentence
+    got = short(say(first, (2.2, "Today we we build a small robot arm."), last))
+    assert shown(got) == whole and not any("said twice" in d for d in got["did"]), (shown(got), got["did"])
+    # words without spaces between them
+    (run.at / "read.txt").write_text("こんにちは。\n今日は新しいロボットを作ります。\n", encoding="utf-8")
+    line = "今日/は/新しい/ろぼっと/を/作り/ます。"
+    got = short(say((.4, "こんにちは。"), (3, line), (7, line), language="ja", gap="/"))
+    assert shown(got).replace(" ", "") == "こんにちは|今日は新しいロボットを作ります", shown(got)
+    for call, why in (("--script read.txt --captions off", "--captions off"), ("--script nowhere.txt", "does not exist"),
+                      ("--from-record t.record.json --script read.txt", "--script")):
+        assert why in run(f"make short takes.mp4 {call} -o no.mp4", fails=None, env=env)["error"]["message"], call
+    (run.at / "other.txt").write_text("The recipe needs two eggs and a cup of flour. Mix well and bake for an hour.")
+    error = run("make short takes.mp4 --script other.txt -o no.mp4", fails=1, env=say(first, (2.2, "Today we build a small robot arm."), last))["error"]
+    assert error["reason"] == "script_not_said", error
+
+
+@case
 def match_reference_remeasures_output(run):
     run.make("-f lavfi -i anoisesrc=d=5:c=pink:r=48000:a=0.2:s=221 -ac 2", "reference.wav")
     run.make("-i reference.wav -af lowshelf=f=250:g=-4,highshelf=f=4000:g=4,volume=-6dB", "target.wav")

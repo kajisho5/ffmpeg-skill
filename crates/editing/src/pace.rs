@@ -374,6 +374,48 @@ pub fn without(spans: &[(f64, f64)], gone: &[(f64, f64)]) -> Vec<(f64, f64)> {
     out
 }
 
+/// `kept` with the stretches of `protect` whole. A rest too short to be taken for a pause between the two stays as
+/// well, unless something of `gone` lies in it: an "um", or a word that is not wanted.
+pub fn guarded(
+    kept: Vec<(f64, f64)>,
+    protect: &[(f64, f64)],
+    gone: &[(f64, f64)],
+) -> Vec<(f64, f64)> {
+    /// A jump over less than that is seen and saves nothing.
+    const SHORT: f64 = 0.25;
+    if protect.is_empty() {
+        return kept;
+    }
+    let mut all: Vec<_> = kept
+        .iter()
+        .map(|k| (*k, false))
+        .chain(protect.iter().map(|p| (*p, true)))
+        .collect();
+    all.sort_by(|a, b| a.0.0.total_cmp(&b.0.0));
+    let mut out: Vec<((f64, f64), bool)> = vec![];
+    for (k, asked) in all {
+        let Some((last, its)) = out.last_mut() else {
+            out.push((k, asked));
+            continue;
+        };
+        let between = (last.1, k.0);
+        let clear = || !gone.iter().any(|g| g.0 < between.1 && between.0 < g.1);
+        if k.0 <= last.1 || (asked || *its) && k.0 - last.1 < SHORT && clear() {
+            // the end that is further on says what the next one stands beside
+            *its = if k.1 > last.1 { asked } else { *its };
+            last.1 = last.1.max(k.1);
+        } else {
+            out.push((k, asked));
+        }
+    }
+    out.into_iter().map(|o| o.0).collect()
+}
+
+/// Whether `a` and `b` have a moment in common.
+pub fn meets(a: &(f64, f64), b: &(f64, f64)) -> bool {
+    a.0 < b.1 && b.0 < a.1
+}
+
 /// What to keep of `seconds` of sound where `said` are the stretches of speech. `ums`: where somebody
 /// only hesitates, which `said` does not hold. One goes whole, however short the pause it lies in, and
 /// the breath that is left there is taken from the silence around it.
@@ -544,6 +586,25 @@ pub fn went(from: f64, to: f64, kept: &[(f64, f64)]) -> Vec<(f64, f64)> {
 mod tests {
     use super::*;
     use crate::speaking::STEP;
+
+    #[test]
+    fn what_is_protected_stays_whole() {
+        let kept = vec![(0.0, 4.2), (11.8, 15.0)];
+        assert_eq!(
+            guarded(kept.clone(), &[(6.0, 9.0)], &[]),
+            [(0.0, 4.2), (6.0, 9.0), (11.8, 15.0)]
+        );
+        // a jump over a fifth of a second is none, but for an "um" in it
+        assert_eq!(guarded(kept.clone(), &[(4.4, 11.9)], &[]), [(0.0, 15.0)]);
+        assert_eq!(
+            guarded(kept.clone(), &[(4.4, 11.9)], &[(4.25, 4.35)]),
+            [(0.0, 4.2), (4.4, 15.0)]
+        );
+        // what another rule left apart stays apart, and one inside another changes nothing
+        let near = vec![(0.0, 2.0), (2.1, 3.0), (5.0, 6.0)];
+        assert_eq!(guarded(near.clone(), &[(5.2, 5.5)], &[]), near);
+        assert_eq!(guarded(near.clone(), &[], &[]), near);
+    }
 
     #[test]
     fn what_comes_later_in_the_source_may_come_first() {

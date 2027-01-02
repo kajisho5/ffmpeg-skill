@@ -19,7 +19,7 @@ const KIND: &str = "ffmpeg-skill record";
 const FORMAT: u64 = 1;
 
 /// Options that find out or choose anew what a record has settled.
-const SETTLED: [(&str, &str); 17] = [
+const SETTLED: [(&str, &str); 19] = [
     ("edit", "--edit"),
     ("keep", "--keep"),
     ("drop", "--drop"),
@@ -36,6 +36,8 @@ const SETTLED: [(&str, &str); 17] = [
     ("no_ums", "--no-ums"),
     ("captions_auto", "--captions auto"),
     ("who", "--who"),
+    ("script", "--script"),
+    ("protect", "--protect"),
     ("page", "--page"),
 ];
 
@@ -193,6 +195,7 @@ impl Former {
             keep: was.keep,
             only: was.only,
             restore_pauses: was.restore_pauses,
+            protect: was.protect,
             full_transcript: was.full_transcript,
             cut: [was.cut, now.cut.clone()].concat(),
             fix: [was.fix, now.fix.clone()].concat(),
@@ -280,6 +283,7 @@ fn gone(
     kept: &[(f64, f64)],
     seconds: f64,
     former: Option<&Former>,
+    twice: &[(f64, f64)],
 ) -> Vec<Gone> {
     const TOUCH: f64 = 0.02;
     let stays = plan::chosen(h, e);
@@ -309,7 +313,11 @@ fn gone(
                     old.iter().for_each(|w| say(w));
                 }
             }
-            if overlap(&e.cut, g) > TOUCH {
+            let asked: Vec<_> = e.cut.iter().filter(|c| !twice.contains(c)).collect();
+            if overlap(twice, g) > TOUCH {
+                say("said twice");
+            }
+            if overlap(&asked.into_iter().copied().collect::<Vec<_>>(), g) > TOUCH {
                 say("asked");
             }
             if former.is_none() {
@@ -380,6 +388,8 @@ pub struct Work<'a> {
     pub src: &'a Source,
     pub source: Value,
     pub former: Option<&'a Former>,
+    /// Of what was cut: takes that are said again later.
+    pub twice: &'a [(f64, f64)],
     pub h: &'a Heard,
     pub seen: &'a Seen,
     pub e: &'a Edit,
@@ -397,6 +407,7 @@ pub fn write(w: Work) -> String {
     let Work {
         src,
         former,
+        twice,
         h,
         e,
         plan: p,
@@ -424,7 +435,7 @@ pub fn write(w: Work) -> String {
         cuts: w.seen.cuts.clone(),
         written: w.seen.written.clone(),
     };
-    let gone = gone(h, e, &p.kept, src.seconds, former);
+    let gone = gone(h, e, &p.kept, src.seconds, former, twice);
     let mut doc: Vec<(&str, Value)> = vec![
         ("kind", json!(KIND)),
         ("format", json!(FORMAT)),

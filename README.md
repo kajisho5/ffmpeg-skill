@@ -147,6 +147,7 @@ To finish the captions in another editor, `ffmpeg-skill caption talk.mp4 --srt t
 nothing (`.mov`, `.webm`) or on a green screen (`--captions-only green`). If you have the script that was read out, `caption
 talk.mp4 --script talk.txt` spells them as it does and times them by the voice. Where one of the two
 says "not" and the other does not, the captions follow the voice and the place is named. `--spoken-only` leaves out every word of the script that nobody said. `--write-words words.json` keeps the whole comparison, word by word.
+`ffmpeg-skill make short talk.mp4 --script talk.txt` does it for a short, and where a line was said twice only the last take stays.
 
 For a song, `ffmpeg-skill caption song.mp4 --lyrics words.txt --karaoke` lights up its words **letter by letter as they are sung**
 (English word by word). The voice is taken out of the music for it, on your machine; `--animate beat` lets the letters swell with the music, and lines that
