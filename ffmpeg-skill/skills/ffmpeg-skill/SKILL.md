@@ -25,7 +25,7 @@ of source material or when preview creation fails, playback requires the origina
 `page_media.required_source`. The HTML can still disclose paths and transcript text.
 The final export is separate. Share just the export for an approved cut.
 
-Run `ffmpeg-skill` (or `npx -y --prefer-offline ffmpeg-skill@5.13.1`). For a specified edit, put the changes in **one** call. The answer gives
+Run `ffmpeg-skill` (or `npx -y --prefer-offline ffmpeg-skill@5.14.0`). For a specified edit, put the changes in **one** call. The answer gives
 size, length and check results. Save extra calls for explicit verification or unresolved checks.
 Whatever needs what is **said** (`--captions auto`, `--no-ums`, `make short`, `redact --words`) needs the speech model:
 `ffmpeg-skill setup speech` once, before the first of them.
@@ -57,7 +57,7 @@ video (another container, tags) keeps them all.
 - fades: `--fade 1` at both ends, `--fade-in 1`, `--fade-out 1`
 - captions: `--captions subs.srt`, or `--captions auto` to write what is said; `--captions-to out.srt` (or `track`) puts them there instead of on the picture; two languages to choose from: `--captions en.srt --captions ja.srt --captions-to track`. A single input uses source time. With several inputs, captions default to output time. Use `--caption-clock source` for a file timed to the full inputs joined in order, before cuts and speed changes. Check `caption_reports` in `--json` for dropped or shortened cues. Subtitles the picture already has are left out of a cropped frame (`--old-captions keep` leaves them)
 - the words of a **song**, lit up letter by letter (English: word by word) as they are sung: `ffmpeg-skill caption song.mp4 --lyrics words.txt --karaoke -o out.mp4` (needs `ffmpeg-skill setup lyrics` once, 445 MB; add `--animate beat` to let them swell with the music). Ask for the words, never invent them; name the lines the result calls doubtful
-- time: `--speed 2`, `--no-pauses` (on a screen recording with `--keep-moving`: pauses in which the screen changes stay), `--no-ums` (every um and uh out; needs `ffmpeg-skill setup speech`), `--trim` (only the silence at both ends)
+- time: `--speed 2`, `--no-pauses` (on a screen recording with `--keep-moving`: pauses in which the screen changes stay; `--protect 0:12-0:20`: that stretch stays whole, silent or not, as where a program hangs), `--no-ums` (every um and uh out; needs `ffmpeg-skill setup speech`), `--trim` (only the silence at both ends)
 - sound: `--mute`, `--lufs -14`, `--clean` (hum and noise out), `--gain 6` (dB; only for a while: `--gain -6@0:30-0:40`), `--sound-delay -0.2` (earlier; 0.2 is later), `--audio new.wav` (instead), `--music song.mp3` (under it, quieter while somebody speaks)
 - `--rotate 90` turns clockwise: a picture that fell over to the right needs `--rotate 270`
 - one picture: `-o frame.jpg --at 4`
@@ -71,8 +71,10 @@ Example: `ffmpeg-skill edit talk.mp4 -o out.mp4 --from 0:10 --to 0:40 --frame 9:
 
 `--for` is shorts (YouTube), reels (Instagram), tiktok, x or linkedin. It takes the pauses and the ums out, keeps the face in the frame, lights up the words as they are said, sets the loudness.
 Too long for the place: it ends with code 3 and lists the sentences by number; choose the best and call again with
-`--keep 2,5-7`. Also `--only 1:00-3:00`, `--take-out "you know"`, `--fix HEARD=RIGHT`, `--max-seconds 45`, `--who left` (of two people), `--page` (one HTML file in which a
+`--keep 2,5-7`. Also `--only 1:00-3:00`, `--protect 0:12-0:20` (stays, silent or not), `--take-out "you know"`, `--fix HEARD=RIGHT`, `--max-seconds 45`, `--who left` (of two people), `--page` (one HTML file in which a
 person can change the clip and gets a line to paste back to you).
+With the script that was read out add `--script script.txt`: the captions are spelled as it is, and of a line said twice only the
+last take stays. Say which seconds went; for the other take, `--protect` the seconds that went and `--cut` the last one.
 
 ## What needs a tool of its own
 
@@ -99,7 +101,7 @@ When the person has the script that was read out, `caption IN --script script.tx
 and timed by the voice; say what the result lists under `not_said` and `not_in_script`, and have each time under `opposite`
 listened to: there the script may say the opposite of the voice. `--spoken-only` leaves out single words nobody said, too.
 `--write-words words.json` keeps every word of both, and what the captions did with it.
-Use the `.srt` with `edit` or `make short --captions talk.srt`.
+Use the `.srt` with `edit`. For a short, `make short talk.mp4 --script script.txt` does both in one call.
 To have them in another look: `--size 24 --color yellow --box` (see `caption --help`).
 For captions to lay over the video in another program, `caption IN --srt talk.srt --captions-only -o captions.mov` (transparent;
 also `.webm`), or `--captions-only green -o captions.mp4` where the program takes no transparency.
