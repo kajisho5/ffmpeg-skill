@@ -2630,7 +2630,7 @@ def a_short_has_the_words_of_its_script_and_the_last_take(run):
     # broken off in the first take, and in the last: the script does not say what that one is for
     assert shown(short(say(first, (2.2, "Today we build a small"), (6, line), last))) == whole
     got = short(say(first, (2.2, line), (6, "Today we build a small"), last))
-    assert offered(got, 6, 7.65), got
+    assert offered(got, 6, 7.65) and any(a < 6.05 and 7.55 < b for a, b in got["kept"]), got
     # one sentence in which somebody starts again: no number names the first try, so it goes whoever chose the sentences
     env = say(first, (2.2, "Today we build a small Today we build a small robot arm."), last)
     assert len(run("make short takes.mp4 --sentences", env=env)["sentences"]) == 3
