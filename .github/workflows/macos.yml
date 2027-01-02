@@ -1,7 +1,8 @@
 name: tests on macOS
 # main's round on macOS, apart from the rest of it (ci.yml), because a release needs the same few Macs: an account gets
 # five at a time, and a release has waited 50 minutes for its two. A release that begins ends this round; the end of a
-# release, whatever came of it, starts it again. So nothing is left out, only later.
+# release, whatever came of it, starts it again. Every test runs later then. Only when a second run of release.yml begins
+# before that round is through does its comparison go on from the newest release, and not from the one before.
 on:
   push:
     branches: [main]
