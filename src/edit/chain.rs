@@ -5,12 +5,14 @@
 
 use super::out::{Kind, ext};
 use super::wish::{Takes, WISHES, Wish};
-use super::work::Work;
+use super::work::{Timing, Work};
 use ffskill::cache::{Cache, identity};
 use ffskill::py::{sha256_hex, shell_quote};
 use serde_json::{Value, json};
 
 const WHAT: &str = "made by edit";
+/// Where the seconds of a source went. Kept beside the call: a call that cannot be continued still moved them.
+const MOVED: &str = "moved by edit";
 
 /// A call in its parts: the files it reads, and each wish with its value.
 #[derive(Clone, Debug, PartialEq)]
@@ -406,8 +408,105 @@ pub fn begin(words: &[String], w: &Wish, work: &Work) -> Option<Way> {
     Some(all)
 }
 
+/// Saved source-to-output timing map of the earlier `edit` calls that cut, trimmed, or retimed a clip.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PriorEdit {
+    pub source: String,
+    pub source_seconds: f64,
+    /// The parts of each call that changed times, the first call first.
+    pub steps: Vec<Vec<Timing>>,
+}
+
+/// Strip trailing language suffixes (`talk.en.srt`, `talk_pt-BR.vtt`) to compare media/sidecar stems.
+fn base_stem(path: &str) -> Option<String> {
+    let stem = std::path::Path::new(path).file_stem()?.to_str()?;
+    let lower = stem.to_lowercase();
+    if let Some((head, tail)) = lower.rsplit_once(['.', '_', ' ']) {
+        let code = tail
+            .split('-')
+            .next_back()
+            .filter(|c| c.len() == 2 && tail.len() != 5)
+            .unwrap_or_else(|| tail.split('-').next().unwrap_or(tail));
+        if !head.is_empty() && ffskill::tools::caption::is_language(code) {
+            return Some(head.to_string());
+        }
+    }
+    Some(lower)
+}
+
+/// Whether `captions_path` shares the stem of the pre-cut `source_path` rather than the edited `input_path`.
+pub fn looks_like_source_sidecar(captions_path: &str, input_path: &str, source_path: &str) -> bool {
+    let (Some(cap), Some(src), Some(inp)) = (
+        base_stem(captions_path),
+        base_stem(source_path),
+        base_stem(input_path),
+    ) else {
+        return false;
+    };
+    cap == src && src != inp
+}
+
+/// Load the saved source-to-output timing map for a file produced by an earlier time-modifying `edit`.
+pub fn prior_edit(input_path: &str) -> Option<PriorEdit> {
+    let kept = place(input_path)?.get(MOVED, &Value::Null)?;
+    // the file is found by its real path, so it is held against that file, however it is named here
+    if identity(input_path).as_deref() != Some(kept["made"].as_str()?) {
+        return None;
+    }
+    let part = |p: &Value| {
+        Some(Timing {
+            stretches: serde_json::from_value(p["stretches"].clone()).ok()?,
+            begins: p["begins"].as_f64()?,
+            speed: p["speed"].as_f64()?,
+        })
+    };
+    let step = |s: &Value| s.as_array()?.iter().map(part).collect::<Option<Vec<_>>>();
+    let steps: Vec<_> = kept["steps"]
+        .as_array()?
+        .iter()
+        .map(step)
+        .collect::<Option<_>>()?;
+    (!steps.is_empty()).then_some(PriorEdit {
+        source: kept["source"].as_str()?.to_string(),
+        source_seconds: kept["source_seconds"].as_f64()?,
+        steps,
+    })
+}
+
+/// Remember where the seconds went, through this call and those before it.
+fn keep_times(w: &Wish, work: &Work) {
+    if w.inputs.len() != 1 || !matches!(work.kind, Kind::Video | Kind::Gif | Kind::Sound) {
+        return;
+    }
+    let before = prior_edit(&w.inputs[0].path);
+    let src = &work.parts[0].src;
+    let (source, seconds, mut steps) = match before {
+        Some(p) => (p.source, p.source_seconds, p.steps),
+        None => (src.path.clone(), src.seconds, vec![]),
+    };
+    if !work.whole(w) {
+        steps.push(work.timings(w.speed));
+    }
+    let (false, Some(cache)) = (steps.is_empty(), place(&work.output)) else {
+        return;
+    };
+    let part = |t: &Timing| json!({"stretches": t.stretches, "begins": t.begins, "speed": t.speed});
+    let steps: Vec<Vec<Value>> = steps.iter().map(|s| s.iter().map(part).collect()).collect();
+    cache.put(
+        MOVED,
+        &Value::Null,
+        &json!({
+            "made": identity(&work.output),
+            "source": source,
+            "source_seconds": seconds,
+            "steps": steps,
+        }),
+    );
+}
+
 /// Remember how this file was made, for a call that goes on from it.
-pub fn keep(way: Option<Way>, work: &Work) {
+pub fn keep(way: Option<Way>, w: &Wish, work: &Work) {
+    keep_times(w, work);
     let video = ["mp4", "mov", "mkv", "m4v"].contains(&ext(&work.output).as_str());
     let (Some(way), Some(cache)) = (way.filter(|_| video), place(&work.output)) else {
         return;

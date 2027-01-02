@@ -1517,6 +1517,41 @@ def ripple_uses_the_same_clock_for_frames_sound_words_and_cues(run):
     assert len(pulses) == 4 and all(abs(p - t) < 0.002 for p, t in zip(pulses, times)), pulses
 
 @case
+def captions_follow_the_cuts_of_the_calls_before(run):
+    cue = "1\n00:00:03,000 --> 00:00:03,600\nlate\n"
+    (run.at / "words.srt").write_text(cue)
+    (run.at / "a.srt").write_text(cue)
+    env = dict(os.environ, XDG_CACHE_HOME=str(run.at / "kept"))
+
+    def at(call, **more):
+        run(f"edit {call} --captions-to out.srt", env=env, **more)
+        return (run.at / "out.srt").read_text().split("\n")[1]
+
+    # a call that cannot be continued, and one to another container, leave their cuts behind too
+    for name, more in (("cut.mp4", ""), ("cut2.mp4", " --timeout 60"), ("cut.webm", ""), ("cut.gif", "")):
+        run(f"edit a.mp4 --cut 1-2{more} -o {name}", env=env)
+        assert at(f"{name} --captions words.srt --caption-clock source -o c.mp4") == "00:00:02,000 --> 00:00:02,600", name
+    # through a call that moves nothing, and together with one that does
+    run("edit cut.mp4 --grayscale -o gray.mp4", env=env)
+    assert at("gray.mp4 --captions words.srt --caption-clock source -o c.mp4") == "00:00:02,000 --> 00:00:02,600"
+    assert at("cut.mp4 --speed 2 --captions words.srt --caption-clock source -o c.mp4") == "00:00:01,000 --> 00:00:01,300"
+    # a file that is named from another folder is the same file
+    (run.at / "sub").mkdir()
+    said = subprocess.run([str(run.program), "edit", "../cut.mp4", "--captions", "../words.srt", "--caption-clock", "source",
+                           "--captions-to", "o.srt", "-o", "c.mp4"], cwd=run.at / "sub", env=env, capture_output=True, text=True)
+    assert "00:00:02,000" in (run.at / "sub/o.srt").read_text(), said.stderr
+    # one that lingers past the end was timed to the edited clip; the second track counts as the first does
+    (run.at / "lingers.srt").write_text("1\n00:00:02,500 --> 00:00:03,400\nlast\n")
+    kept = run("edit cut.mp4 --captions lingers.srt --captions-to track -o c.mp4", env=env)
+    assert "captions_timing" not in json.dumps(kept), kept
+    both = run("edit cut.mp4 --captions lingers.srt --captions a.srt --captions-to track -o c.mp4", env=env)
+    assert not both["passed"] and "a.srt" in both["not_passed"][0]["got"], both
+    # auto mode also flags a pre-cut source sidecar when the second call itself changes timing
+    (run.at / "a.srt").write_text("1\n00:00:02,200 --> 00:00:02,800\nshifted\n")
+    sped = run("edit cut.mp4 --speed 2 --captions a.srt --captions-to out.srt -o c.mp4", env=env)
+    assert not sped["passed"] and "a.srt" in sped["not_passed"][0]["got"], sped
+
+@case
 def ripple_and_edit_keep_their_boundary_and_order_rules(run):
     make_markers(run)
     # Both cuts fall between frames. Measuring the duration alone misses the changed join.

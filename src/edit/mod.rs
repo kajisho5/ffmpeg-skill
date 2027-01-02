@@ -123,7 +123,7 @@ pub fn main() {
     run(&w, &mut work, &dir);
     let checked = checked(&w, &work);
     remove_temp_dir(&dir);
-    chain::keep(way, &work);
+    chain::keep(way, &w, &work);
     told(&w, &work, &checked);
 }
 
@@ -172,6 +172,7 @@ fn run(w: &Wish, work: &mut Work, dir: &str) {
     }
     if let Some(s) = &said {
         work.cues = Some(s.pages.len());
+        work.caption_clock_mismatch = s.clock_mismatch.clone();
         if work.kind == Kind::Words {
             work.caption_reports.extend(s.report.clone());
             write_sidecar(&work.output, &letters::file(s, &out::ext(&work.output)));
@@ -181,6 +182,11 @@ fn run(w: &Wish, work: &mut Work, dir: &str) {
         if w.tracked() {
             let more = w.more_captions.iter().map(|c| letters::of(w, work, c));
             let more: Vec<letters::Said> = more.collect();
+            let late: Vec<String> = std::iter::once(s)
+                .chain(&more)
+                .filter_map(|s| s.clock_mismatch.clone())
+                .collect();
+            work.caption_clock_mismatch = (!late.is_empty()).then(|| late.join("; "));
             work.caption_reports
                 .extend(more.iter().filter_map(|s| s.report.clone()));
             for s in std::iter::once(s)
@@ -648,6 +654,14 @@ fn checked(w: &Wish, work: &Work) -> Vec<Condition> {
         .filter(|f| out::ext(f) != "txt")
         .map(|f| written(f, work))
         .collect::<Vec<_>>();
+    if let Some(msg) = &work.caption_clock_mismatch {
+        words.push(Condition {
+            name: "captions_timing",
+            want: json!("cues aligned to the edited timeline"),
+            got: json!(msg),
+            ok: false,
+        });
+    }
     if work.kind == Kind::Words {
         return words;
     }

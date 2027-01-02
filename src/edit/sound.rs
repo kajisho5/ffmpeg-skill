@@ -666,6 +666,7 @@ mod tests {
             cues: None,
             tracks: vec![],
             own_tracks: vec![],
+            caption_clock_mismatch: None,
         };
 
         let w = Wish {
@@ -702,6 +703,7 @@ mod tests {
             saturation: 1.0,
             captions: None,
             caption_source: false,
+            caption_clock_explicit: false,
             more_captions: vec![],
             captions_to: vec![],
             old_captions: editing::edit::Old::Auto,
@@ -793,6 +795,7 @@ mod tests {
                     cues: None,
                     tracks: vec![],
                     own_tracks: vec![],
+                    caption_clock_mismatch: None,
                 };
                 for pieces in [(0, 20), (20, 40)] {
                     two.parts.push(work::Part {

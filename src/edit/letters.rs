@@ -41,6 +41,8 @@ pub struct Said {
     pub language: String,
     /// What was done, in a few words.
     pub did: String,
+    /// Non-empty when an external caption file looks timed to a pre-cut source instead of the edited input.
+    pub clock_mismatch: Option<String>,
     look: Look,
     letters: Letters,
 }
@@ -197,6 +199,7 @@ pub fn of(w: &Wish, work: &Work, wanted: &str) -> Said {
             report: None,
             original: vec![],
             did: format!("captions from {from}{}", captions::doubtful(&odd)),
+            clock_mismatch: None,
             pages: out,
             language,
             look,
@@ -211,33 +214,79 @@ pub fn of(w: &Wish, work: &Work, wanted: &str) -> Said {
         );
     }
     let end = work.seconds();
-    let parts = w.caption_source.then(|| work.source_clock(w.speed));
+    let single = w.inputs.len() == 1;
+    let current_cuts = single && !work.whole(w);
+    let prior = single
+        .then(|| super::chain::prior_edit(&w.inputs[0].path))
+        .flatten();
+    let mut clock_mismatch = None;
+    let mut steps: Vec<Vec<Timing>> = vec![];
+    let mut src_seconds = work.source_seconds;
+    if w.caption_clock_explicit && w.caption_source {
+        if let Some(p) = prior {
+            src_seconds = p.source_seconds;
+            steps.extend(p.steps);
+        } else if single && !current_cuts {
+            note(format!(
+                "--caption-clock source: no saved cut map for {}, so the times in {wanted} stay as they are",
+                w.inputs[0].path,
+            ));
+        }
+    } else if !w.caption_clock_explicit
+        && let Some(p) = &prior
+    {
+        // Check against the edited input's duration (not the newly shortened output) before applying
+        // any current-call timing changes.
+        let input_end = work.parts[0].src.seconds;
+        let same_stem =
+            super::chain::looks_like_source_sidecar(wanted, &w.inputs[0].path, &p.source);
+        // the last cue of a file timed to the edited clip may linger past its end, not begin there
+        let past_end = cues
+            .iter()
+            .any(|c| c.0 >= input_end && c.1 <= p.source_seconds + 0.05);
+        let shifted = if same_stem || past_end {
+            shifted_cues(&cues, &p.steps)
+        } else {
+            vec![]
+        };
+        if !shifted.is_empty() {
+            note(format!(
+                "{wanted} looks timed to pre-cut source {} ({} of {} cues shift across removed cuts in {}); run in one edit call or pass --caption-clock source to remap",
+                p.source,
+                shifted.len(),
+                cues.len(),
+                w.inputs[0].path,
+            ));
+            clock_mismatch = Some(format!(
+                "{} of {} cues in {wanted} still use pre-cut source timing from {} (first shifted cue #{})",
+                shifted.len(),
+                cues.len(),
+                p.source,
+                shifted[0],
+            ));
+        }
+    }
+    let used_prior = !steps.is_empty();
+    if w.caption_source {
+        steps.push(work.source_clock(w.speed));
+    }
     let mut losses = vec![];
     let mut mapped = vec![];
     for (index, cue) in cues.iter().enumerate() {
         let (a, b) = (cue.0, cue.1);
         let mut reason = None;
-        let windows = if let Some(parts) = &parts {
-            let mut covered = parts
-                .iter()
-                .flat_map(|p| &p.stretches)
-                .filter(|(x, y)| *x < b && *y > a)
-                .copied()
-                .collect::<Vec<_>>();
-            covered.sort_by(|x, y| x.0.total_cmp(&y.0));
-            let mut through = a;
-            for (x, y) in covered {
-                if x > through + 1e-6 {
-                    break;
-                }
-                through = through.max(y);
-            }
-            if a < 0. || b > work.source_seconds + 1e-6 {
+        let windows = if !steps.is_empty() {
+            if a < 0. || b > src_seconds + 1e-6 {
                 reason = Some("outside_source");
-            } else if through + 1e-6 < b {
-                reason = Some("source_removed");
             }
-            Timing::across(parts, a.max(0.), b.min(work.source_seconds))
+            let mut cur = vec![(a.max(0.), b.min(src_seconds))];
+            for parts in &steps {
+                if reason.is_none() && cur.iter().any(|&(ca, cb)| !covered_by(parts, ca, cb)) {
+                    reason = Some("source_removed");
+                }
+                cur = Timing::step(parts, &cur);
+            }
+            cur
         } else {
             vec![(a, b)]
         };
@@ -311,17 +360,56 @@ pub fn of(w: &Wish, work: &Work, wanted: &str) -> Said {
     if out.is_empty() {
         note("no cue falls into what is kept: there are no captions");
     }
+    let remapped = used_prior || (w.caption_source && !work.whole(w));
     Said {
         original,
         report: Some(
             serde_json::json!({"file":wanted,"clock":clock,"input_cues":cues.len(),"output_cues":out.len(),"losses":losses}),
         ),
-        did: format!("{} captions", out.len()),
+        did: if remapped {
+            format!("{} captions (remapped to the edited timeline)", out.len())
+        } else {
+            format!("{} captions", out.len())
+        },
+        clock_mismatch,
         pages: out,
         language: named(wanted).unwrap_or_else(|| language.into()),
         look,
         letters,
     }
+}
+
+/// Whether the stretches of `parts` cover `[a, b]` without a removed gap.
+fn covered_by(parts: &[Timing], a: f64, b: f64) -> bool {
+    let mut covered = parts
+        .iter()
+        .flat_map(|p| &p.stretches)
+        .filter(|(x, y)| *x < b && *y > a)
+        .copied()
+        .collect::<Vec<_>>();
+    covered.sort_by(|x, y| x.0.total_cmp(&y.0));
+    let mut through = a;
+    for (x, y) in covered {
+        if x > through + 1e-6 {
+            break;
+        }
+        through = through.max(y);
+    }
+    through + 1e-6 >= b
+}
+
+/// 1-based indices of cues whose timestamps change when mapped through a prior edit's timing steps.
+fn shifted_cues(cues: &[(f64, f64, String)], steps: &[Vec<Timing>]) -> Vec<usize> {
+    cues.iter()
+        .enumerate()
+        .filter_map(|(idx, &(a, b, _))| {
+            let mapped = Timing::through(steps, a, b);
+            let unchanged = mapped.len() == 1
+                && (mapped[0].0 - a).abs() <= 0.05
+                && (mapped[0].1 - b).abs() <= 0.05;
+            (!unchanged).then_some(idx + 1)
+        })
+        .collect()
 }
 
 /// The captions as the text of a `.srt`, a `.vtt` or, without times, a `.txt`.
@@ -616,4 +704,93 @@ fn laid(w: &Wish, f: &Frame, l: &Wanted, room: f64) -> drawn::Block {
     let highest = f.height as f32 * (1.0 - edges.top - edges.bottom) as f32;
     let k = (widest / block.width.max(1.0)).min(highest / block.height.max(1.0));
     if k < 1.0 { draw(size * k) } else { block }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::edit::chain::looks_like_source_sidecar;
+
+    #[test]
+    fn shifted_cues_flags_cues_crossing_or_following_a_cut() {
+        let steps = vec![vec![Timing {
+            stretches: vec![(0.0, 4.0), (6.0, 10.0)],
+            begins: 0.0,
+            speed: 1.0,
+        }]];
+        let cues = vec![
+            (1.0, 1.8, "before".into()),
+            (3.4, 6.6, "across".into()),
+            (7.0, 7.8, "after".into()),
+        ];
+        assert_eq!(shifted_cues(&cues, &steps), vec![2, 3]);
+    }
+
+    #[test]
+    fn shifted_cues_composes_prior_cut_with_later_speed() {
+        let steps = vec![
+            vec![Timing {
+                stretches: vec![(0.0, 4.0), (6.0, 10.0)],
+                begins: 0.0,
+                speed: 1.0,
+            }],
+            vec![Timing {
+                stretches: vec![(0.0, 8.0)],
+                begins: 0.0,
+                speed: 2.0,
+            }],
+        ];
+        let mapped = Timing::through(&steps, 7.0, 7.8);
+        assert_eq!(mapped.len(), 1);
+        assert!((mapped[0].0 - 2.5).abs() < 1e-6);
+        assert!((mapped[0].1 - 2.9).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_cue_put_back_together_by_a_later_call_is_not_shifted() {
+        let one = |stretches, begins| Timing {
+            stretches,
+            begins,
+            speed: 1.0,
+        };
+        // seconds 0-2, 4-6 and 2-4, then the middle two seconds out: 0-4 in their order again
+        let steps = vec![
+            vec![
+                one(vec![(0.0, 2.0)], 0.0),
+                one(vec![(4.0, 6.0)], 2.0),
+                one(vec![(2.0, 4.0)], 4.0),
+            ],
+            vec![one(vec![(0.0, 2.0), (4.0, 6.0)], 0.0)],
+        ];
+        assert_eq!(Timing::through(&steps, 1.5, 2.5), vec![(1.5, 2.5)]);
+        assert!(shifted_cues(&[(1.5, 2.5, "One".into())], &steps).is_empty());
+        // what stays apart stays two
+        assert_eq!(Timing::through(&steps[..1], 1.5, 2.5).len(), 2);
+        // and so does a gap of 10 ms: a third call that keeps only that has nothing of the cue
+        let mut short = steps;
+        short[1] = vec![one(vec![(0.0, 2.0), (3.99, 6.0)], 0.0)];
+        assert_eq!(Timing::through(&short, 1.5, 2.5).len(), 2);
+        short.push(vec![one(vec![(2.0, 2.01)], 0.0)]);
+        assert!(
+            Timing::through(&short, 1.5, 2.5)
+                .iter()
+                .all(|r| r.1 - r.0 < 1e-6)
+        );
+    }
+
+    #[test]
+    fn looks_like_source_sidecar_distinguishes_source_from_output_srt() {
+        assert!(looks_like_source_sidecar("talk.srt", "cut.mp4", "talk.mp4"));
+        assert!(looks_like_source_sidecar(
+            "talk.en.srt",
+            "cut.mp4",
+            "talk.mkv"
+        ));
+        assert!(!looks_like_source_sidecar("cut.srt", "cut.mp4", "talk.mp4"));
+        assert!(!looks_like_source_sidecar(
+            "other.srt",
+            "cut.mp4",
+            "talk.mp4"
+        ));
+    }
 }

@@ -183,6 +183,7 @@ pub struct Wish {
     pub saturation: f64,
     pub captions: Option<String>,
     pub caption_source: bool,
+    pub caption_clock_explicit: bool,
     /// More files of captions: each becomes a track of its own.
     pub more_captions: Vec<String>,
     pub captions_to: Vec<To>,
@@ -1067,7 +1068,9 @@ pub fn read() -> Wish {
             "--logo logo.png --logo-size 15%",
         );
     }
-    let caption_source = text("caption_clock").map_or(inputs.len() == 1, |v| {
+    let caption_clock_arg = text("caption_clock");
+    let caption_clock_explicit = caption_clock_arg.is_some();
+    let caption_source = caption_clock_arg.map_or(inputs.len() == 1, |v| {
         if captions.iter().chain(&more_captions).all(|c| c == "auto") {
             misread(
                 "--caption-clock needs an external file",
@@ -1144,6 +1147,7 @@ pub fn read() -> Wish {
             .pop()
             .or_else(|| (words_only || !captions_to.is_empty()).then(|| "auto".into())),
         caption_source,
+        caption_clock_explicit,
         more_captions,
         captions_to,
         old_captions: text("old_captions").map_or(Old::Auto, |v| match v.to_lowercase().as_str() {
