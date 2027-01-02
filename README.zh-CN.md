@@ -14,7 +14,7 @@
 
 `npx` 需要 Node.js 18 或更高版本。独立程序的基础编辑无需 Node.js。
 **打开来源不明的媒体前，请先[隔离运行环境](SECURITY.md#untrusted-uploads)，包括只读取媒体信息时。**
-自己拍摄或信任的素材无需隔离。在 Linux 上，FFmpeg 会被[自动限制](SECURITY.md#ffmpeg-shut-in)为只能读写本次任务的文件，并且无法联网；但这不能代替隔离的运行环境。使用外部引擎、渲染项目或云端代理前，请阅读[隐私说明](PRIVACY.md)。
+自己拍摄或信任的素材无需隔离。在多数 Linux 系统上，除使用显卡（`--hw`）时外，FFmpeg 会被[自动限制](SECURITY.md#ffmpeg-shut-in)为只能读写本次任务的文件，并且无法联网；但这不能代替隔离的运行环境。使用外部引擎、渲染项目或云端代理前，请阅读[隐私说明](PRIVACY.md)。
 
 ```bash
 npx ffmpeg-skill setup

@@ -1206,6 +1206,7 @@ for name, call in (("read", lambda: os.close(os.open(f, 0))), ("truncate", lambd
                    ("write", lambda: os.open(f, 1)), ("chmod", lambda: os.chmod(f, 0)), ("times", lambda: os.utime(f, (1, 1))),
                    ("kill", lambda: os.kill(p, 0)), ("own", lambda: signal.raise_signal(signal.SIGCHLD)),
                    ("limit", lambda: resource.prlimit(p, resource.RLIMIT_CORE)),
+                   ("set limit", lambda: resource.prlimit(p, resource.RLIMIT_CORE, resource.getrlimit(resource.RLIMIT_CORE))),
                    ("own limit", lambda: resource.setrlimit(resource.RLIMIT_CORE, resource.getrlimit(resource.RLIMIT_CORE))),
                    ("nice", lambda: os.setpriority(os.PRIO_PROCESS, p, os.getpriority(os.PRIO_PROCESS, p))),
                    ("user's nice", lambda: os.setpriority(os.PRIO_USER, 0, os.getpriority(os.PRIO_USER, 0))),
@@ -1241,7 +1242,7 @@ for name, call in (("read", lambda: os.close(os.open(f, 0))), ("truncate", lambd
             let said = String::from_utf8_lossy(&out.stdout).replace('\n', ";");
             let expected = format!(
                 "read yes;truncate no;empty no;neither no;write {write};chmod no;times no;kill no;own yes;\
-                 limit no;own limit yes;nice no;user's nice no;own nice yes;processors no;own processors yes;\
+                 limit no;set limit no;own limit yes;nice no;user's nice no;own nice yes;processors no;own processors yes;\
                  signal by a pipe no;typing no;shared memory no;keys no;"
             );
             assert_eq!(said, expected, "{}", String::from_utf8_lossy(&out.stderr));

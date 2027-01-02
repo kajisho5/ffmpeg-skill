@@ -63,7 +63,7 @@ pub const ABOUT: &[(&str, &str)] = &[
 #[rustfmt::skip]
 pub const SETTINGS: &[(&str, &str)] = &[
     ("FFMPEG_SKILL_ROOTS", "Folders, with `:` between them (`;` on Windows): everything read or written has to lie in one of them"),
-    ("FFMPEG_SKILL_SANDBOX", "`on` unless set: on Linux, where the machine can do it (`ffmpeg-skill doctor` says so), FFmpeg sees only the files of its own run, and no network. `off` leaves that out, `require` starts no FFmpeg that is not shut in"),
+    ("FFMPEG_SKILL_SANDBOX", "`on` unless set: on Linux, where the machine can do it (`ffmpeg-skill doctor` says so) and without `--hw`, FFmpeg sees only the files of its own run, and no network. `off` leaves that out, `require` starts no FFmpeg that is not shut in"),
     ("FFMPEG_SKILL_READ_ONLY", "`1`: `probe`, `check` and `cropdetect` write no file at all"),
     ("FFMPEG_SKILL_TIMEOUT", "Seconds one FFmpeg run may take: 1800 unless set, `0` for no limit"),
     ("FFMPEG_SKILL_HW", "`1`: the single tools encode on the graphics card, as with `--hw`"),
