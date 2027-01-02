@@ -617,6 +617,24 @@ pub fn written(
         .collect()
 }
 
+/// The words that are written. One that is written for several ("$99" for "ninety nine dollars") is said as long as all
+/// of them.
+fn shown(words: Vec<(usize, Word)>) -> Vec<(usize, Word)> {
+    /// What comes later than that after a word is not written with it.
+    const SOON: f64 = 0.6;
+    let mut out: Vec<(usize, Word)> = vec![];
+    for (i, w) in words {
+        if !w.text.trim().is_empty() {
+            out.push((i, w));
+        } else if let Some((_, last)) = out.last_mut()
+            && w.start - last.end < SOON
+        {
+            last.end = last.end.max(w.end);
+        }
+    }
+    out
+}
+
 /// The plan, or why there is none.
 pub fn plan(
     src: &Clip,
@@ -647,9 +665,8 @@ pub fn plan(
     let (window, faces) = framed(src, &pieces, seen, e, (w, hh));
 
     // the words on the finished clip's clock, as they should be written
-    let (places, words): (Vec<usize>, Vec<Word>) = written(h, e, &kept, &pause_gaps)
+    let (places, words): (Vec<usize>, Vec<Word>) = shown(written(h, e, &kept, &pause_gaps))
         .into_iter()
-        .filter(|(_, w)| !w.text.trim().is_empty())
         .map(|(i, w)| {
             let word = Word {
                 start: pace::moved_near(w.start, &kept),

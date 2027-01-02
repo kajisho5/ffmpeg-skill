@@ -9,6 +9,7 @@
   out and times them by the voice. Of a line said twice the last take stays, and the result says which seconds went;
   `--protect` keeps another one, and `--cut` takes out the last. A last take that breaks off is named, not cut.
   With `--record`, the record says "said twice" of what went for that.
+- `make short --fix "ninety nine dollars=$99"`: a caption that is written for several words stays until the last of them is said.
 
 ## 5.13.1
 

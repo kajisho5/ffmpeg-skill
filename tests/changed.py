@@ -33,6 +33,41 @@ def case(f):
     return f
 
 
+LONGEST = 300  # seconds: no call of a case needs half of that on the slowest of the machines
+
+
+def started_by(pid):
+    """What a program that does not end has started and waits for, one line each."""
+    ask = (["powershell", "-NoProfile", "-Command", "Get-CimInstance Win32_Process | % { '{0} {1} {2}' -f $_.ProcessId, $_.ParentProcessId, $_.CommandLine }"]
+           if os.name == "nt" else ["ps", "-eo", "pid=,ppid=,args="])
+    try:
+        said = subprocess.run(ask, capture_output=True, text=True, errors="replace", timeout=60).stdout
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return [f"(nobody could say: {e})"]
+    lines = [line.split(None, 2) for line in said.splitlines() if len(line.split(None, 2)) == 3]
+    its, found = {str(pid)}, []
+    for _ in range(4):
+        for of in lines:
+            if of[1] in its and of[0] not in its:
+                its.add(of[0])
+                found.append(" ".join(of)[:400])
+    return found
+
+
+def ended(argv, at, stdin=None, **more):
+    """Run it to its end. One that does not end is a case that fails, with what it waited for, and not a job that is stopped an hour later."""
+    p = subprocess.Popen(argv, cwd=at, stdin=None if stdin is None else subprocess.PIPE, **more)
+    try:
+        out, err = p.communicate(stdin, timeout=LONGEST)
+    except subprocess.TimeoutExpired:
+        waits = started_by(p.pid)
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
+        p.kill()
+        raise AssertionError(f"{shlex.join(map(str, argv))[:500]}: not over after {LONGEST} s; exit {p.poll()}; started by it:\n" + "\n".join(waits)) from None
+    return subprocess.CompletedProcess(argv, p.returncode, out, err)
+
+
 class Box:
     """A folder of small clips and the program to run on them."""
 
@@ -53,14 +88,14 @@ class Box:
 
     def make(self, args, name, before=lambda: None):
         before()
-        subprocess.run(["ffmpeg", "-v", "error", "-y", *shlex.split(args), name], cwd=self.at, check=True)
+        ended(["ffmpeg", "-v", "error", "-y", *shlex.split(args), name], self.at).check_returncode()
 
     def __call__(self, words, fails=0, json_=True, env=None, stdin=""):
         """Run it; the document (or the text), after the exit code is as it should be."""
         argv = shlex.split(words) if isinstance(words, str) else list(words)
         more = (["--json"] if json_ else []) + ([] if "--no-overwrite" in argv else ["--overwrite"])
-        p = subprocess.run([str(self.program), *[a for a in argv if a != "--no-overwrite"], *more], cwd=self.at,
-                           capture_output=True, text=True, encoding="utf-8", env=dict(os.environ, **(env or {})), input=stdin)
+        p = ended([str(self.program), *[a for a in argv if a != "--no-overwrite"], *more], self.at, stdin, stdout=subprocess.PIPE,
+                  stderr=subprocess.PIPE, text=True, encoding="utf-8", env=dict(os.environ, **(env or {})))
         assert fails is None or p.returncode == fails, f"{shlex.join(argv)}: exit {p.returncode}, not {fails}\n{p.stdout[-600:]}\n{p.stderr[-600:]}"
         self.said = p.stderr
         return json.loads(p.stdout) if json_ else p.stdout
@@ -2579,6 +2614,14 @@ def a_short_has_the_words_of_its_script_and_the_last_take(run):
     # a word said twice in a row is no take: it is not written, and nothing is cut in the middle of a sentence
     got = short(say(first, (2.2, "Today we we build a small robot arm."), last))
     assert shown(got) == whole and not any("said twice" in d for d in got["did"]), (shown(got), got["did"])
+    # one word of the script for three of the voice is there until all three are said, and so is one that somebody wrote for them
+    price = "So for the whole thing it is ninety nine dollars"
+    env = say((.4, price), (6, "That is all we have."))
+    (run.at / "price.txt").write_text("So for the whole thing it is $99. That is all we have.")
+    for more in ("--script price.txt", "--fix 'ninety nine dollars=$99.'"):
+        got = run(f"make short takes.mp4 {more} --no-picture --title off --details -o t.mp4", env=env)
+        end = next(c[1] for c in got["captions"] if "$99" in c[2])
+        assert end > got["captions"][0][0] + 9 * .33 + .2, (more, got["captions"])
     # words without spaces between them
     (run.at / "read.txt").write_text("こんにちは。\n今日は新しいロボットを作ります。\n", encoding="utf-8")
     line = "今日/は/新しい/ろぼっと/を/作り/ます。"
