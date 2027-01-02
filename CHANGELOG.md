@@ -10,6 +10,9 @@
   `--protect` keeps another one, and `--cut` takes out the last. A last take that breaks off is named, not cut.
   With `--record`, the record says "said twice" of what went for that.
 - `make short --fix "ninety nine dollars=$99"`: a caption that is written for several words stays until the last of them is said.
+- FFmpeg 9.1: its new way to encode AAC can go on for ever, seen at 16 kHz where sound follows a silence. The tools kept clear of
+  it, but not the sound of `make short` and the preview of `--page`. Those are at 48 kHz, where it was not seen; now no sound is
+  encoded that way.
 
 ## 5.13.1
 

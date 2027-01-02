@@ -88,6 +88,8 @@ class Box:
 
     def make(self, args, name, before=lambda: None):
         before()
+        # the other two ways of FFmpeg 9.1 to encode AAC can go on for ever, as at 16 kHz where sound follows a silence
+        args = args.replace("-c:a aac", "-c:a aac -aac_coder fast")
         ended(["ffmpeg", "-v", "error", "-y", *shlex.split(args), name], self.at).check_returncode()
 
     def __call__(self, words, fails=0, json_=True, env=None, stdin=""):
@@ -2539,6 +2541,34 @@ def a_screen_that_hangs_can_stay(run):
 
 
 @case
+def every_sound_is_encoded_the_way_that_ends(run):
+    # FFmpeg 9.1 encodes AAC in a new way that can go on for ever
+    if os.name == "nt":
+        return  # no stand-in for ffmpeg there; the ffmpeg of these tests is 9.1 itself
+    at = run.at / "newer"
+    at.mkdir()
+    for said, pinned in (("9.1", True), ("N-120000-gabcdef0123", True), ("7.1", False)):
+        (at / "asked.txt").write_text("")
+        for name in ("ffmpeg", "ffprobe"):
+            own = shlex.quote(shutil.which(name)) + ' "$@"'
+            # ffprobe says its version beside what it says of a file as well
+            goes = f"exec {own}" if name == "ffmpeg" else (
+                f"said=$({own}) || exit\n" + """printf '%s' "$said" | sed 's/"version": "[^"]*"/"version": "VERSION"/'""".replace("VERSION", said))
+            (at / name).write_text("\n".join((
+                "#!/bin/sh",
+                f"""case "$*" in *-version) printf '{name} version {said} Copyright\\nlibavutil 61. 1.100 / 61. 1.100\\n'; exit;; esac""",
+                f"""echo {name} "$@" >> {shlex.quote(str(at / "asked.txt"))}""",
+                goes, "")))
+            (at / name).chmod(0o755)
+        env = {**listener(run, [("Hello", .2, .6), ("there.", .7, 1.2)]), "PATH": str(at) + os.pathsep + os.environ["PATH"]}
+        run("make short a.mp4 --page -o s.mp4", env=env)
+        run("edit a.mp4 --louder 3 -o l.m4a", env=env)
+        run("proxy a.mp4 -o p.mp4", env=env)
+        sounds = [line for line in (at / "asked.txt").read_text().splitlines() if re.search(r"-(c:a|acodec|codec:a)\S* aac\b", line)]
+        assert len(sounds) >= 4 and all(("-aac_coder fast" in line) == pinned for line in sounds), (said, sounds)
+
+
+@case
 def a_short_has_the_words_of_its_script_and_the_last_take(run):
     def say(*lines, language="en", gap=" "):
         words = []
@@ -2555,6 +2585,11 @@ def a_short_has_the_words_of_its_script_and_the_last_take(run):
 
     def shown(got):
         return " | ".join(c[2].replace("\n", " ") for c in got["captions"])
+
+    def offered(got, start, end):
+        # where a sound ends is measured, and no two versions of ffmpeg make quite the same one
+        cuts = [tuple(map(float, c)) for n in got["notes"] for c in re.findall(r"--cut ([\d.]+)-([\d.]+)", n)]
+        return any(abs(a - start) < .05 and abs(b - end) < .08 for a, b in cuts)
 
     (run.at / "read.txt").write_text("Welcome to the show.\nToday we build a small RoboT-arm.\nLet us begin with the base.\n")
     first, line, last = (.3, "Welcome to the show."), "Today we build a small robot arm.", (9.5, "Let us begin with the base.")
@@ -2591,11 +2626,11 @@ def a_short_has_the_words_of_its_script_and_the_last_take(run):
         assert shown(got) == whole and not any(a < 6.5 and 2.1 < b for a, b in got["kept"]), (second, shown(got), got["kept"])
     # a slip in the first take: it stays, and the result says how it goes
     got = short(say(first, (2.2, "Today we built a tall robot arm."), (6, line), last))
-    assert "Today we built" in shown(got) and any("--cut 2.20-4.4" in n for n in got["notes"]), got
+    assert "Today we built" in shown(got) and offered(got, 2.2, 4.48), got
     # broken off in the first take, and in the last: the script does not say what that one is for
     assert shown(short(say(first, (2.2, "Today we build a small"), (6, line), last))) == whole
     got = short(say(first, (2.2, line), (6, "Today we build a small"), last))
-    assert any("--cut 6.00-7.6" in n for n in got["notes"]), got
+    assert offered(got, 6, 7.65), got
     # one sentence in which somebody starts again: no number names the first try, so it goes whoever chose the sentences
     env = say(first, (2.2, "Today we build a small Today we build a small robot arm."), last)
     assert len(run("make short takes.mp4 --sentences", env=env)["sentences"]) == 3
@@ -2615,13 +2650,14 @@ def a_short_has_the_words_of_its_script_and_the_last_take(run):
     got = short(say(first, (2.2, "Today we we build a small robot arm."), last))
     assert shown(got) == whole and not any("said twice" in d for d in got["did"]), (shown(got), got["did"])
     # one word of the script for three of the voice is there until all three are said, and so is one that somebody wrote for them
+    # (a caption lingers for .3 s: with one word less it would end .03 s before the last one does)
     price = "So for the whole thing it is ninety nine dollars"
     env = say((.4, price), (6, "That is all we have."))
     (run.at / "price.txt").write_text("So for the whole thing it is $99. That is all we have.")
     for more in ("--script price.txt", "--fix 'ninety nine dollars=$99.'"):
         got = run(f"make short takes.mp4 {more} --no-picture --title off --details -o t.mp4", env=env)
         end = next(c[1] for c in got["captions"] if "$99" in c[2])
-        assert end > got["captions"][0][0] + 9 * .33 + .2, (more, got["captions"])
+        assert end > got["captions"][0][0] + 9 * .33 + .28 + .1, (more, got["captions"])
     # words without spaces between them
     (run.at / "read.txt").write_text("こんにちは。\n今日は新しいロボットを作ります。\n", encoding="utf-8")
     line = "今日/は/新しい/ろぼっと/を/作り/ます。"
