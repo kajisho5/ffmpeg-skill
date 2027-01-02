@@ -145,6 +145,9 @@ fn filters(o: &Opt) -> Result<Graph, String> {
         ffskill::bounds::refuse_input_outside(&file);
         ffskill::sandbox::reads(&file);
     }
+    for folder in g.all().filter_map(Filter::letters) {
+        ffskill::sandbox::reads(&folder);
+    }
     Ok(g)
 }
 

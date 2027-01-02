@@ -252,6 +252,13 @@ impl Filter {
         named.filter_map(|(n, p)| self.get(n, *p)).collect()
     }
 
+    /// The folder its letters come from.
+    pub fn letters(&self) -> Option<String> {
+        ["subtitles", "ass"]
+            .contains(&self.base())
+            .then(|| self.get(&["fontsdir"], None))?
+    }
+
     /// The options that name them, and where one stands without a name.
     fn reads_named(&self) -> &'static [(&'static [&'static str], Option<usize>)] {
         match self.base() {

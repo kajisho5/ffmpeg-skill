@@ -57,10 +57,12 @@ On Linux (kernel 5.13 or later with Landlock, x86-64 and ARM), every `ffmpeg` an
 rights before it opens a file. Nothing has to be installed, and nobody has to ask for it.
 
 - It can read the inputs of its own command, what the command's filters name (letters, subtitles, colour tables), and the
-  system's programs, libraries and letters. Another file of yours cannot be opened, though it can still be asked whether one is there.
+  system's programs, libraries and letters. Another file of yours cannot be opened, though it can still be asked whether one is there. Where
+  you have set `LD_LIBRARY_PATH`, everything in those folders counts as libraries: name no folder there that holds files of yours.
 - It can write its own output, and into the temporary folder the run made for itself. Your source cannot be overwritten, except where a whole folder is written, as for HLS or
   pictures in a row: then that folder is open to it.
-- It has no network, cannot look into another program or end it, and cannot change the rights, owner or times of a file.
+- It has no network, cannot look into another program, end it or change its limits, cannot type into your terminal, has no part in
+  the keys, messages and memory that programs of one user share, and cannot change the rights, owner or times of a file.
 
 What it does not do: a broken-in FFmpeg still has the clip it was given, can use up processor time, memory and disk space, and could
 attack the kernel. Only FFmpeg is shut in, not ffmpeg-skill, a listener, a worker or a renderer. It stays open
@@ -70,7 +72,7 @@ attack the kernel. Only FFmpeg is shut in, not ffmpeg-skill, a listener, a worke
 - with files on a file system that cannot be tied to a right, as the Windows drives under WSL may be: the result says so then;
 - on macOS and Windows, and on a Linux without Landlock.
 
-`ffmpeg-skill doctor` says which of the two it is on your machine. `FFMPEG_SKILL_SANDBOX=require` starts no FFmpeg that is not shut
+`ffmpeg-skill doctor` says which of the two it is on your machine, apart from the graphics card, which is a matter of each run. `FFMPEG_SKILL_SANDBOX=require` starts no FFmpeg that is not shut
 in, and `off` leaves it out.
 
 ## Keeping it in bounds

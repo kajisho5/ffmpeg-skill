@@ -323,6 +323,7 @@ impl Paths {
         );
         p.runs.extend(LIBRARIES.iter().cloned());
         p.reads.extend(held(&MORE).iter().cloned());
+        p.reads.extend(held(&MORE).iter().flat_map(|d| linked(d)));
         // the graphs, also one so long that it is in a file (longfilter)
         let graph = |i: usize| {
             let file = cmd[i - 1].starts_with("-/filter")
@@ -336,6 +337,7 @@ impl Paths {
                 // a filter writes too, as the first pass of stabilize does: into a folder of the run's own
                 p.writes.extend(crate::files::folder_of(path));
                 p.reads.insert(path.clone());
+                p.reads.extend(linked(path));
             }
         }
         if let Some(d) = folder {
@@ -546,7 +548,32 @@ fn fontconfig(mut files: Vec<String>, var: &dyn Fn(&str) -> Option<String>) -> L
         }
         reads.insert(file);
     }
+    let of_the_user = |d: &&String| !d.starts_with("/usr/") && !d.starts_with("/etc/");
+    let more: Vec<String> = reads
+        .iter()
+        .filter(of_the_user)
+        .flat_map(|d| linked(d))
+        .collect();
+    reads.extend(more);
     (reads, writes)
+}
+
+/// The links in a folder of letters, where it is one: a right is tied to where a file is, not to where a link stands.
+fn linked(folder: &str) -> Vec<String> {
+    let (mut out, mut folders) = (vec![], vec![folder.to_string()]);
+    while let Some(d) = folders.pop().filter(|_| out.len() < 10_000) {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            let path = e.path().to_string_lossy().into_owned();
+            match e.file_type() {
+                Ok(t) if t.is_dir() => folders.push(path),
+                Ok(t) if t.is_symlink() && (e.path().is_file() || e.path().is_dir()) => {
+                    out.push(path)
+                }
+                _ => {}
+            }
+        }
+    }
+    out
 }
 
 /// A name of a concat list without its quotes: '...' as it stands, and \ before one letter outside them.
@@ -622,31 +649,41 @@ mod linux {
         steps: *const Step,
     }
 
-    /// Calls no run has a use for: another program (its memory, a signal to it), the network, and what Landlock holds
-    /// back on no kernel or only on a newer one (the rights, owner and times of a file, emptying one by its name).
+    /// Calls no run has a use for: another program (its memory, a signal to it, its turn at the disk), what all programs of
+    /// a user share (SysV and POSIX messages, memory and semaphores, keys), the network, and what Landlock holds back on no kernel or only on a newer one (the rights, owner and times of a file, emptying one by its name).
     #[cfg(target_arch = "x86_64")]
     mod call {
         pub const MACHINE: u32 = 0xC000_003E;
         /// socket, ptrace, process_vm_readv, process_vm_writev, io_uring_setup; kill, tkill, pidfd_send_signal,
         /// rt_sigqueueinfo, rt_tgsigqueueinfo; truncate; chmod, fchmod, fchmodat, fchmodat2, chown, fchown, lchown,
         /// fchownat; setxattr and its two kin, removexattr and its two; utime, utimes, futimesat, utimensat;
-        /// setxattrat, removexattrat, file_setattr
-        pub const REFUSED: [u32; 32] = [
+        /// setxattrat, removexattrat, file_setattr; ioprio_set; shmget, shmat, shmctl, semget, semop, semctl, semtimedop,
+        /// msgget, msgsnd, msgrcv, msgctl, mq_open, mq_unlink; add_key, request_key, keyctl
+        pub const REFUSED: [u32; 49] = [
             41, 101, 310, 311, 425, 62, 200, 424, 129, 297, 76, 90, 91, 268, 452, 92, 93, 94, 260,
-            188, 189, 190, 197, 198, 199, 132, 235, 261, 280, 463, 466, 469,
+            188, 189, 190, 197, 198, 199, 132, 235, 261, 280, 463, 466, 469, 251, 29, 30, 31, 64,
+            65, 66, 220, 68, 69, 70, 71, 240, 241, 248, 249, 250,
         ];
-        pub const SIGNAL_A_THREAD: u32 = 234;
+        /// tgkill, prlimit64, sched_setparam, sched_setscheduler, sched_setaffinity, sched_setattr
+        pub const ON_ITSELF: [u32; 6] = [234, 302, 142, 144, 203, 314];
+        pub const SETPRIORITY: u32 = 141;
+        pub const IOCTL: u32 = 16;
+        pub const FCNTL: u32 = 72;
         /// open and openat, and where the flags of each stand
         pub const OPENS: [(u32, u32); 2] = [(2, 24), (257, 32)];
     }
     #[cfg(target_arch = "aarch64")]
     mod call {
         pub const MACHINE: u32 = 0xC000_00B7;
-        pub const REFUSED: [u32; 26] = [
+        pub const REFUSED: [u32; 43] = [
             198, 117, 270, 271, 425, 129, 130, 424, 138, 240, 45, 52, 53, 452, 55, 54, 5, 6, 7, 14,
-            15, 16, 88, 463, 466, 469,
+            15, 16, 88, 463, 466, 469, 30, 194, 196, 195, 190, 193, 191, 192, 186, 189, 188, 187,
+            180, 181, 217, 218, 219,
         ];
-        pub const SIGNAL_A_THREAD: u32 = 131;
+        pub const ON_ITSELF: [u32; 6] = [131, 261, 118, 119, 122, 274];
+        pub const SETPRIORITY: u32 = 140;
+        pub const IOCTL: u32 = 29;
+        pub const FCNTL: u32 = 25;
         pub const OPENS: [(u32, u32); 1] = [(56, 32)];
     }
     const OPENAT2: u32 = 437;
@@ -660,6 +697,12 @@ mod linux {
     const NOT_PERMITTED: u32 = 0x0005_0001;
     const NOT_THERE: u32 = 0x0005_0026; // as on a kernel that has no such call
     const EMPTIES: u32 = 0o1000; // O_TRUNC
+    /// TIOCSTI and TIOCLINUX type into the terminal, FIOSETOWN and SIOCSPGRP name who gets a socket's signals;
+    /// F_SETOWN and F_SETOWN_EX do so for any file.
+    const ASKED: [(u32, &[u32]); 2] = [
+        (call::IOCTL, &[0x5412, 0x541C, 0x8901, 0x8902]),
+        (call::FCNTL, &[8, 15]),
+    ];
 
     /// The filter of the calls, and the step in it that has to hold the number of the process that runs it.
     fn calls() -> (Vec<Step>, usize) {
@@ -693,16 +736,34 @@ mod linux {
                 allow,
             ]);
         }
-        // abort() is a signal to oneself
+        for (number, asked) in ASKED {
+            let n = asked.len() as u8;
+            all.extend([step(EQUAL, 0, n + 3, number), step(LOAD, 0, 0, 24)]);
+            all.extend((0..n).map(|i| step(EQUAL, n - i, 0, asked[i as usize])));
+            all.extend([allow, refuse]);
+        }
+        // nice() is about oneself; the others are a group's or all of a user's
         all.extend([
-            step(EQUAL, 0, 4, call::SIGNAL_A_THREAD),
+            step(EQUAL, 0, 6, call::SETPRIORITY),
             step(LOAD, 0, 0, 16),
+            step(EQUAL, 0, 2, 0),
+            step(LOAD, 0, 0, 24),
+            step(EQUAL, 1, 0, 0),
+            refuse,
+            allow,
+        ]);
+        // on itself, by 0 or its own number: abort() is a signal to oneself
+        let n = call::ON_ITSELF.len() as u8;
+        all.extend((0..n).map(|i| step(EQUAL, n - i, 0, call::ON_ITSELF[i as usize])));
+        all.extend([
+            allow,
+            step(LOAD, 0, 0, 16),
+            step(EQUAL, 2, 0, 0),
             step(EQUAL, 1, 0, 0),
             refuse,
             allow,
         ]);
         let own = all.len() - 3;
-        all.push(allow);
         (all, own)
     }
 
@@ -1082,18 +1143,43 @@ mod tests {
             return;
         };
         let more = r#"
-import os, signal, sys
-f, p = sys.argv[1], os.getppid()
+import ctypes, errno, fcntl, os, resource, signal, sys
+f, p, libc, (pipe, _) = sys.argv[1], os.getppid(), ctypes.CDLL(None, use_errno=True), os.pipe()
+def of_all(name, *what):
+    if getattr(libc, name)(*what) < 0 and ctypes.get_errno() == errno.EPERM:
+        raise OSError
+def typed():
+    try:
+        fcntl.ioctl(pipe, 0x5412, b"x")
+    except OSError as e:
+        if e.errno == errno.EPERM:
+            raise
 for name, call in (("read", lambda: os.close(os.open(f, 0))), ("truncate", lambda: os.truncate(f, 0)),
                    ("empty", lambda: os.open(f, os.O_RDONLY | os.O_TRUNC)), ("neither", lambda: os.open(f, 3 | os.O_TRUNC)),
                    ("write", lambda: os.open(f, 1)), ("chmod", lambda: os.chmod(f, 0)), ("times", lambda: os.utime(f, (1, 1))),
-                   ("kill", lambda: os.kill(p, 0)), ("own", lambda: signal.raise_signal(signal.SIGCHLD))):
+                   ("kill", lambda: os.kill(p, 0)), ("own", lambda: signal.raise_signal(signal.SIGCHLD)),
+                   ("limit", lambda: resource.prlimit(p, resource.RLIMIT_CORE)),
+                   ("own limit", lambda: resource.setrlimit(resource.RLIMIT_CORE, resource.getrlimit(resource.RLIMIT_CORE))),
+                   ("nice", lambda: os.setpriority(os.PRIO_PROCESS, p, os.getpriority(os.PRIO_PROCESS, p))),
+                   ("user's nice", lambda: os.setpriority(os.PRIO_USER, 0, os.getpriority(os.PRIO_USER, 0))),
+                   ("own nice", lambda: os.nice(0)),
+                   ("processors", lambda: os.sched_setaffinity(p, os.sched_getaffinity(p))),
+                   ("own processors", lambda: os.sched_setaffinity(0, os.sched_getaffinity(0))),
+                   ("signal by a pipe", lambda: fcntl.fcntl(pipe, fcntl.F_SETOWN, p)),
+                   ("typing", typed), ("shared memory", lambda: of_all("shmget", 0, 4096, 0)),
+                   ("keys", lambda: of_all("syscall", KEYCTL, 0, -4, 0))):
     try:
         call()
         print(name, "yes")
     except OSError:
         print(name, "no")
 "#;
+        let keyctl = if cfg!(target_arch = "x86_64") {
+            "250"
+        } else {
+            "219"
+        };
+        let more = &more.replace("KEYCTL", keyctl);
         let mut paths = Paths::of(&words(&["ffmpeg", "-i", &name, "-"]), None);
         paths.runs.insert(realpath(&python));
         paths.runs.insert(dirname(&dirname(&realpath(&python))));
@@ -1107,7 +1193,9 @@ for name, call in (("read", lambda: os.close(os.open(f, 0))), ("truncate", lambd
             let out = program.args(["-I", "-c", more, &name]).output().unwrap();
             let said = String::from_utf8_lossy(&out.stdout).replace('\n', ";");
             let expected = format!(
-                "read yes;truncate no;empty no;neither no;write {write};chmod no;times no;kill no;own yes;"
+                "read yes;truncate no;empty no;neither no;write {write};chmod no;times no;kill no;own yes;\
+                 limit no;own limit yes;nice no;user's nice no;own nice yes;processors no;own processors yes;\
+                 signal by a pipe no;typing no;shared memory no;keys no;"
             );
             assert_eq!(said, expected, "{}", String::from_utf8_lossy(&out.stderr));
         }

@@ -2593,8 +2593,10 @@ def a_screen_that_hangs_can_stay(run):
 def ffmpeg_is_shut_in_where_the_system_can(run):
     """On Linux FFmpeg sees only the files of its run (src/sandbox.rs has the break-in itself): doctor says whether it
     is so, `require` starts none that is not, and what comes out is the same with and without."""
-    able=run("doctor --json --no-overwrite")["sandbox"]
-    assert able in (True,False) and (able or platform.system()!="Linux"),"this Linux shuts nothing in"
+    said = run("doctor --json --no-overwrite")
+    able = said["sandbox"]
+    assert able in (True, False) and able == (said["no_sandbox_because"] is None), said
+    assert able or platform.system() != "Linux" or not os.environ.get("CI"), said  # an older Linux of somebody's own
     out={}
     for how in ("off","on")+("require",)*able:
         run(f"edit b.mp4 --title Hello -o {how}.mp4",env={"FFMPEG_SKILL_SANDBOX":how,"FFMPEG_SKILL_CACHE":"off"})

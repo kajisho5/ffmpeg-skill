@@ -375,10 +375,11 @@ pub fn doctor() {
     let version = env!("CARGO_PKG_VERSION");
     let needed =
         ["libx264", "aac"].iter().all(|e| encoders.contains(*e)) && filters.contains("overlay");
+    let open = ffskill::sandbox::open_here();
     if st().json {
         println!(
             "{}",
-            json!({"status": "completed", "ready": needed, "version": version, "skill": skilled, "skill_of_another_version": older, "sandbox": ffskill::sandbox::open_here().is_none(), "ffmpeg": own, "ffmpeg_path": ffmpeg, "ffprobe": probe, "missing": missing, "speech": model, "lyrics": ffskill::lyrics::ready(), "no_font_for": without})
+            json!({"status": "completed", "ready": needed, "version": version, "skill": skilled, "skill_of_another_version": older, "sandbox": open.is_none(), "no_sandbox_because": open, "ffmpeg": own, "ffmpeg_path": ffmpeg, "ffprobe": probe, "missing": missing, "speech": model, "lyrics": ffskill::lyrics::ready(), "no_font_for": without})
         );
     } else {
         println!(
@@ -407,7 +408,7 @@ pub fn doctor() {
         }
         println!(
             "sandbox: {}",
-            ffskill::sandbox::open_here().map_or(
+            open.map_or(
                 "FFmpeg sees only the files of its own run, and no network".into(),
                 |why| format!("none, FFmpeg runs as any program does ({why})")
             )
