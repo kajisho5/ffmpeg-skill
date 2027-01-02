@@ -50,6 +50,9 @@ pub struct Edit {
     pub full_transcript: bool,
     /// Automatic gaps to preserve, in source seconds. Manual exclusions still win.
     pub restore_pauses: Vec<(f64, f64)>,
+    /// Stretches that stay whole, silent or not, in source seconds: no pause and no "um" is taken out of them. What
+    /// `cut` names goes all the same, and nothing outside of `only` comes back.
+    pub protect: Vec<(f64, f64)>,
     /// All that stays, as it was settled before: nothing is found out anew, and only `cut` still takes away from it.
     /// `restore_pauses` are then the rests in it that are meant.
     pub exact: Vec<(f64, f64)>,
@@ -84,6 +87,7 @@ impl Default for Edit {
             fix: vec![],
             full_transcript: false,
             restore_pauses: vec![],
+            protect: vec![],
             exact: vec![],
             pauses: false,
             ums: false,
@@ -176,6 +180,7 @@ impl Edit {
             ("only", &self.only),
             ("cut", &self.cut),
             ("restore_pauses", &self.restore_pauses),
+            ("protect", &self.protect),
             ("exact", &self.exact),
         ] {
             if let Some(r) = all.iter().find(|r| !(0.0 <= r.0 && r.0 < r.1)) {
@@ -246,6 +251,7 @@ impl Edit {
             !self.restore_pauses.is_empty(),
             json!(self.restore_pauses),
         );
+        put("protect", !self.protect.is_empty(), json!(self.protect));
         put("exact", !self.exact.is_empty(), json!(self.exact));
         put("pauses", self.pauses, json!(true));
         put("ums", self.ums, json!(true));
@@ -305,6 +311,7 @@ impl Edit {
                 }
                 "full_transcript" => e.full_transcript = yes()?,
                 "restore_pauses" => e.restore_pauses = stretches(v).ok_or_else(wrong)?,
+                "protect" => e.protect = stretches(v).ok_or_else(wrong)?,
                 "exact" => e.exact = stretches(v).ok_or_else(wrong)?,
                 "pauses" => e.pauses = yes()?,
                 "ums" => e.ums = yes()?,
@@ -335,7 +342,7 @@ impl Edit {
                 }
                 "lufs" => e.lufs = number()?,
                 _ => {
-                    const KNOWN: [&str; 22] = [
+                    const KNOWN: [&str; 23] = [
                         "for",
                         "frame",
                         "max_seconds",
@@ -345,6 +352,7 @@ impl Edit {
                         "fix",
                         "full_transcript",
                         "restore_pauses",
+                        "protect",
                         "exact",
                         "pauses",
                         "ums",

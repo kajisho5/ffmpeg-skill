@@ -681,6 +681,7 @@ mod tests {
             cut: vec![(1.5, 2.5)],
             no_pauses: false,
             keep_moving: false,
+            protect: vec![],
             no_ums: false,
             trim: false,
             crossfade: 0.0,

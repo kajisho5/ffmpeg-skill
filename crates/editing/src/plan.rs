@@ -189,7 +189,12 @@ fn timed(src: &Clip, h: &Heard, e: &Edit, pauses: bool) -> Spans {
         // no caption lies in the stretch that is asked for: what is said there stays all the same
         chosen.fill(true);
     }
-    let ums: &[(f64, f64)] = if e.ums { &[] } else { &h.ums };
+    let held = |u: &&(f64, f64)| e.protect.iter().any(|p| pace::meets(p, u));
+    let ums: Spans = match e.ums {
+        true => vec![],
+        false => h.ums.iter().filter(|u| !held(u)).copied().collect(),
+    };
+    let ums = &ums[..];
     let speech = pace::without(&h.speech, ums);
     let said = if h.speech.is_empty() {
         // no voice says where a sentence begins and ends: its written times do. What `cut` and `only` name is
@@ -231,6 +236,12 @@ fn timed(src: &Clip, h: &Heard, e: &Edit, pauses: bool) -> Spans {
             &parts(&chosen, &h.words, src.seconds),
         )
     };
+    let unwanted = h.words.iter().zip(&chosen).filter(|(_, c)| !**c);
+    let unwanted = unwanted.map(|(w, _)| (w.start, w.end));
+    let gone: Spans = ums.iter().copied().chain(unwanted).collect();
+    let protect = e.protect.iter().map(|p| (p.0, p.1.min(src.seconds)));
+    let protect: Spans = protect.filter(|p| p.0 < p.1).collect();
+    let said = pace::guarded(said, &protect, &gone);
     // a word that `cut` takes out does not hold back the edges of that cut
     let staying: Vec<&Word> = h
         .words
@@ -323,7 +334,7 @@ pub fn chosen(h: &Heard, e: &Edit) -> Vec<bool> {
 }
 
 /// The word an edit's correction is for: the one said at that moment, or right beside it.
-fn at(words: &[Word], t: f64) -> Option<usize> {
+pub fn at(words: &[Word], t: f64) -> Option<usize> {
     let far = |w: &Word| (w.start - t).max(t - w.end).max(0.0);
     // of two that are said at the same time, the one it was the middle of
     let middle = |w: &Word| ((w.start + w.end) / 2.0 - t).abs();
@@ -606,6 +617,24 @@ pub fn written(
         .collect()
 }
 
+/// The words that are written. One that is written for several ("$99" for "ninety nine dollars") is said as long as all
+/// of them.
+fn shown(words: Vec<(usize, Word)>) -> Vec<(usize, Word)> {
+    /// What comes later than that after a word is not written with it.
+    const SOON: f64 = 0.6;
+    let mut out: Vec<(usize, Word)> = vec![];
+    for (i, w) in words {
+        if !w.text.trim().is_empty() {
+            out.push((i, w));
+        } else if let Some((_, last)) = out.last_mut()
+            && w.start - last.end < SOON
+        {
+            last.end = last.end.max(w.end);
+        }
+    }
+    out
+}
+
 /// The plan, or why there is none.
 pub fn plan(
     src: &Clip,
@@ -636,9 +665,8 @@ pub fn plan(
     let (window, faces) = framed(src, &pieces, seen, e, (w, hh));
 
     // the words on the finished clip's clock, as they should be written
-    let (places, words): (Vec<usize>, Vec<Word>) = written(h, e, &kept, &pause_gaps)
+    let (places, words): (Vec<usize>, Vec<Word>) = shown(written(h, e, &kept, &pause_gaps))
         .into_iter()
-        .filter(|(_, w)| !w.text.trim().is_empty())
         .map(|(i, w)| {
             let word = Word {
                 start: pace::moved_near(w.start, &kept),
@@ -732,6 +760,7 @@ pub fn plan(
         .iter()
         .copied()
         .filter(|&gap| restored(e, gap))
+        .chain(e.protect.iter().copied())
         .flat_map(|(a, b)| pace::went(a, b, &kept))
         .collect();
     Ok(Plan {
@@ -815,6 +844,39 @@ mod tests {
         for t in [1.1, 2.3, 3.1, 3.8, 8.5] {
             assert!(pace::moved(t, &k).is_some(), "{t}: {k:?}");
         }
+    }
+
+    #[test]
+    fn a_protected_stretch_stays_silent_or_not() {
+        let (c, mut h) = talk(20.0);
+        h.words.clear();
+        h.speech = vec![(0., 2.), (6., 8.), (9., 10.), (18., 20.)];
+        h.ums = vec![(6.5, 6.9), (9.2, 9.6)];
+        let mut e = Edit {
+            protect: vec![(3., 7.), (12., 15.)],
+            ..Edit::default()
+        };
+        let stays = |e: &Edit, t: f64| pace::moved(t, &kept(&c, &h, e)).is_some();
+        for (t, want) in [
+            (3.5, true),
+            (6.7, true), // an "um" in it stays too
+            (9.4, false),
+            (11., false),
+            (12.1, true),
+            (14.9, true),
+            (16.5, false),
+        ] {
+            assert_eq!(stays(&e, t), want, "{t}: {:?}", kept(&c, &h, &e));
+        }
+        // the finished clip is not blamed for a rest that was asked for
+        let p = plan(&c, &h, &Seen::default(), &e, &mut Even).unwrap();
+        let long: f64 = p.restored.iter().map(|r| r.1 - r.0).sum();
+        assert!((long - 7.).abs() < 0.1, "{:?}", p.restored);
+        // what is named to go goes, and nothing comes back from outside of what is used
+        e.cut = vec![(13., 14.)];
+        e.only = vec![(0., 14.5)];
+        assert!(stays(&e, 12.5) && stays(&e, 14.2));
+        assert!(!stays(&e, 13.5) && !stays(&e, 14.8));
     }
 
     #[test]

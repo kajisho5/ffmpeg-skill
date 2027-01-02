@@ -68,6 +68,7 @@ fn idle(w: &Wish, kind: Kind) -> Vec<&'static str> {
         (w.crossfade > 0.0, "--crossfade"),
         (w.no_pauses, "--no-pauses"),
         (w.keep_moving, "--keep-moving"),
+        (!w.protect.is_empty(), "--protect"),
         (w.no_ums, "--no-ums"),
         (w.trim, "--trim"),
         (w.fade != (0.0, 0.0), "--fade"),

@@ -51,7 +51,7 @@ use std::path::Path;
 mod beat;
 mod canvas;
 mod parts;
-mod script;
+pub mod script;
 mod sung;
 
 const TOOL: &str = "caption";
@@ -2454,10 +2454,17 @@ fn language_of(text: &str) -> Option<&'static str> {
     }
 }
 
-/// The words that were heard, as the script spells them, and what the result says about it.
-fn as_written(path: &str, spoken_only: bool, all: Option<&str>, heard: &mut heard::Heard) -> Value {
+/// The script beside the words that were heard: where they differ it is told. `part`: these are not all of the words
+/// of the recording, and that the script has more is no news.
+pub fn beside_script(
+    path: &str,
+    words: &[heard::Word],
+    language: &str,
+    spoken_only: bool,
+    part: bool,
+) -> script::Spelled {
     let text = read_script(path, "--script");
-    let s = script::spelled(&heard.words, &text, &heard.language, spoken_only);
+    let s = script::spelled(words, &text, language, spoken_only);
     let share = round_to(s.heard, 3);
     if s.heard.max(s.written) < 0.3 {
         die_with(
@@ -2479,7 +2486,7 @@ fn as_written(path: &str, spoken_only: bool, all: Option<&str>, heard: &mut hear
         let cut: String = t.chars().take(60).collect();
         format!("\"{cut}{}\"", if cut.len() < t.len() { "..." } else { "" })
     };
-    if !s.unsaid.is_empty() {
+    if !s.unsaid.is_empty() && !part {
         note(format!(
             "in the script and not said, so left out: {}",
             few(s.unsaid.iter().map(|t| short(t)).collect())
@@ -2513,6 +2520,13 @@ fn as_written(path: &str, spoken_only: bool, all: Option<&str>, heard: &mut hear
             short(&o.heard)
         ));
     }
+    s
+}
+
+/// The words that were heard, as the script spells them, and what the result says about it.
+fn as_written(path: &str, spoken_only: bool, all: Option<&str>, heard: &mut heard::Heard) -> Value {
+    let s = beside_script(path, &heard.words, &heard.language, spoken_only, false);
+    let share = round_to(s.heard, 3);
     let time = |x: f64| round_to(x, 3);
     let added = s.added.iter();
     let added: Vec<Value> = added

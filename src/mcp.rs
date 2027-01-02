@@ -44,13 +44,13 @@ fn tools() -> Value {
                     "wishes": {
                         "type": "object",
                         "description": "from, to (\"0:10\"), first, last (seconds), only (\"0:05-0:09,1:00-1:04\"), cut \
-    (\"12-15\"); crossfade (seconds, between pieces); frame (\"9:16\" 1:1 4:5 16:9: fills it, follows a face; focus: \
+    (\"12-15\"); crossfade (seconds, between pieces); frame (\"9:16\" 1:1 4:5 16:9: fills it, follows a face; focus \
     \"left\" or \"350,360\" stays in view, \"right@4\" from 4 s on; bars: true shows all of it), size (\"720p\"), width, max_mb, smaller: \
-    true; for (tiktok reels shorts x linkedin youtube: that place's frame and loudness); rotate (90), flip (\"h\"), fps, \
+    true; for (tiktok reels shorts x linkedin youtube: its frame and loudness); rotate (90), flip (\"h\"), fps, \
     grayscale: true, brightness (\"+10%\"), contrast, saturation; captions (a file, or \"auto\" from the speech), \
-    caption_clock (source or output), speaker_plan (turns JSON path), captions_to (\"out.srt\" or \"track\", not on the picture; to track a list of files is several languages), title, text ([\"ANNA@1-4\"], text_at \"bottom-left\"), logo, behind (a photo or video for green screen); \
-    fade, fade_in, fade_out (seconds); speed (2), no_pauses: true (keep_moving: true leaves those in which the screen changes), no_ums: true (every um and uh out), trim: true (silence at both ends); mute: true, lufs \
-    (-14), clean: true (hum and noise out), gain (6 dB, or [\"-6@0:30-0:40\"] for a while), audio (replacement), music (under it); chapters (\"0:00 \
+    caption_clock (source or output), speaker_plan (turns JSON path), captions_to (\"out.srt\" or \"track\"; a list of files to track: languages), title, text ([\"ANNA@1-4\"], text_at \"bottom-left\"), logo, behind (photo or video for green screen); \
+    fade, fade_in, fade_out (seconds); speed (2), no_pauses: true (keep_moving: true: not where the screen changes), no_ums: true, trim: true (silence at both ends), protect (\"12-20\" stays, silent or not); mute: true, lufs \
+    (-14), clean: true (hum and noise out), gain (6 dB, or [\"-6@0:30-0:40\"]), audio (replacement), music (under it); chapters (\"0:00 \
     Intro, 0:20 Talk\"), tag ([\"artist=Anna\"]); at (the moment, for one picture); overwrite: true"
                     }
                 },
@@ -59,7 +59,7 @@ fn tools() -> Value {
         },
         {
             "name": "make_short",
-            "description": "Vertical talking clip with face framing, pauses and ums removed, word captions and loudness set. Too long? Choose numbered sentences with keep.",
+            "description": "Vertical talking clip: face framed, no pauses or ums, word captions, loudness set. Too long? Choose numbered sentences with keep.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -71,7 +71,7 @@ fn tools() -> Value {
                     "more": {
                         "type": "object",
                         "description": "only (\"1:00-3:00\"), cut, take_out (a word, or a list), fix (\"HEARD=RIGHT\", or a \
-    list), captions (a file, or \"off\"), language, max_seconds, page: true (editable HTML), overwrite: true"
+    list), script (.txt read out: its spelling, last takes), protect, captions (a file, or \"off\"), language, max_seconds, page: true (editable HTML), overwrite: true"
                     }
                 },
                 "required": ["input"]

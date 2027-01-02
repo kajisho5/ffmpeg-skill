@@ -157,6 +157,8 @@ pub struct Wish {
     pub cut: Vec<(f64, f64)>,
     pub no_pauses: bool,
     pub keep_moving: bool,
+    /// Stretches that stay whole, silent or not.
+    pub protect: Vec<(f64, f64)>,
     pub no_ums: bool,
     /// The silence at both ends goes.
     pub trim: bool,
@@ -276,6 +278,7 @@ pub const WISHES: &[(&[&str], &str, Takes, &str)] = &[
     (&["--cut", "--remove"], "cut", One, "without these stretches: 12-15,40-41.5"),
     (&["--no-pauses", "--cut-pauses", "--remove-pauses", "--no-silence", "--remove-silence", "--cut-silence"], "no_pauses", No, "take the pauses in the talking out"),
     (&["--keep-moving"], "keep_moving", No, "with --no-pauses: leave those in which the picture changes, as after a click on a screen recording"),
+    (&["--protect"], "protect", One, "with --no-pauses, --no-ums or --trim: these stretches stay whole, silent or not, as a screen that hangs: 0:12-0:20"),
     (&["--no-ums", "--cut-ums", "--remove-ums", "--no-fillers", "--remove-fillers", "--no-filler-words"], "no_ums", No, "take every um and uh in the talking out (needs setup speech)"),
     (&["--trim", "--trim-silence", "--trim-ends"], "trim", No, "take the silence at the beginning and at the end off"),
     (&["--crossfade", "--cross-fade", "--xfade", "--dissolve"], "crossfade", One, "each piece melts into the next for so many seconds, its sound too"),
@@ -756,7 +759,7 @@ pub fn read() -> Wish {
         let Some(all) = a.again.get(k) else {
             return a.str(k).filter(|v| !v.trim().is_empty());
         };
-        if ["cut", "only", "captions_to", "flip", "chapters"].contains(&k) {
+        if ["cut", "only", "protect", "captions_to", "flip", "chapters"].contains(&k) {
             return Some(all.join(","));
         }
         misread(
@@ -1083,6 +1086,12 @@ pub fn read() -> Wish {
             "pass --no-pauses as well",
         );
     }
+    if text("protect").is_some() && !["no_pauses", "no_ums", "trim"].iter().any(|k| a.flag(k)) {
+        ffskill::state::die_hint(
+            "--protect says what stays where silence or ums are taken out, and nothing is taken out here",
+            "pass --no-pauses as well; to use only a stretch of the video: --only 0:12-0:20",
+        );
+    }
     if a.flag("downwards") && text("title").is_none() && a.list("letters").is_empty() {
         ffskill::state::die_hint(
             "--text-vertical says how --title and --text are written, and there is neither",
@@ -1099,6 +1108,7 @@ pub fn read() -> Wish {
         cut: spans("cut"),
         no_pauses: a.flag("no_pauses"),
         keep_moving: a.flag("keep_moving"),
+        protect: spans("protect"),
         no_ums: a.flag("no_ums"),
         trim: a.flag("trim"),
         crossfade: positive("crossfade", "1").unwrap_or(0.0),
@@ -1239,6 +1249,15 @@ fn check(w: &Wish, a: &Parsed) {
         misread(
             format!("--{k} is for one input, and there are {}", w.inputs.len()),
             "say it with each: a.mp4@5-12 b.mp4@0-3",
+        );
+    }
+    if w.inputs.len() > 1 && given("protect") {
+        misread(
+            format!(
+                "--protect is for one input, and there are {}",
+                w.inputs.len()
+            ),
+            "take the pauses out of that one first, then join it with the others",
         );
     }
     if w.last.is_some() && (w.from.is_some() || w.to.is_some() || w.long.is_some()) {

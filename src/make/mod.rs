@@ -14,6 +14,7 @@ mod pieces;
 mod question;
 pub mod record;
 pub(crate) mod render;
+mod script;
 mod server;
 mod short;
 pub(crate) mod sound;

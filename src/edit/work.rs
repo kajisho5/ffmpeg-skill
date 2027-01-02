@@ -345,6 +345,40 @@ fn stretches(
         let out = before - long(&kept);
         did.push(format!("{whose}took out {out:.1} s"));
     }
+    let held: Vec<(f64, f64)> = w
+        .protect
+        .iter()
+        .flat_map(|p| kept.iter().map(|k| (p.0.max(k.0), p.1.min(k.1).min(end))))
+        .filter(|p| p.1 - p.0 > 0.01)
+        .collect();
+    if let Some(p) = w
+        .protect
+        .iter()
+        .find(|p| !held.iter().any(|h| pace::meets(p, h)))
+    {
+        die_hint(
+            format!(
+                "--protect {} to {}: nothing of it is used of {}",
+                clock(p.0),
+                clock(p.1),
+                i.path
+            ),
+            if p.0 >= end {
+                "ffmpeg-skill probe FILE shows its length"
+            } else {
+                "it is counted in the seconds of the input, within what --from, --to, --only and --cut leave"
+            },
+        );
+    }
+    if src.sound && !held.is_empty() {
+        let all = held
+            .iter()
+            .map(|h| format!("{} to {}", clock(h.0), clock(h.1)));
+        did.push(format!(
+            "left as it is, silent or not: {}",
+            all.collect::<Vec<_>>().join(", ")
+        ));
+    }
     let trims = w.trim && (ends.0 || ends.1);
     let said = if (w.no_pauses || trims) && src.sound {
         // whoever listens for ums or captions next takes the same sound
@@ -365,6 +399,8 @@ fn stretches(
                 // the first sound keeps its beginning and the last one its end
                 let from = if ends.0 { first.0 - 0.1 } else { 0.0 }.max(0.0);
                 let to = if ends.1 { last.1 + 0.25 } else { end }.min(end);
+                let from = held.iter().fold(from, |t, h| t.min(h.0));
+                let to = held.iter().fold(to, |t, h| t.max(h.1));
                 kept = kept
                     .into_iter()
                     .map(|k| (k.0.max(from), k.1.min(to)))
@@ -387,7 +423,8 @@ fn stretches(
         }
     }
     let ums = if w.no_ums && src.sound {
-        ums(src, &kept)
+        let free = |u: &(f64, f64)| !held.iter().any(|h| pace::meets(h, u));
+        ums(src, &kept).into_iter().filter(free).collect()
     } else {
         vec![]
     };
@@ -416,8 +453,9 @@ fn stretches(
             let talk = pace::without(&said, &ums);
             let mut paced = pace::keep(&talk, &ums, &[], end, &Pace::default());
             if w.keep_moving {
-                paced = with_moving(src, paced, &talk, &kept, &ums, did);
+                paced = with_moving(src, paced, &talk, &kept, &ums, &held, did);
             }
+            paced = pace::guarded(paced, &held, &ums);
             kept = kept
                 .iter()
                 .flat_map(|k| {
@@ -444,6 +482,7 @@ fn with_moving(
     said: &[(f64, f64)],
     kept: &[(f64, f64)],
     ums: &[(f64, f64)],
+    held: &[(f64, f64)],
     did: &mut Vec<String>,
 ) -> Vec<(f64, f64)> {
     let ends = talk.iter().map(|t| t.0).chain([src.seconds]);
@@ -468,11 +507,28 @@ fn with_moving(
             src.path
         ));
     };
+    // a screen that hangs while nobody speaks may be what the video is about: only somebody who knows it can say so
+    const LONG: f64 = 2.0;
+    let still = pauses.iter().zip(&found).filter(|(_, m)| m.is_none());
+    let still: Vec<_> = still.map(|(p, _)| *p).collect();
+    let mut still = pace::without(&still, held);
+    still.retain(|p| p.1 - p.0 >= LONG);
     let stay: Vec<_> = pauses
         .iter()
         .zip(found)
         .filter_map(|(p, m)| m.map(|_| *p))
         .collect();
+    still.sort_by(|a, b| (b.1 - b.0).total_cmp(&(a.1 - a.0)));
+    if !still.is_empty() {
+        let more = if still.len() > 3 { ", ..." } else { "" };
+        still.truncate(3);
+        still.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let all = still.iter().map(|p| format!("{:.1}-{:.1}", p.0, p.1));
+        did.push(format!(
+            "silent and nothing moves, so taken out: {}{more} s. If the screen hangs there and that is to be seen: --protect FROM-TO",
+            all.collect::<Vec<_>>().join(", ")
+        ));
+    }
     if stay.is_empty() {
         did.push("the picture changes in none of the pauses".into());
         return talk;

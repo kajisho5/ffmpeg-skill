@@ -73,7 +73,12 @@ taken out and writes nothing.
 On a screen recording add `--keep-moving`, to `silence` or to `edit --no-pauses`: a pause in which the picture changes
 stays as it is. `silence --list --keep-moving` names those pauses under `kept_moving`, with the moment of the change.
 A pointer that moves is no change; a menu, a page or a window is. Somebody in front of a camera always moves, so there
-nearly every pause would stay. Or take out only the ones that may go, with `cut --remove`, or give more room around
+nearly every pause would stay.
+
+When the seconds in which nothing moves are the point, as where a program hangs in a video of a bug, name them: `edit
+IN.mp4 --no-pauses --protect 0:12-0:20` leaves that stretch whole, silent or not, and the rest is still shortened. `make short`
+takes `--protect` too. With `--keep-moving` the result of `edit` names the long pauses it took out because nothing moved in them.
+What `--cut` names goes all the same. Or take out only the ones that may go, with `cut --remove`, or give more room around
 speech with `--margin-tail 2`.
 
 ## Letters on a light picture

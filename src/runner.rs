@@ -359,7 +359,7 @@ fn capture_child(
     );
     let shown = cmd;
     let (cmd, _graphs) = if is_ffmpeg(cmd) {
-        crate::longfilter::in_files(cmd)
+        crate::longfilter::in_files(&pin_aac_coder(cmd.to_vec()))
     } else {
         (cmd.to_vec(), Default::default())
     };
@@ -584,6 +584,7 @@ impl Piped {
         } else {
             guard_input_names(cmd.to_vec())
         };
+        let cmd = pin_aac_coder(cmd);
         let mut child = match Command::new(&cmd[0])
             .args(&cmd[1..])
             .stdin(pipe(feed))
@@ -1191,7 +1192,7 @@ pub fn guard_input_names(cmd: Vec<String>) -> Vec<String> {
 pub fn ffmpeg_command(args: &[&str]) -> Command {
     let mut cmd = vec![require_tool("ffmpeg")];
     cmd.extend(args.iter().map(|a| a.to_string()));
-    let cmd = guard_input_names(cmd);
+    let cmd = pin_aac_coder(guard_input_names(cmd));
     let mut c = Command::new(&cmd[0]);
     c.args(&cmd[1..]);
     c
@@ -2639,9 +2640,21 @@ fn fold_matrix(cmd: Vec<String>) -> Vec<String> {
     r
 }
 
-/// -aac_coder fast after every AAC encoder from FFmpeg 9.1 on.
+/// -aac_coder fast after every AAC encoder from FFmpeg 9.1 on: the other two can go on for ever, as at 16 kHz where
+/// sound follows a silence. Every ffmpeg that is started goes through here; a command that is shown as well does so before that.
 pub fn pin_aac_coder(cmd: Vec<String>) -> Vec<String> {
-    if ffmpeg_version() < (9, 1) || cmd.contains(&"-aac_coder".to_string()) {
+    let mut sounds = cmd
+        .iter()
+        .enumerate()
+        .skip(1)
+        .filter(|(i, a)| *a == "aac" && codec_option(&cmd[i - 1]).as_deref() == Some("a"));
+    if sounds.next().is_none() || cmd.contains(&"-aac_coder".to_string()) {
+        return cmd;
+    }
+    let v = ffmpeg_version();
+    // a build that names no release says at most which one it comes after
+    let named = st().ffmpeg_version.is_some_and(|known| known.1);
+    if v < if named { (9, 1) } else { (9, 0) } {
         return cmd;
     }
     let mut out = vec![];

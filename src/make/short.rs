@@ -9,7 +9,7 @@ use super::facts::{self, Ask};
 use super::render::{self, How};
 use super::source::Source;
 use super::terms::Glossary;
-use super::{page, picture, record};
+use super::{page, picture, record, script};
 use editing::edit::{self, Edit};
 use editing::facts::{Heard, Word};
 use editing::places::{FRAMES, PLACES};
@@ -71,6 +71,11 @@ fn options() -> Vec<Opt> {
             "use only these stretches: 1:00-2:00,2:30-2:45",
         ),
         text("--cut", "cut", "take these stretches out: 12.5-14"),
+        text(
+            "--protect",
+            "protect",
+            "leave these stretches whole, silent or not, as a screen that hangs: 0:12-0:20",
+        ),
         opt(
             &["--take-out"],
             "take_out",
@@ -133,6 +138,11 @@ fn options() -> Vec<Opt> {
             "--captions",
             "captions",
             "a cue file (.srt, .vtt) to use instead of listening, auto to listen, as it does by itself, or off",
+        ),
+        text(
+            "--script",
+            "script",
+            "the text that is read out (.txt): the captions are spelled as it is and timed by the voice, and where something is said twice only the last take stays",
         ),
         Opt {
             choices: Some(edit::Old::NAMES.to_vec()),
@@ -300,19 +310,39 @@ fn wanted(a: &Parsed, former: Option<Edit>) -> Edit {
     if let Some(t) = text("cut") {
         e.cut.extend(time("--cut", t));
     }
+    if let Some(t) = text("protect") {
+        e.protect.extend(time("--protect", t));
+    }
     e
 }
 
-/// The parts of the edit that name sentences and words, once those are known.
-fn named(e: &mut Edit, a: &Parsed, h: &Heard) {
-    let text = |k: &str| a.str(k).filter(|v| !v.is_empty());
-    let (keep, drop) = (text("keep"), text("drop"));
-    let list = |k: &str| match a.get(k) {
+fn list(a: &Parsed, k: &str) -> Vec<String> {
+    match a.get(k) {
         Val::List(l) => l.clone(),
         _ => vec![],
-    };
-    let (fixes, gone) = (list("fix"), list("take_out"));
-    let by_number = keep.is_some() || drop.is_some() || a.flag("sentences") || e.keep.is_some();
+    }
+}
+
+/// Where something is said, as the first and the last word of each place.
+fn said(flag: &str, words: &[Word], text: &str) -> Vec<(usize, usize)> {
+    let hits = sentences::said(words, text);
+    if hits.is_empty() {
+        die_hint(
+            format!("{flag}: nobody says {text:?}"),
+            "--sentences shows what was heard",
+        );
+    }
+    hits
+}
+
+/// The parts of the edit that name sentences and words, once those are known. True where it is said which sentences
+/// to keep.
+fn named(e: &mut Edit, a: &Parsed, h: &Heard) -> bool {
+    let text = |k: &str| a.str(k).filter(|v| !v.is_empty());
+    let (keep, drop) = (text("keep"), text("drop"));
+    let (fixes, gone) = (list(a, "fix"), list(a, "take_out"));
+    let picked = keep.is_some() || e.keep.is_some();
+    let by_number = picked || drop.is_some() || a.flag("sentences") || text("script").is_some();
     if (by_number || !fixes.is_empty() || !gone.is_empty()) && h.words.is_empty() {
         die_hint(
             "there is nothing to choose from: the words of this video are not known",
@@ -345,36 +375,71 @@ fn named(e: &mut Edit, a: &Parsed, h: &Heard) {
         k.sort_unstable();
         k.dedup();
     }
-    // where something is said, as the first and the last word of each place
-    let said = |flag: &str, text: &str| {
-        let hits = sentences::said(&h.words, text);
-        if hits.is_empty() {
-            die_hint(
-                format!("{flag}: nobody says {text:?}"),
-                "--sentences shows what was heard",
-            );
-        }
-        hits
-    };
     let hesitating = ffskill::heard::ums(&h.language);
     for text in &gone {
         // every one of them goes anyway
         if !e.ums && hesitating.contains(&ffskill::words::plain(text).as_str()) {
             continue;
         }
-        for (first, last) in said("--take-out", text) {
+        for (first, last) in said("--take-out", &h.words, text) {
             e.cut.push((h.words[first].start, h.words[last].end));
         }
     }
-    for f in &fixes {
+    // a sentence that was left out and is to stay whole: only the caller knows which
+    let stays = plan::chosen(
+        h,
+        &Edit {
+            only: vec![],
+            cut: vec![],
+            ..e.clone()
+        },
+    );
+    let middle = |w: &Word| (w.start + w.end) / 2.0;
+    let lost = h.sentences.iter().position(|s| {
+        (s.from..s.to).any(|i| {
+            !stays[i]
+                && e.protect
+                    .iter()
+                    .any(|p| p.0 <= middle(&h.words[i]) && middle(&h.words[i]) < p.1)
+        })
+    });
+    if let Some(n) = lost {
+        die_hint(
+            format!(
+                "sentence {} is left out, and --protect (or \"protect\" of the edit) says that it stays",
+                n + 1
+            ),
+            "keep that sentence as well, or protect a shorter stretch",
+        );
+    }
+    picked
+}
+
+/// The corrections of the captions, and whether the edit as a whole can be done. `read`: the script beside the words.
+fn corrected(e: &mut Edit, a: &Parsed, h: &Heard, read: Option<&script::Read>) {
+    // what the captions have now is what somebody sees and corrects; only where it is not in them what was heard
+    let shown = read.map_or(&h.words, |r| &r.words);
+    let places: Vec<usize> = (0..shown.len())
+        .filter(|i| !shown[*i].text.trim().is_empty())
+        .collect();
+    let seen: Vec<Word> = places.iter().map(|i| shown[*i].clone()).collect();
+    for f in &list(a, "fix") {
         let Some((heard, right)) = f.split_once('=') else {
             die_hint(format!("--fix {f} has no ="), "--fix fmpeg=FFmpeg");
         };
-        for (first, last) in said("--fix", heard) {
+        let mut hits = sentences::said(&seen, heard);
+        for hit in &mut hits {
+            *hit = (places[hit.0], places[hit.1]);
+        }
+        let (words, hits) = match hits.is_empty() {
+            true => (&h.words, said("--fix", &h.words, heard)),
+            false => (shown, hits),
+        };
+        for (first, last) in hits {
             let middle = |i: usize| (h.words[i].start + h.words[i].end) / 2.0;
             // the marks around the words stay
             let mark = |c: char| !c.is_alphanumeric();
-            let (one, end) = (&h.words[first].text, &h.words[last].text);
+            let (one, end) = (&words[first].text, &words[last].text);
             let before = &one[..one.len() - one.trim_start_matches(mark).len()];
             let after = &end[end.trim_end_matches(mark).len()..];
             e.fix
@@ -391,13 +456,14 @@ fn named(e: &mut Edit, a: &Parsed, h: &Heard) {
     for f in &mut e.fix {
         f.0 = thousandth(f.0);
     }
-    if let Err(x) = e.check(most) {
+    if let Err(x) = e.check(h.sentences.len()) {
         die(x);
     }
 }
 
 struct Report<'a> {
     suggestions: Option<&'a [Value]>,
+    script: Option<&'a script::Read>,
     raw: Option<Vec<Value>>,
 }
 
@@ -415,8 +481,12 @@ fn ask(
     let all = h.sentences.len();
     let listed = part.map_or(0..all, |(k, n)| share(&h.sentences, k, n));
     let long: f64 = kept.iter().map(|k| k.1 - k.0).sum();
-    let own =
-        |s: &sentences::Sentence| pace::moved_near(s.end, kept) - pace::moved_near(s.start, kept);
+    // a take that is said again: how long it is, not how little of it is left
+    let twice = report.script.map_or(vec![], |r| r.said_again(h));
+    let own = |i: usize, s: &sentences::Sentence| match twice.contains(&(i + 1)) {
+        true => s.end - s.start,
+        false => pace::moved_near(s.end, kept) - pace::moved_near(s.start, kept),
+    };
     let next = format!("{} --keep NUMBERS", same_call(&["--keep", "--part"]));
     let why = format!(
         "without its pauses this is {long:.1} s and may be {most:.0} s: name the sentences to keep"
@@ -441,8 +511,14 @@ fn ask(
             .iter()
             .enumerate()
             .filter(|(i, _)| listed.contains(i))
-            .map(|(i, s)| json!([i + 1, few(own(s)), s.text]));
+            .map(|(i, s)| json!([i + 1, few(own(i, s)), s.text]));
         doc.insert("sentences".into(), list.collect());
+        if !twice.is_empty() {
+            doc.insert("said_again_later".into(), json!(twice));
+        }
+        if report.script.is_some() && !st().notes.is_empty() {
+            doc.insert("notes".into(), json!(st().notes));
+        }
         if let Some(raw) = report.raw {
             doc.insert("raw_words".into(), Value::Array(raw));
             doc.insert("language".into(), json!(h.language));
@@ -468,7 +544,11 @@ fn ask(
     } else {
         for (i, s) in h.sentences.iter().enumerate() {
             if listed.contains(&i) {
-                println!("{} ({:.1} s) {}", i + 1, own(s), s.text);
+                let again = match twice.contains(&(i + 1)) {
+                    true => " [said again later]",
+                    false => "",
+                };
+                println!("{} ({:.1} s) {}{again}", i + 1, own(i, s), s.text);
             }
         }
         if !only_list {
@@ -543,7 +623,7 @@ pub fn main() {
     let mut a = parse(TOOL, &opts);
     // said twice: numbers and stretches add up, and of anything else only the caller knows which one is meant
     for (k, all) in std::mem::take(&mut a.again) {
-        if !["keep", "drop", "only", "cut"].contains(&k) {
+        if !["keep", "drop", "only", "cut", "protect"].contains(&k) {
             let name = opts.iter().find(|o| o.dest == k).map_or(k, |o| o.names[0]);
             die_hint(
                 format!("{name} is said {} times: {}", all.len(), all.join(" | ")),
@@ -572,6 +652,16 @@ pub fn main() {
         a.given.push("captions_auto");
     }
     let text = |k: &str| a.str(k).filter(|v| !v.is_empty());
+    if text("script").is_some()
+        && let Some(c) = text("captions")
+    {
+        die_hint(
+            format!(
+                "--script spells the captions that are heard, and --captions {c} says otherwise"
+            ),
+            "leave one of them out",
+        );
+    }
     let mut clock = Clock::start();
     let former = record::Former::open(&a);
     let mut e = wanted(&a, former.as_ref().map(|f| f.edit.clone()));
@@ -580,6 +670,18 @@ pub fn main() {
         f.same(&src);
     }
     src.first_track_only();
+    let used = |p: &&(f64, f64)| {
+        p.0 < src.seconds && (e.only.is_empty() || e.only.iter().any(|o| pace::meets(o, p)))
+    };
+    if let Some(p) = e.protect.iter().find(|p| !used(p)) {
+        die_hint(
+            format!("--protect {}-{}: nothing of it is used", p.0, p.1),
+            format!(
+                "it is counted in the seconds of {} ({:.1} s long), within what --only names",
+                src.path, src.seconds
+            ),
+        );
+    }
     upright(&mut e, &src);
     let output = text("output").unwrap_or_else(|| super::output_for(&a.input, &e));
     let part = text("part").map(|p| part_of(&p));
@@ -606,13 +708,15 @@ pub fn main() {
         model: text("model"),
         within: facts::hull(&e, &src),
     };
-    let (h, seen) = match &former {
+    let (mut h, seen) = match &former {
         Some(f) => (f.heard(), Some(f.seen.clone())),
         None => facts::both(&src, &hearing, &cache, raw.as_mut()),
     };
     let suggestions = glossary.as_ref().map(|list| list.check(&h));
     clock.lap("listen and look");
-    named(&mut e, &a, &h);
+    let picked = named(&mut e, &a, &h);
+    let script = text("script").map(|f| script::read(&f, &mut h, &mut e, picked));
+    corrected(&mut e, &a, &h, script.as_ref());
 
     // what will be done
     let kept = plan::kept(&src, &h, &e);
@@ -623,6 +727,7 @@ pub fn main() {
             e.most(),
             Report {
                 suggestions: suggestions.as_deref(),
+                script: script.as_ref(),
                 raw,
             },
             true,
@@ -647,6 +752,7 @@ pub fn main() {
                 e.most(),
                 Report {
                     suggestions: suggestions.as_deref(),
+                    script: script.as_ref(),
                     raw: None,
                 },
                 false,
@@ -748,7 +854,7 @@ pub fn main() {
         }
         all
     };
-    let did = did(&src, &h, &e, &plan, &made);
+    let did = did(&src, &h, &e, &plan, &made, script.as_ref());
     let not_done = not_done(&src, &h, &e, &plan, &made);
     let beside = |ext: &str| format!("{}.{ext}", ffskill::captions::splitext_root(&output));
     let mut sheet = None;
@@ -827,6 +933,7 @@ pub fn main() {
                 .join()
                 .unwrap_or_else(|why| std::panic::resume_unwind(why)),
             former: former.as_ref(),
+            twice: script.as_ref().map_or(&[], |r| &r.out[..]),
             h: &h,
             seen: &seen,
             e: &e,
@@ -862,8 +969,37 @@ pub fn main() {
     }
 }
 
-fn did(src: &Source, h: &Heard, e: &Edit, plan: &plan::Plan, made: &render::Made) -> Vec<String> {
+fn did(
+    src: &Source,
+    h: &Heard,
+    e: &Edit,
+    plan: &plan::Plan,
+    made: &render::Made,
+    script: Option<&script::Read>,
+) -> Vec<String> {
     let mut did = vec![];
+    let times = |all: &[(f64, f64)]| {
+        let one = |t: &(f64, f64)| format!("{:.1}-{:.1}", t.0, t.1);
+        all.iter().map(one).collect::<Vec<_>>().join(", ")
+    };
+    if let Some(r) = script.filter(|r| !r.out.is_empty()) {
+        did.push(format!(
+            "said twice, so only the last take stays; taken out: {} s (--protect FROM-TO keeps such a stretch, and --cut takes out the other)",
+            times(&r.out)
+        ));
+    }
+    if let Some(r) = script.filter(|r| !r.both.is_empty()) {
+        did.push(format!(
+            "said twice and both kept: {} s is said again later",
+            times(&r.both)
+        ));
+    }
+    if !e.protect.is_empty() {
+        did.push(format!(
+            "left whole, silent or not: {} s",
+            times(&e.protect)
+        ));
+    }
     if let Some(k) = &e.keep {
         did.push(format!(
             "kept {} of {} sentences",
@@ -875,7 +1011,8 @@ fn did(src: &Source, h: &Heard, e: &Edit, plan: &plan::Plan, made: &render::Made
     if taken > 0.25 {
         let near = |u: &&(f64, f64)| {
             let by = |k: &(f64, f64)| (u.0 - k.1).abs() < 1.5 || (k.0 - u.1).abs() < 1.5;
-            !e.ums && plan.kept.iter().any(by)
+            let held = e.protect.iter().any(|p| pace::meets(p, u));
+            !e.ums && !held && plan.kept.iter().any(by)
         };
         let which = match h.ums.iter().filter(near).count() {
             0 => String::new(),
@@ -916,7 +1053,11 @@ fn did(src: &Source, h: &Heard, e: &Edit, plan: &plan::Plan, made: &render::Made
             "{} captions from {}{}",
             plan.pages.len(),
             h.from,
-            editing::captions::doubtful(&odd)
+            // a name the script spells is no guess
+            match script {
+                Some(_) => String::new(),
+                None => editing::captions::doubtful(&odd),
+            }
         ));
     }
     if plan.title.is_some() {

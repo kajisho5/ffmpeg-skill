@@ -37,6 +37,6 @@ text{{font:14px system-ui,-apple-system,"Segoe UI",sans-serif;fill:#57606a}}
 <rect class="bg" width="{WIDE}" height="{high}" rx="8"/>
 <text x="24" y="34" class="h">Claude Haiku 4.5, effort medium: the first three requests, one run with each version</text>
 {chr(10).join(out)}
-<text x="24" y="{high - 14}" class="m">One run each: small differences in time and cost can be chance.</text>
+<text x="24" y="{high - 14}" class="m">One run each: small differences in time and cost can be chance. Other tests ran beside 5.14.0, which cost it time.</text>
 </svg>
 ''', encoding="utf-8")
