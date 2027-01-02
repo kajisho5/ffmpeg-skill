@@ -360,7 +360,7 @@ impl Paths {
                 && !word.starts_with('-')
                 && basename(&cmd[0]).starts_with("ffmpeg")
             {
-                let several = word.contains('%')
+                let several = numbered(word) && !cmd.iter().any(|w| w == "-update")
                     || ["hls", "dash", "segment", "stream_segment"].contains(&format)
                     || [".m3u8", ".mpd"].iter().any(|e| word.ends_with(e));
                 let replaces = cmd.iter().any(|w| w == "-y");
@@ -377,11 +377,7 @@ impl Paths {
                 }
             }
         }
-        if graphs.iter().any(|a| {
-            ["ass=", "subtitles=", "drawtext"]
-                .iter()
-                .any(|f| a.contains(f))
-        }) {
+        if graphs.iter().any(|g| writes_letters(g)) {
             let (reads, writes) = letters(prefix.as_deref());
             p.reads.extend(reads);
             p.writes.extend(writes);
@@ -548,14 +544,31 @@ fn fontconfig(mut files: Vec<String>, var: &dyn Fn(&str) -> Option<String>) -> L
         }
         reads.insert(file);
     }
-    let of_the_user = |d: &&String| !d.starts_with("/usr/") && !d.starts_with("/etc/");
-    let more: Vec<String> = reads
-        .iter()
-        .filter(of_the_user)
-        .flat_map(|d| linked(d))
-        .collect();
+    let more: Vec<String> = reads.iter().flat_map(|d| linked(d)).collect();
     reads.extend(more);
     (reads, writes)
+}
+
+/// Whether ffmpeg makes more than one file of this name: pictures by number, `%d` or `%03d`. A name that only has a % in
+/// it is one file, and so is every name that is hidden until the file is whole (runner::one_file).
+fn numbered(word: &str) -> bool {
+    let name = basename(word);
+    !name.contains(".ffskill-")
+        && name.split('%').skip(1).any(|rest| {
+            rest.trim_start_matches(|c: char| c.is_ascii_digit())
+                .starts_with('d')
+        })
+}
+
+/// Whether a filter of this graph writes letters, also under a name of its own (`subtitles@one=`).
+fn writes_letters(graph: &str) -> bool {
+    ["ass", "subtitles", "drawtext"].iter().any(|f| {
+        graph.match_indices(f).any(|(i, _)| {
+            let before = graph[..i].chars().next_back();
+            !before.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+                && graph[i + f.len()..].starts_with(['=', '@'])
+        })
+    })
 }
 
 /// The links in a folder of letters, where it is one: a right is tied to where a file is, not to where a link stands.
@@ -1055,6 +1068,9 @@ mod tests {
             ("pipe:1".into(), false),
             (at("%03d.png"), true),
             (at("a.m3u8"), true),
+            (at("100%.mp4"), false),
+            (at("100%.png"), false),
+            (at(".take%03d.ffskill-1.mp4"), false), // one file under its hidden name, whatever it is called
         ] {
             let p = of(&last);
             assert_eq!(
@@ -1062,7 +1078,8 @@ mod tests {
                 writes,
                 "{p:?}"
             );
-            assert!(p.made.is_empty() && !p.writes.contains(&crate::runner::abspath(".")));
+            assert_eq!(p.made.is_empty(), writes || last == "pipe:1", "{p:?}");
+            assert!(!p.writes.contains(&crate::runner::abspath(".")));
         }
         std::fs::remove_dir_all(&folder).unwrap();
     }
@@ -1098,6 +1115,36 @@ mod tests {
             );
         }
         std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn a_filter_that_writes_letters_is_known_with_a_name_of_its_own() {
+        for (graph, writes) in [
+            ("[0:v]subtitles@one=a.srt[v]", true),
+            ("ass=a.ass", true),
+            ("scale=2:2,drawtext@t=text=a", true),
+            ("aresample=async=1,compass=1", false),
+            ("scale=2:2", false),
+        ] {
+            let p = Paths::of(&words(&["ffmpeg", "-vf", graph, "-"]), None);
+            assert_eq!(p.reads.contains("/etc/fonts"), writes, "{graph}");
+        }
+    }
+
+    #[test]
+    fn a_link_in_any_folder_of_letters_is_followed() {
+        let home = std::env::temp_dir().join(format!("ffs-links-{}", std::process::id()));
+        let at = |n: &str| home.join(n).to_string_lossy().into_owned();
+        for d in ["letters/more", "elsewhere"] {
+            std::fs::create_dir_all(at(d)).unwrap();
+        }
+        crate::files::own(&at("elsewhere/a.ttf"), "a").unwrap();
+        std::os::unix::fs::symlink(at("elsewhere/a.ttf"), at("letters/more/a.ttf")).unwrap();
+        std::os::unix::fs::symlink(at("nowhere"), at("letters/b.ttf")).unwrap();
+        crate::files::own(&at("fonts.conf"), format!("<dir>{}</dir>", at("letters"))).unwrap();
+        let (reads, _) = fontconfig(vec![at("fonts.conf")], &|_| None);
+        assert!(reads.contains(&at("letters/more/a.ttf")) && !reads.contains(&at("letters/b.ttf")));
+        std::fs::remove_dir_all(&home).unwrap();
     }
 
     #[test]
