@@ -19,7 +19,8 @@ Only the newest version is supported.
   and removal](PRIVACY.md#what-is-kept-on-your-machine).
 - **Native tools.** The built-in editor invokes FFmpeg and ffprobe directly. It rejects
   network addresses and playlists as media inputs and limits input protocols. These
-  controls reduce unintended file access. They cannot contain a native decoder or filter.
+  controls reduce unintended file access. They cannot contain a native decoder or filter; on
+  Linux, [FFmpeg is shut in](#ffmpeg-shut-in) besides.
 - **Other programs.** Installation can use the network. `setup speech` downloads model
   files at pinned revisions and verifies their sizes and SHA-256. `review` serves the
   browser on loopback. Optional workers, listeners, providers and rendering projects
@@ -35,7 +36,8 @@ right on your machine. If an agent asks for a sandbox for one of those, tell it 
 
 Even `ffprobe`, previews and dry runs can parse media. The Rust program invokes native
 tools. Its input checks and protocol restrictions do not isolate those tools from the host.
-The skill gives instructions for isolation. It does not provision or verify a sandbox.
+What Linux adds is described [below](#ffmpeg-shut-in). It is a second wall. The instructions
+here are the first one, and the skill does not put it up for you.
 
 Before opening a third-party upload, prepare a disposable VM or hardened container with
 the program, a current FFmpeg build and any required assets already installed. Check
@@ -48,6 +50,31 @@ distribution. Updating this skill does not patch the FFmpeg on your machine.
   private temporary storage. Limit CPU, memory, runtime and disk space.
 - Treat any results as untrusted data. Discard the environment after the job. If you
   cannot isolate the job, do not open the upload on the host.
+
+## FFmpeg shut in
+
+On Linux (kernel 5.13 or later with Landlock, x86-64 and ARM), every `ffmpeg` and `ffprobe` the program starts gives up its
+rights before it opens a file. Nothing has to be installed, and nobody has to ask for it.
+
+- It can read the inputs of its own command, what the command's filters name (letters, subtitles, colour tables), and the
+  system's programs, libraries and letters. Another file of yours cannot be opened, though it can still be asked whether one is there. Where
+  you have set `LD_LIBRARY_PATH`, everything in those folders counts as libraries: name no folder there that holds files of yours.
+- It can write its own output, and into the temporary folder the run made for itself. Your source cannot be overwritten, except where a whole folder is written, as for HLS or
+  pictures in a row: then that folder is open to it.
+- It has no network, cannot look into another program, end it or change its limits, cannot type into your terminal, has no part in
+  the keys, messages and memory that programs of one user share, and cannot change the rights, owner, marks or times of a file. Where
+  it runs as root, it cannot restart the machine or change its clock, its name or its kernel either.
+
+What it does not do: a broken-in FFmpeg still has the clip it was given, can use up processor time, memory and disk space, and could
+attack the kernel. Only FFmpeg is shut in, not ffmpeg-skill, a listener, a worker or a renderer. It stays open
+
+- with a graphics card (`--hw`), whose driver opens files that no list names;
+- where `ffmpeg` is a snap, a script outside the system's folders, or brings its libraries from a folder only it knows;
+- with files on a file system that cannot be tied to a right, as the Windows drives under WSL may be: the result says so then;
+- on macOS and Windows, and on a Linux without Landlock.
+
+`ffmpeg-skill doctor` says which of the two it is on your machine, apart from the graphics card, which is a matter of each run. `FFMPEG_SKILL_SANDBOX=require` starts no FFmpeg that is not shut
+in, and `off` leaves it out.
 
 ## Keeping it in bounds
 

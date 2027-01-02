@@ -143,6 +143,10 @@ fn filters(o: &Opt) -> Result<Graph, String> {
     let g = graph::read(&text)?;
     for file in g.all().flat_map(Filter::reads) {
         ffskill::bounds::refuse_input_outside(&file);
+        ffskill::sandbox::reads(&file);
+    }
+    for folder in g.all().filter_map(Filter::letters) {
+        ffskill::sandbox::reads(&folder);
     }
     Ok(g)
 }

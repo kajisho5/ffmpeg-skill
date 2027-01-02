@@ -84,25 +84,37 @@ def page_of(run, film):
     from urllib.request import Request, urlopen
     page = subprocess.Popen([run.program, "review", film, "--no-open"], cwd=run.at, text=True, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT)
-    waits = []
+    why, started = [], []
 
-    def stop():
-        waits.extend(started_by(page.pid) or ["(nothing)"])
+    def stop(reason):
+        why.append(reason)
+        started.extend(started_by(page.pid))
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(page.pid)], capture_output=True)
+        else:  # the clip it makes is a program of its own, and would go on
+            for line in started:
+                with contextlib.suppress(ValueError, OSError):
+                    os.kill(int(line.split()[0]), signal.SIGKILL)
         page.kill()
 
-    late = threading.Timer(LONGEST, stop)
+    late = threading.Timer(LONGEST, stop, [f"not over after {LONGEST} s"])
     late.start()
     try:
         try:
             address = next((m.group() for m in (re.search(r"http://\S+", line) for line in page.stdout) if m), None)
             assert address, f"review {film}: no address"
             yield lambda path, body=None: json.loads(urlopen(Request(address + path, data=body), timeout=60).read())
+        except OSError as e:
+            if not why:
+                stop(f"no answer: {e}")
+            raise
         finally:
             page.terminate()
             page.wait()
     finally:
         late.cancel()
-        assert not waits, f"review {film}: not over after {LONGEST} s; started by it:\n" + "\n".join(waits)
+        late.join()
+        assert not why, f"review {film}: {why[0]}; started by it:\n" + "\n".join(started or ["(nothing)"])
 
 
 class Box:
@@ -2578,6 +2590,40 @@ def a_screen_that_hangs_can_stay(run):
 
 
 @case
+def ffmpeg_is_shut_in_where_the_system_can(run):
+    """On Linux FFmpeg sees only the files of its run (src/sandbox.rs has the break-in itself): doctor says whether it
+    is so, `require` starts none that is not, and what comes out is the same with and without."""
+    said = run("doctor --json --no-overwrite")
+    able = said["sandbox"]
+    assert able in (True, False) and able == (said["no_sandbox_because"] is None), said
+    assert able or platform.system() != "Linux" or not os.environ.get("CI"), said  # an older Linux of somebody's own
+    out={}
+    for how in ("off","on")+("require",)*able:
+        run(f"edit b.mp4 --title Hello -o {how}.mp4",env={"FFMPEG_SKILL_SANDBOX":how,"FFMPEG_SKILL_CACHE":"off"})
+        out[how]=subprocess.run(["ffmpeg","-v","error","-i",run.at/f"{how}.mp4","-f","md5","-"],capture_output=True,check=True).stdout
+    assert len(set(out.values()))==1,out
+    if able:
+        # a name is no graphics card, and a folder of the output is not open because the output is new
+        shutil.copy(run.at/"b.mp4",run.at/"clip_nvenc.mp4")
+        run("join clip_nvenc.mp4 b.mp4 -o both_qsv.mp4",env={"FFMPEG_SKILL_SANDBOX":"require"})
+    refused=run("edit b.mp4 --title Hello -o no.mp4",fails=1,env={"FFMPEG_SKILL_SANDBOX":"yes"})
+    assert "on, off or require" in refused["error"]["message"],refused
+    if platform.system()=="Windows":
+        return
+    # a script of somebody's own starts what nobody knows: it stays open, and says so
+    at=run.at/"own"
+    at.mkdir()
+    for tool in ("ffmpeg","ffprobe"):
+        (at/tool).write_text(f'#!/bin/sh\nexec "{shutil.which(tool)}" "$@"\n')
+        (at/tool).chmod(0o755)
+    path=f"{at}{os.pathsep}{os.environ['PATH']}"
+    assert run("doctor --json --no-overwrite",env={"PATH":path})["sandbox"] is False
+    run("edit b.mp4 --title Hello -o own.mp4",env={"PATH":path})
+    refused=run("edit b.mp4 --title Hello -o no.mp4",fails=1,env={"PATH":path,"FFMPEG_SKILL_SANDBOX":"require"})
+    assert "cannot be shut in" in refused["error"]["message"] and not (run.at/"no.mp4").exists(),refused
+
+
+@case
 def every_sound_is_encoded_the_way_that_ends(run):
     # FFmpeg 9.1 encodes AAC in a new way that can go on for ever
     if os.name == "nt":
@@ -4231,8 +4277,7 @@ def the_page_replaces_nothing_it_did_not_make(run):
     (run.at / "own" / "film_short.png").write_bytes(b"what was there")
     with page_of(run, "own/film.mp4") as page:
         page("make", b"{}")
-        until = time.time() + 90
-        while page("job")["running"] and time.time() < until:
+        while page("job")["running"]:
             time.sleep(0.3)
     assert (run.at / "own" / "film_short.png").read_bytes() == b"what was there"
     assert (run.at / "own" / "film_short-2.mp4").exists(), list((run.at / "own").iterdir())

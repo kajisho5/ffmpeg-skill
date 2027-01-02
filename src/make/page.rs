@@ -223,7 +223,7 @@ fn film(src: &Source) -> Result<String, &'static str> {
         "+faststart",
         &out,
     ];
-    let ran = ffskill::runner::ffmpeg_command(&args).output();
+    let ran = ffskill::runner::ffmpeg_command(&args, None).output();
     let text = match ran {
         Ok(o) if o.status.success() => std::fs::read(&out)
             .ok()
@@ -386,7 +386,7 @@ pub(super) fn playable(of: &str, kind: &str, out: &str) -> Result<(), String> {
         "-g", "24",
     ];
     let args = [&args[..], film, &[out]].concat();
-    match ffskill::runner::ffmpeg_command(&args).output() {
+    match ffskill::runner::ffmpeg_command(&args, None).output() {
         Ok(o) if o.status.success() => Ok(()),
         Ok(o) => Err(String::from_utf8_lossy(&o.stderr).trim().to_string()),
         Err(e) => Err(e.to_string()),

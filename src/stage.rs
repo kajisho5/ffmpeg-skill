@@ -11,6 +11,7 @@ use crate::probe::Role;
 use crate::runner::{abspath, dirname, run_tool};
 use crate::state::{DieOpts, die_with, info, st};
 use serde_json::{Map, Value, json};
+use std::collections::BTreeMap;
 
 /// Fields of a result, in their order.
 pub type Extra = Vec<(String, Value)>;
@@ -47,6 +48,17 @@ pub fn planned_input(path: &str, role: Role, mut meta: Value) -> Value {
         }
     }
     meta
+}
+
+/// `named` of a planned stage: what its graph calls a file, and the file (sandbox::named).
+pub fn pairs(v: &Value) -> BTreeMap<String, String> {
+    serde_json::from_value(v.clone()).unwrap_or_default()
+}
+
+pub fn named() -> BTreeMap<String, String> {
+    spec()
+        .and_then(|s| s.get("named").map(pairs))
+        .unwrap_or_default()
 }
 
 /// The folder a planned stage's drawn-text files go in: render's work directory.
@@ -150,7 +162,7 @@ pub fn stage_command(mut cmd: Vec<String>) -> Vec<String> {
         }
         let mut doc = {
             let s = st();
-            json!({"status": "recipe", "command": cmd, "notes": s.notes, "diagnostics": {
+            json!({"status": "recipe", "command": cmd, "named": crate::sandbox::names(), "notes": s.notes, "diagnostics": {
                 "warnings": s.warnings, "fallbacks": s.fallbacks, "skipped": s.skipped}})
         };
         let extra = st().recipe_extra.clone();

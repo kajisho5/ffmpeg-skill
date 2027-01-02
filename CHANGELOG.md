@@ -1,5 +1,17 @@
 # Changelog
 
+## 5.15.0
+
+- **FFmpeg is shut in while it works, on Linux.** Every `ffmpeg` and `ffprobe` the program starts can read its own inputs and the
+  system's libraries and letters, write its own output, and nothing else: no other file of yours, no network, no look into another program.
+  A clip made to break a decoder finds nothing there. It is on by itself, nothing has to be installed, and the pictures and
+  the sound stay what they were. [What it holds back, and what not](SECURITY.md#ffmpeg-shut-in).
+- `ffmpeg-skill doctor` says whether FFmpeg is shut in on this machine, and why not where it is not: on macOS and Windows, and where
+  `ffmpeg` is a snap or a script of your own. A run that encodes on a graphics card (`--hw`) is not shut in either.
+  `FFMPEG_SKILL_SANDBOX=require` starts no FFmpeg that is not shut in; `off` leaves it out.
+- `ffmpeg-skill update` and `setup` on Windows: a virus scanner that looks at the new program for a moment no longer ends them;
+  they wait for it, up to ten seconds.
+
 ## 5.14.0
 
 - **A still screen that stays.** `ffmpeg-skill edit IN --no-pauses --protect 0:12-0:20` leaves that stretch whole, silent or not:

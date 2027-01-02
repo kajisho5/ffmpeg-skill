@@ -390,8 +390,7 @@ fn work(root: &str, prefix: &str, make: impl FnOnce(&str) -> Answer) -> Answer {
 fn ff(dir: &str, args: &[&str]) -> Result<Vec<u8>, String> {
     let mut argv = vec!["-nostdin", "-hide_banner", "-v", "error", "-n"];
     argv.extend_from_slice(args);
-    let out = runner::ffmpeg_command(&argv)
-        .current_dir(dir)
+    let out = runner::ffmpeg_command(&argv, Some(dir))
         .output()
         .map_err(|e| e.to_string())?;
     if !out.status.success() {

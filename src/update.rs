@@ -6,7 +6,8 @@
 #![allow(clippy::disallowed_methods)]
 
 use crate::install::{
-    Thing, Was, agents_with_it, as_before, clear_stages, files_of, own_place, writes_outside,
+    Thing, Was, agents_with_it, as_before, clear_stages, files_of, own_place, renamed,
+    writes_outside,
 };
 use crate::make::listen::own_folder;
 use crate::setup::fetch;
@@ -393,7 +394,7 @@ fn switch(new: &Path, work: &Path) -> Result<Vec<String>, Wrong> {
         ));
     }
     let put = std::fs::create_dir_all(before().parent().unwrap_or(Path::new(".")))
-        .and_then(|()| std::fs::rename(&kept, before()));
+        .and_then(|()| renamed(&kept, &before()));
     if let Err(e) = put {
         eprintln!("warning: the version before could not be kept for --rollback: {e}");
     }

@@ -381,6 +381,24 @@ pub fn moved_aside(folder: &Path) -> Vec<PathBuf> {
     .collect()
 }
 
+/// Rename a program. On Windows somebody who looks at a file just written, as a virus scanner does, keeps it from that
+/// for a moment (ERROR_SHARING_VIOLATION): waited for, not given up on.
+pub fn renamed(from: &Path, to: &Path) -> io::Result<()> {
+    let begun = std::time::Instant::now();
+    loop {
+        match std::fs::rename(from, to) {
+            Err(e)
+                if cfg!(windows)
+                    && e.raw_os_error() == Some(32)
+                    && begun.elapsed().as_secs() < 10 =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            done => return done,
+        }
+    }
+}
+
 /// Out of the way of its successor. What an earlier run had to leave there goes now that nobody runs it.
 fn aside(program: &Path) -> io::Result<PathBuf> {
     let folder = program.parent().unwrap_or(Path::new("."));
@@ -388,7 +406,7 @@ fn aside(program: &Path) -> io::Result<PathBuf> {
         let _ = std::fs::remove_file(old);
     }
     let old = folder.join(format!("{NAME}.old-{}.exe", std::process::id()));
-    std::fs::rename(program, &old)?;
+    renamed(program, &old)?;
     Ok(old)
 }
 
@@ -407,12 +425,12 @@ fn put_program(me: &Path, to: &Path) -> io::Result<()> {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755))?;
     }
-    let put = std::fs::rename(&new, to).or_else(|_| {
+    let put = renamed(&new, to).or_else(|_| {
         // Windows gives a running program another name, but does not replace it
         let old = aside(to)?;
-        let put = std::fs::rename(&new, to);
+        let put = renamed(&new, to);
         if put.is_err() {
-            let _ = std::fs::rename(&old, to);
+            let _ = renamed(&old, to);
         }
         let _ = std::fs::remove_file(old);
         put

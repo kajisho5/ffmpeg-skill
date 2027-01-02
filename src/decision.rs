@@ -1750,7 +1750,9 @@ pub fn default_output_ext(input: &str, suffix: &str, ext: &str) -> String {
 /// decision.escape_filter_path(): a file's path as a filter option's value.
 pub fn escape_filter_path(path: &str) -> String {
     crate::planfile::reads(path);
-    crate::os::HERE.filter_path(path)
+    let written = crate::os::HERE.filter_path(path);
+    crate::sandbox::named(&written, path);
+    written
 }
 
 // ---- the helpers sequence, broll, loop, loudness and metadata use -------------------------------

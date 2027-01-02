@@ -211,14 +211,15 @@ fn find(all: &[Held], script: &Script) -> Option<Vec<Vec<Option<Gap>>>> {
         if let Some(d) = script.fonts_dir {
             filter += &format!(":fontsdir={}", escape_filter_path(d));
         }
-        let mut child = Command::new(exe)
-            .args(["-hide_banner", "-loglevel", "error", "-nostdin"])
+        let mut cmd = Command::new(exe);
+        cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin"])
             .args(["-f", "lavfi", "-i"])
             .arg(format!(
                 "color=c=black:s={sw}x{sh}:r=1:d={},format=rgb24",
                 shots.len()
             ))
-            .args(["-vf", &filter, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
+            .args(["-vf", &filter, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]);
+        let mut child = crate::sandbox::confined(cmd)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
