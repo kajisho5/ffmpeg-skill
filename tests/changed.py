@@ -5,6 +5,7 @@ docs/changes-5.0.md lists them for a reader.
     python3 tests/changed.py --program target/release/ffmpeg-skill [--only WORD]
 """
 import argparse
+import contextlib
 import hashlib
 import itertools
 import json
@@ -19,6 +20,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import traceback
 import zipfile
@@ -66,6 +68,41 @@ def ended(argv, at, stdin=None, **more):
         p.kill()
         raise AssertionError(f"{shlex.join(map(str, argv))[:500]}: not over after {LONGEST} s; exit {p.poll()}; started by it:\n" + "\n".join(waits)) from None
     return subprocess.CompletedProcess(argv, p.returncode, out, err)
+
+
+def soon(what, holds):
+    """Wait for what another program does by itself. A call alone takes seconds where a program is translated while it runs (Rosetta)."""
+    end = time.time() + 120
+    while not holds():
+        assert time.time() < end, f"{what}: not so after two minutes"
+        time.sleep(.2)
+
+
+@contextlib.contextmanager
+def page_of(run, film):
+    """The review page of `film`, with a way to ask it. A wait for it that has no end is a case that fails, as in ended()."""
+    from urllib.request import Request, urlopen
+    page = subprocess.Popen([run.program, "review", film, "--no-open"], cwd=run.at, text=True, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT)
+    waits = []
+
+    def stop():
+        waits.extend(started_by(page.pid) or ["(nothing)"])
+        page.kill()
+
+    late = threading.Timer(LONGEST, stop)
+    late.start()
+    try:
+        try:
+            address = next((m.group() for m in (re.search(r"http://\S+", line) for line in page.stdout) if m), None)
+            assert address, f"review {film}: no address"
+            yield lambda path, body=None: json.loads(urlopen(Request(address + path, data=body), timeout=60).read())
+        finally:
+            page.terminate()
+            page.wait()
+    finally:
+        late.cancel()
+        assert not waits, f"review {film}: not over after {LONGEST} s; started by it:\n" + "\n".join(waits)
 
 
 class Box:
@@ -4068,9 +4105,7 @@ def an_update_by_itself_is_for_those_who_asked(run):
         return run.said
 
     def becomes(version):
-        end = time.time() + 30
-        while time.time() < end and f"-> {version} " not in notes.read_text():
-            time.sleep(.2)
+        soon(f"{version} is in place", lambda: f"-> {version} " in notes.read_text())
         assert version_at(here) == version
     use()
     assert not notes.exists() and version_at(here) == first
@@ -4096,10 +4131,8 @@ def an_update_by_itself_is_for_those_who_asked(run):
     tomorrow = lambda: notes.write_text(json.dumps(dict(json.loads(notes.read_text()), next=0)))
     tomorrow()
     use()
-    end = time.time() + 20
-    while time.time() < end and json.loads(notes.read_text())["next"] < time.time() + 5000:
-        time.sleep(.2)
-    assert version_at(here) == first and json.loads(notes.read_text())["next"] > time.time() + 5000
+    soon("it has looked", lambda: json.loads(notes.read_text())["next"] > time.time() + 5000)
+    assert version_at(here) == first
     release(run, site, run.at / f"v{v11}" / run.program.name, v11)
     tomorrow()
     use()
@@ -4109,9 +4142,7 @@ def an_update_by_itself_is_for_those_who_asked(run):
     release(run, site, later, v12, wrong=True)
     tomorrow()
     use()
-    end = time.time() + 20
-    while time.time() < end and v12 not in notes.read_text():
-        time.sleep(.2)
+    soon(f"{v12} was tried", lambda: v12 in notes.read_text())
     said = use()
     assert "could not be put in place by itself" in said and "did not arrive" in said, said
     assert "by itself" not in use() and version_at(here) == v11 and json.loads(notes.read_text())["next"] > time.time() + 5000
@@ -4138,19 +4169,18 @@ def no_edit_is_changed_under_way_by_an_update(run):
         # one that came by itself waits for the edit, and no longer than it is wanted
         run("update --auto on --no-overwrite", env=env)
         run("check a.mp4", env=env)
-        end = time.time() + 20
-        while time.time() < end and "another update" not in run("update --no-overwrite", env=env, fails=1)["error"]["message"]:
-            time.sleep(.2)
-        assert time.time() < end and all_of_it() == was
+        another = lambda: "another update" in run("update --no-overwrite", env=env, fails=1)["error"]["message"]
+        soon("the update that came by itself waits", another)
+        assert all_of_it() == was, "changed while the edit runs"
         run("update --auto off --no-overwrite", env=env)
-        while time.time() < end and "another update" in run("update --no-overwrite", env=env, fails=1)["error"]["message"]:
-            time.sleep(.2)
-        assert time.time() < end and edit.poll() is None and all_of_it() == was
+        soon("it waits no longer", lambda: not another())
+        assert edit.poll() is None, "the edit has ended too early to be of use"
+        assert all_of_it() == was, "changed while the edit runs"
         edit.terminate()
     for _ in range(50): # on Windows ffmpeg, which it had started, may hold on for a moment
         if run("update --no-overwrite", env=env, fails=None).get("updated"):
             break
-    assert version_at(here) == v10
+    assert version_at(here) == v10, version_at(here)
 
 
 @case
@@ -4196,21 +4226,14 @@ def what_a_project_cannot_do_is_said_before_it_is_tried(run):
 
 @case
 def the_page_replaces_nothing_it_did_not_make(run):
-    from urllib.request import Request, urlopen
     (run.at / "own").mkdir(exist_ok=True)
     shutil.copy(run.at / "a.mp4", run.at / "own" / "film.mp4")
     (run.at / "own" / "film_short.png").write_bytes(b"what was there")
-    page = subprocess.Popen([run.program, "review", "own/film.mp4", "--no-open"], cwd=run.at, text=True,
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    try:
-        address = next(m.group() for m in (re.search(r"http://\S+", line) for line in page.stdout) if m)
-        urlopen(Request(address + "make", data=b"{}")).read()
+    with page_of(run, "own/film.mp4") as page:
+        page("make", b"{}")
         until = time.time() + 90
-        while json.loads(urlopen(address + "job").read())["running"] and time.time() < until:
+        while page("job")["running"] and time.time() < until:
             time.sleep(0.3)
-    finally:
-        page.terminate()
-        page.wait()
     assert (run.at / "own" / "film_short.png").read_bytes() == b"what was there"
     assert (run.at / "own" / "film_short-2.mp4").exists(), list((run.at / "own").iterdir())
 
@@ -4429,18 +4452,11 @@ def what_is_lost_is_said(run):
 
 @case
 def the_page_saves_beside_an_edit_that_was_there(run):
-    from urllib.request import Request, urlopen
     (run.at / "sv").mkdir(exist_ok=True)
     shutil.copy(run.at / "a.mp4", run.at / "sv" / "film.mp4")
     (run.at / "sv" / "film.edit.json").write_text("{}")
-    page = subprocess.Popen([run.program, "review", "sv/film.mp4", "--no-open"], cwd=run.at, text=True, stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT)
-    try:
-        address = next(m.group() for m in (re.search(r"http://\S+", line) for line in page.stdout) if m)
-        names = [json.loads(urlopen(Request(address + "save", data=b"{}")).read())["saved"] for _ in range(2)]
-    finally:
-        page.terminate()
-        page.wait()
+    with page_of(run, "sv/film.mp4") as page:
+        names = [page("save", b"{}")["saved"] for _ in range(2)]
     assert (run.at / "sv" / "film.edit.json").read_text() == "{}"
     assert names[0] == names[1] and names[0].endswith("film.edit-2.json"), names
 
